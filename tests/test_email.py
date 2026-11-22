@@ -215,6 +215,41 @@ async def test_old_sent_mail_is_purged(qm, session_factory: Factory, clock, mail
         assert await qm.email.purge(s) == 1
 
 
+async def test_a_sent_message_keeps_no_body_and_a_stale_pending_one_expires(  # type: ignore[no-untyped-def]
+    qm, q, session_factory: Factory, clock
+) -> None:
+    async with session_factory() as s:
+        qm.email.queue(s, "a@example.com", "Sent", "link-1")
+        await s.commit()
+        await qm.email.process(s)
+        assert (await outbox(s))[0].status == "sent" and (await outbox(s))[0].body == ""
+        q.email.queue(s, "b@example.com", "Stuck", "link-2")  # no mailer: stays pending
+        await s.commit()
+        await q.email.purge(s)
+        stuck = next(m for m in await outbox(s) if m.subject == "Stuck")
+        assert stuck.status == "pending" and stuck.body == "link-2"
+        clock.advance(days=3)
+        await q.email.purge(s)
+        stuck = next(m for m in await outbox(s) if m.subject == "Stuck")
+        assert stuck.status == "failed" and stuck.body == ""
+
+
+async def test_smtp_login_is_refused_without_encryption(  # type: ignore[no-untyped-def]
+    q, session_factory: Factory
+) -> None:
+    with pytest.raises(ValueError):
+        SmtpMailer("127.0.0.1", 25, "a@example.com", username="u", password="p", security="none")._send_blocking(
+            Mail("x@example.com", "s", "b")
+        )
+    async with session_factory() as s:
+        with pytest.raises(AuthError) as err:
+            await q.email.configure(
+                s, host="smtp.example.com", port=25, sender="a@example.com",
+                username="u", password="p", security="none",
+            )
+        assert err.value.code == "invalid_smtp_settings"
+
+
 # ---- verification ----
 
 

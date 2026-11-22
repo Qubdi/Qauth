@@ -630,8 +630,10 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         return Response(status_code=204)
 
     @router.post("/audit-webhook/test", status_code=204)
-    async def test_audit_webhook(admin: SettingsWriter, session: SessionDep) -> Response:
-        await q.sinks.test_webhook(session)
+    async def test_audit_webhook(
+        admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+    ) -> Response:
+        await q.sinks.test_webhook(session, actor=actor_of(admin), ctx=ctx)
         return Response(status_code=204)
 
     @router.delete("/audit-webhook", status_code=204)
@@ -767,9 +769,9 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.post("/sso-providers/{slug}/test")
     async def test_sso_provider(
-        slug: str, _: SettingsReader, session: SessionDep
+        slug: str, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
     ) -> dict[str, Any]:
-        return await q.sso.test_provider(session, slug)
+        return await q.sso.test_provider(session, slug, actor=actor_of(admin), ctx=ctx)
 
     @router.put("/password-login", status_code=204)
     async def put_password_login(

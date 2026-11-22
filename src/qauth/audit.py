@@ -68,6 +68,8 @@ class Events:
     ROLE_DEFINED = "role.defined"
     ROLE_DELETED = "role.deleted"
     SINK_SETTINGS = "audit.sink_settings_changed"
+    SINK_TESTED = "audit.sink_tested"
+    SSO_TESTED = "sso.provider_tested"
     KEY_ROTATED = "key.rotated"
     ADMIN_CHANGED = "user.admin_changed"
     EMAIL_VERIFIED = "email.verified"

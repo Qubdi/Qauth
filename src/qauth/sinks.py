@@ -322,7 +322,13 @@ class AuditSinks:
             )
         return sinks
 
-    async def test_webhook(self, session: AsyncSession) -> None:
+    async def test_webhook(
+        self,
+        session: AsyncSession,
+        *,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> None:
         row = await session.get(InstanceSetting, WEBHOOK_SETTING)
         if row is None:
             raise AuthError("not_available", status=404)
@@ -343,7 +349,20 @@ class AuditSinks:
                 ]
             )
         except Exception as exc:
+            self.q.audit.write(
+                session,
+                Events.SINK_TESTED,
+                outcome="failure",
+                actor=actor,
+                ctx=ctx,
+                details={"sink": WEBHOOK_SINK},
+            )
+            await session.commit()
             raise AuthError("webhook_test_failed", status=502, reason=failure_text(exc)) from exc
+        self.q.audit.write(
+            session, Events.SINK_TESTED, actor=actor, ctx=ctx, details={"sink": WEBHOOK_SINK}
+        )
+        await session.commit()
 
     # ---- delivery ----
 
