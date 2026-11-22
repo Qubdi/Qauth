@@ -463,7 +463,12 @@ class OidcProvider:
             sub=str(user.id),
             typ="oidc_access",
             ttl=600,
-            claims={"aud": client.client_id, "scope": " ".join(scope), "iss": issuer},
+            claims={
+                "aud": client.client_id,
+                "scope": " ".join(scope),
+                "iss": issuer,
+                "sid": claims["sid"],  # lets userinfo notice a revoked session
+            },
         )
         try:
             async with session.begin_nested():
@@ -516,6 +521,18 @@ class OidcProvider:
         claims = await self.q.keys.verify(session, access_token, typ="oidc_access")
         user = await session.get(User, uuid.UUID(claims["sub"]))
         if user is None or user.status != "active":
+            raise InvalidToken()
+        # the token outlives neither the sign-in it came from nor the person's place in the project
+        if claims.get("sid"):
+            sess = await session.get(AuthSession, uuid.UUID(claims["sid"]))
+            if sess is None or sess.revoked_at is not None:
+                raise InvalidToken()
+        client = await self._client(session, str(claims.get("aud", "")))
+        if client is None or not client.enabled:
+            raise InvalidToken()
+        if self.q.projects.normalized(client.policy)["access"] == "members" and not (
+            await self.q.projects.is_member(session, user.id, client.client_id)
+        ):
             raise InvalidToken()
         scope = str(claims.get("scope", "")).split()
         out: dict[str, Any] = {"sub": str(user.id)}

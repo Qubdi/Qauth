@@ -446,6 +446,25 @@ async def test_userinfo_needs_the_right_kind_of_token(idp) -> None:  # type: ign
     ).status_code == 401  # and it opens nothing else
 
 
+async def test_userinfo_stops_when_the_session_ends_or_the_membership_goes(idp) -> None:  # type: ignore[no-untyped-def]
+    client, secret = await register(idp)
+    user = await sign_in_here(idp)
+    async with idp.factory() as s:
+        await idp.q.projects.update(s, client.client_id, access="members")
+        await idp.q.projects.add_member(s, client.client_id, user.id)
+    body = (await token(idp, client, secret, await get_code(idp, client.client_id))).json()
+    header = bearer(body["access_token"])
+    assert (await idp.get("/auth/oidc/userinfo", headers=header)).status_code == 200
+    async with idp.factory() as s:
+        await idp.q.projects.remove_member(s, client.client_id, user.id)
+    assert (await idp.get("/auth/oidc/userinfo", headers=header)).status_code == 401
+    async with idp.factory() as s:
+        await idp.q.projects.add_member(s, client.client_id, user.id)
+    assert (await idp.get("/auth/oidc/userinfo", headers=header)).status_code == 200
+    await idp.post("/auth/logout", headers={"X-CSRF-Token": idp.cookies.get("qauth_csrf")})
+    assert (await idp.get("/auth/oidc/userinfo", headers=header)).status_code == 401
+
+
 async def test_profile_and_roles_claims_follow_the_granted_scopes(idp) -> None:  # type: ignore[no-untyped-def]
     client, secret = await register(idp)
     user = await sign_in_here(idp)
