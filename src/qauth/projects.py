@@ -5,9 +5,16 @@ A *project* is an application registered to sign people in here (an OIDC client)
 verification, single sign-on and email are never forced on a project: each one either follows the
 instance setting ("inherit", the default) or is decided for that project alone.
 
+    access members | everyone           who may open it: only its members (the default), or every person
+                                        on the instance
     mfa    inherit | required | off      is a second step demanded before this project is let in?
     sso    inherit | selected | none     which single sign-on providers may sign people in to it
     email  inherit | own | off           the instance mailer, the project's own SMTP, or no email
+
+A person belongs to a project only when they were added (or invited to it). Belonging to one project
+gives no access to another, and roles are given per project (scope `project`/<client_id>). The
+second step for a project is the person's own authenticator app *for that project* (`project_mfa`),
+with its own secret and QR code.
 
 The instance-wide default for `mfa` is `required` or `off` (`app_defaults`), and is `off` until an
 administrator changes it. Nothing here touches the administration console of qauth itself.
@@ -15,15 +22,24 @@ administrator changes it. Nothing here touches the administration console of qau
 
 from __future__ import annotations
 
+import uuid
 from typing import TYPE_CHECKING, Any
 
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .assurance import AAL2
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
+from .authz import Scope
 from .config import RequestContext
 from .errors import AuthError
-from .models import InstanceSetting, OidcClient, User
+from .models import (
+    InstanceSetting,
+    OidcClient,
+    ProjectMember,
+    ProjectMfa,
+    RoleAssignment,
+    User,
+)
 
 if TYPE_CHECKING:
     from .app import Qauth
@@ -31,6 +47,7 @@ if TYPE_CHECKING:
 MFA_CHOICES = ("inherit", "required", "off")
 SSO_CHOICES = ("inherit", "selected", "none")
 EMAIL_CHOICES = ("inherit", "own", "off")
+ACCESS_CHOICES = ("members", "everyone")
 DEFAULTS_KEY = "app_defaults"
 
 
@@ -87,6 +104,7 @@ class ProjectService:
         p = policy or {}
         sso = p.get("sso") or {}
         return {
+            "access": p.get("access") if p.get("access") in ACCESS_CHOICES else "members",
             "mfa": p.get("mfa") if p.get("mfa") in MFA_CHOICES else "inherit",
             "sso": {
                 "mode": sso.get("mode") if sso.get("mode") in SSO_CHOICES else "inherit",
@@ -111,6 +129,14 @@ class ProjectService:
         return {
             "client_id": client.client_id,
             "name": client.name,
+            "access": policy["access"],
+            "members": (
+                await session.execute(
+                    select(func.count())
+                    .select_from(ProjectMember)
+                    .where(ProjectMember.client_id == client_id)
+                )
+            ).scalar_one(),
             "mfa": policy["mfa"],
             "mfa_required": await self.mfa_required(session, client),
             "mfa_default": defaults["mfa"],
@@ -125,6 +151,7 @@ class ProjectService:
         session: AsyncSession,
         client_id: str,
         *,
+        access: str | None = None,
         mfa: str | None = None,
         sso_mode: str | None = None,
         sso_providers: list[str] | None = None,
@@ -134,6 +161,10 @@ class ProjectService:
     ) -> dict[str, Any]:
         client = await self._client(session, client_id)
         policy = self.normalized(client.policy)
+        if access is not None:
+            if access not in ACCESS_CHOICES:
+                raise AuthError("invalid_project_policy", status=422)
+            policy["access"] = access
         if mfa is not None:
             if mfa not in MFA_CHOICES:
                 raise AuthError("invalid_project_policy", status=422)
@@ -183,18 +214,187 @@ class ProjectService:
         return None
 
     async def check_sign_in(
-        self, session: AsyncSession, client: OidcClient, user: User, auth_method: str, aal: int = 1
+        self,
+        session: AsyncSession,
+        client: OidcClient,
+        user: User,
+        auth_method: str,
+        proofs: Any = (),
     ) -> str | None:
-        """Why this person may not be let into the project right now, or None. When two-step
-        verification is required, the session must have *proved* two factors (assurance level 2),
-        not merely belong to someone who has them set up."""
+        """Why this person may not be let into the project right now, or None.
+
+        `not_a_member`: the project is members-only and they were never added.
+        `two_step_required`: the project demands two-step and they have no authenticator for it.
+        `aal2_required`: they have one but this session has not used it yet (`proofs` lists the
+        projects whose second step this session passed)."""
+        if self.normalized(client.policy)["access"] == "members" and not await self.is_member(
+            session, user.id, client.client_id
+        ):
+            return "not_a_member"
         if await self.mfa_required(session, client):
-            if not user.mfa_enabled:
+            mfa = await session.get(ProjectMfa, (user.id, client.client_id))
+            if mfa is None or not mfa.enabled:
                 return "two_step_required"
-            if aal < AAL2:
+            if client.client_id not in (proofs or ()):
                 return "aal2_required"
         if auth_method.startswith("sso:"):
             allowed = await self.allowed_providers(session, client)
             if allowed is not None and auth_method[4:] not in allowed:
                 return "sign_in_method_not_allowed"
         return None
+
+    # ---- who belongs to a project ----
+
+    async def is_member(self, session: AsyncSession, user_id: uuid.UUID, client_id: str) -> bool:
+        return await session.get(ProjectMember, (user_id, client_id)) is not None
+
+    async def add_member(
+        self,
+        session: AsyncSession,
+        client_id: str,
+        user_id: uuid.UUID,
+        *,
+        role: str | None = None,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+        commit: bool = True,
+    ) -> bool:
+        """Give a person access to the project, optionally with a role that applies in it only.
+        Returns False if they already belonged."""
+        await self._client(session, client_id)
+        if await session.get(User, user_id) is None:
+            raise AuthError("not_found", status=404)
+        added = not await self.is_member(session, user_id, client_id)
+        if added:
+            session.add(
+                ProjectMember(
+                    user_id=user_id,
+                    client_id=client_id,
+                    created_at=self.q.clock(),
+                    added_by=uuid.UUID(actor.id) if actor.id else None,
+                )
+            )
+            await session.flush()
+        if role:
+            await self.q.rbac.assign(
+                session, user_id, role, Scope("project", client_id), actor=actor, ctx=ctx
+            )
+        if added or role:
+            self.q.audit.write(
+                session,
+                Events.PROJECT_MEMBER,
+                actor=actor,
+                ctx=ctx,
+                target_type="oidc_client",
+                target_id=client_id,
+                details={"action": "added", "user_id": str(user_id), "role": role},
+            )
+        if commit:
+            await session.commit()
+        return added
+
+    async def remove_member(
+        self,
+        session: AsyncSession,
+        client_id: str,
+        user_id: uuid.UUID,
+        *,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> bool:
+        """Take the person out of the project: their access, their roles in it and their
+        authenticator for it all go. Their account and other projects are untouched."""
+        member = await session.get(ProjectMember, (user_id, client_id))
+        await session.execute(
+            delete(RoleAssignment).where(
+                RoleAssignment.user_id == user_id,
+                RoleAssignment.scope_type == "project",
+                RoleAssignment.scope_id == client_id,
+            )
+        )
+        await session.execute(
+            delete(ProjectMfa).where(
+                ProjectMfa.user_id == user_id, ProjectMfa.client_id == client_id
+            )
+        )
+        if member is None:
+            await session.commit()
+            return False
+        await session.delete(member)
+        self.q.audit.write(
+            session,
+            Events.PROJECT_MEMBER,
+            actor=actor,
+            ctx=ctx,
+            target_type="oidc_client",
+            target_id=client_id,
+            details={"action": "removed", "user_id": str(user_id)},
+        )
+        await session.commit()
+        return True
+
+    async def members(self, session: AsyncSession, client_id: str) -> list[dict[str, Any]]:
+        await self._client(session, client_id)
+        rows = (
+            await session.execute(
+                select(ProjectMember, User)
+                .join(User, User.id == ProjectMember.user_id)
+                .where(ProjectMember.client_id == client_id)
+                .order_by(User.email)
+            )
+        ).all()
+        roles: dict[uuid.UUID, list[str]] = {}
+        for a in await self.q.rbac.list_assignments(session, scope=Scope("project", client_id)):
+            roles.setdefault(a.user_id, []).append(a.role)
+        mfa = {
+            m.user_id: m.enabled
+            for m in (
+                await session.execute(select(ProjectMfa).where(ProjectMfa.client_id == client_id))
+            ).scalars()
+        }
+        return [
+            {
+                "user_id": str(u.id),
+                "email": u.email,
+                "display_name": u.display_name,
+                "status": u.status,
+                "roles": roles.get(u.id, []),
+                "two_step": bool(mfa.get(u.id)),
+                "since": m.created_at.isoformat(),
+            }
+            for m, u in rows
+        ]
+
+    async def projects_of(self, session: AsyncSession, user_id: uuid.UUID) -> list[dict[str, Any]]:
+        """The projects a person can open, with what each asks of them."""
+        clients = (
+            (await session.execute(select(OidcClient).order_by(OidcClient.name))).scalars().all()
+        )
+        member_of = set(
+            (
+                await session.execute(
+                    select(ProjectMember.client_id).where(ProjectMember.user_id == user_id)
+                )
+            ).scalars()
+        )
+        mfa = {
+            m.client_id: m.enabled
+            for m in (
+                await session.execute(select(ProjectMfa).where(ProjectMfa.user_id == user_id))
+            ).scalars()
+        }
+        out = []
+        for c in clients:
+            policy = self.normalized(c.policy)
+            if policy["access"] == "members" and c.client_id not in member_of:
+                continue
+            out.append(
+                {
+                    "client_id": c.client_id,
+                    "name": c.name,
+                    "member": c.client_id in member_of,
+                    "two_step_required": await self.mfa_required(session, c),
+                    "two_step": bool(mfa.get(c.client_id)),
+                }
+            )
+        return out

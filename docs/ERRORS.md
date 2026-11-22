@@ -77,6 +77,7 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `smtp_test_failed`, `sso_test_failed`, `webhook_test_failed` | 502 | The test connection failed (`reason` is shown to the admin) |
 | `invalid_project_policy` | 422 | A per-app choice is not one of the allowed values, or "only these providers" lists none |
 | `unknown_project` | 422 | An invitation names an app that is not registered |
+| `not_a_member` | — | Given to an app as `access_denied` / `not_a_member` when a members-only project is opened by someone who was not added to it |
 | `invalid_report_period` | 422 | A report covers 1 to 90 days |
 | `invalid_signup_settings` | 422 | The sign-up mode, role or domain list is not acceptable (the role may not hold administration permissions) |
 | `email_not_set_up` | 409 | "Require a verified email" needs email to be set up first |

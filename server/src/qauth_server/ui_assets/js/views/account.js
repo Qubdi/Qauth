@@ -24,8 +24,8 @@ export async function accountView({ match, query }) {
   const panels = { "": overview, security, "two-step": twoStep, sessions, tokens, history, data };
   if (query.get("notice") === "password") mount(box, message("error", "Choose a new password before you do anything else."));
   if (query.get("notice") === "mfa") mount(box, message("error", "Two-step verification is required. Set it up below."));
-  if (query.get("notice") === "app_aal") mount(box, message("error", "The app you are signing in to needs both steps. Confirm below with your authenticator code or security key."));
-  if (query.get("notice") === "app_mfa") mount(box, message("error", "The app you are signing in to requires two-step verification. Set it up below."));
+  if (query.get("notice") === "app_aal") mount(box, message("error", "The app you are signing in to needs its second step. Enter the code from your authenticator for that project below."));
+  if (query.get("notice") === "app_mfa") mount(box, message("error", "The app you are signing in to requires two-step verification. Set up an authenticator for that project below."));
   (panels[tab] || overview)(body, box, query);
   const [title, lead] = PAGES[tab] || PAGES[""];
   return { title, lead, nodes: [box, body] };
@@ -93,7 +93,8 @@ function twoStep(body, box, query) {
         h("a", { class: "button primary", href: next }, "Continue to the app"))  // a full page load: it is a server address
     : null;
   const me = state.me;
-  const raise = me.aal < 2 && me.aal_possible === 2;
+  const project = query?.get("project") || "";
+  const raise = !project && me.aal < 2 && me.aal_possible === 2;
   const toApp = next.startsWith("/auth/oidc/authorize?");
   const level = me.aal_possible === 2 ? h("div", { class: "card" }, h("h2", {}, "This sign-in"),
     h("p", {}, h("span", { class: `badge ${me.aal >= 2 ? "ok" : "warn"}` }, `Level ${me.aal >= 2 ? 2 : 1}`), " ",
@@ -105,10 +106,66 @@ function twoStep(body, box, query) {
       if (toApp) { location.assign(next); return; }
       await navigate(location.pathname, { replace: true });
     }) }, toApp ? "Confirm and continue to the app" : "Confirm my second step")) : null) : null;
-  mount(body, raise && toApp ? null : back, level,
-    h("div", { class: "card" }, h("h2", {}, "Authenticator app"), h("p", { class: "hint" }, "A 6-digit code from an app such as Google Authenticator, 1Password or Authy."), mfaBox),
-    h("div", { class: "card" }, h("h2", {}, "Security keys"), h("p", { class: "hint" }, "A hardware key or your device's passkey (fingerprint, face or PIN)."), keyBox));
+  const projectsBox = h("div", {});
+  mount(body, raise && toApp ? null : back, project ? projectsBox : null, level,
+    h("div", { class: "card" }, h("h2", {}, "Authenticator app"), h("p", { class: "hint" }, "For your account: signing in here and to the administration area. A 6-digit code from an app such as Google Authenticator, 1Password or Authy. Projects have their own, below."), mfaBox),
+    h("div", { class: "card" }, h("h2", {}, "Security keys"), h("p", { class: "hint" }, "A hardware key or your device's passkey (fingerprint, face or PIN)."), keyBox),
+    project ? null : projectsBox);
   drawMfa(mfaBox); drawKeys(keyBox);
+  drawProjects(projectsBox, project, next);
+}
+
+/** One authenticator per project: its own QR code, its own codes. */
+async function drawProjects(box, focus, next) {
+  const out = h("div", {});
+  let list = [];
+  try { list = await api("/projects"); } catch { list = []; }
+  const toApp = next.startsWith("/auth/oidc/authorize?");
+  const redraw = () => drawProjects(box, focus, next);
+  const cards = list.map((p) => {
+    const cid = p.client_id;
+    const setup = h("div", {});
+    const msg = h("div", {});
+    const goOn = () => (focus === cid && toApp ? h("p", {}, h("a", { class: "button primary", href: next }, "Continue to the app")) : null);
+    const body = [];
+    if (!p.two_step) {
+      body.push(h("p", { class: "hint" }, "Scan a QR code that belongs to this project only. Codes for other projects will not work here."),
+        h("p", {}, h("button", { type: "button", onclick: action(msg, async () => {
+          const { secret, uri } = await api(`/projects/${cid}/mfa/enroll`, { method: "POST" });
+          const svg = await (await api("/_ui/qr", { method: "POST", body: { uri }, raw: true })).text();
+          mount(setup, h("div", { class: "subform" },
+            h("p", {}, `Scan this with your authenticator app. It will appear as “${p.name}”. Or type the secret.`),
+            h("div", { class: "qr" }, h("img", { alt: `QR code for ${p.name}`, src: "data:image/svg+xml;utf8," + encodeURIComponent(svg) })),
+            h("p", { class: "secret mono" }, secret),
+            h("form", { onsubmit: action(msg, async () => {
+              const r = await api(`/projects/${cid}/mfa/confirm`, { method: "POST", body: { code: document.getElementById(`pc-${cid}`).value.trim() } });
+              mount(setup, recoveryCodes(r.recovery_codes), goOn());
+              mount(msg, message("ok", `Two-step verification is on for ${p.name}.`));
+            }) }, field(`pc-${cid}`, "Code from the app", { autocomplete: "one-time-code", inputmode: "numeric", required: true }),
+            h("p", {}, h("button", { class: "primary", type: "submit" }, "Turn it on")))));
+        }) }, `Set up for ${p.name}`)));
+    } else {
+      body.push(h("form", { class: "row end", onsubmit: action(msg, async () => {
+        await api(`/projects/${cid}/mfa/verify`, { method: "POST", body: { code: document.getElementById(`pv-${cid}`).value.trim() } });
+        if (focus === cid && toApp) { location.assign(next); return; }
+        mount(msg, message("ok", `Confirmed for this sign-in. ${p.name} will let you in.`));
+      }) }, field(`pv-${cid}`, "Code for this project", { autocomplete: "one-time-code", required: true }),
+        h("div", {}, h("button", { class: "primary", type: "submit" }, focus === cid && toApp ? "Confirm and continue" : "Confirm for this sign-in"))),
+        h("p", {}, h("button", { type: "button", class: "danger", onclick: () => mount(setup, h("form", { onsubmit: action(msg, async () => {
+          await withStepUp(() => api(`/projects/${cid}/mfa/disable`, { method: "POST", body: { code: document.getElementById(`po-${cid}`).value.trim() } }));
+          redraw();
+        }) }, field(`po-${cid}`, "A current code (or recovery code) for this project", { autocomplete: "one-time-code", required: true }),
+        h("p", {}, h("button", { class: "danger", type: "submit" }, "Turn it off for this project")))) }, "Turn off")));
+    }
+    return h("div", { class: `card${focus === cid ? " tone" : ""}`, id: `project-${cid}` },
+      h("h2", {}, p.name),
+      h("p", {}, p.two_step ? h("span", { class: "badge ok" }, "authenticator on") : h("span", { class: "badge warn" }, "no authenticator"), " ",
+        p.two_step_required ? h("span", { class: "badge" }, "required for this project") : h("span", { class: "hint" }, "optional here")),
+      msg, body, setup);
+  });
+  mount(box, h("h2", { class: "section" }, "Your projects"),
+    list.length ? h("p", { class: "hint" }, "Every project has its own authenticator and its own QR code. Belonging to one project gives no access to another.") : h("p", { class: "empty" }, "You do not belong to any project yet. An administrator can add you."),
+    out, cards);
 }
 
 function emailBox(u) {

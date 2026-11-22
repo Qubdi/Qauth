@@ -31,6 +31,7 @@ from .passkeys import Passkeys
 from .passwords import PasswordHasher, PasswordPolicy
 from .principal import Principal
 from .privacy import Privacy
+from .project_mfa import ProjectMfaService
 from .projects import ProjectService
 from .rbac import PermissionRegistry
 from .recovery import Recovery
@@ -126,6 +127,7 @@ class Qauth:
         self.passkeys = Passkeys(self)
         self.oidc = OidcProvider(self)
         self.projects = ProjectService(self)
+        self.project_mfa = ProjectMfaService(self)
         self.signup = SignupService(self)
         self.reports = ReportService(self)
         for service in (

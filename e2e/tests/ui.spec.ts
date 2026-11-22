@@ -93,7 +93,9 @@ test("two-step verification: set up an authenticator app, then sign in with a co
   await expect(page).toHaveURL(/\/account$/);
   await page.goto("/account/two-step");
   await page.getByRole("button", { name: "Set up an authenticator app" }).click();
-  await expect(page.getByRole("img", { name: /QR code/ })).toBeVisible();
+  const qr = page.getByRole("img", { name: /QR code/ });
+  await expect(qr).toBeVisible();
+  expect(await qr.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true); // it is really drawn, not a broken picture
   totpSecret = (await page.locator("#totp-secret").innerText()).trim();
   expect(totpSecret).toMatch(/^[A-Z2-7]{16,}$/);
   await page.getByLabel("Code from the app").fill(totp(totpSecret));
@@ -326,7 +328,7 @@ test("the settings screens: email, single sign-on, shared login, log delivery, p
   expect(csp).toEqual([]);
 });
 
-test("registration is chosen from the screen, a visitor signs up, and the reports and assurance level show it", async ({ page, browser }) => {
+test("registration is chosen from the screen; projects are members-only with their own QR codes; reports show it", async ({ page, browser }) => {
   const csp = await watchCsp(page);
   await adminSignIn(page);
   const visitor = await browser.newContext();
@@ -387,6 +389,70 @@ test("registration is chosen from the screen, a visitor signs up, and the report
   const csv = await readFile((await download.path())!, "utf8");
   expect(csv).toContain("visitor@example.org");
   expect(csv).toContain("open sign-up");
+
+  // ---- projects are independent: members only, each with its own authenticator and QR code ----
+  // Ann was disabled by the earlier test: switch her back on
+  await page.goto("/admin");
+  await page.getByRole("row", { name: /ann@example.com/ }).getByRole("button", { name: "Enable" }).click();
+  await expect(page.getByRole("row", { name: /ann@example.com/ }).getByRole("button", { name: "Disable" })).toBeVisible();
+
+  // two projects
+  for (const name of ["Shop", "Docs"]) {
+    await page.goto("/admin/settings/shared-login");
+    await page.getByLabel("Name", { exact: true }).fill(name);
+    await page.locator("#oc-uris").fill(`https://${name.toLowerCase()}.example.test/callback`);
+    await page.getByRole("button", { name: "Add product" }).click();
+    await confirmIfAsked(page);
+    await expect(page.locator(".msg.ok .secret")).toBeVisible();
+  }
+
+  // Ann is added to Shop only
+  await page.goto("/admin/settings/shared-login");
+  await page.getByRole("link", { name: "Settings" }).first().click(); // Docs (sorted first)
+  await expect(page.getByRole("radio", { name: /Only people I add/ })).toBeChecked(); // isolated by default
+  await expect(page.getByText("Nobody belongs to this project yet.")).toBeVisible();
+  await page.goto("/admin/settings/shared-login");
+  await page.getByRole("link", { name: "Settings" }).nth(1).click(); // Shop
+  await page.getByLabel(/Their email/).fill("ann@example.com");
+  await page.getByRole("button", { name: "Add to this project" }).click();
+  await confirmIfAsked(page);
+  await expect(page.getByRole("row", { name: /ann@example.com/ })).toBeVisible();
+
+  // Ann sees Shop, not Docs, and sets up an authenticator that belongs to Shop alone
+  const guest = await browser.newContext();
+  const ap = await guest.newPage();
+  await signIn(ap, "ann@example.com");
+  await expect(ap).toHaveURL(/\/account$/); // signed in before going on
+  await ap.goto("/account/two-step");
+  await expect(ap.getByRole("heading", { name: "Your projects" })).toBeVisible();
+  const shop = ap.locator(".card", { has: ap.getByRole("heading", { name: "Shop", exact: true }) });
+  await expect(shop).toBeVisible();
+  await expect(ap.getByRole("heading", { name: "Docs", exact: true })).toHaveCount(0);
+  await shop.getByRole("button", { name: "Set up for Shop" }).click();
+  const qr = shop.getByRole("img", { name: /QR code for Shop/ });
+  await expect(qr).toBeVisible();
+  expect(await qr.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+  const secret = (await shop.locator(".secret").innerText()).trim();
+  await shop.getByLabel("Code from the app").fill(totp(secret));
+  await shop.getByRole("button", { name: "Turn it on" }).click();
+  await expect(shop.getByText("Save these recovery codes now")).toBeVisible();
+  await guest.close();
+
+  // the administrator sees it, and can reset it
+  await page.reload();
+  await expect(page.getByRole("row", { name: /ann@example.com/ })).toContainText("on");
+  await page.getByRole("button", { name: "Reset two-step" }).click();
+  await confirmIfAsked(page);
+  await expect(page.getByText(/authenticator for this project was cleared/)).toBeVisible();
+
+  // clean up both projects
+  await page.goto("/admin/settings/shared-login");
+  for (let i = 0; i < 2; i++) {
+    await page.getByRole("button", { name: "Delete" }).first().click();
+    await confirmIfAsked(page);
+    await page.waitForTimeout(300);
+  }
+  await expect(page.getByText("None yet.")).toBeVisible();
 
   // back to invitation only, so the rest of the suite is unchanged
   await page.goto("/admin/settings/sign-up");
