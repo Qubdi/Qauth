@@ -355,3 +355,15 @@ async def test_parallel_redemptions_of_a_one_use_invitation_have_one_winner(  # 
     assert all(isinstance(r, InvitationInvalid) for r in results if not isinstance(r, User))
     async with session_factory() as s:
         assert await count(s, User) == 1 and await count(s, InvitationRedemption) == 1
+
+
+async def test_a_session_that_expires_on_commit_is_refused_with_a_clear_message(  # type: ignore[no-untyped-def]
+    q, raw_engine
+) -> None:
+    from qauth.migrations import migrate
+
+    await migrate(raw_engine)
+    bad_factory = async_sessionmaker(raw_engine)  # SQLAlchemy's default: expire_on_commit=True
+    async with bad_factory() as s:
+        with pytest.raises(RuntimeError, match="expire_on_commit=False"):
+            await q.accounts.bootstrap(s, email="root@example.com", password=PW)

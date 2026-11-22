@@ -3,6 +3,13 @@
 
 from __future__ import annotations
 
+import functools
+import inspect
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from .accounts import Accounts, Invitations
 from .audit import AuditWriter
 from .config import QauthConfig
@@ -10,10 +17,38 @@ from .credentials import Credentials
 from .crypto import KeyedHasher, SecretBox
 from .events import EventBus
 from .keys import KeyStore
+from .mfa import Mfa
 from .passwords import PasswordHasher, PasswordPolicy
 from .rbac import PermissionRegistry
 from .sessions import Sessions
 from .stores.factory import Stores, build_stores
+
+
+def _guarded(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
+    @functools.wraps(fn)
+    async def wrapper(*args: Any, **kwargs: Any) -> Any:
+        session = kwargs.get("session") or (args[0] if args else None)
+        if isinstance(session, AsyncSession) and session.sync_session.expire_on_commit:
+            raise RuntimeError(
+                "qauth commits inside its operations, so the AsyncSession must be created with "
+                "expire_on_commit=False (async_sessionmaker(engine, expire_on_commit=False))."
+            )
+        return await fn(*args, **kwargs)
+
+    return wrapper
+
+
+def _guard_service(service: object) -> None:
+    """Wrap every public coroutine method that takes a `session`, so a misconfigured session
+    fails with a clear message instead of a confusing lazy-load error."""
+    for name in dir(service):
+        if name.startswith("_"):
+            continue
+        method = getattr(service, name)
+        if not inspect.iscoroutinefunction(method):
+            continue
+        if "session" in inspect.signature(method).parameters:
+            setattr(service, name, _guarded(method))
 
 
 class Qauth:
@@ -46,3 +81,12 @@ class Qauth:
         self.invitations = Invitations(self)
         self.sessions = Sessions(self)
         self.credentials = Credentials(self)
+        self.mfa = Mfa(self)
+        for service in (
+            self.accounts,
+            self.invitations,
+            self.sessions,
+            self.credentials,
+            self.mfa,
+        ):
+            _guard_service(service)
