@@ -70,6 +70,7 @@ class QauthConfig:
     reset_token_minutes: int = 60
     outbox_max_attempts: int = 6
 
+    breached_password_check: bool = False  # ask Have I Been Pwned (k-anonymity); needs network
     password_history: int = 0  # refuse reusing the last N passwords (0 = only the current one)
     password_max_age_days: int | None = None  # force a change after this long (None = never)
 

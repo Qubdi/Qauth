@@ -20,6 +20,7 @@ qauth = "qauth.cli:main"
 fastapi = ["fastapi>=0.130", "pydantic>=2.12", "email-validator>=2.3"]
 postgres = ["asyncpg>=0.31"]
 redis = ["redis>=7.0"]
+breach = ["httpx>=0.28"]
 dev = [
     "pytest>=9.0",
     "pytest-asyncio>=1.3",
