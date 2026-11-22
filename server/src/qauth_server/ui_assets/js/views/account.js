@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, mount, field, message, fmt } from "../dom.js";
+import { h, mount, field, message, fmt, avatar } from "../dom.js";
 import { api } from "../api.js";
 import { action, loadMe, navigate, state, withStepUp } from "../shell.js";
 import * as webauthn from "../webauthn.js";
@@ -26,17 +26,29 @@ export async function accountView({ match, query }) {
 
 function overview(body) {
   const u = state.me.user;
-  mount(body, h("div", { class: "card" },
-    h("p", {}, h("strong", {}, u.display_name || u.email)),
-    h("p", {}, u.email, " ", u.is_admin ? h("span", { class: "badge" }, "administrator") : null, " ",
-      u.email_verified ? h("span", { class: "badge" }, "verified") : h("span", { class: "badge" }, "not verified")),
-    !u.email_verified && state.config?.email ? h("p", {}, h("button", { type: "button", onclick: async (e) => {
-      try { await api("/resend-verification", { method: "POST" }); e.target.textContent = "Verification email sent"; e.target.disabled = true; }
-      catch { e.target.textContent = "Could not send. Try later."; }
-    } }, "Send me the verification email")) : null,
-    h("p", {}, "Two-step verification: ", u.mfa_enabled ? "on" : "off"),
+  const step = (done, title, text, to) => h("li", { class: done ? "done" : "todo" },
+    h("span", { class: "tick", "aria-hidden": "true" }, done ? "\u2713" : ""),
+    h("div", {}, h("strong", {}, title), h("p", { class: "hint" }, text)),
+    done ? null : h("a", { class: "button", href: to, "data-link": true }, "Set up"));
+  mount(body,
+    h("div", { class: "card profile" },
+      avatar(u.display_name || u.email, "lg"),
+      h("div", { class: "profile-text" },
+        h("h2", {}, u.display_name || u.email),
+        h("p", {}, u.email, " ", u.is_admin ? h("span", { class: "badge" }, "administrator") : null, " ",
+          u.email_verified ? h("span", { class: "badge ok" }, "verified") : h("span", { class: "badge warn" }, "not verified")),
+        !u.email_verified && state.config?.email ? h("p", {}, h("button", { type: "button", onclick: async (e) => {
+          try { await api("/resend-verification", { method: "POST" }); e.target.textContent = "Verification email sent"; e.target.disabled = true; }
+          catch { e.target.textContent = "Could not send. Try later."; }
+        } }, "Send me the verification email")) : null)),
     state.me.impersonator_id ? message("error", "An administrator is signed in as you for support.") : null,
-    state.me.roles.length ? h("div", {}, h("h2", {}, "Your roles"), h("ul", {}, state.me.roles.map((r) => h("li", {}, `${r.role}${r.scope_id ? ` in ${r.scope_type} ${r.scope_id}` : ""}`)))) : null));
+    h("div", { class: "card" }, h("h2", {}, "Account security"),
+      h("p", { class: "hint" }, "Two-step verification: ", u.mfa_enabled ? "on" : "off"),
+      h("ul", { class: "checklist", role: "list" },
+        step(u.mfa_enabled, "Two-step verification", u.mfa_enabled ? "A second step protects your sign-in." : "Add a second step so a stolen password is not enough.", "/account/security"),
+        step(!u.must_change_password, "Your own password", u.must_change_password ? "You are using a temporary password. Choose your own." : "You chose your own password.", "/account/security"),
+        step(u.email_verified || !state.config?.email, "Verified email", u.email_verified ? "Your address is confirmed." : "Confirm your address so you can recover your account.", "/account"))),
+    state.me.roles.length ? h("div", { class: "card" }, h("h2", {}, "Your roles"), h("ul", { class: "plain" }, state.me.roles.map((r) => h("li", {}, h("span", { class: "badge" }, r.role), r.scope_id ? ` in ${r.scope_type} ${r.scope_id}` : "")))) : null);
 }
 
 function security(body, box) {

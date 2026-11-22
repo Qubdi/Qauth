@@ -186,6 +186,8 @@ test("the administrator sees the new account and can disable it", async ({ page,
   await page.getByRole("button", { name: "Verify" }).click();
   await expect(page).toHaveURL(/\/account$/);
   await page.goto("/admin");
+  await expect(page.getByRole("row", { name: /ann@example.com/ })).toBeVisible(); // the list is there before anyone searches
+  await expect(page.getByText("Accounts", { exact: true })).toBeVisible(); // and so is the summary strip
   await page.getByLabel("Search").fill("ann");
   await page.getByRole("button", { name: "Search" }).click();
   const row = page.getByRole("row", { name: /ann@example.com/ });

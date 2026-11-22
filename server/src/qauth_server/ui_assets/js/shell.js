@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, mount, $, announce, field, message } from "./dom.js";
+import { h, mount, $, announce, field, message, avatar } from "./dom.js";
 import { api, ApiError, refresh, setToken } from "./api.js";
 import { explain } from "./strings.js";
 import * as webauthn from "./webauthn.js";
@@ -49,6 +49,7 @@ function layout(view) {
     h("div", { class: "row" },
       signedIn ? h("a", { href: "/account", "data-link": true }, "Account") : null,
       signedIn && state.me.user.is_admin ? h("a", { href: "/admin", "data-link": true }, "Administration") : null,
+      signedIn ? avatar(state.me.user.display_name || state.me.user.email, "sm") : null,
       signedIn ? h("button", { type: "button", onclick: signOut }, "Sign out") : h("a", { href: "/login", "data-link": true }, "Sign in")));
   document.title = view.title ? `${view.title} · ${brand}` : brand;
   const banner = state.me?.impersonator_id
