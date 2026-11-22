@@ -31,8 +31,8 @@ async def test_models_and_migration_have_no_drift(raw_engine: AsyncEngine) -> No
             opts={
                 "compare_type": True,
                 "version_table": "qauth_alembic_version",
-                "include_object": lambda o, n, t, r, c: not (
-                    t == "table" and not (n or "").startswith("qauth_")
+                "include_object": lambda o, n, t, r, c: (
+                    not (t == "table" and not (n or "").startswith("qauth_"))
                 ),
             },
         )

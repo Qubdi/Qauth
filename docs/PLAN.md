@@ -14,7 +14,27 @@ Already on disk (scaffold only, can be changed or thrown away): `pyproject.toml`
 - **Optional federation.** An admin may connect an external identity provider (Keycloak, Okta, Google) through OIDC client login. `qauth` never acts as an OIDC provider in v1.
 - **Postgres only by default.** Redis, SMTP and SSO are all optional. With no Redis, everything runs on Postgres. If an admin or deployer adds Redis, it runs **on top of** Postgres: Postgres stays the source of truth, and Redis only takes over the fast, short-lived work (see 1a).
 - **Layers:** a framework-agnostic core (pure Python and SQLAlchemy async), then a thin FastAPI layer (routers and dependencies).
-- **QBase** (TypeScript) is out of scope for the library. It keeps its own auth for now.
+- **QBase** (TypeScript) cannot import the library. It keeps its own auth for now, and uses the server mode (section 1b) once that exists.
+
+### 1b. One repository, three deliverables
+
+This repo holds the library, an optional Docker service with a UI, and a TypeScript client, so they always share one core and one version.
+
+```
+Qauth/
+├── src/qauth/              # the library: core, models, migrations, FastAPI routers
+├── server/                 # qauth-server: FastAPI app, env config, Dockerfile
+│   └── src/qauth_server/
+├── ui/                     # web UI: login, MFA, invitations, sessions, admin
+├── clients/typescript/     # JWT/JWKS verifier for QBase and other TS products
+├── docs/  tests/  server/tests/
+└── docker-compose.yml      # qauth-server + postgres (+ optional redis)
+```
+
+- **Library:** `pip install qauth` (extras `fastapi`, `redis`, `postgres`). The default for Python products.
+- **Server:** the library wrapped as a Docker image with the UI built in. Each product install can run its own container (isolated, the default), or several products can point at one (optional shared login).
+- **Rules:** the library never imports from `server/` or `ui/` (a test enforces it). Library tests must pass without the server or UI installed. CI jobs run per changed folder. One changelog. Tags `lib-vX`, `server-vX` if release rhythms drift.
+- **Server mode specifics:** products verify EdDSA JWTs through a JWKS endpoint. Roles travel as a token claim, and fine-grained resource rules stay in each product. Revocation is either strict (shared Redis or a call to the server) or short-lived tokens (5 to 10 minutes). The UI starts small, server-rendered and unbranded.
 
 ### 1a. Optional Redis (on top of Postgres)
 
@@ -117,7 +137,7 @@ Each step ends with tests passing and a short commit. A step is not done until i
 
 ### Phase 1: Security primitives
 
-- [ ] **S3. Passwords.** argon2id hash, verify, `needs_rehash`, dummy-hash verification, rule checker returning rule IDs (`min_length`, `too_long`, `contains_email_name`, `too_common`, `all_same_char`; replaced with QBase's list once verified). *Acceptance:* tests per rule, timing test that unknown email costs a hash.
+- [x] **S3. Passwords.** argon2id hash, verify, `needs_rehash`, dummy-hash verification, rule checker returning rule IDs (`min_length`, `too_long`, `contains_email_name`, `too_common`, `all_same_char`; replaced with QBase's list once verified). *Acceptance:* tests per rule, timing test that unknown email costs a hash.
 - [ ] **S4. Tokens and key ring.** Opaque tokens and hashing. `KeyStore`: generate, store encrypted (Fernet from `secret_key`), rotate, retire, verify by `kid`, EdDSA only. *Acceptance:* tests that `alg=none`, HS256 with the public key, unknown `kid` and expired tokens are rejected, and that rotation keeps old tokens valid.
 - [ ] **S5. Audit writer.** Event names, outcome, actor and target, same-transaction write, keyed hash for failed-login identifiers, redaction rules. *Acceptance:* test that secrets never appear in `details`, and that rollback removes the row.
 - [ ] **S6. Store interfaces and Postgres stores.** `ThrottleStore`, `RevocationCache` and `EphemeralStore` interfaces, with DB and in-memory implementations, fixed-window lock, known-address table. *Acceptance:* tests for the three tiers, the known-address exemption and the per-minute limit.
@@ -150,6 +170,17 @@ Each step ends with tests passing and a short commit. A step is not done until i
 - [ ] **S20. Docs and example app.** Integration guide, configuration reference, error catalog, upgrade policy, and a runnable example FastAPI app. *Acceptance:* a new developer can integrate in under an hour using only the docs.
 - [ ] **S21. First integration: QPlan.** Replace `modules/identity` with `qauth` on a branch, migrate users, keep the existing e2e suite green. *Acceptance:* QPlan's full test and e2e suites pass.
 - [ ] **S22. External security review** before any customer data is protected.
+
+### Phase 6: Server, UI and TypeScript client (after library v1)
+
+- [ ] **S23. Server skeleton.** `server/` package, env-based config, health endpoint, Dockerfile, `docker-compose.yml` (server + Postgres, optional Redis). *Acceptance:* `docker compose up` gives a working bootstrap call.
+- [ ] **S24. Token contract.** JWKS endpoint, documented claims (`sub`, `sid`, `sv`, `roles`, `kid`), introspection or revocation endpoint for strict mode. *Acceptance:* a contract test verifies a token with only the public keys.
+- [ ] **S25. UI v1.** Server-rendered pages for login, MFA challenge and enrollment, invitation signup, password change, sessions, and a minimal admin (users, invitations, audit). Accessible, English first, themeable by CSS variables. *Acceptance:* browser e2e for each flow on Chromium.
+- [ ] **S26. TypeScript client.** JWKS verification, role claim helpers, an Express/Fastify middleware example. *Acceptance:* verifies server-issued tokens in CI, rejects `alg=none`, wrong `kid` and expired tokens.
+- [ ] **S27. Federated mode.** Several products pointed at one server (clients, redirect URIs, per-product roles), off by default. *Acceptance:* two sample products share one login while keeping separate roles.
+- [ ] **S28. Release pipeline.** Docker image to a registry, PyPI and npm publish, per-folder CI, changelog. *Acceptance:* a tagged release builds and publishes in a dry run.
+- [ ] **S29. QBase integration** using the TypeScript client and server mode. *Acceptance:* QBase signs in through the server with its own e2e green.
+- [ ] **S30. Security review of server and UI** (CSRF, clickjacking, CSP, open redirects). *Acceptance:* findings fixed or documented.
 
 ### Later phases (only after v1 is approved and used)
 
@@ -198,8 +229,9 @@ Error codes (stable): `invalid_credentials`, `invalid_token`, `token_expired`, `
 4. **QBase values:** I'll mark password rules, TOTP parameters and thresholds as placeholders until you let me read `QBase/server/src/auth/*`. Should I read it before S3?
 5. **Package name:** `qauth` on PyPI may be taken. Keep `qauth` as the import name, and choose the distribution name later (for example `qubdi-qauth`)?
 6. **Where does it run in tests:** the `qauth-dev` Docker image I built from `qplan-pydev` (the host has no `pip`). OK?
-7. **Redis:** optional and on top of Postgres, in v1 (F21, S6b). Without it, revocation is a database lookup on every authenticated request (plus a tiny in-process cache of a few seconds, which delays revocation by at most that long; or set it to 0 for strict). Is a small in-process cache acceptable, or do you want strict immediate revocation even without Redis?
-8. **Redis failure policy:** fall back to Postgres automatically (my default), or fail the request? Fallback keeps users signed in during a Redis outage.
+7. **Repo layout:** library, server, UI and TypeScript client live in this one repo (section 1b). Approved.
+8. **Redis:** optional and on top of Postgres, in v1 (F21, S6b). Without it, revocation is a database lookup on every authenticated request (plus a tiny in-process cache of a few seconds, which delays revocation by at most that long; or set it to 0 for strict). Is a small in-process cache acceptable, or do you want strict immediate revocation even without Redis?
+9. **Redis failure policy:** fall back to Postgres automatically (my default), or fail the request? Fallback keeps users signed in during a Redis outage.
 
 ## 7. Known risks
 

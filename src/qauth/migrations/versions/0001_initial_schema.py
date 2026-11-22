@@ -119,6 +119,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("prefix"),
     )
+    op.create_index("ix_qauth_api_tokens_user", "qauth_api_tokens", ["user_id"], unique=False)
     op.create_table(
         "qauth_invitation_redemptions",
         sa.Column("id", sa.Uuid(), nullable=False),
@@ -130,6 +131,12 @@ def upgrade() -> None:
             ["qauth_invitations.id"],
         ),
         sa.PrimaryKeyConstraint("id"),
+    )
+    op.create_index(
+        "ix_qauth_redemptions_invitation",
+        "qauth_invitation_redemptions",
+        ["invitation_id"],
+        unique=False,
     )
     op.create_table(
         "qauth_known_addresses",
@@ -191,12 +198,16 @@ def upgrade() -> None:
         sa.UniqueConstraint("token_hash"),
     )
     op.create_index(
+        "ix_qauth_refresh_expires", "qauth_refresh_tokens", ["expires_at"], unique=False
+    )
+    op.create_index(
         "ix_qauth_refresh_session", "qauth_refresh_tokens", ["session_id"], unique=False
     )
 
 
 def downgrade() -> None:
     op.drop_index("ix_qauth_refresh_session", table_name="qauth_refresh_tokens")
+    op.drop_index("ix_qauth_refresh_expires", table_name="qauth_refresh_tokens")
     op.drop_table("qauth_refresh_tokens")
     op.drop_index("ix_qauth_sessions_user", table_name="qauth_sessions")
     op.drop_table("qauth_sessions")
@@ -204,7 +215,9 @@ def downgrade() -> None:
     op.drop_index("ix_qauth_recovery_user", table_name="qauth_recovery_codes")
     op.drop_table("qauth_recovery_codes")
     op.drop_table("qauth_known_addresses")
+    op.drop_index("ix_qauth_redemptions_invitation", table_name="qauth_invitation_redemptions")
     op.drop_table("qauth_invitation_redemptions")
+    op.drop_index("ix_qauth_api_tokens_user", table_name="qauth_api_tokens")
     op.drop_table("qauth_api_tokens")
     op.drop_table("qauth_users")
     op.drop_table("qauth_throttle_counters")
