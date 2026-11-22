@@ -21,6 +21,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from .ids import new_id
 from .types import UTCDateTime
 
 
@@ -29,7 +30,8 @@ class Base(DeclarativeBase):
 
 
 def _id() -> uuid.UUID:
-    return uuid.uuid4()
+    """UUIDv7: time-ordered, so inserts stay index-local (random v4 keys fragment indexes)."""
+    return new_id()
 
 
 class User(Base):
@@ -82,7 +84,10 @@ class RefreshToken(Base):
     used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
     replays: Mapped[int] = mapped_column(Integer, default=0)
 
-    __table_args__ = (Index("ix_qauth_refresh_session", "session_id"),)
+    __table_args__ = (
+        Index("ix_qauth_refresh_session", "session_id"),
+        Index("ix_qauth_refresh_expires", "expires_at"),
+    )
 
 
 class Invitation(Base):
@@ -110,6 +115,8 @@ class InvitationRedemption(Base):
     invitation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("qauth_invitations.id"))
     user_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     redeemed_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+    __table_args__ = (Index("ix_qauth_redemptions_invitation", "invitation_id"),)
 
 
 class RecoveryCode(Base):
@@ -157,6 +164,8 @@ class ApiToken(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
     last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+    __table_args__ = (Index("ix_qauth_api_tokens_user", "user_id"),)
 
 
 class RoleAssignment(Base):
