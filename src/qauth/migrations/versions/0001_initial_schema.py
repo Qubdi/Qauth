@@ -40,6 +40,18 @@ def upgrade() -> None:
         op.f("ix_qauth_audit_log_occurred_at"), "qauth_audit_log", ["occurred_at"], unique=False
     )
     op.create_table(
+        "qauth_ephemeral_keys",
+        sa.Column("key", sa.String(length=200), nullable=False),
+        sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
+        sa.PrimaryKeyConstraint("key"),
+    )
+    op.create_index(
+        op.f("ix_qauth_ephemeral_keys_expires_at"),
+        "qauth_ephemeral_keys",
+        ["expires_at"],
+        unique=False,
+    )
+    op.create_table(
         "qauth_instance_settings",
         sa.Column("key", sa.String(length=64), nullable=False),
         sa.Column("value", sa.JSON(), nullable=False),
@@ -224,6 +236,8 @@ def downgrade() -> None:
     op.drop_table("qauth_signing_keys")
     op.drop_table("qauth_invitations")
     op.drop_table("qauth_instance_settings")
+    op.drop_index(op.f("ix_qauth_ephemeral_keys_expires_at"), table_name="qauth_ephemeral_keys")
+    op.drop_table("qauth_ephemeral_keys")
     op.drop_index(op.f("ix_qauth_audit_log_occurred_at"), table_name="qauth_audit_log")
     op.drop_index(op.f("ix_qauth_audit_log_event"), table_name="qauth_audit_log")
     op.drop_table("qauth_audit_log")

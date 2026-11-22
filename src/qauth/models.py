@@ -139,6 +139,15 @@ class ThrottleCounter(Base):
     locked_until: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
 
 
+class EphemeralKey(Base):
+    """One-time marks and housekeeping claims (see `EphemeralStore`)."""
+
+    __tablename__ = "qauth_ephemeral_keys"
+
+    key: Mapped[str] = mapped_column(String(200), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
+
+
 class KnownAddress(Base):
     __tablename__ = "qauth_known_addresses"
 
