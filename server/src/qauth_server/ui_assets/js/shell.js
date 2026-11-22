@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, mount, $, announce, field, message, avatar } from "./dom.js";
+import { h, mount, $, announce, field, message, avatar, icon } from "./dom.js";
 import { api, ApiError, refresh, setToken } from "./api.js";
 import { explain } from "./strings.js";
 import * as webauthn from "./webauthn.js";
@@ -43,24 +43,47 @@ async function stopImpersonating() {
   navigate(state.me ? "/admin" : "/login");
 }
 
+// The sections of the signed-in area. `admin: true` entries are only drawn for administrators.
+const SIDEBAR = [
+  { label: "Your account", items: [
+    ["/account", "Overview", "home"], ["/account/security", "Security", "lock"], ["/account/two-step", "Two-step (2FA)", "shield"], ["/account/sessions", "Devices", "monitor"],
+    ["/account/tokens", "API tokens", "terminal"], ["/account/history", "Activity", "activity"], ["/account/data", "Your data", "download"]] },
+  { label: "People", admin: true, items: [["/admin", "Users", "users"], ["/admin/invitations", "Invitations", "invite"], ["/admin/roles", "Roles", "lock"]] },
+  { label: "Connections", admin: true, items: [
+    ["/admin/settings/sso", "Single sign-on", "link"], ["/admin/settings/shared-login", "Login for other apps", "grid"], ["/admin/settings/audit-webhook", "Log delivery", "send"]] },
+  { label: "System", admin: true, items: [
+    ["/admin/audit", "Security log", "list"], ["/admin/settings/email", "Email", "mail"], ["/admin/settings/sign-in", "Password sign-in", "key"], ["/admin/settings/health", "Health", "heart"]] },
+];
+
+function sidebar() {
+  const path = location.pathname.replace(/\/+$/, "") || "/";
+  const here = (href) => path === href || (href === "/admin" && path.startsWith("/admin/users"));
+  return h("nav", { class: "sidebar", "aria-label": "Sections" },
+    SIDEBAR.filter((g) => !g.admin || state.me.user.is_admin).map((g) =>
+      h("div", { class: "side-group" }, h("p", { class: "side-label" }, g.label),
+        h("ul", { role: "list" }, g.items.map(([href, label, ic]) =>
+          h("li", {}, h("a", { href, "data-link": true, "aria-current": here(href) ? "page" : null }, icon(ic), h("span", {}, label))))))));
+}
+
 function layout(view) {
   const signedIn = !!state.me;
   const nav = h("nav", { "aria-label": "Main" },
     h("div", { class: "row" },
-      signedIn ? h("a", { href: "/account", "data-link": true }, "Account") : null,
-      signedIn && state.me.user.is_admin ? h("a", { href: "/admin", "data-link": true }, "Administration") : null,
       signedIn ? avatar(state.me.user.display_name || state.me.user.email, "sm") : null,
       signedIn ? h("button", { type: "button", onclick: signOut }, "Sign out") : h("a", { href: "/login", "data-link": true }, "Sign in")));
-  document.title = view.title ? `${view.title} · ${brand}` : brand;
+  document.title = view.title ? `${view.title} \u00b7 ${brand}` : brand;
   const banner = state.me?.impersonator_id
     ? h("div", { class: "msg error", role: "status" }, `You are signed in as ${state.me.user.email} for support. `,
         h("button", { type: "button", onclick: stopImpersonating }, "Stop and go back to your own account"))
     : null;
+  const shell = signedIn && !view.narrow;
+  const head = h("header", { class: "page-head" }, h("h1", {}, view.title), view.lead ? h("p", { class: "lead" }, view.lead) : null);
+  const main = h("main", { id: "main", tabindex: "-1", class: view.narrow ? "narrow" : "" }, head, view.narrow ? h("div", { class: "auth-card" }, view.nodes) : view.nodes);
   mount(app,
     h("a", { class: "skip", href: "#main" }, "Skip to content"),
     banner,
     h("header", { class: "bar" }, h("span", { class: "brand" }, h("span", { class: "mark", "aria-hidden": "true" }), brand), nav),
-    h("main", { id: "main", tabindex: "-1", class: view.narrow ? "narrow" : "" }, h("h1", {}, view.title), view.narrow ? h("div", { class: "auth-card" }, view.nodes) : view.nodes));
+    shell ? h("div", { class: "app" }, sidebar(), main) : main);
   // Move focus to the new screen after in-app navigation (so screen-reader and keyboard users land
   // on it), but not on the very first load: there the first Tab must reach the "Skip to content" link.
   if (!firstScreen) $("#main").focus({ preventScroll: true });

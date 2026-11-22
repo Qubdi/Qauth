@@ -12,7 +12,7 @@ route("/forgot-password", forgotView);
 route("/reset-password", resetView);
 route("/verify-email", verifyEmailView);
 route("/confirm-email-change", confirmChangeView);
-route(/^\/account(\/[a-z]+)?$/, accountView);
+route(/^\/account(\/[a-z-]+)?$/, accountView);
 route(/^\/admin(\/[a-z]+)?(\/[A-Za-z0-9-]+)?$/, adminView);
 
 // A page load: if the refresh cookie is still good, we are signed in already.

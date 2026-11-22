@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, mount, field, message, fmt } from "../dom.js";
+import { h, mount, field, message, fmt, icon } from "../dom.js";
 import { api, ApiError } from "../api.js";
 import { explain } from "../strings.js";
 import { action, loadConfig, state, withStepUp } from "../shell.js";
 
-const SECTIONS = [["email", "Email"], ["sso", "Single sign-on"], ["shared-login", "Shared login"], ["audit-webhook", "Log delivery"], ["sign-in", "Password sign-in"], ["health", "Health"]];
+const SECTIONS = [["email", "Email"], ["sso", "Single sign-on"], ["shared-login", "Login for other apps"], ["audit-webhook", "Log delivery"], ["sign-in", "Password sign-in"], ["health", "Health"]];
+export const settingsTitle = (slug) => (SECTIONS.find(([s2]) => s2 === (slug || "email")) || SECTIONS[0])[1];
 const v = (id) => document.getElementById(id).value;
 const lines = (id) => v(id).split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
 const prefix = document.querySelector('meta[name="qauth-prefix"]')?.content || "/auth";
@@ -12,10 +13,8 @@ const prefix = document.querySelector('meta[name="qauth-prefix"]')?.content || "
 export async function settingsView(body, box, section) {
   section = section || "email";
   const out = h("div", {});
-  const nav = h("ul", { class: "tabs", role: "list", "aria-label": "Settings" }, SECTIONS.map(([slug, label]) =>
-    h("li", {}, h("a", { href: `/admin/settings/${slug}`, "data-link": true, "aria-current": slug === section ? "page" : null }, label))));
   const content = h("div", {});
-  mount(body, nav, out, content);
+  mount(body, out, content);
   const draw = { email, sso, "shared-login": sharedLogin, "audit-webhook": webhook, "sign-in": signIn, health }[section] || email;
   try { await draw(content, out); } catch (err) { mount(out, message("error", err instanceof ApiError ? explain(err) : "Could not load this page.")); }
 }
@@ -45,29 +44,89 @@ async function email(c, out) {
       s.enabled ? h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api("/admin/email", { method: "DELETE" })); await loadConfig(); redraw(); }) }, "Turn email off") : null)) : null));
 }
 
+const PRESETS = [
+  { id: "google", name: "Google", slug: "google", label: "Google", issuer: "https://accounts.google.com",
+    help: "In the Google Cloud console open APIs & Services, then Credentials, and create an OAuth client of type Web application. Paste the two addresses below as its redirect address." },
+  { id: "microsoft", name: "Microsoft", slug: "microsoft", label: "Microsoft", issuer: "https://login.microsoftonline.com/<tenant-id>/v2.0",
+    help: "In the Microsoft Entra admin center register an application, add a Web redirect address and create a client secret. Replace <tenant-id> in the issuer with your directory (tenant) ID." },
+  { id: "okta", name: "Okta", slug: "okta", label: "Okta", issuer: "https://<your-domain>.okta.com",
+    help: "In Okta create an OIDC Web Application, and put the addresses below in its sign-in redirect and logout settings." },
+  { id: "auth0", name: "Auth0", slug: "auth0", label: "Auth0", issuer: "https://<tenant>.auth0.com/",
+    help: "In Auth0 create a Regular Web Application and add the sign-in address to its Allowed Callback URLs." },
+  { id: "keycloak", name: "Keycloak", slug: "keycloak", label: "Keycloak", issuer: "https://<host>/realms/<realm>",
+    help: "In Keycloak create a client with Client authentication on, and add the addresses below as valid redirect and back-channel logout URLs." },
+  { id: "other", name: "Other", slug: "", label: "", issuer: "",
+    help: "Any provider that supports OpenID Connect works. The issuer address is the one that serves /.well-known/openid-configuration." },
+];
+
+function copyButton(text) {
+  return h("button", { type: "button", class: "copy", "aria-label": `Copy ${text}`, onclick: async (e) => {
+    const b = e.currentTarget;
+    try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; } catch { b.textContent = "Select and copy"; }
+    setTimeout(() => { b.textContent = "Copy"; }, 1600);
+  } }, "Copy");
+}
+const addrRow = (label, text) => h("div", { class: "addr" }, h("span", { class: "addr-label" }, label), h("code", {}, text), copyButton(text));
+
 async function sso(c, out) {
   const list = await api("/admin/sso-providers");
   const redraw = () => sso(c, out);
-  mount(c, h("div", { class: "card" }, h("h2", {}, "Single sign-on providers"),
-    h("p", { class: "hint" }, "Let people sign in with your company login (OpenID Connect). They still need an account or an invitation here."),
-    list.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Provider"), h("th", {}, "Addresses to register there"), h("th", {}, ""))),
-      h("tbody", {}, list.map((p) => h("tr", {},
-        h("td", {}, h("strong", {}, p.label), " ", p.enabled ? null : h("span", { class: "badge" }, "off"), h("div", { class: "hint mono" }, p.issuer), p.allowed_domains.length ? h("div", { class: "hint" }, `Only ${p.allowed_domains.join(", ")}`) : null),
-        h("td", { class: "mono" }, `${location.origin}${prefix}/sso/${p.slug}/callback`, h("br", {}), `${location.origin}${prefix}/sso/${p.slug}/backchannel-logout`),
-        h("td", {}, h("div", { class: "row" },
-          h("button", { type: "button", onclick: action(out, async () => { const r = await api(`/admin/sso-providers/${p.slug}/test`, { method: "POST" }); mount(out, message("ok", `Works: ${r.keys} signing key(s) found.`)); }) }, "Test"),
+  const cb = (slug) => `${location.origin}${prefix}/sso/${slug}/callback`;
+  const bc = (slug) => `${location.origin}${prefix}/sso/${slug}/backchannel-logout`;
+  const help = h("div", { class: "callout", hidden: true });
+  const preview = h("div", { class: "addrs" });
+  const drawPreview = () => {
+    const slug = (document.getElementById("p-slug")?.value || "").trim() || "<short-name>";
+    mount(preview, h("h3", {}, "Addresses to register at your provider"),
+      addrRow("Sign-in return address", cb(slug)), addrRow("Sign-out notification address", bc(slug)));
+  };
+  const pick = (p) => {
+    const set = (id, val) => { const el = document.getElementById(id); if (el) { el.value = val; } };
+    set("p-slug", p.slug); set("p-label", p.label);
+    const issuer = document.getElementById("p-issuer");
+    if (issuer) { issuer.value = p.issuer.includes("<") ? "" : p.issuer; issuer.placeholder = p.issuer || "https://login.example.com/realms/main"; }
+    mount(help, h("strong", {}, `${p.name}. `), p.help); help.hidden = false;
+    drawPreview();
+    document.getElementById(p.issuer.includes("<") || !p.issuer ? "p-issuer" : "p-id")?.focus();
+  };
+
+  const providers = list.length
+    ? h("div", { class: "provider-list" }, list.map((p) => h("div", { class: "card provider" },
+        h("div", { class: "provider-head" },
+          h("span", { class: "provider-icon", "aria-hidden": "true" }, icon("link")),
+          h("div", {}, h("h3", {}, p.label, " ", h("span", { class: p.enabled ? "badge ok" : "badge off" }, p.enabled ? "on" : "off")),
+            h("p", { class: "hint mono" }, p.issuer), p.allowed_domains.length ? h("p", { class: "hint" }, `Only ${p.allowed_domains.join(", ")}`) : null)),
+        h("div", { class: "addrs" }, addrRow("Sign-in return address", cb(p.slug)), addrRow("Sign-out notification address", bc(p.slug))),
+        h("div", { class: "row" },
+          h("button", { type: "button", onclick: action(out, async () => { const r = await api(`/admin/sso-providers/${p.slug}/test`, { method: "POST" }); mount(out, message("ok", `Works: ${r.keys} signing key(s) found.`)); }) }, "Test connection"),
           h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api(`/admin/sso-providers/${p.slug}`, { method: "PATCH", body: { enabled: !p.enabled } })); await loadConfig(); redraw(); }) }, p.enabled ? "Turn off" : "Turn on"),
-          h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api(`/admin/sso-providers/${p.slug}`, { method: "DELETE" })); await loadConfig(); redraw(); }) }, "Delete")))))))) : h("p", {}, "None yet."),
-    h("form", { onsubmit: action(out, async () => {
-      await withStepUp(() => api("/admin/sso-providers", { method: "POST", body: { slug: v("p-slug"), label: v("p-label"), issuer: v("p-issuer"), client_id: v("p-id"), client_secret: v("p-secret"), allowed_domains: lines("p-domains") } }));
-      await loadConfig(); mount(out, message("ok", "Added. Register the two addresses above at your provider.")); redraw();
-    }) }, h("h2", {}, "Add a provider"),
-    field("p-slug", "Short name", { required: true, pattern: "[a-z][a-z0-9-]{1,47}", placeholder: "company" }, "Part of the web addresses. Lower-case letters, digits, hyphens."),
-    field("p-label", "Button text", { required: true, placeholder: "Company login" }),
+          h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api(`/admin/sso-providers/${p.slug}`, { method: "DELETE" })); await loadConfig(); redraw(); }) }, "Delete")))))
+    : h("div", { class: "empty" }, h("span", { class: "empty-icon", "aria-hidden": "true" }, icon("link")), h("p", {}, h("strong", {}, "None yet."), " Add your first provider below, and people can sign in with their company account."));
+
+  const form = h("form", { class: "card", onsubmit: action(out, async () => {
+    await withStepUp(() => api("/admin/sso-providers", { method: "POST", body: { slug: v("p-slug"), label: v("p-label"), issuer: v("p-issuer"), client_id: v("p-id"), client_secret: v("p-secret"), allowed_domains: lines("p-domains") } }));
+    await loadConfig(); mount(out, message("ok", "Added. Register the two addresses shown on the provider card at your identity provider, then press Test connection.")); redraw();
+  }) },
+    h("h2", {}, "Add a provider"),
+    h("p", { class: "hint" }, "Start from your provider, or choose Other for any OpenID Connect provider."),
+    h("div", { class: "chips", role: "group", "aria-label": "Start from" }, PRESETS.map((p) => h("button", { type: "button", class: "chip", onclick: () => pick(p) }, p.name))),
+    help,
+    field("p-slug", "Short name", { required: true, pattern: "[a-z][a-z0-9-]{1,47}", placeholder: "company", oninput: drawPreview }, "Part of the web addresses. Lower-case letters, digits, hyphens."),
+    field("p-label", "Button text", { required: true, placeholder: "Company login" }, "What people see on the sign-in page."),
     field("p-issuer", "Issuer address", { type: "url", required: true, placeholder: "https://login.example.com/realms/main" }),
-    field("p-id", "Client ID", { required: true }), field("p-secret", "Client secret", { type: "password", required: true, autocomplete: "off" }),
-    field("p-domains", "Only these email domains (optional, one per line)"),
-    h("p", {}, h("button", { class: "primary", type: "submit" }, "Add provider")))));
+    preview,
+    h("div", { class: "grid-2" }, field("p-id", "Client ID", { required: true }), field("p-secret", "Client secret", { type: "password", required: true, autocomplete: "off" })),
+    field("p-domains", "Only these email domains (optional, one per line)", {}, "Leave empty to allow anyone your provider vouches for."),
+    h("p", {}, h("button", { class: "primary", type: "submit" }, "Add provider")));
+
+  mount(c,
+    h("ol", { class: "steps" },
+      h("li", {}, h("strong", {}, "Choose your provider"), h("span", {}, "Google, Microsoft, Okta, or any OpenID Connect provider.")),
+      h("li", {}, h("strong", {}, "Register two addresses there"), h("span", {}, "Copy them from the form. They tell the provider where to send people back.")),
+      h("li", {}, h("strong", {}, "Paste the client ID and secret"), h("span", {}, "The provider gives you both once the app is registered.")),
+      h("li", {}, h("strong", {}, "Test, then people can sign in"), h("span", {}, "People still need an account or an invitation here."))),
+    h("h2", { class: "section" }, "Connected providers"), providers, form);
+  drawPreview();
 }
 
 async function sharedLogin(c, out) {
