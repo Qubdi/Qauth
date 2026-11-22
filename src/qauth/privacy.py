@@ -159,7 +159,7 @@ class Privacy:
                 )
             await session.commit()
             raise InvalidCredentials()
-        await q.mfa.require_code(session, user, mfa_code, ctx)
+        await q.mfa.require_code(session, user, mfa_code, ctx, principal)
         await self.delete_user(
             session, user.id, actor=Actor("user", str(user.id), user.email), ctx=ctx
         )

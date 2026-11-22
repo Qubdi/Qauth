@@ -253,7 +253,11 @@ class AuthKit:
     ) -> sc.LoginOut | sc.MfaRequiredOut:
         if result.status == "mfa_required":
             assert result.mfa_ticket is not None
-            return sc.MfaRequiredOut(mfa_ticket=result.mfa_ticket)
+            return sc.MfaRequiredOut(
+                mfa_ticket=result.mfa_ticket,
+                methods=list(result.mfa_methods),
+                webauthn_options=result.webauthn_options,
+            )
         assert result.tokens is not None
         self._set_cookies(request, response, result.tokens.refresh_token)
         return sc.LoginOut(
@@ -349,7 +353,7 @@ class AuthKit:
             ctx: CtxDep,
         ) -> sc.LoginOut | sc.MfaRequiredOut:
             result = await q.mfa.complete_login(
-                session, ticket=body.ticket, code=body.code, ctx=ctx
+                session, ticket=body.ticket, code=body.code, webauthn=body.webauthn, ctx=ctx
             )
             return kit._login_out(result, request, response)
 
@@ -629,7 +633,13 @@ class AuthKit:
             body: sc.StepUpIn, principal: UserSession, session: SessionDep, ctx: CtxDep
         ) -> sc.StepUpOut:
             at = await q.stepup.perform(
-                session, principal, password=body.password, mfa_code=body.mfa_code, ctx=ctx
+                session,
+                principal,
+                password=body.password,
+                mfa_code=body.mfa_code,
+                ctx=ctx,
+                webauthn_state=body.webauthn_state,
+                webauthn=body.webauthn,
             )
             return sc.StepUpOut(step_up_at=at, valid_for=q.config.step_up_ttl)
 
@@ -661,6 +671,55 @@ class AuthKit:
             body: sc.DisableMfaIn, principal: UserSession, session: SessionDep, ctx: CtxDep
         ) -> Response:
             await q.mfa.disable(session, principal, password=body.password, code=body.code, ctx=ctx)
+            return Response(status_code=204)
+
+        # --- security keys (WebAuthn) ---
+
+        @router.get("/webauthn")
+        async def list_keys(principal: UserSession, session: SessionDep) -> list[sc.WebAuthnKeyOut]:
+            return [
+                sc.WebAuthnKeyOut(
+                    id=k.id, name=k.name, created_at=k.created_at, last_used_at=k.last_used_at
+                )
+                for k in await q.passkeys.credentials(session, principal.user_id)
+            ]
+
+        @router.post("/webauthn/register-options")
+        async def key_register_options(
+            principal: UserSession, session: SessionDep
+        ) -> sc.WebAuthnStateOut:
+            """Needs a fresh step-up. The page passes `options` to `navigator.credentials.create()`
+            and sends the result back with `state`."""
+            options, state = await q.passkeys.registration_options(session, principal)
+            return sc.WebAuthnStateOut(options=options, state=state)
+
+        @router.post("/webauthn/register", status_code=201)
+        async def key_register(
+            body: sc.WebAuthnRegisterIn, principal: UserSession, session: SessionDep, ctx: CtxDep
+        ) -> sc.WebAuthnRegisterOut:
+            done = await q.passkeys.register(
+                session,
+                principal,
+                state=body.state,
+                credential=body.credential,
+                name=body.name,
+                ctx=ctx,
+            )
+            return sc.WebAuthnRegisterOut(id=done.id, recovery_codes=done.recovery_codes)
+
+        @router.post("/webauthn/assertion-options")
+        async def key_assertion_options(
+            principal: UserSession, session: SessionDep
+        ) -> sc.WebAuthnStateOut:
+            """For step-up with a key: options for `navigator.credentials.get()` and a state."""
+            options, state = await q.passkeys.assertion_state(session, principal)
+            return sc.WebAuthnStateOut(options=options, state=state)
+
+        @router.delete("/webauthn/{key_id}", status_code=204)
+        async def key_remove(
+            key_id: uuid.UUID, principal: UserSession, session: SessionDep, ctx: CtxDep
+        ) -> Response:
+            await q.passkeys.remove(session, principal, key_id, ctx=ctx)
             return Response(status_code=204)
 
         # --- invitations (permission qauth.invitation.manage) ---

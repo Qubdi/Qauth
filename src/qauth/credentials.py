@@ -107,7 +107,7 @@ class Credentials:
             )
             await session.commit()
             raise InvalidCredentials()
-        await q.mfa.require_code(session, user, mfa_code, ctx)  # no-op without MFA
+        await q.mfa.require_code(session, user, mfa_code, ctx, principal)  # no-op without MFA
         await self.apply_password(session, user, new_password)
         await q.stores.throttle.reset(session, key)
         revoked = await q.sessions.revoke_user_sessions(

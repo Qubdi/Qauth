@@ -163,6 +163,20 @@ Run `qauth maintenance` daily (cron, a Kubernetes CronJob, ...). It removes audi
 
 Rotate signing keys now and then: `qauth rotate-keys`. New tokens use the new key at once and tokens signed with the old key keep working. After the old tokens have expired (access tokens live `access_ttl`, 10 minutes by default, so a few minutes is plenty), run `qauth retire-keys` to remove the inactive keys. Sessions and refresh tokens are not signed, so rotation never signs anyone out. (`qauth rotate-keys --retire-old` does both at once; any access token still alive then stops working and a browser simply refreshes with its cookie.)
 
+## 11a. Email, single sign-on, security keys and the rest
+
+Each of these is optional and off until set up. Details per setting are in [CONFIGURATION.md](CONFIGURATION.md).
+
+- **Email** (verification, forgotten password, change of address, security alerts): set `public_url`, then an admin saves SMTP settings and sends a test (`PUT /auth/admin/email`, `POST /auth/admin/email/test`). Email turns on only after the test succeeds. Messages are queued; run `qauth send-outbox` every minute. Without email, admins reset passwords with `POST /auth/admin/users/{id}/temporary-password` or `/reset-link`. Your frontend needs pages at `/verify-email`, `/reset-password` and `/confirm-email-change` that read `?token=` and call the matching `POST /auth/...` endpoint, and `/register?invite=...`.
+- **Single sign-on (OpenID Connect)**: an admin adds a provider (`POST /auth/admin/sso-providers`) with its issuer, client id and secret, and registers `https://<public_url>/auth/sso/<slug>/callback` at the provider. The sign-in page links to `/auth/sso/<slug>/login` (add `?invite=<token>` for a new person, `?next=/path` to return somewhere). After the redirect back, the browser holds the refresh cookie; call `/auth/refresh` for an access token. Back-channel logout: give the provider `https://<public_url>/auth/sso/<slug>/backchannel-logout`. qauth stays invite-only: a login works for a linked identity, an existing account whose email the provider verifies, or while redeeming an invitation. SSO-only accounts have no password and the provider owns their second factor; for step-up they re-authenticate at the provider (`POST /auth/sso/<slug>/step-up`). To go SSO-only, `PUT /auth/admin/password-login {"enabled": false}`; `qauth enable-password-login` turns it back on.
+- **Security keys and passkeys** (WebAuthn, as a second factor): needs `public_url` (or the three `webauthn_*` settings). `POST /auth/webauthn/register-options` (needs a fresh step-up) gives options for `navigator.credentials.create()`; send the result to `POST /auth/webauthn/register`. At sign-in, `/auth/login` returns `methods` and `webauthn_options` for `navigator.credentials.get()`; send the result as `webauthn` to `/auth/mfa/verify`. The first key switches MFA on and returns recovery codes.
+- **Breached-password check**: `breached_password_check=True`.
+- **Custom roles**: admins create roles from registered permissions (`/auth/admin/roles`); nobody can put a permission into a role that they do not hold.
+- **Audit sinks**: an admin sets a signed webhook (`PUT /auth/admin/audit-webhook`) or you add `q.sinks.add(SyslogSink(...))` in code; run `qauth deliver-audit` regularly. Delivery is in order and at least once, so receivers should de-duplicate on `id`.
+- **Account export and deletion**: `GET /auth/me/export`, `DELETE /auth/me` (step-up, password, and a code if MFA is on). The audit trail is kept, anonymized.
+- **Health and metrics**: `GET /auth/health` for load balancers (`ok`, `degraded` or 503); `GET /auth/admin/health` and `/auth/admin/metrics` (Prometheus) need `qauth.audit.read`.
+- **Support impersonation**: `impersonation_enabled=True`; an admin posts a reason to `/auth/admin/users/{id}/impersonate`. Account-security actions are refused while it lasts.
+
 ## 12. Production checklist
 
 - [ ] `QAUTH_SECRET_KEY` comes from a secrets manager, is at least 32 random bytes, and is backed up.
@@ -173,6 +187,9 @@ Rotate signing keys now and then: `qauth rotate-keys`. New tokens use the new ke
 - [ ] The application's database role cannot update or delete `qauth_audit_log` (a separate maintenance role runs `qauth maintenance`).
 - [ ] `qauth migrate` runs on every deploy before the new version starts.
 - [ ] `qauth maintenance` is scheduled.
+- [ ] If email is on: `qauth send-outbox` runs every minute, and `public_url` is the real HTTPS address.
+- [ ] If audit sinks are on: `qauth deliver-audit` is scheduled and someone watches `audit_sink_lag`.
+- [ ] If SSO is on: the provider's redirect URI and logout URL are registered, and the provider is one you trust to vouch for emails.
 - [ ] Alerts exist for `auth.lockout`, `session.refresh_reuse_detected` and `password.reset_by_admin` audit events.
 - [ ] You read [THREAT-MODEL.md](THREAT-MODEL.md) section 4 (accepted risks) and each one is covered by your deployment.
 

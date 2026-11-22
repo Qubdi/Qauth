@@ -1,13 +1,13 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # qauth
 
-An embedded identity module for Python products (Apache 2.0). It gives a FastAPI product invite-only registration, sign-in, sessions, MFA, step-up, roles and permissions, audit and API tokens, without a separate auth service.
+An embedded identity module for Python products (Apache 2.0). It gives a FastAPI product invite-only registration, sign-in, sessions, MFA (authenticator app and security keys), step-up, roles and permissions (including admin-defined roles), audit with webhook and syslog sinks, API tokens, email flows, OpenID Connect sign-in, account export and deletion, health and metrics, without a separate auth service.
 
 - **Isolated by default.** Each product keeps its own users, keys, sessions and audit log in its own Postgres database. Nothing is shared between products unless you choose to connect them.
 - **Postgres only.** Redis is optional and runs on top of Postgres; Postgres stays the source of truth.
 - **Small surface.** A product mounts one router, registers its permissions, and uses two dependencies.
 
-> **Status: pre-release (0.1.0, not yet published). The v1 library, FastAPI layer and CLI are built and tested (steps S0 to S20 of the [plan](docs/PLAN.md)).** The schema's first migration may still change until the first tag. See [docs/UPGRADING.md](docs/UPGRADING.md). It has not had an external security review ([docs/THREAT-MODEL.md](docs/THREAT-MODEL.md)).
+> **Status: pre-release (0.1.0, not yet published). The library, FastAPI layer and CLI are built and tested (steps S0 to S20 and the extras N1 to N18 of the [plan](docs/PLAN.md)). The Docker server, web UI and TypeScript client are not built yet.** The schema's first migration may still change until the first tag. See [docs/UPGRADING.md](docs/UPGRADING.md). It has not had an external security review ([docs/THREAT-MODEL.md](docs/THREAT-MODEL.md)).
 
 ## Quickstart
 

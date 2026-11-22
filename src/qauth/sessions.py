@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from webauthn.helpers import bytes_to_base64url
 
 from . import events
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
@@ -45,6 +46,8 @@ class LoginResult:
     mfa_ticket: str | None = None
     must_change_password: bool = False
     mfa_enrollment_required: bool = False  # signed in, but must set up MFA before anything else
+    mfa_methods: tuple[str, ...] = ()  # what the person can use: totp, webauthn, recovery
+    webauthn_options: dict[str, Any] | None = None  # for navigator.credentials.get()
 
 
 def _user_actor(user: User) -> Actor:
@@ -143,9 +146,22 @@ class Sessions:
         user.last_login_at = now
         await self._remember(session, user, ip_hash)
         if user.mfa_enabled:
-            ticket = await self._mfa_ticket(session, user)
+            made = await q.passkeys.authentication_options(session, user)
+            ticket = await self._mfa_ticket(
+                session, user, {"wch": bytes_to_base64url(made[1])} if made else None
+            )
+            methods = (
+                *(("totp",) if user.mfa_secret_enc else ()),
+                *(("webauthn",) if made else ()),
+                "recovery",
+            )
             await session.commit()
-            return LoginResult("mfa_required", mfa_ticket=ticket)
+            return LoginResult(
+                "mfa_required",
+                mfa_ticket=ticket,
+                mfa_methods=methods,
+                webauthn_options=made[0] if made else None,
+            )
         pair = await self.start_session(session, user, ctx, method="password")
         await session.commit()
         return LoginResult(
@@ -238,10 +254,12 @@ class Sessions:
         except IntegrityError:
             pass  # another request remembered it first
 
-    async def _mfa_ticket(self, session: AsyncSession, user: User) -> str:
+    async def _mfa_ticket(
+        self, session: AsyncSession, user: User, claims: dict[str, Any] | None = None
+    ) -> str:
         ring = await self.q.keys.ring(session)
         return self.q.keys.issue(
-            ring, sub=str(user.id), typ="mfa", ttl=self.q.config.mfa_ticket_ttl
+            ring, sub=str(user.id), typ="mfa", ttl=self.q.config.mfa_ticket_ttl, claims=claims
         )
 
     # ---- creating sessions ----
