@@ -40,7 +40,7 @@ body {
 a { color: var(--accent); text-underline-offset: 2px; }
 a:hover { color: var(--accent-hover); }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
-.skip { position: absolute; left: -999px; }
+.skip { position: fixed; top: 0; left: -999px; }  /* fixed: never adds scrollable area (Firefox counted the hidden live region) */
 .skip:focus { left: 8px; top: 8px; background: var(--surface); padding: 8px 12px; z-index: 20; border-radius: var(--radius-sm); box-shadow: var(--shadow-lg); }
 
 /* ---- top bar ---- */
