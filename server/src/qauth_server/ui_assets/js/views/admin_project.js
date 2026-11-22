@@ -75,13 +75,15 @@ export async function projectView(body, box, clientId, notice) {
     h("div", { class: "grid-2" }, field("pe-user", "Username", { value: own.username || "", autocomplete: "off" }),
       field("pe-pass", "Password", { type: "password", autocomplete: "new-password" }, own.password_set ? "A password is saved. Leave blank to keep it." : "")),
     h("p", { class: "row" }, h("button", { type: "submit" }, "Save mail server"),
-      own.host ? h("button", { type: "button", onclick: action(out, async () => {
-        const to = prompt("Send a test message to which address?");
-        if (!to) return;
+      own.host ? pill(own.enabled ? "tested and ready" : "not tested yet", own.enabled ? "ok" : "warn") : null),
+    own.host ? h("div", { class: "grid-2" },
+      field("pe-test", "Send a test message to", { type: "email", placeholder: "you@example.com" }),
+      h("div", { class: "end-self" }, h("button", { type: "button", onclick: action(out, async () => {
+        const to = v("pe-test").trim();
+        if (!to) throw new Error("Type the address to send the test message to.");
         await withStepUp(() => api(`/admin/projects/${clientId}/email/test`, { method: "POST", body: { to } }));
         await redraw("The test message was delivered. This mail server is ready.");
-      }) }, "Send a test message") : null,
-      own.host ? pill(own.enabled ? "tested and ready" : "not tested yet", own.enabled ? "ok" : "warn") : null));
+      }) }, "Send a test message"))) : null);
   const email = choices("email", p.email, [
     ["inherit", "Follow the instance", state.config?.email ? "Uses the instance's mail server." : "The instance has no email set up, so this app sends none."],
     ["own", "This app's own mail server", "Invitations for this app are sent from its own address."],
