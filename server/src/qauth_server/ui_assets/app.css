@@ -329,3 +329,20 @@ details.fold[open] > summary { border-bottom: 1px solid var(--border); }
 details.fold > form { padding: 16px 20px 20px; }
 td .hint.mono { font-size: .76rem; }
 @media (prefers-reduced-motion: no-preference) { .card { transition: box-shadow .15s ease; } }
+
+/* ---- layering: nothing may show through or sit under something else ---- */
+header.bar { background: color-mix(in srgb, var(--surface) 96%, transparent); }
+:target, main :is(h1, h2, .msg, .card) { scroll-margin-top: 84px; }
+body:has(dialog[open]) { overflow: hidden; }           /* the page behind a popup does not scroll */
+dialog { max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain; margin: auto; }
+dialog form > .row, dialog .row:last-child { margin-top: 18px; }
+dialog .row { gap: 8px; }
+dialog .row button { flex: 0 0 auto; }
+dialog .msg { margin: 0 0 12px; }
+select { max-width: 100%; text-overflow: ellipsis; }
+select option, select optgroup { background: var(--surface); color: var(--text); }
+@media (max-width: 640px) {
+  dialog { padding: 20px; }
+  dialog .row button { flex: 1 1 100%; }              /* full-width buttons that never wrap under each other */
+}
+.end-self { align-self: end; padding-bottom: 14px; }
