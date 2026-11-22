@@ -164,7 +164,7 @@ Each step ends with tests passing and a short commit. A step is not done until i
 ### Phase 2: Accounts and sessions
 
 - [x] **S8. Accounts.** Bootstrap (lock, setup token), admin-created user, invitations (create, list, revoke, redeem in one transaction with a row lock, email binding, generic errors), disable and enable user. *Acceptance:* race test (two parallel redemptions of a one-use invite give one winner), and bootstrap works only once.
-- [ ] **S9. Login and sessions.** Login with throttle, MFA ticket hook, access and refresh issue, rotation with grace and reuse detection, logout, logout-all, idle timeout, `max_sessions`, session version bump, principal authentication, `last_seen` throttling. *Acceptance:* reuse of a revoked refresh token kills the family, a disabled user's access token fails on the next request, and a locked account answers like a wrong password.
+- [x] **S9. Login and sessions.** Login with throttle, MFA ticket hook, access and refresh issue, rotation with grace and reuse detection, logout, logout-all, idle timeout, `max_sessions`, session version bump, principal authentication, `last_seen` throttling. *Acceptance:* reuse of a revoked refresh token kills the family, a disabled user's access token fails on the next request, and a locked account answers like a wrong password.
 - [ ] **S10. Password change and admin reset.** Rules, current-password check, reuse rejection, other sessions revoked in the same transaction, temporary password with `must_change_password`. *Acceptance:* tests for each path.
 
 ### Phase 3: MFA, step-up, RBAC, tokens

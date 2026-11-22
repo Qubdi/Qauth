@@ -1,0 +1,540 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Login, sessions, refresh-token rotation and immediate revocation."""
+
+from __future__ import annotations
+
+import math
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from . import events
+from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
+from .config import RequestContext
+from .errors import InvalidCredentials, InvalidToken, NotFound
+from .models import AuthSession, KnownAddress, RefreshToken, User
+from .principal import Principal
+from .stores.base import CachedSession
+from .tokens import hash_token, new_opaque_token
+
+if TYPE_CHECKING:
+    from .app import Qauth
+
+REFRESH_PREFIX = "qr_"
+USED_TOKEN_MEMORY = timedelta(days=1)  # used refresh tokens are remembered (for reuse detection)
+
+
+@dataclass(frozen=True)
+class TokenPair:
+    access_token: str
+    refresh_token: str
+    expires_in: int  # seconds the access token lives
+    session_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class LoginResult:
+    status: str  # "ok" | "mfa_required"
+    tokens: TokenPair | None = None
+    mfa_ticket: str | None = None
+    must_change_password: bool = False
+
+
+def _user_actor(user: User) -> Actor:
+    return Actor("user", str(user.id), user.email)
+
+
+class Sessions:
+    def __init__(self, q: Qauth) -> None:
+        self.q = q
+
+    # ---- login ----
+
+    async def login(
+        self,
+        session: AsyncSession,
+        *,
+        email: str,
+        password: str,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> LoginResult:
+        """Check the password. Wrong password, unknown email, disabled, password-less and locked
+        accounts all raise the same InvalidCredentials, and each costs one password hash."""
+        q, cfg = self.q, self.q.config
+        now = q.clock()
+        email_norm = email.strip().lower()
+        acct = q.keyed.hash(email_norm)
+        ip_hash = q.keyed.hash(ctx.ip or "unknown")
+        k_rate, k_pair, k_acct = (
+            f"login:rate:{ip_hash}",
+            f"login:ae:{acct}:{ip_hash}",
+            f"login:a:{acct}",
+        )
+        throttle = q.stores.throttle
+
+        user = await q.accounts.get_by_email(session, email_norm)
+        rate = await throttle.hit(session, k_rate, window=60, now=now)
+        await session.commit()
+
+        retry_at: datetime | None = None
+        if rate > cfg.rate_limit_per_minute:
+            retry_at = now + timedelta(seconds=60)
+        pair_lock = await throttle.check(session, k_pair, now)
+        acct_lock = await throttle.check(session, k_acct, now)
+        if (
+            acct_lock is not None
+            and user is not None
+            and await self._is_known(session, user, ip_hash)
+        ):
+            acct_lock = None  # the owner's usual address is not locked out by strangers
+        for lock in (pair_lock, acct_lock):
+            if lock is not None:
+                retry_at = max(retry_at, lock) if retry_at else lock
+
+        stored = user.password_hash if user is not None else None
+        valid = q.hasher.verify_or_dummy(stored, password)  # always exactly one verification
+        if retry_at is not None:
+            return await self._fail(session, email_norm, user, ctx, "locked", retry_at)
+        if user is None:
+            return await self._fail(session, email_norm, None, ctx, "unknown_email", None)
+        if not valid:
+            reason = "no_password" if stored is None else "bad_password"
+            return await self._fail(
+                session, email_norm, user, ctx, reason, None, count=True, keys=(k_pair, k_acct)
+            )
+        if user.status != "active":
+            return await self._fail(
+                session, email_norm, user, ctx, "disabled", None, count=True, keys=(k_pair, k_acct)
+            )
+
+        await throttle.reset(session, k_pair)
+        if stored is not None and q.hasher.needs_rehash(stored):
+            user.password_hash = q.hasher.hash(password)
+        user.last_login_at = now
+        await self._remember(session, user, ip_hash)
+        if user.mfa_enabled:
+            ticket = await self._mfa_ticket(session, user)
+            await session.commit()
+            return LoginResult("mfa_required", mfa_ticket=ticket)
+        pair = await self.start_session(session, user, ctx, method="password")
+        await session.commit()
+        return LoginResult("ok", tokens=pair, must_change_password=user.must_change_password)
+
+    async def _fail(
+        self,
+        session: AsyncSession,
+        email: str,
+        user: User | None,
+        ctx: RequestContext,
+        reason: str,
+        retry_at: datetime | None,
+        *,
+        count: bool = False,
+        keys: tuple[str, str] = ("", ""),
+    ) -> Any:
+        q, cfg = self.q, self.q.config
+        now = q.clock()
+        if count:
+            fail_a = await q.stores.throttle.fail(
+                session,
+                keys[0],
+                limit=cfg.login_attempts,
+                window=cfg.login_window,
+                lockout=cfg.lockout_seconds,
+                now=now,
+            )
+            fail_b = await q.stores.throttle.fail(
+                session,
+                keys[1],
+                limit=cfg.login_attempts * cfg.account_ceiling_multiplier,
+                window=cfg.login_window,
+                lockout=cfg.lockout_seconds,
+                now=now,
+            )
+            ceiling = cfg.login_attempts * cfg.account_ceiling_multiplier
+            for result, limit in ((fail_a, cfg.login_attempts), (fail_b, ceiling)):
+                if result.locked_until is not None and result.count == limit:  # just locked
+                    q.audit.write(
+                        session,
+                        Events.LOCKOUT,
+                        outcome="failure",
+                        ctx=ctx,
+                        identifier=email,
+                        target_type="user",
+                        target_id=str(user.id) if user else "",
+                    )
+        q.audit.write(
+            session,
+            Events.SIGN_IN_FAILED,
+            outcome="failure",
+            ctx=ctx,
+            identifier=email,
+            target_type="user",
+            target_id=str(user.id) if user else "",
+            details={"reason": reason},
+        )
+        await session.commit()
+        wait = None if retry_at is None else max(1, math.ceil((retry_at - now).total_seconds()))
+        raise InvalidCredentials(retry_after=wait)
+
+    async def _is_known(self, session: AsyncSession, user: User, ip_hash: str) -> bool:
+        row = await session.get(KnownAddress, (user.id, ip_hash))
+        if row is None:
+            return False
+        return row.last_success > self.q.clock() - timedelta(days=self.q.config.known_address_days)
+
+    async def _remember(self, session: AsyncSession, user: User, ip_hash: str) -> None:
+        now = self.q.clock()
+        row = await session.get(KnownAddress, (user.id, ip_hash))
+        if row is not None:
+            row.last_success = now
+            return
+        try:
+            async with session.begin_nested():
+                session.add(KnownAddress(user_id=user.id, ip_hash=ip_hash, last_success=now))
+        except IntegrityError:
+            pass  # another request remembered it first
+
+    async def _mfa_ticket(self, session: AsyncSession, user: User) -> str:
+        ring = await self.q.keys.ring(session)
+        return self.q.keys.issue(
+            ring, sub=str(user.id), typ="mfa", ttl=self.q.config.mfa_ticket_ttl
+        )
+
+    # ---- creating sessions ----
+
+    async def start_session(
+        self, session: AsyncSession, user: User, ctx: RequestContext, *, method: str
+    ) -> TokenPair:
+        """Create a session and its first tokens. Called after the password (and MFA) succeeded.
+        The caller commits."""
+        q, cfg = self.q, self.q.config
+        now = q.clock()
+        if cfg.max_sessions is not None:
+            active = (
+                (
+                    await session.execute(
+                        select(AuthSession)
+                        .where(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None))
+                        .order_by(AuthSession.created_at)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            excess = len(active) - (cfg.max_sessions - 1)
+            if excess > 0:
+                await self._revoke(
+                    session, [s.id for s in active[:excess]], user.id, "max_sessions", ctx
+                )
+        sess = AuthSession(
+            user_id=user.id,
+            sv=user.session_version,
+            created_at=now,
+            last_seen_at=now,
+            user_agent=ctx.user_agent[:400],
+            ip=ctx.ip[:64],
+        )
+        session.add(sess)
+        await session.flush()
+        pair = await self._issue(session, user, sess)
+        q.audit.write(
+            session,
+            Events.SIGN_IN,
+            actor=_user_actor(user),
+            ctx=ctx,
+            target_type="session",
+            target_id=str(sess.id),
+            details={"method": method},
+        )
+        return pair
+
+    async def _issue(self, session: AsyncSession, user: User, sess: AuthSession) -> TokenPair:
+        q, cfg = self.q, self.q.config
+        now = q.clock()
+        ring = await q.keys.ring(session)
+        access = q.keys.issue(
+            ring,
+            sub=str(user.id),
+            typ="access",
+            ttl=cfg.access_ttl,
+            claims={"sid": str(sess.id), "sv": sess.sv},
+        )
+        refresh = REFRESH_PREFIX + new_opaque_token()
+        session.add(
+            RefreshToken(
+                session_id=sess.id,
+                token_hash=hash_token(refresh),
+                expires_at=now + timedelta(seconds=cfg.refresh_ttl),
+            )
+        )
+        await session.flush()
+        return TokenPair(access, refresh, cfg.access_ttl, sess.id)
+
+    # ---- refresh ----
+
+    async def refresh(
+        self, session: AsyncSession, refresh_token: str, *, ctx: RequestContext = NO_CONTEXT
+    ) -> TokenPair:
+        """Rotate a refresh token. A token used again after the grace window means it was copied,
+        so the whole session is revoked."""
+        q, cfg = self.q, self.q.config
+        now = q.clock()
+        rt = (
+            await session.execute(
+                select(RefreshToken)
+                .where(RefreshToken.token_hash == hash_token(refresh_token))
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if rt is None:
+            raise InvalidToken()
+        sess = await session.get(AuthSession, rt.session_id, with_for_update=True)
+        user = await session.get(User, sess.user_id) if sess else None
+        if sess is None or user is None or sess.revoked_at is not None:
+            raise InvalidToken()
+        if rt.expires_at <= now:
+            raise InvalidToken()
+        problem = self._session_problem(sess, user, now)
+        if problem is not None:
+            await self._revoke(session, [sess.id], user.id, problem, ctx)
+            raise InvalidToken()
+
+        if rt.used_at is not None:
+            within = now - rt.used_at <= timedelta(seconds=cfg.refresh_grace)
+            if not within or rt.replays >= cfg.refresh_grace_max_replays:
+                q.audit.write(
+                    session,
+                    Events.REFRESH_REUSE,
+                    outcome="failure",
+                    actor=_user_actor(user),
+                    ctx=ctx,
+                    target_type="session",
+                    target_id=str(sess.id),
+                )
+                await self._revoke(session, [sess.id], user.id, "refresh_reuse", ctx)
+                raise InvalidToken()
+            rt.replays += 1  # a tab restored with the old cookie: hand out a successor
+        else:
+            rt.used_at = now
+        sess.last_seen_at = now
+        pair = await self._issue(session, user, sess)
+        await self._forget_old_tokens(session, sess.id, now)
+        await session.commit()
+        return pair
+
+    async def _forget_old_tokens(
+        self, session: AsyncSession, sid: uuid.UUID, now: datetime
+    ) -> None:
+        from sqlalchemy import delete
+
+        await session.execute(
+            delete(RefreshToken).where(
+                RefreshToken.session_id == sid, RefreshToken.used_at < now - USED_TOKEN_MEMORY
+            )
+        )
+
+    def _session_problem(self, sess: AuthSession, user: User, now: datetime) -> str | None:
+        cfg = self.q.config
+        if user.status != "active":
+            return "user_disabled"
+        if sess.sv != user.session_version:
+            return "session_version"
+        if now - sess.last_seen_at > timedelta(seconds=cfg.idle_timeout):
+            return "idle"
+        return None
+
+    # ---- authenticating requests ----
+
+    async def authenticate(self, session: AsyncSession, access_token: str) -> Principal:
+        """Verify an access token and check, in the database, that its session is still alive.
+        Raises InvalidToken (`invalid_token` or `token_expired`)."""
+        q, cfg = self.q, self.q.config
+        claims = await q.keys.verify(session, access_token, typ="access")
+        try:
+            sid, uid = uuid.UUID(claims["sid"]), uuid.UUID(claims["sub"])
+            sv = int(claims["sv"])
+        except (KeyError, ValueError, TypeError):
+            raise InvalidToken() from None
+        cached = await q.stores.revocation.get(sid)
+        if cached is not None and not cached.active:
+            raise InvalidToken()  # revoked: no database round trip needed
+        row = (
+            await session.execute(
+                select(AuthSession, User)
+                .join(User, User.id == AuthSession.user_id)
+                .where(AuthSession.id == sid)
+            )
+        ).first()
+        if row is None:
+            raise InvalidToken()
+        sess, user = row
+        now = q.clock()
+        if sess.revoked_at is not None or sess.user_id != uid or sess.sv != sv:
+            raise InvalidToken()
+        problem = self._session_problem(sess, user, now)
+        if problem is not None:
+            await self._revoke(session, [sess.id], user.id, problem, NO_CONTEXT)
+            raise InvalidToken()
+        await q.stores.revocation.put(sid, CachedSession(user.id, sv, True), cfg.access_ttl)
+        if await q.stores.ephemeral.claim(
+            session, f"touch:{sid.hex}", ttl=cfg.last_seen_interval, now=now
+        ):
+            sess.last_seen_at = now
+            await session.commit()
+        return self.principal_for(user, sess)
+
+    def principal_for(self, user: User, sess: AuthSession | None) -> Principal:
+        return Principal(
+            kind="user",
+            user_id=user.id,
+            email=user.email,
+            is_admin=user.is_admin,
+            display_name=user.display_name,
+            session_id=sess.id if sess else None,
+            step_up_until=sess.step_up_until if sess else None,
+            mfa_enabled=user.mfa_enabled,
+            must_change_password=user.must_change_password,
+            restricted=self.q.accounts.needs_mfa_enrollment(user),
+        )
+
+    # ---- revoking ----
+
+    async def _revoke(
+        self,
+        session: AsyncSession,
+        sids: list[uuid.UUID],
+        user_id: uuid.UUID,
+        reason: str,
+        ctx: RequestContext,
+        actor: Actor = NO_ACTOR,
+    ) -> list[uuid.UUID]:
+        """Mark sessions revoked (only those still active), tell the cache, commit, emit."""
+        q, cfg = self.q, self.q.config
+        if not sids:
+            return []
+        now = q.clock()
+        live = (
+            (
+                await session.execute(
+                    select(AuthSession.id).where(
+                        AuthSession.id.in_(sids), AuthSession.revoked_at.is_(None)
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if live:
+            await session.execute(
+                update(AuthSession)
+                .where(AuthSession.id.in_(live))
+                .values(revoked_at=now, revoke_reason=reason)
+            )
+            for sid in live:
+                q.audit.write(
+                    session,
+                    Events.SESSION_REVOKED,
+                    actor=actor,
+                    ctx=ctx,
+                    target_type="session",
+                    target_id=str(sid),
+                    details={"reason": reason},
+                )
+        await session.commit()
+        if live:
+            await q.stores.revocation.revoke(list(live), cfg.access_ttl + 60)
+            await q.events.emit(
+                events.SESSION_REVOKED, session_ids=list(live), user_id=user_id, reason=reason
+            )
+        return list(live)
+
+    async def revoke_user_sessions(
+        self,
+        session: AsyncSession,
+        user_id: uuid.UUID,
+        reason: str,
+        *,
+        keep: uuid.UUID | None = None,
+        ctx: RequestContext = NO_CONTEXT,
+        actor: Actor = NO_ACTOR,
+    ) -> list[uuid.UUID]:
+        """Revoke all of a user's sessions (except `keep`). Without `keep` the user's session
+        version is also raised, so even a token whose row is somehow missed stops working."""
+        user = await session.get(User, user_id, with_for_update=True)
+        if user is None:
+            raise NotFound("user_not_found")
+        if keep is None:
+            user.session_version += 1
+        ids = (
+            (
+                await session.execute(
+                    select(AuthSession.id).where(
+                        AuthSession.user_id == user_id,
+                        AuthSession.revoked_at.is_(None),
+                        AuthSession.id != (keep or uuid.UUID(int=0)),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return await self._revoke(session, list(ids), user_id, reason, ctx, actor)
+
+    async def logout(
+        self, session: AsyncSession, principal: Principal, *, ctx: RequestContext = NO_CONTEXT
+    ) -> None:
+        if principal.session_id is not None:
+            await self._revoke(
+                session,
+                [principal.session_id],
+                principal.user_id,
+                "logout",
+                ctx,
+                Actor("user", str(principal.user_id), principal.email),
+            )
+
+    async def logout_all(
+        self, session: AsyncSession, principal: Principal, *, ctx: RequestContext = NO_CONTEXT
+    ) -> None:
+        await self.revoke_user_sessions(
+            session,
+            principal.user_id,
+            "logout_all",
+            ctx=ctx,
+            actor=Actor("user", str(principal.user_id), principal.email),
+        )
+
+    async def list_sessions(self, session: AsyncSession, user_id: uuid.UUID) -> list[AuthSession]:
+        rows = await session.execute(
+            select(AuthSession)
+            .where(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None))
+            .order_by(AuthSession.created_at.desc())
+        )
+        return list(rows.scalars().all())
+
+    async def revoke_session(
+        self,
+        session: AsyncSession,
+        principal: Principal,
+        session_id: uuid.UUID,
+        *,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> None:
+        """Sign out one of the caller's own devices. Someone else's session looks like not-found."""
+        sess = await session.get(AuthSession, session_id)
+        if sess is None or sess.user_id != principal.user_id:
+            raise NotFound("session_not_found")
+        await self._revoke(
+            session,
+            [sess.id],
+            principal.user_id,
+            "revoked_by_user",
+            ctx,
+            Actor("user", str(principal.user_id), principal.email),
+        )

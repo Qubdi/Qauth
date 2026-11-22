@@ -288,6 +288,66 @@ class Accounts:
             created_at=now,
         )
 
+    def needs_mfa_enrollment(self, user: User) -> bool:
+        """True when MFA is required for this person, they have none, and the grace period is over."""
+        cfg = self.q.config
+        if not cfg.mfa_admins_required or user.mfa_enabled or not user.is_admin:
+            return False
+        grace = user.mfa_grace_until
+        return grace is None or grace <= self.q.clock()
+
+    async def disable_user(
+        self,
+        session: AsyncSession,
+        user_id: uuid.UUID,
+        *,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> None:
+        """Disable an account and end all its sessions at once."""
+        user = await session.get(User, user_id, with_for_update=True)
+        if user is None:
+            raise NotFound("user_not_found")
+        if user.status != "disabled":
+            user.status = "disabled"
+            self.q.audit.write(
+                session,
+                Events.DISABLED,
+                actor=actor,
+                ctx=ctx,
+                target_type="user",
+                target_id=str(user.id),
+            )
+        await session.commit()
+        await self.q.sessions.revoke_user_sessions(
+            session, user_id, "user_disabled", ctx=ctx, actor=actor
+        )
+        await self.q.events.emit(events.USER_DISABLED, user_id=user_id)
+
+    async def enable_user(
+        self,
+        session: AsyncSession,
+        user_id: uuid.UUID,
+        *,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> None:
+        user = await session.get(User, user_id, with_for_update=True)
+        if user is None:
+            raise NotFound("user_not_found")
+        if user.status != "active":
+            user.status = "active"
+            self.q.audit.write(
+                session,
+                Events.ENABLED,
+                actor=actor,
+                ctx=ctx,
+                target_type="user",
+                target_id=str(user.id),
+            )
+        await session.commit()
+        await self.q.events.emit(events.USER_ENABLED, user_id=user_id)
+
     async def get_by_email(self, session: AsyncSession, email: str) -> User | None:
         return (
             await session.execute(select(User).where(User.email == email.strip().lower()))
