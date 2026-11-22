@@ -316,8 +316,29 @@ class Recovery:
         if not q.hasher.verify_or_dummy(user.password_hash, password):
             raise InvalidCredentials()
         await q.mfa.require_code(session, user, mfa_code, ctx, principal)
-        if await q.accounts.get_by_email(session, new_email) is not None:
-            raise Conflict("email_taken")
+        taken = await q.accounts.get_by_email(session, new_email)
+        if taken is not None:
+            # answer exactly as for a free address, so this cannot be used to look up who has an
+            # account; the owner of that address is told instead, and no link is ever sent
+            q.email.queue(
+                session,
+                taken.email,
+                "Someone tried to use your email address",
+                "Someone asked to move another QAuth account to this address. Nothing changed; "
+                "you can ignore this message.",
+            )
+            q.audit.write(
+                session,
+                Events.EMAIL_CHANGED,
+                outcome="failure",
+                actor=Actor("user", str(user.id), user.email),
+                ctx=ctx,
+                target_type="user",
+                target_id=str(user.id),
+                details={"reason": "email_taken"},
+            )
+            await session.commit()
+            return
         token = await self._new_token(
             session, user, CHANGE, timedelta(hours=q.config.verify_token_hours), new_email
         )
@@ -352,6 +373,12 @@ class Recovery:
         except IntegrityError:
             await session.rollback()
             raise Conflict("email_taken") from None
+        # links sent to the old address (verify, reset) must not outlive the change
+        await session.execute(
+            update(EmailToken)
+            .where(EmailToken.user_id == user.id, EmailToken.used_at.is_(None))
+            .values(used_at=q.clock())
+        )
         q.audit.write(
             session,
             Events.EMAIL_CHANGED,

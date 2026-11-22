@@ -285,6 +285,7 @@ class Mfa:
             await session.rollback()
             raise InvalidToken()
         await q.stores.throttle.reset(session, self._key(user))
+        await q.sessions.sign_in_succeeded(session, user, ctx)
         pair = await q.sessions.start_session(session, user, ctx, method=f"password+{method}")
         await session.commit()
         return LoginResult(

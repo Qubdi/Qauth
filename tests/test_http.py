@@ -533,3 +533,23 @@ def test_client_ip_picks_the_first_untrusted_hop() -> None:
     assert client_ip(req("10.1.1.1", "not-an-ip, 10.9.9.9"), trusted) == "10.1.1.1"
     assert client_ip(req("10.1.1.1", ""), trusted) == "10.1.1.1"
     assert client_ip(req("10.1.1.1", "203.0.113.9"), []) == "10.1.1.1"
+
+
+def test_a_client_request_id_is_kept_only_when_it_looks_like_one() -> None:
+    from starlette.requests import Request as StarletteRequest
+
+    from qauth.fastapi.net import request_context
+
+    def with_id(value: str) -> str:
+        scope = {
+            "type": "http",
+            "client": ("203.0.113.9", 1),
+            "headers": [(b"x-request-id", value.encode())] if value else [],
+        }
+        return request_context(StarletteRequest(scope), []).request_id
+
+    good = "3f2b8c1e-5d4a-4e6f-9a7b-0c1d2e3f4a5b"
+    assert with_id(good) == good and with_id("deadbeef01") == "deadbeef01"
+    for bad in ("", "short", "x" * 20, "ok\nforged log line", "<script>alert(1)</script>", "a" * 65):
+        out = with_id(bad)
+        assert out != bad and len(out) == 32 and out.isalnum()
