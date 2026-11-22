@@ -32,6 +32,7 @@ from .rbac import PermissionRegistry
 from .recovery import Recovery
 from .sessions import Sessions
 from .sinks import AuditSinks
+from .sso import SsoService
 from .stepup import StepUp
 from .stores.factory import Stores, build_stores
 
@@ -109,6 +110,7 @@ class Qauth:
         self.privacy = Privacy(self)
         self.ops = Ops(self)
         self.impersonation = Impersonation(self)
+        self.sso = SsoService(self)
         for service in (
             self.accounts,
             self.invitations,
