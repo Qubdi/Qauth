@@ -49,6 +49,7 @@ class Events:
     SSO_FAILED = "auth.sso_failed"
     SSO_LINKED = "auth.sso_linked"
     SSO_PROVIDER = "sso.provider_changed"
+    PROJECT_POLICY = "project.policy_changed"
     PASSWORD_LOGIN = "auth.password_login_changed"
     IMPERSONATION_STARTED = "impersonation.started"
     IMPERSONATION_ENDED = "impersonation.ended"

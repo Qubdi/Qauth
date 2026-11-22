@@ -273,6 +273,27 @@ test("the settings screens: email, single sign-on, shared login, log delivery, p
   expect(first.length).toBeGreaterThan(30);
   await page.getByRole("button", { name: "New secret" }).click();
   await expect(page.locator(".msg.ok .secret")).not.toHaveText(first);
+
+  // this app's own choices: nothing is global unless the app follows the instance
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page.getByRole("heading", { name: "App settings" })).toBeVisible();
+  const card = (title: string) => page.locator(".card", { has: page.getByRole("heading", { name: title }) });
+  await expect(card("Two-step verification (2FA)").getByRole("radio", { name: /Follow the instance setting/ })).toBeChecked();
+  await card("Two-step verification (2FA)").getByRole("radio", { name: /Required for this app/ }).check();
+  await card("Two-step verification (2FA)").getByRole("button", { name: "Save" }).click();
+  await confirmIfAsked(page);
+  await expect(page.getByText("Two-step verification choice saved.")).toBeVisible();
+  await card("Single sign-on").getByRole("radio", { name: /No single sign-on/ }).check();
+  await card("Single sign-on").getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Single sign-on choice saved.")).toBeVisible();
+  await card("Email").getByRole("radio", { name: /No email for this app/ }).check();
+  await card("Email").getByRole("button", { name: "Save email choice" }).click();
+  await expect(page.getByText("Email choice saved.")).toBeVisible();
+  await page.reload();
+  await expect(card("Two-step verification (2FA)").getByRole("radio", { name: /Required for this app/ })).toBeChecked();
+  await expect(card("Single sign-on").getByRole("radio", { name: /No single sign-on/ })).toBeChecked();
+  await expect(card("Email").getByRole("radio", { name: /No email for this app/ })).toBeChecked();
+  await page.getByRole("link", { name: "All apps" }).click();
   await page.getByRole("button", { name: "Delete" }).click();
   await expect(page.getByText("None yet.")).toBeVisible();
 
@@ -297,7 +318,7 @@ test("the settings screens: email, single sign-on, shared login, log delivery, p
   await expect(page.locator("pre")).toContainText("qauth_up 1");
 
   // the new screens are accessible too
-  for (const path of ["/admin/settings/email", "/admin/settings/sso", "/admin/settings/shared-login", "/admin/settings/audit-webhook", "/admin/settings/health"]) {
+  for (const path of ["/admin/settings/email", "/admin/settings/sso", "/admin/settings/shared-login", "/admin/settings/audit-webhook", "/admin/settings/health", "/account/two-step"]) {
     await page.goto(path);
     await page.waitForLoadState("networkidle");
     const results = await new AxeBuilder({ page }).analyze();

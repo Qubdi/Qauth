@@ -5,8 +5,9 @@ import { action, navigate, state, withStepUp } from "../shell.js";
 import { userDetail } from "./admin_user.js";
 import { rolesView } from "./admin_roles.js";
 import { settingsView, settingsTitle } from "./admin_settings.js";
+import { projectView } from "./admin_project.js";
 
-const TITLES = { "": ["Users", "Everyone who has an account here."], invitations: ["Invitations", "Invite people to create an account."], roles: ["Roles", "What each role may do, and custom roles of your own."], audit: ["Security log", "Every sign-in and change, in order."], settings: ["Settings", ""], users: ["Users", ""] };
+const TITLES = { "": ["Users", "Everyone who has an account here."], invitations: ["Invitations", "Invite people to create an account."], roles: ["Roles", "What each role may do, and custom roles of your own."], audit: ["Security log", "Every sign-in and change, in order."], settings: ["Settings", ""], projects: ["App settings", "Two-step verification, single sign-on and email for one app."], users: ["Users", ""] };
 const v = (id) => document.getElementById(id)?.value ?? ""; // null-safe: the first load runs before the page is on screen
 
 export async function adminView({ match }) {
@@ -20,6 +21,7 @@ export async function adminView({ match }) {
   if (tab === "users" && sub) run(() => userDetail(body, box, sub));
   else if (tab === "roles") run(() => rolesView(body, box));
   else if (tab === "settings") run(() => settingsView(body, box, sub));
+  else if (tab === "projects" && sub) run(() => projectView(body, box, sub));
   else ({ "": users, invitations, audit }[tab] || users)(body, box);
   const [title, lead] = TITLES[tab] || TITLES[""];
   const detail = tab === "users" && sub;
@@ -74,6 +76,8 @@ async function invitations(body, box) {
   const list = h("div", {});
   let roles = [];
   try { roles = (await api("/admin/roles")).map((r) => r.name); } catch { roles = []; }
+  let apps = [];
+  try { apps = await api("/admin/oidc-clients"); } catch { apps = []; }  // only when apps can sign in here
   async function load() {
     const rows = await api("/invitations");
     mount(list, h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "For"), h("th", {}, "Role"), h("th", { class: "hide-sm" }, "Uses"), h("th", {}, "Expires"), h("th", {}, ""))),
@@ -81,7 +85,7 @@ async function invitations(body, box) {
         h("td", {}, i.revoked ? null : h("button", { type: "button", class: "danger", onclick: action(box, async () => { await api(`/invitations/${i.id}`, { method: "DELETE" }); load(); }) }, "Revoke"))))))));
   }
   mount(body, out, h("form", { class: "card", onsubmit: action(out, async () => {
-    const r = await api("/invitations", { method: "POST", body: { email: v("inv-email") || null, role: v("inv-role") || null, max_uses: Number(v("inv-uses")) || 1, ttl_days: Number(v("inv-days")) || 7 } });
+    const r = await api("/invitations", { method: "POST", body: { email: v("inv-email") || null, role: v("inv-role") || null, max_uses: Number(v("inv-uses")) || 1, ttl_days: Number(v("inv-days")) || 7, project: v("inv-app") || null, send_email: !!document.getElementById("inv-mail")?.checked } });
     const link = `${location.origin}/register?invite=${r.token}`;
     mount(out, h("div", { class: "msg ok" }, h("p", {}, h("strong", {}, "Send this link. It is shown only once:")), h("p", { class: "secret mono" }, link),
       h("button", { type: "button", onclick: () => navigator.clipboard?.writeText(link) }, "Copy link")));
@@ -89,6 +93,9 @@ async function invitations(body, box) {
   }) }, h("h2", {}, "Invite someone"),
   field("inv-email", "Email (optional)", { type: "email" }, "If set, only this address can use the link."),
   h("div", {}, h("label", { for: "inv-role" }, "Role"), roles.length ? h("select", { id: "inv-role" }, h("option", { value: "" }, "No role"), roles.map((r) => h("option", { value: r }, r))) : h("input", { id: "inv-role", placeholder: "member" })),
+  apps.length ? h("div", {}, h("label", { for: "inv-app" }, "For app (optional)"), h("select", { id: "inv-app" }, h("option", { value: "" }, "Not for one app"), apps.map((x) => h("option", { value: x.client_id }, x.name))),
+    h("p", { class: "hint" }, "An invitation for an app is emailed through that app's own email choice.")) : null,
+  h("p", {}, h("label", {}, h("input", { type: "checkbox", id: "inv-mail" }), " Send it by email to the address above")),
   field("inv-uses", "Number of uses", { type: "number", value: "1", min: "1" }), field("inv-days", "Valid for (days)", { type: "number", value: "7", min: "1", max: "365" }),
   h("p", {}, h("button", { class: "primary", type: "submit" }, "Create invitation"))), list);
   await load();

@@ -94,28 +94,45 @@ class MemoryMailer:
         self.sent.append(mail)
 
 
+def project_key(client_id: str) -> str:
+    """Where a project's own SMTP settings live (an InstanceSetting key)."""
+    return f"email:{client_id}"
+
+
 class EmailService:
     def __init__(self, q: Qauth) -> None:
         self.q = q
 
     # ---- settings ----
 
-    async def settings(self, session: AsyncSession) -> dict[str, Any] | None:
-        row = await session.get(InstanceSetting, SETTING)
+    async def settings(self, session: AsyncSession, key: str = SETTING) -> dict[str, Any] | None:
+        row = await session.get(InstanceSetting, key)
         return None if row is None else dict(row.value)
 
-    async def public_settings(self, session: AsyncSession) -> dict[str, Any]:
+    async def public_settings(self, session: AsyncSession, key: str = SETTING) -> dict[str, Any]:
         """The settings without the password, for the admin screen."""
-        data = await self.settings(session) or {}
+        data = await self.settings(session, key) or {}
         data.pop("password_enc", None)
-        data["password_set"] = bool((await self.settings(session) or {}).get("password_enc"))
+        data["password_set"] = bool((await self.settings(session, key) or {}).get("password_enc"))
         return data
 
-    async def enabled(self, session: AsyncSession) -> bool:
-        """Email works when a mailer was injected, or SMTP was configured and its test succeeded."""
+    async def enabled(self, session: AsyncSession, *, project: str | None = None) -> bool:
+        """Email works when a mailer was injected, or SMTP was configured and its test succeeded.
+        For a project: its own choice (inherit the instance mailer, its own SMTP, or off)."""
+        if project is not None:
+            mode = await self.q.projects.email_mode(session, project)
+            if mode == "off":
+                return False
+            if mode == "own":
+                data = await self.settings(session, project_key(project))
+                return bool(data and data.get("enabled"))
         if self.q.mailer is not None:
             return True
         data = await self.settings(session)
+        return bool(data and data.get("enabled"))
+
+    async def enabled_own(self, session: AsyncSession, client_id: str) -> bool:
+        data = await self.settings(session, project_key(client_id))
         return bool(data and data.get("enabled"))
 
     async def configure(
@@ -128,6 +145,7 @@ class EmailService:
         username: str = "",
         password: str | None = None,
         security: str = "starttls",
+        key: str = SETTING,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> None:
@@ -136,7 +154,7 @@ class EmailService:
             raise AuthError("invalid_smtp_settings", status=422)
         if "@" not in sender or "\n" in sender or "\r" in sender:
             raise AuthError("invalid_smtp_settings", status=422)
-        previous = await self.settings(session) or {}
+        previous = await self.settings(session, key) or {}
         password_enc = (
             self.q.box.encrypt(password)
             if password is not None
@@ -152,9 +170,9 @@ class EmailService:
             "enabled": False,
             "tested_at": None,
         }
-        row = await session.get(InstanceSetting, SETTING)
+        row = await session.get(InstanceSetting, key)
         if row is None:
-            session.add(InstanceSetting(key=SETTING, value=value))
+            session.add(InstanceSetting(key=key, value=value))
         else:
             row.value = value
         self.q.audit.write(
@@ -167,9 +185,14 @@ class EmailService:
         await session.commit()
 
     async def disable(
-        self, session: AsyncSession, *, actor: Actor = NO_ACTOR, ctx: RequestContext = NO_CONTEXT
+        self,
+        session: AsyncSession,
+        *,
+        key: str = SETTING,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
     ) -> None:
-        row = await session.get(InstanceSetting, SETTING)
+        row = await session.get(InstanceSetting, key)
         if row is not None and row.value.get("enabled"):
             row.value = {**row.value, "enabled": False}
             self.q.audit.write(
@@ -177,8 +200,8 @@ class EmailService:
             )
         await session.commit()
 
-    def _mailer(self, data: dict[str, Any] | None) -> Mailer:
-        if self.q.mailer is not None:
+    def _mailer(self, data: dict[str, Any] | None, *, own: bool = False) -> Mailer:
+        if self.q.mailer is not None and not own:
             return self.q.mailer
         if not data:
             raise AuthError("not_available", status=404)
@@ -197,6 +220,7 @@ class EmailService:
         session: AsyncSession,
         to: str,
         *,
+        key: str = SETTING,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> None:
@@ -204,13 +228,13 @@ class EmailService:
         from .accounts import normalize_email
 
         to = normalize_email(to)
-        data = await self.settings(session)
-        mailer = self._mailer(data)
+        data = await self.settings(session, key)
+        mailer = self._mailer(data, own=key != SETTING)
         try:
             await mailer.send(Mail(to, "qauth test message", "Email delivery is working."))
         except Exception as exc:
             raise AuthError("smtp_test_failed", status=502, reason=str(exc)[:200]) from exc
-        row = await session.get(InstanceSetting, SETTING)
+        row = await session.get(InstanceSetting, key)
         if row is not None:
             row.value = {**row.value, "enabled": True, "tested_at": self.q.clock().isoformat()}
         self.q.audit.write(
@@ -220,14 +244,18 @@ class EmailService:
 
     # ---- outbox ----
 
-    def queue(self, session: AsyncSession, to: str, subject: str, body: str) -> None:
-        """Add a message to the outbox in the caller's transaction (no commit, no sending)."""
+    def queue(
+        self, session: AsyncSession, to: str, subject: str, body: str, *, project: str | None = None
+    ) -> None:
+        """Add a message to the outbox in the caller's transaction (no commit, no sending).
+        `project` (a client_id) makes it follow that project's email choice when it is sent."""
         now = self.q.clock()
         session.add(
             OutboxMessage(
                 to_address=to,
                 subject=subject[:300],
                 body=body[:20000],
+                project=project,
                 next_attempt_at=now,
                 created_at=now,
             )
@@ -253,12 +281,33 @@ class EmailService:
             await session.commit()
             return 0, 0
         sent = failed = 0
-        try:
-            mailer = self._mailer(await self.settings(session))
-        except AuthError:
-            await session.commit()
-            return 0, 0  # email is not configured: leave the messages queued
+        mailers: dict[str | None, Mailer | None] = {}
+
+        async def mailer_for(project: str | None) -> Mailer | None:
+            """None means "not configured yet": the message stays queued."""
+            if project not in mailers:
+                try:
+                    mode = (
+                        await self.q.projects.email_mode(session, project) if project else "inherit"
+                    )
+                    if mode == "own":
+                        mailers[project] = self._mailer(
+                            await self.settings(session, project_key(project or "")), own=True
+                        )
+                    else:
+                        mailers[project] = self._mailer(await self.settings(session))
+                except AuthError:
+                    mailers[project] = None
+            return mailers[project]
+
         for row in rows:
+            if row.project and await self.q.projects.email_mode(session, row.project) == "off":
+                row.status, row.last_error = "failed", "email is off for this project"
+                failed += 1
+                continue
+            mailer = await mailer_for(row.project)
+            if mailer is None:
+                continue
             try:
                 await mailer.send(Mail(row.to_address, row.subject, row.body))
                 row.status, row.sent_at = "sent", self.q.clock()

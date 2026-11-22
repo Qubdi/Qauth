@@ -31,6 +31,7 @@ from .passkeys import Passkeys
 from .passwords import PasswordHasher, PasswordPolicy
 from .principal import Principal
 from .privacy import Privacy
+from .projects import ProjectService
 from .rbac import PermissionRegistry
 from .recovery import Recovery
 from .sessions import Sessions
@@ -122,6 +123,7 @@ class Qauth:
         self.introspection = Introspection(self)
         self.passkeys = Passkeys(self)
         self.oidc = OidcProvider(self)
+        self.projects = ProjectService(self)
         for service in (
             self.accounts,
             self.invitations,

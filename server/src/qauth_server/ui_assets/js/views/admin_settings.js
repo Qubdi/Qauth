@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { h, mount, field, message, fmt, icon } from "../dom.js";
+import { defaultsCard } from "./admin_project.js";
 import { api, ApiError } from "../api.js";
 import { explain } from "../strings.js";
 import { action, loadConfig, state, withStepUp } from "../shell.js";
 
-const SECTIONS = [["email", "Email"], ["sso", "Single sign-on"], ["shared-login", "Login for other apps"], ["audit-webhook", "Log delivery"], ["sign-in", "Password sign-in"], ["health", "Health"]];
+const SECTIONS = [["email", "Email"], ["sso", "Single sign-on"], ["shared-login", "Apps"], ["audit-webhook", "Log delivery"], ["sign-in", "Password sign-in"], ["health", "Health"]];
 export const settingsTitle = (slug) => (SECTIONS.find(([s2]) => s2 === (slug || "email")) || SECTIONS[0])[1];
 const v = (id) => document.getElementById(id).value;
 const lines = (id) => v(id).split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
@@ -136,12 +137,13 @@ async function sharedLogin(c, out) {
   const list = await api("/admin/oidc-clients");
   const redraw = () => sharedLogin(c, out);
   const secretBox = (title, c2) => mount(out, h("div", { class: "msg ok" }, h("p", {}, h("strong", {}, `${title} Copy the secret now. It is shown only once.`)), h("p", { class: "secret mono" }, c2.client_secret || "(this client has no secret: it relies on PKCE)"), h("p", { class: "mono" }, `Client ID: ${c2.client_id}`)));
-  mount(c, h("div", { class: "card" }, h("h2", {}, "Products that sign in here"),
+  mount(c, await defaultsCard(out, redraw), h("div", { class: "card" }, h("h2", {}, "Apps that sign in here"),
     h("p", { class: "hint" }, "Discovery address for the product: ", h("span", { class: "mono" }, `${location.origin}${prefix}/oidc/.well-known/openid-configuration`)),
     list.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Product"), h("th", {}, "Redirect addresses"), h("th", {}, ""))),
       h("tbody", {}, list.map((k) => h("tr", {}, h("td", {}, h("strong", {}, k.name), " ", k.enabled ? null : h("span", { class: "badge" }, "off"), h("div", { class: "hint mono" }, k.client_id)),
         h("td", { class: "mono" }, k.redirect_uris.join(", ")),
         h("td", {}, h("div", { class: "row" },
+          h("a", { class: "button", href: `/admin/projects/${k.client_id}`, "data-link": true }, "Settings"),
           k.public ? null : h("button", { type: "button", onclick: action(out, async () => { const r = await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "PATCH", body: { rotate_secret: true } })); secretBox("New secret.", r); }) }, "New secret"),
           h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "PATCH", body: { enabled: !k.enabled } })); redraw(); }) }, k.enabled ? "Turn off" : "Turn on"),
           h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "DELETE" })); redraw(); }) }, "Delete")))))))) : h("p", {}, "None yet."),

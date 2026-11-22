@@ -217,6 +217,21 @@ ol.steps span { color: var(--muted); font-size: .85rem; }
 .empty-icon { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 50%; background: var(--surface-2); }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
 
+/* ---- per-app choices ---- */
+.choices { display: grid; gap: 8px; margin: 10px 0 4px; }
+label.choice { display: flex; align-items: flex-start; gap: 12px; margin: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); font-weight: 400; cursor: pointer; }
+label.choice:hover { border-color: var(--border-strong); }
+label.choice:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+label.choice > input { margin: 3px 0 0; }
+label.choice > span { display: grid; gap: 2px; min-width: 0; }
+label.choice .hint { margin: 0; }
+.pick { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px; }
+.pick label { display: flex; align-items: center; margin: 0; font-weight: 500; }
+.subform { margin-top: 14px; padding: 14px 16px; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); }
+.subform h3 { margin-top: 0; }
+.card.tone { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 25%, var(--border)); box-shadow: none; }
+p.back { margin: 0 0 12px; font-size: .9rem; }
+
 /* ---- avatars, stats, profile, checklist ---- */
 .avatar {
   --hue: 260; display: inline-grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 50%;

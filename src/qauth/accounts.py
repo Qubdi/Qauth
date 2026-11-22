@@ -543,6 +543,7 @@ class Invitations:
         ttl_days: int | None = None,
         max_uses: int = 1,
         send_email: bool = False,
+        project: str | None = None,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> tuple[Invitation, str]:
@@ -554,6 +555,8 @@ class Invitations:
             raise AuthError("unknown_role", status=422)
         if not 1 <= max_uses <= 10_000:
             raise AuthError("invalid_max_uses", status=422)
+        if project is not None and not await self.q.projects.exists(session, project):
+            raise AuthError("unknown_project", status=422)
         days = cfg.invite_ttl_days if ttl_days is None else ttl_days
         if not 0 < days <= 365:
             raise AuthError("invalid_ttl", status=422)
@@ -566,19 +569,21 @@ class Invitations:
             scope_type=scope_type,
             scope_id=scope_id,
             make_admin=make_admin,
+            project=project,
             expires_at=now + timedelta(days=days),
             max_uses=max_uses,
             created_by=uuid.UUID(actor.id) if actor.id else None,
             created_at=now,
         )
         session.add(inv)
-        if send_email and inv.email and await self.q.email.enabled(session):
+        if send_email and inv.email and await self.q.email.enabled(session, project=project):
             link = self.q.recovery.link("/register", token, "invite")
             self.q.email.queue(
                 session,
                 inv.email,
                 "You have been invited",
                 f"You have been invited. Open this link to create your account:\n\n{link}",
+                project=project,
             )
             inv.emailed = True
         await session.flush()

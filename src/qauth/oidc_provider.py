@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError, Conflict, InvalidToken, NotFound
-from .models import AuthSession, OidcClient, OidcGrant, User
+from .models import AuthSession, InstanceSetting, OidcClient, OidcGrant, User
 from .sinks import ensure_public_host
 from .tokens import hash_token, new_opaque_token
 
@@ -52,7 +52,7 @@ class OidcError(AuthError):
 
 @dataclass(frozen=True)
 class AuthorizeResult:
-    kind: str  # "redirect" | "login" | "error"
+    kind: str  # "redirect" | "login" | "enroll" | "error"
     url: str = ""
     error: OidcError | None = None
 
@@ -197,6 +197,9 @@ class OidcProvider:
             raise NotFound("client_not_found")
         await session.execute(delete(OidcGrant).where(OidcGrant.client_id == client_id))
         await session.delete(client)
+        await session.execute(
+            delete(InstanceSetting).where(InstanceSetting.key == f"email:{client_id}")
+        )  # its own SMTP settings go with it
         self.q.audit.write(
             session,
             Events.OIDC_CLIENT,
@@ -288,6 +291,12 @@ class OidcProvider:
                 return back("login_required")
             return AuthorizeResult("login")
         user, sess = who
+        # The project's own choices (two-step verification, which single sign-on providers it takes)
+        problem = await self.q.projects.check_sign_in(session, client, user, sess.auth_method)
+        if problem == "two_step_required" and params.get("prompt") != "none":
+            return AuthorizeResult("enroll")
+        if problem:
+            return back("access_denied", problem)
         ring = await self.q.keys.ring(session)
         code = self.q.keys.issue(
             ring,
