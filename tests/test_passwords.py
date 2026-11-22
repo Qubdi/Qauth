@@ -64,6 +64,19 @@ def test_hash_is_argon2id_and_verifies() -> None:
     assert not h.verify(hashed, GOOD + "x")
 
 
+def test_the_same_password_in_another_unicode_form_is_the_same_password() -> None:
+    h = PasswordHasher(**FAST)
+    composed, decomposed = "caf\u00e9 au lait 2024", "cafe\u0301 au lait 2024"
+    hashed = h.hash(composed)
+    assert h.verify(hashed, decomposed) and h.verify(hashed, "\uff43af\u00e9 au lait 2024")
+    assert not h.verify(hashed, "cafe au lait 2024")
+    legacy = h._hasher.hash(decomposed)  # made before normalisation, over the raw text
+    assert h.verify(legacy, decomposed)
+    assert PasswordPolicy().check("".join(chr(ord(c) + 0xFEE0) for c in "password123")) == [
+        "too_common"
+    ]
+
+
 def test_same_password_hashes_differently() -> None:
     h = PasswordHasher(**FAST)
     assert h.hash(GOOD) != h.hash(GOOD)

@@ -371,15 +371,19 @@ class OidcProvider:
         ctx: RequestContext,
         error: OidcError,
     ) -> OidcError:
-        self.q.audit.write(
-            session,
-            Events.OIDC_FAILED,
-            outcome="failure",
-            ctx=ctx,
-            target_type="oidc_client",
-            target_id=client_id[:64],
-            details={"reason": reason},
-        )
+        verdict = await self.q.unauthenticated_failure(session, "oidc", ctx)
+        if verdict is not None:
+            self.q.audit.write(
+                session,
+                Events.OIDC_FAILED,
+                outcome="failure",
+                ctx=ctx,
+                target_type="oidc_client",
+                target_id=client_id[:64],
+                details={
+                    "reason": reason if verdict == "record" else "further_failures_not_recorded"
+                },
+            )
         await session.commit()
         return error
 

@@ -34,6 +34,7 @@ class Events:
     MFA_RESET = "mfa.reset"
     MFA_FAILED = "mfa.failed"
     RECOVERY_CODE_USED = "mfa.recovery_code_used"
+    RECOVERY_CODES_REGENERATED = "mfa.recovery_codes_regenerated"
     STEP_UP = "auth.step_up"
     BOOTSTRAP = "user.bootstrap"
     REGISTERED = "user.registered"
@@ -94,6 +95,7 @@ _HISTORY_EVENTS = (
     Events.MFA_RESET,
     Events.MFA_FAILED,
     Events.RECOVERY_CODE_USED,
+    Events.RECOVERY_CODES_REGENERATED,
     Events.STEP_UP,
 )
 

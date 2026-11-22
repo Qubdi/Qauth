@@ -148,6 +148,25 @@ class Qauth:
             return await self.api_tokens.authenticate(session, bearer, ctx=ctx)
         return await self.sessions.authenticate(session, bearer)
 
+    async def unauthenticated_failure(
+        self, session: AsyncSession, kind: str, ctx: RequestContext
+    ) -> str | None:
+        """For a failure anyone on the internet can cause (a bad callback, a bad token request):
+        how much to write to the audit log. Each address gets a budget per window, so a flood
+        cannot fill the table. Returns None (write nothing), "marker" (write one row saying
+        that more failures follow), or "record" (write the row as usual)."""
+        cfg = self.config
+        count = await self.stores.throttle.hit(
+            session,
+            f"auditfail:{kind}:{self.keyed.hash(ctx.ip or 'unknown')}",
+            window=cfg.login_window,
+            now=self.clock(),
+        )
+        budget = cfg.login_attempts * 6
+        if count <= budget:
+            return "record"
+        return "marker" if count == budget + 1 else None
+
     async def check_password(self, password: str, email: str = "") -> None:
         """The rules, then (when switched on) the breached-password check. Raises WeakPassword
         with the broken rule ids, `breached` among them."""

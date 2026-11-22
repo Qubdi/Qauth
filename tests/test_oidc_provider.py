@@ -385,6 +385,32 @@ async def test_token_endpoint_refusals(idp) -> None:  # type: ignore[no-untyped-
     )
 
 
+async def test_a_flood_of_bad_token_requests_does_not_flood_the_audit_log(  # type: ignore[no-untyped-def]
+    make_qauth, session_factory: Factory
+) -> None:
+    q = make_qauth(
+        oidc_provider_enabled=True,
+        public_url=ISSUER_HOST,
+        login_attempts=1,  # a budget of 6 recorded failures per address and window
+    )
+    app, _ = build(q, session_factory)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ISSUER_HOST) as c:
+        for _ in range(20):
+            r = await c.post(
+                "/auth/oidc/token",
+                data={"grant_type": "authorization_code", "client_id": "c_x", "code": "y"},
+            )
+            assert r.status_code in (400, 401)
+    async with session_factory() as s:
+        rows = (
+            (await s.execute(select(AuditLog).where(AuditLog.event == "oidc.token_failed")))
+            .scalars()
+            .all()
+        )
+    assert len(rows) == 7  # six recorded, one marker, then silence
+    assert rows[-1].details["reason"] == "further_failures_not_recorded"
+
+
 async def test_expired_codes_and_ended_sessions_are_refused(idp) -> None:  # type: ignore[no-untyped-def]
     client, secret = await register(idp)
     await sign_in_here(idp)

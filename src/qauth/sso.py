@@ -499,15 +499,19 @@ class SsoService:
         ctx: RequestContext,
         error: AuthError | None = None,
     ) -> AuthError:
-        self.q.audit.write(
-            session,
-            Events.SSO_FAILED,
-            outcome="failure",
-            ctx=ctx,
-            target_type="sso_provider",
-            target_id=slug,
-            details={"reason": reason},
-        )
+        verdict = await self.q.unauthenticated_failure(session, "sso", ctx)
+        if verdict is not None:
+            self.q.audit.write(
+                session,
+                Events.SSO_FAILED,
+                outcome="failure",
+                ctx=ctx,
+                target_type="sso_provider",
+                target_id=slug,
+                details={
+                    "reason": reason if verdict == "record" else "further_failures_not_recorded"
+                },
+            )
         await session.commit()
         return error or SsoFailed()
 

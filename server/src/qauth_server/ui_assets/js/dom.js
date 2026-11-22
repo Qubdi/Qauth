@@ -45,7 +45,7 @@ const EVENT_NAMES = {
   "user.admin_changed": "Administrator rights changed", "user.updated": "Account updated",
   "invitation.created": "Invitation created", "invitation.redeemed": "Invitation used", "invitation.revoked": "Invitation revoked", "invitation.rejected": "Invitation refused",
   "mfa.enrolled": "Two-step turned on", "mfa.disabled": "Two-step turned off", "mfa.reset": "Two-step reset", "mfa.failed": "Wrong two-step code",
-  "mfa.recovery_code_used": "Recovery code used", "mfa.security_key_added": "Security key added", "mfa.security_key_removed": "Security key removed",
+  "mfa.recovery_code_used": "Recovery code used", "mfa.recovery_codes_regenerated": "Recovery codes replaced", "mfa.security_key_added": "Security key added", "mfa.security_key_removed": "Security key removed",
   "password.changed": "Password changed", "password.reset_requested": "Password reset requested", "password.reset_by_admin": "Password reset by an administrator",
   "oidc.token_issued": "App sign-in", "oidc.token_failed": "App sign-in failed", "oidc.client_changed": "App changed", "session.revoked": "Device signed out",
   "role.assigned": "Role given", "role.removed": "Role removed", "role.defined": "Role created", "role.deleted": "Role deleted",
