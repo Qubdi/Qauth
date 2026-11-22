@@ -6,7 +6,7 @@ This walks through adding qauth to a FastAPI product. It matches [`examples/app.
 ## 1. Install
 
 ```bash
-pip install "qauth[fastapi,postgres]"        # add ,redis for the optional Redis layer
+pip install "qubdi-qauth[fastapi,postgres]"        # add ,redis for the optional Redis layer
 ```
 
 Python 3.12 or newer. qauth is tested on 3.12 and 3.15.

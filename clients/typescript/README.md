@@ -1,4 +1,4 @@
-# @qauth/client
+# @qubdi/qauth-client
 
 Verify qauth access tokens (EdDSA JWTs) in a Node.js product, and call qauth's introspection endpoint. One runtime dependency: [`jose`](https://github.com/panva/jose). Node >= 20, ES modules.
 
@@ -7,14 +7,14 @@ It implements [docs/TOKEN-CONTRACT.md](../../docs/TOKEN-CONTRACT.md) and nothing
 ## Install
 
 ```sh
-npm install @qauth/client
+npm install @qubdi/qauth-client
 ```
 
 ## Express
 
 ```ts
 import express from "express";
-import { createVerifier, expressMiddleware } from "@qauth/client";
+import { createVerifier, expressMiddleware } from "@qubdi/qauth-client";
 
 const verifier = createVerifier({ jwksUrl: "https://qauth.example/auth/jwks", issuer: "qauth" });
 const app = express();
@@ -29,7 +29,7 @@ app.listen(3000);
 
 ```ts
 import Fastify from "fastify";
-import { createVerifier, fastifyPreHandler } from "@qauth/client";
+import { createVerifier, fastifyPreHandler } from "@qubdi/qauth-client";
 
 const verifier = createVerifier({ jwksUrl: "https://qauth.example/auth/jwks", issuer: "qauth" });
 const app = Fastify();
@@ -41,7 +41,7 @@ On any failure both helpers answer `401` with `WWW-Authenticate: Bearer` and `{"
 ## Without a framework
 
 ```ts
-import { bearerToken, TokenError } from "@qauth/client";
+import { bearerToken, TokenError } from "@qubdi/qauth-client";
 
 try {
   const claims = await verifier.verify(bearerToken(req.headers.authorization) ?? "");
@@ -57,7 +57,7 @@ try {
 A locally verified token cannot see a revoked session. For actions that cannot wait, ask qauth (needs `introspection_secret` configured on qauth):
 
 ```ts
-import { createIntrospector, IntrospectionError } from "@qauth/client";
+import { createIntrospector, IntrospectionError } from "@qubdi/qauth-client";
 
 const introspector = createIntrospector({
   url: "https://qauth.example/auth/introspect",

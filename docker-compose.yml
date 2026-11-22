@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# A complete local setup:  cp .env.example .env  &&  docker compose up --build
+# Add Redis (optional):    docker compose --profile redis up --build   and set QAUTH_REDIS_URL=redis://redis:6379/0
+services:
+  qauth:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    image: qauth-server:local
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      QAUTH_DATABASE_URL: postgresql+asyncpg://qauth:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/qauth
+      QAUTH_SECRET_KEY: ${QAUTH_SECRET_KEY:?set QAUTH_SECRET_KEY in .env}
+      QAUTH_PUBLIC_URL: ${QAUTH_PUBLIC_URL:-http://localhost:8080}
+      QAUTH_SETUP_TOKEN: ${QAUTH_SETUP_TOKEN:-}
+      QAUTH_COOKIE_SECURE: ${QAUTH_COOKIE_SECURE:-false}  # true behind HTTPS (the default inside the image)
+      QAUTH_REDIS_URL: ${QAUTH_REDIS_URL:-}
+      QAUTH_TRUSTED_PROXIES: ${QAUTH_TRUSTED_PROXIES:-}
+    ports:
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  db:
+    image: postgres:19
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: qauth
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: qauth
+    volumes:
+      - qauth-db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U qauth -d qauth"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:8
+    profiles: [redis]
+    restart: unless-stopped
+volumes:
+  qauth-db:

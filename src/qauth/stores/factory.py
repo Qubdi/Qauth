@@ -41,7 +41,7 @@ def build_stores(
         )
     except ImportError as exc:  # pragma: no cover
         raise RuntimeError(
-            "redis_url is set but the redis package is missing: pip install qauth[redis]"
+            "redis_url is set but the redis package is missing: pip install qubdi-qubdi-qauth[redis]"
         ) from exc
 
     client = Redis.from_url(redis_url)
