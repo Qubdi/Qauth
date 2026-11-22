@@ -23,4 +23,5 @@ class Principal:
     mfa_enabled: bool = False
     must_change_password: bool = False
     impersonator_id: uuid.UUID | None = None  # an admin acting as this user (support)
+    aal: int = 1  # assurance level of this session (1 one factor, 2 two factors)
     restricted: bool = False  # signed in, but must enroll MFA before anything else

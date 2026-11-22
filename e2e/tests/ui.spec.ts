@@ -64,7 +64,7 @@ test("pages have no serious accessibility problems", async ({ page }) => {
   }
   await signIn(page, ADMIN);
   await expect(page).toHaveURL(/\/account$/); // sign-in finished
-  for (const path of ["/account", "/account/security", "/account/two-step", "/account/sessions", "/admin", "/admin/invitations", "/admin/audit"]) {
+  for (const path of ["/account", "/account/security", "/account/two-step", "/account/sessions", "/admin", "/admin/invitations", "/admin/audit", "/admin/reports", "/admin/settings/sign-up"]) {
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await page.waitForLoadState("networkidle");
@@ -324,6 +324,77 @@ test("the settings screens: email, single sign-on, shared login, log delivery, p
     const results = await new AxeBuilder({ page }).analyze();
     expect(results.violations.filter((v) => v.impact === "serious" || v.impact === "critical"), path).toEqual([]);
   }
+  expect(csp).toEqual([]);
+});
+
+test("registration is chosen from the screen, a visitor signs up, and the reports and assurance level show it", async ({ page, browser }) => {
+  const csp = await watchCsp(page);
+  await adminSignIn(page);
+  const visitor = await browser.newContext();
+  const anon = await visitor.newPage();
+
+  // by default only an invitation works, and the sign-in page does not offer sign-up
+  await anon.goto("/register");
+  await expect(anon.getByText(/You need an invitation link/)).toBeVisible();
+  await anon.goto("/login");
+  await expect(anon.getByRole("link", { name: "Create an account" })).toHaveCount(0);
+
+  // the administrator opens sign-up, limited to one email domain
+  await page.goto("/admin/settings/sign-up");
+  await expect(page.getByRole("radio", { name: /Invitation only/ })).toBeChecked();
+  await page.getByRole("radio", { name: /Anyone can sign up/ }).check();
+  await page.getByLabel(/Only these email domains/).fill("example.org");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await confirmIfAsked(page);
+  await expect(page.getByText("Registration settings saved.")).toBeVisible();
+  await expect(page.getByText(/Open sign-up lets anyone on the internet/)).toBeVisible();
+
+  // a visitor: the wrong domain is refused with a clear reason, the right one gets in
+  await anon.goto("/login");
+  await anon.getByRole("link", { name: "Create an account" }).click();
+  await expect(anon.getByRole("heading", { level: 1, name: "Create your account" })).toBeVisible(); // the sign-in form is gone
+  await anon.getByLabel("Email").fill("visitor@gmail.com");
+  await anon.getByLabel("Password", { exact: true }).fill("a long unusual passphrase 42");
+  await anon.getByLabel("Repeat the password").fill("a long unusual passphrase 42");
+  await anon.getByRole("button", { name: "Create account" }).click();
+  await expect(anon.getByRole("alert")).toContainText(/certain email domains/);
+  await anon.getByLabel("Email").fill("visitor@example.org");
+  await anon.getByRole("button", { name: "Create account" }).click();
+  await expect(anon).toHaveURL(/\/login\?notice=registered/);
+  await anon.getByLabel("Email").fill("visitor@example.org");
+  await anon.getByLabel("Password").fill("a long unusual passphrase 42");
+  await anon.getByRole("button", { name: "Sign in" }).click();
+  await expect(anon).toHaveURL(/\/account$/);
+  await visitor.close();
+
+  // the administrator's own sign-in used two factors, and the page says so
+  await page.goto("/account/two-step");
+  await expect(page.getByText("You proved two factors when you signed in.")).toBeVisible();
+
+  // reports
+  await page.goto("/admin/reports");
+  await expect(page.getByRole("heading", { level: 1, name: "Reports" })).toBeVisible();
+  await expect(page.getByText("Active accounts")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "How strongly people are signed in" })).toBeVisible();
+  await expect(page.getByText(/at level 2/)).toBeVisible();
+  await expect(page.getByText("Open to anyone")).toBeVisible();
+  const results = await new AxeBuilder({ page }).analyze();
+  expect(results.violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
+  await page.getByRole("link", { name: "Last 7 days" }).click();
+  await expect(page.getByRole("link", { name: "Last 7 days" })).toHaveAttribute("aria-current", "page");
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "People", exact: true }).click()]);
+  expect(download.suggestedFilename()).toBe("qauth-people.csv");
+  const { readFile } = await import("node:fs/promises");
+  const csv = await readFile((await download.path())!, "utf8");
+  expect(csv).toContain("visitor@example.org");
+  expect(csv).toContain("open sign-up");
+
+  // back to invitation only, so the rest of the suite is unchanged
+  await page.goto("/admin/settings/sign-up");
+  await page.getByRole("radio", { name: /Invitation only/ }).check();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await confirmIfAsked(page);
+  await expect(page.getByText("Registration settings saved.")).toBeVisible();
   expect(csp).toEqual([]);
 });
 

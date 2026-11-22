@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .assurance import AAL2
 from .audit import NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError, Forbidden, InvalidCredentials, InvalidToken
@@ -109,6 +110,8 @@ class StepUp:
             await q.mfa.require_code(session, user, mfa_code, ctx)
         await q.stores.throttle.reset(session, key)
         sess.step_up_at = now
+        if user.mfa_enabled:  # a second factor was just proved, so the session now has two
+            sess.aal = max(sess.aal, AAL2)
         q.audit.write(
             session,
             Events.STEP_UP,

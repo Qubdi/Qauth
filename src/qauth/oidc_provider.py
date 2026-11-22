@@ -25,6 +25,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .assurance import acr_for, amr_for
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError, Conflict, InvalidToken, NotFound
@@ -52,7 +53,7 @@ class OidcError(AuthError):
 
 @dataclass(frozen=True)
 class AuthorizeResult:
-    kind: str  # "redirect" | "login" | "enroll" | "error"
+    kind: str  # "redirect" | "login" | "enroll" | "upgrade" | "error"
     url: str = ""
     error: OidcError | None = None
 
@@ -224,6 +225,7 @@ class OidcProvider:
             "id_token_signing_alg_values_supported": ["EdDSA"],
             "scopes_supported": list(SCOPES),
             "code_challenge_methods_supported": ["S256"],
+            "acr_values_supported": ["aal1", "aal2"],
             "token_endpoint_auth_methods_supported": [
                 "client_secret_basic",
                 "client_secret_post",
@@ -238,6 +240,8 @@ class OidcProvider:
                 "auth_time",
                 "nonce",
                 "sid",
+                "acr",
+                "amr",
                 "email",
                 "email_verified",
                 "name",
@@ -292,9 +296,13 @@ class OidcProvider:
             return AuthorizeResult("login")
         user, sess = who
         # The project's own choices (two-step verification, which single sign-on providers it takes)
-        problem = await self.q.projects.check_sign_in(session, client, user, sess.auth_method)
+        problem = await self.q.projects.check_sign_in(
+            session, client, user, sess.auth_method, sess.aal
+        )
         if problem == "two_step_required" and params.get("prompt") != "none":
             return AuthorizeResult("enroll")
+        if problem == "aal2_required" and params.get("prompt") != "none":
+            return AuthorizeResult("upgrade")
         if problem:
             return back("access_denied", problem)
         ring = await self.q.keys.ring(session)
@@ -311,6 +319,8 @@ class OidcProvider:
                 "cc": challenge,
                 "sid": str(sess.id),
                 "at": int(sess.created_at.timestamp()),
+                "aal": sess.aal,
+                "am": sess.auth_method,
             },
         )
         query = {"code": code}
@@ -415,6 +425,8 @@ class OidcProvider:
             "exp": now + q.config.oidc_id_token_ttl,
             "auth_time": claims["at"],
             "sid": claims["sid"],
+            "acr": acr_for(int(claims.get("aal", 1))),
+            "amr": amr_for(str(claims.get("am", "password")), int(claims.get("aal", 1))),
         }
         if claims.get("nonce"):
             id_claims["nonce"] = claims["nonce"]

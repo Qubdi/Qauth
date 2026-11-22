@@ -177,6 +177,7 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("last_login_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("password_changed_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("self_registered", sa.Boolean(), nullable=False),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("email"),
     )
@@ -307,6 +308,7 @@ def upgrade() -> None:
         sa.Column("impersonator_id", sa.Uuid(), nullable=True),
         sa.Column("idp_sid", sa.String(length=255), nullable=True),
         sa.Column("auth_method", sa.String(length=64), nullable=False),
+        sa.Column("aal", sa.Integer(), nullable=False),
         sa.ForeignKeyConstraint(["user_id"], ["qauth_users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
     )

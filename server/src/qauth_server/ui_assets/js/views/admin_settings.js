@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { h, mount, field, message, fmt, icon } from "../dom.js";
-import { defaultsCard } from "./admin_project.js";
+import { choices, defaultsCard } from "./admin_project.js";
 import { api, ApiError } from "../api.js";
 import { explain } from "../strings.js";
 import { action, loadConfig, state, withStepUp } from "../shell.js";
 
-const SECTIONS = [["email", "Email"], ["sso", "Single sign-on"], ["shared-login", "Apps"], ["audit-webhook", "Log delivery"], ["sign-in", "Password sign-in"], ["health", "Health"]];
+const SECTIONS = [["sign-up", "Registration"], ["email", "Email"], ["sso", "Single sign-on"], ["shared-login", "Apps"], ["audit-webhook", "Log delivery"], ["sign-in", "Password sign-in"], ["health", "Health"]];
 export const settingsTitle = (slug) => (SECTIONS.find(([s2]) => s2 === (slug || "email")) || SECTIONS[0])[1];
 const v = (id) => document.getElementById(id).value;
 const lines = (id) => v(id).split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
@@ -16,7 +16,7 @@ export async function settingsView(body, box, section) {
   const out = h("div", {});
   const content = h("div", {});
   mount(body, out, content);
-  const draw = { email, sso, "shared-login": sharedLogin, "audit-webhook": webhook, "sign-in": signIn, health }[section] || email;
+  const draw = { "sign-up": signUp, email, sso, "shared-login": sharedLogin, "audit-webhook": webhook, "sign-in": signIn, health }[section] || email;
   try { await draw(content, out); } catch (err) { mount(out, message("error", err instanceof ApiError ? explain(err) : "Could not load this page.")); }
 }
 
@@ -176,6 +176,41 @@ async function webhook(c, out) {
       h("p", { class: "row" }, h("button", { class: "primary", type: "submit" }, "Save"),
         s.url ? h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api("/admin/audit-webhook/test", { method: "POST" })); mount(out, message("ok", "The receiver accepted a test event.")); }) }, "Send a test event") : null,
         s.url ? h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api("/admin/audit-webhook", { method: "DELETE" })); redraw(); }) }, "Remove") : null))));
+}
+
+async function signUp(c, out) {
+  const s = await api("/admin/signup");
+  const redraw = () => signUp(c, out);
+  const mode = choices("signup-mode", s.mode, [
+    ["invite_only", "Invitation only", "Only people with an invitation link can create an account. This is the safest choice."],
+    ["open", "Anyone can sign up", "Anyone who can reach the sign-in page can create an account with their email and a password."],
+    ["closed", "Closed", "Nobody can sign up, not even with an invitation. Administrators create every account."]]);
+  const hasEmail = !!state.config?.email;
+  mount(c,
+    h("div", { class: "card" }, h("h2", {}, "Who can create an account"),
+      h("p", { class: "hint" }, "Now: ", h("span", { class: `badge ${s.mode === "open" ? "warn" : "ok"}` }, { invite_only: "invitation only", open: "open to anyone", closed: "closed" }[s.mode])),
+      h("form", { onsubmit: action(out, async () => {
+        const domains = v("su-domains").split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
+        await withStepUp(() => api("/admin/signup", { method: "PUT", body: { mode: mode.value(), role: v("su-role") || null, domains, require_verified: document.getElementById("su-verified").checked } }));
+        await loadConfig();
+        mount(out, message("ok", "Registration settings saved."));
+        redraw();
+      }) },
+        mode.box,
+        h("div", { class: "subform" },
+          h("h3", {}, "When sign-up is open"),
+          h("p", { class: "hint" }, "These apply only to people who sign themselves up. Invitations carry their own role."),
+          h("label", { for: "su-role" }, "Role given to new people"),
+          h("select", { id: "su-role" }, h("option", { value: "" }, "No role (they can sign in but cannot do anything yet)"),
+            s.roles.map((r) => h("option", { value: r, selected: s.role === r }, r))),
+          h("p", { class: "hint" }, "Roles that can administer this service are never offered here."),
+          h("label", { for: "su-domains" }, "Only these email domains (optional)"),
+          h("textarea", { id: "su-domains", rows: "3", placeholder: "example.com\npartner.org" }, s.domains.join("\n")),
+          h("p", { class: "hint" }, "One per line. Leave empty to accept any address."),
+          h("label", { class: "check" }, h("input", { id: "su-verified", type: "checkbox", checked: s.require_verified, disabled: !hasEmail }), " Require a verified email before they can sign in"),
+          hasEmail ? null : h("p", { class: "hint" }, "Set up email first. Nobody could verify an address without it.")),
+        h("p", {}, h("button", { type: "submit", class: "primary" }, "Save")))),
+    s.mode === "open" ? h("p", { class: "callout" }, "Open sign-up lets anyone on the internet create an account. Consider limiting the email domains, requiring a verified email, and giving new people a role with few permissions.") : null);
 }
 
 async function signIn(c, out) {

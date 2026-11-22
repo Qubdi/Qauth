@@ -75,6 +75,15 @@ async def test_a_project_can_demand_two_step_when_the_instance_does_not(idp) -> 
     async with idp.factory() as s:
         (await s.get(User, user.id)).mfa_enabled = True
         await s.commit()
+    # having it set up is not enough: this session only proved one factor, so it must step up
+    url, query = await authorize(idp, client)
+    assert url.endswith("/account/two-step") and query["notice"] == "app_aal"
+    _, denied = await authorize(idp, client, prompt="none")
+    assert denied["error_description"] == "aal2_required"
+    async with idp.factory() as s:
+        for sess in (await s.execute(select(AuthSession))).scalars():
+            sess.aal = 2
+        await s.commit()
     assert (await authorize(idp, client))[0].endswith("/callback")
 
 

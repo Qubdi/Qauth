@@ -52,7 +52,7 @@ class BootstrapIn(Body):
 
 
 class RegisterIn(Body):
-    token: str = Field(max_length=512)
+    token: str | None = Field(default=None, max_length=512)  # none: open sign-up
     email: str = Field(max_length=320)
     password: str = Field(max_length=2048)
     display_name: str = Field(default="", max_length=200)
@@ -121,6 +121,8 @@ class MeOut(BaseModel):
     restricted: bool
     roles: list[dict[str, str]]
     step_up_fresh: bool
+    aal: int = 1  # assurance level of this session
+    aal_possible: int = 1  # 2 once two-step verification is set up
     impersonator_id: uuid.UUID | None = None
 
 
@@ -483,6 +485,13 @@ class ProjectPolicyIn(Body):
     mfa: str | None = Field(default=None, pattern="^(inherit|required|off)$")
     sso: SsoChoiceIn | None = None
     email: str | None = Field(default=None, pattern="^(inherit|own|off)$")
+
+
+class SignupIO(Body):
+    mode: str = Field(pattern="^(invite_only|open|closed)$")
+    role: str | None = Field(default=None, max_length=64)
+    domains: list[str] = Field(default_factory=list, max_length=100)
+    require_verified: bool = False
 
 
 class AppDefaultsIO(Body):

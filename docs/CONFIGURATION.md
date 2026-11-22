@@ -19,7 +19,7 @@ QauthConfig(secret_key="...", product="myapp", setup_token="...", trusted_proxie
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `signup_mode` | `"invite_only"` | `"invite_only"`: anyone with a valid invitation may register. `"closed"`: no registration at all, accounts are created by admins |
+| `signup_mode` | `"invite_only"` | The starting choice for who may register. `"invite_only"`: a valid invitation is needed. `"open"`: anyone may sign up with an email and password. `"closed"`: no registration at all, accounts are created by admins. An administrator can change it later (Registration in the web UI, `PUT /auth/admin/signup`); the saved choice then wins over this setting. See [REGISTRATION.md](REGISTRATION.md) |
 | `setup_token` | `None` | When set, `POST /auth/bootstrap` must send it. Always set this in production |
 | `invite_ttl_days` | `7` | Default life of an invitation |
 

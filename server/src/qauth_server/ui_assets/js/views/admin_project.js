@@ -9,7 +9,7 @@ import { action, state, withStepUp } from "../shell.js";
 const v = (id) => document.getElementById(id)?.value ?? "";
 
 /** A group of radio buttons; `current` is the saved value. Returns the element and a reader. */
-function choices(name, current, options) {
+export function choices(name, current, options) {
   const box = h("div", { class: "choices", role: "radiogroup" }, options.map(([value, title, text, extra]) =>
     h("label", { class: "choice" },
       h("input", { type: "radio", name, value, checked: value === current }),

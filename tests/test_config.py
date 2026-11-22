@@ -27,7 +27,7 @@ def test_short_secret_rejected() -> None:
 
 def test_unknown_signup_mode_rejected() -> None:
     with pytest.raises(ValueError, match="signup_mode"):
-        QauthConfig(secret_key=SECRET, signup_mode="open")
+        QauthConfig(secret_key=SECRET, signup_mode="anyone")
 
 
 def test_generated_secret_is_valid() -> None:

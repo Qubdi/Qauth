@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .assurance import AAL2
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError
@@ -182,11 +183,16 @@ class ProjectService:
         return None
 
     async def check_sign_in(
-        self, session: AsyncSession, client: OidcClient, user: User, auth_method: str
+        self, session: AsyncSession, client: OidcClient, user: User, auth_method: str, aal: int = 1
     ) -> str | None:
-        """Why this person may not be let into the project right now, or None."""
-        if await self.mfa_required(session, client) and not user.mfa_enabled:
-            return "two_step_required"
+        """Why this person may not be let into the project right now, or None. When two-step
+        verification is required, the session must have *proved* two factors (assurance level 2),
+        not merely belong to someone who has them set up."""
+        if await self.mfa_required(session, client):
+            if not user.mfa_enabled:
+                return "two_step_required"
+            if aal < AAL2:
+                return "aal2_required"
         if auth_method.startswith("sso:"):
             allowed = await self.allowed_providers(session, client)
             if allowed is not None and auth_method[4:] not in allowed:

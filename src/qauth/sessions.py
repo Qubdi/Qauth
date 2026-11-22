@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from webauthn.helpers import bytes_to_base64url
 
 from . import events
+from .assurance import level_for
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError, InvalidCredentials, InvalidToken, NotFound
@@ -120,8 +121,11 @@ class Sessions:
             )
 
         if (
-            cfg.require_verified_email
-            and not user.email_verified
+            not user.email_verified
+            and (
+                cfg.require_verified_email
+                or (user.self_registered and (await q.signup.settings(session))["require_verified"])
+            )
             and await q.email.enabled(session)
         ):
             await session.commit()
@@ -303,6 +307,7 @@ class Sessions:
             ip=ctx.ip[:64],
             idp_sid=idp_sid,
             auth_method=method[:64],
+            aal=level_for(method),
         )
         session.add(sess)
         await session.flush()
@@ -470,6 +475,7 @@ class Sessions:
             impersonator_id=sess.impersonator_id if sess else None,
             mfa_enabled=user.mfa_enabled,
             must_change_password=user.must_change_password,
+            aal=sess.aal if sess else 1,
             restricted=restricted,
         )
 
