@@ -54,7 +54,7 @@ function overview(body) {
       h("ul", { class: "checklist", role: "list" },
         step(u.mfa_enabled, "Two-step verification", u.mfa_enabled ? "A second step protects your sign-in." : "Add a second step so a stolen password is not enough.", "/account/two-step"),
         step(!u.must_change_password, "Your own password", u.must_change_password ? "You are using a temporary password. Choose your own." : "You chose your own password.", "/account/security"),
-        step(u.email_verified || !state.config?.email, "Verified email", u.email_verified ? "Your address is confirmed." : "Confirm your address so you can recover your account.", "/account"))),
+        state.config?.email || u.email_verified ? step(u.email_verified, "Verified email", u.email_verified ? "Your address is confirmed." : "Confirm your address so you can recover your account.", "/account") : null)),
     u.is_admin ? h("div", { class: "card" }, h("h2", {}, "Set up this instance"),
       h("p", { class: "hint" }, "Optional steps that make sign-in easier and safer for everyone."),
       h("ul", { class: "checklist", role: "list" },

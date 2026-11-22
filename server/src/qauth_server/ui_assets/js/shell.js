@@ -171,7 +171,7 @@ export function action(box, fn, { ok } = {}) {
     event.preventDefault();
     if (button) button.disabled = true;
     try { const result = await fn(event); if (ok) mount(box, message("ok", ok)); return result; }
-    catch (err) { mount(box, message("error", err instanceof ApiError ? explain(err) : String(err.message || err))); }
+    catch (err) { mount(box, message("error", err instanceof ApiError ? explain(err) : String(err.message || err))); box.scrollIntoView?.({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }
     finally { if (button) button.disabled = false; }
   };
 }

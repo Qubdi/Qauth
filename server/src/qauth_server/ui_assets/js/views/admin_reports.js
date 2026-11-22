@@ -1,18 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Reports: who is here, how they sign in, how strong that sign-in is, what the apps use.
-import { h, mount, message, stat, fmt } from "../dom.js";
+import { h, mount, message, stat, fmt, eventName } from "../dom.js";
 import { api, ApiError } from "../api.js";
 import { explain } from "../strings.js";
 import { state } from "../shell.js";
 
 const PERIODS = [7, 30, 90];
-const EVENT_NAMES = {
-  "auth.sign_in": "Signed in", "auth.sign_in_failed": "Failed sign-in", "auth.lockout": "Locked out",
-  "user.registered": "Registered", "invitation.created": "Invitation created", "invitation.redeemed": "Invitation used",
-  "auth.step_up": "Confirmed password again", "mfa.enrolled": "Two-step turned on", "mfa.failed": "Wrong two-step code",
-  "password.changed": "Password changed", "oidc.token_issued": "App sign-in", "session.revoked": "Device signed out",
-};
-const label = (e) => EVENT_NAMES[e] || (e.replace(/[._]/g, " ").replace(/^./, (c) => c.toUpperCase()));
+const label = eventName;
 const METHODS = { password: "Password", sso: "Single sign-on" };
 
 function bars(days) {

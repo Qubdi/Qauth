@@ -414,6 +414,7 @@ test("roles, a person's page, administrator rights, support sign-in and deleting
 
   // create a person, open their page, give and take away the role
   await page.goto("/admin");
+  await page.getByText("Add an account").click();
   await page.getByLabel("Email", { exact: true }).fill("eve@example.com");
   await page.locator("#new-name").fill("Eve Adams");
   await page.locator("#new-pw").fill(PASSWORD);
