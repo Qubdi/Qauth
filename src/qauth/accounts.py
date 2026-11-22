@@ -39,7 +39,7 @@ INVITE_PREFIX = "qi_"
 
 def normalize_email(email: str) -> str:
     value = email.strip().lower()
-    if len(value) > 320 or not _EMAIL.match(value):
+    if len(value) > 320 or "\x00" in value or not _EMAIL.match(value):
         raise AuthError("invalid_email", status=422)
     return value
 
@@ -282,7 +282,7 @@ class Accounts:
         return User(
             id=uuid.uuid4(),
             email=email,
-            display_name=display_name.strip()[:200],
+            display_name=display_name.replace("\x00", "").strip()[:200],
             password_hash=None if password is None else self.q.hasher.hash(password),
             is_admin=is_admin,
             must_change_password=must_change_password,
@@ -437,7 +437,7 @@ class Accounts:
         user = await session.get(User, user_id, with_for_update=True)
         if user is None:
             raise NotFound("user_not_found")
-        user.display_name = display_name.strip()[:200]
+        user.display_name = display_name.replace("\x00", "").strip()[:200]
         self.q.audit.write(
             session,
             Events.USER_UPDATED,
@@ -460,6 +460,7 @@ class Accounts:
     ) -> tuple[list[User], int]:
         """Users newest first, with the total number matching (for paging)."""
         where = []
+        search = (search or "").replace("\x00", "")
         if search:
             where.append(
                 or_(
@@ -488,6 +489,8 @@ class Accounts:
         return list(rows), total
 
     async def get_by_email(self, session: AsyncSession, email: str) -> User | None:
+        if "\x00" in email:  # Postgres refuses NUL in text, SQLite's LIKE stops at it
+            return None
         return (
             await session.execute(select(User).where(User.email == email.strip().lower()))
         ).scalar_one_or_none()

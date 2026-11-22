@@ -1,0 +1,55 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Versioning and upgrades
+
+Every product that embeds qauth runs qauth's schema in its own database, so a breaking change hits every product. These rules keep that manageable.
+
+## Pre-release warning
+
+qauth `0.1.0` is **not published yet**. Until the first release tag, the initial migration (`0001_initial_schema`) is still being edited as the design settles. **Do not run a pre-release build against data you keep.** From the first tag on, a released migration is never edited.
+
+## Semantic versioning
+
+| Change | Version |
+|---|---|
+| Bug fix, no schema change | patch |
+| New feature, new optional setting, additive migration (new table or nullable column) | minor |
+| Removing or renaming a table, column, endpoint, error code, setting or public Python name; a behavior change that needs product code to change | major |
+
+Before 1.0, minor releases may include breaking changes, and the changelog says so first.
+
+## How the schema is upgraded
+
+- qauth keeps its own Alembic history in the table `qauth_alembic_version`, so it never mixes with a product's migrations.
+- Upgrade at deploy time, before the new application version starts:
+
+  ```bash
+  qauth migrate                       # from the CLI
+  ```
+  ```python
+  await migrate(engine)               # or from your own startup code
+  ```
+  A product that runs its own Alembic flow can call `qauth.migrations.upgrade(connection)` from one of its revisions.
+- Migrations only touch tables whose names start with `qauth_`.
+- Running `migrate` again is harmless.
+- Downgrades exist for development. In production, restore from a backup instead.
+
+## Safe rollouts
+
+A migration that changes existing data is split over two releases ("expand, then contract"):
+
+1. **Release N** adds the new column or table and writes to both old and new. Old code keeps working.
+2. **Release N+1** stops reading the old one. A later major release removes it.
+
+This lets a product roll back one version without a database restore, and lets several instances run different patch versions during a rolling deploy.
+
+## What a product should do on upgrade
+
+1. Read the changelog entry for every version between the old and the new.
+2. Run `qauth migrate` against a copy of production data first.
+3. Run the product's own tests, in particular any that use `kit.require(...)` and `kit.Principal`.
+4. Deploy: migrate, then roll out the application.
+5. If the changelog lists a new permission, register it (`q.registry.register(...)`) and decide which roles get it.
+
+## Compatibility promises
+
+Stable from 1.0: the names in `qauth`, `qauth.fastapi`, `qauth.migrations`; the HTTP paths, request fields and error codes documented in [ERRORS.md](ERRORS.md); the CLI commands; the `QauthConfig` fields. Internal modules (`qauth.models`, `qauth.stores.*`, everything with a leading underscore) may change in a minor release, so read tables through the documented services, not directly.

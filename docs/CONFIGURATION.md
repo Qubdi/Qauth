@@ -1,0 +1,111 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Configuration reference
+
+All settings are fields of `QauthConfig`. Only `secret_key` is required.
+
+```python
+QauthConfig(secret_key="...", product="myapp", setup_token="...", trusted_proxies=("10.0.0.0/8",))
+```
+
+## Identity and secrets
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `secret_key` | required, at least 16 characters | Encrypts MFA secrets and signing keys at rest and keys the failed-login hashes. Keep it stable and secret. Losing it makes stored MFA secrets and keys unreadable (people must re-enroll, new keys are created). Generate one with `QauthConfig.generate_secret()` |
+| `issuer` | `"qauth"` | The `iss` claim of access tokens |
+| `product` | `"app"` | Name recorded in every audit row |
+
+## Registration
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `signup_mode` | `"invite_only"` | `"invite_only"`: anyone with a valid invitation may register. `"closed"`: no registration at all, accounts are created by admins |
+| `setup_token` | `None` | When set, `POST /auth/bootstrap` must send it. Always set this in production |
+| `invite_ttl_days` | `7` | Default life of an invitation |
+
+## Sessions
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `access_ttl` | `600` s | Life of an access token |
+| `refresh_ttl` | 30 days | Life of a session's refresh token |
+| `idle_timeout` | 14 days | A session unused for this long ends |
+| `refresh_grace` | `10` s | A just-rotated refresh token may be replayed this long (tabs restored together) |
+| `refresh_grace_max_replays` | `3` | How many replays inside the grace window before it counts as theft |
+| `last_seen_interval` | `300` s | How often `last_seen` is written at most |
+| `max_sessions` | `None` | Limit of concurrent sessions per person; the oldest is ended. `None` is unlimited, `1` allows one device |
+
+## Passwords and lockout
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `password_min_length` | `10` | Minimum length (rules: `min_length`, `too_long`, `contains_email_name`, `too_common`, `all_same_char`) |
+| `login_attempts` | `10` | Failures per account and address inside `login_window` before a lockout |
+| `login_window` | `300` s | The counting window |
+| `account_ceiling_multiplier` | `5` | Failures per account across all addresses, as a multiple of `login_attempts`. The owner's usual address is exempt |
+| `lockout_seconds` | `900` | How long a lockout lasts |
+| `known_address_days` | `30` | How long a successful sign-in address counts as "usual" |
+| `rate_limit_per_minute` | `30` | Sign-in attempts per address per minute, any outcome |
+| `redeem_attempts` | `10` | Invitation redemptions per address per window |
+
+## MFA and step-up
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `mfa_admins_required` | `True` | MFA is mandatory for instance admins and holders of `mfa_required_roles` |
+| `mfa_required_roles` | `{"owner", "admin"}` | Roles that make MFA mandatory |
+| `mfa_grace_days` | `7` | Time to enroll before the session is restricted to enrollment |
+| `mfa_attempts` | `5` | Wrong codes before MFA locks (a separate counter from passwords) |
+| `mfa_ticket_ttl` | `300` s | Life of the ticket between the password step and the code step |
+| `totp_issuer` | `"Qauth"` | Name shown in the authenticator app |
+| `step_up_ttl` | `300` s | How long a step-up stays fresh (a route may demand less with `require_step_up(max_age=...)`) |
+
+## API tokens
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `api_token_prefix` | `"q"` | Tokens look like `q_<prefix>_<secret>`. Change it per product if you want to tell them apart |
+
+## Redis (optional)
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `redis_url` | `None` | Enables Redis for counters, one-time marks and the revocation cache. Without it everything runs on Postgres |
+| `redis_prefix` | `"qauth:"` | Key prefix |
+| `revocation_cache_ttl` | `60` s | Cap on how long an "active" cache entry lives |
+| `redis_cooldown` | `5.0` s | After a Redis failure, skip Redis for this long and use Postgres |
+
+Install with `pip install qauth[redis]`.
+
+## Network
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `trusted_proxies` | `()` | IP addresses or CIDR ranges whose `X-Forwarded-For` header is believed. With none, the socket address is used. Set it to exactly your proxies, or clients can choose their own address |
+
+## Audit
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `audit_retention_days` | `365` | Used by `qauth purge-audit` and `qauth maintenance` |
+
+## `AuthKit` options
+
+```python
+AuthKit(q, get_session, prefix="/auth", cookie_secure=True, refresh_in_body=False)
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `prefix` | `"/auth"` | Where the router is mounted |
+| `cookie_secure` | `True` | Refresh cookie is `Secure` and `__Host-` prefixed. Set `False` only for plain-http development. It is never guessed from the request, because behind a TLS-terminating proxy the app sees `http` |
+| `refresh_in_body` | `False` | Return and accept the refresh token in JSON, for non-browser clients. Browsers should keep the cookie |
+
+## Environment variables (CLI)
+
+| Variable | Meaning |
+|---|---|
+| `QAUTH_DATABASE_URL` | SQLAlchemy async URL |
+| `QAUTH_SECRET_KEY` | The same secret the application uses |
+| `QAUTH_REDIS_URL` | Optional |
+| `QAUTH_PRODUCT` | Name recorded in audit rows (default `cli`) |

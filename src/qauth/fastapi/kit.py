@@ -82,7 +82,7 @@ class AuthKit:
         get_session: Callable[..., Any],
         *,
         prefix: str = "/auth",
-        cookie_secure: bool | None = None,
+        cookie_secure: bool = True,
         refresh_in_body: bool = False,
     ) -> None:
         self.q = q
@@ -181,7 +181,9 @@ class AuthKit:
     # ---- cookies ----
 
     def _is_secure(self, request: Request) -> bool:
-        return self._secure if self._secure is not None else request.url.scheme == "https"
+        # Explicit on purpose: behind a TLS-terminating proxy the app sees "http", so guessing
+        # from the request scheme would silently drop the Secure flag in production.
+        return self._secure
 
     def _names(self, request: Request) -> tuple[str, str]:
         if self._is_secure(request):  # __Host- pins the cookie to this host, over https, at "/"

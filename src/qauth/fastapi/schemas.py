@@ -4,7 +4,26 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+
+def _reject_nul(value: object) -> None:
+    if isinstance(value, str) and "\x00" in value:
+        raise ValueError("NUL characters are not allowed")
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            _reject_nul(item)
+
+
+class Body(BaseModel):
+    """Base for request bodies. A NUL character is valid JSON but breaks databases (Postgres
+    refuses it, SQLite's LIKE stops at it), so no field may contain one."""
+
+    @model_validator(mode="after")
+    def _no_nul(self) -> Body:
+        for value in self.__dict__.values():
+            _reject_nul(value)
+        return self
 
 
 class ConfigOut(BaseModel):
@@ -15,14 +34,14 @@ class ConfigOut(BaseModel):
     sso: list[str]
 
 
-class BootstrapIn(BaseModel):
+class BootstrapIn(Body):
     email: str = Field(max_length=320)
     password: str = Field(max_length=2048)
     display_name: str = Field(default="", max_length=200)
     setup_token: str | None = Field(default=None, max_length=512)
 
 
-class RegisterIn(BaseModel):
+class RegisterIn(Body):
     token: str = Field(max_length=512)
     email: str = Field(max_length=320)
     password: str = Field(max_length=2048)
@@ -38,7 +57,7 @@ class UserOut(BaseModel):
     must_change_password: bool
 
 
-class LoginIn(BaseModel):
+class LoginIn(Body):
     email: str = Field(max_length=320)
     password: str = Field(max_length=2048)
 
@@ -58,16 +77,16 @@ class MfaRequiredOut(BaseModel):
     mfa_ticket: str
 
 
-class MfaVerifyIn(BaseModel):
+class MfaVerifyIn(Body):
     ticket: str = Field(max_length=4096)
     code: str = Field(max_length=64)
 
 
-class RefreshIn(BaseModel):
+class RefreshIn(Body):
     refresh_token: str | None = Field(default=None, max_length=512)
 
 
-class ChangePasswordIn(BaseModel):
+class ChangePasswordIn(Body):
     current_password: str = Field(max_length=2048)
     new_password: str = Field(max_length=2048)
     mfa_code: str | None = Field(default=None, max_length=64)
@@ -95,7 +114,7 @@ class EnrollOut(BaseModel):
     uri: str
 
 
-class CodeIn(BaseModel):
+class CodeIn(Body):
     code: str = Field(max_length=64)
 
 
@@ -103,12 +122,12 @@ class RecoveryCodesOut(BaseModel):
     recovery_codes: list[str]
 
 
-class DisableMfaIn(BaseModel):
+class DisableMfaIn(Body):
     password: str = Field(max_length=2048)
     code: str = Field(max_length=64)
 
 
-class StepUpIn(BaseModel):
+class StepUpIn(Body):
     password: str = Field(max_length=2048)
     mfa_code: str | None = Field(default=None, max_length=64)
 
@@ -118,7 +137,7 @@ class StepUpOut(BaseModel):
     valid_for: int
 
 
-class InvitationIn(BaseModel):
+class InvitationIn(Body):
     role: str | None = Field(default=None, max_length=64)
     scope_type: str = Field(default="instance", max_length=64)
     scope_id: str = Field(default="", max_length=128)
@@ -142,7 +161,7 @@ class InvitationOut(BaseModel):
     token: str | None = None  # shown once, at creation
 
 
-class ApiTokenIn(BaseModel):
+class ApiTokenIn(Body):
     name: str = Field(max_length=120)
     scopes: list[str] = Field(min_length=1, max_length=100)
     bound_scope_type: str | None = Field(default=None, max_length=64)
@@ -180,14 +199,14 @@ class AdminUserPage(BaseModel):
     total: int
 
 
-class AdminUserCreateIn(BaseModel):
+class AdminUserCreateIn(Body):
     email: str = Field(max_length=320)
     password: str | None = Field(default=None, max_length=2048)
     display_name: str = Field(default="", max_length=200)
     is_admin: bool = False
 
 
-class AdminUserPatchIn(BaseModel):
+class AdminUserPatchIn(Body):
     display_name: str | None = Field(default=None, max_length=200)
     is_admin: bool | None = None
 
@@ -234,7 +253,7 @@ class HistoryPage(BaseModel):
     next_before_id: int | None
 
 
-class RoleAssignmentIn(BaseModel):
+class RoleAssignmentIn(Body):
     user_id: uuid.UUID
     role: str = Field(max_length=64)
     scope_type: str = Field(default="instance", max_length=64)

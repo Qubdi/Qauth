@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .audit import NO_CONTEXT, Actor, Events
+from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .authz import Scope
 from .config import RequestContext
 from .errors import AuthError, Forbidden, InvalidToken, NotFound
@@ -185,6 +185,45 @@ class ApiTokens:
                 (ApiToken.expires_at.is_(None)) | (ApiToken.expires_at > now),
             )
         return list((await session.execute(stmt)).scalars().all())
+
+    async def revoke_all_for_user(
+        self,
+        session: AsyncSession,
+        user_id: uuid.UUID,
+        *,
+        reason: str,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+        commit: bool = True,
+    ) -> int:
+        """Revoke every active token a person owns (a compromised account must not keep working
+        through its tokens). Returns how many were revoked."""
+        rows = (
+            (
+                await session.execute(
+                    select(ApiToken)
+                    .where(ApiToken.user_id == user_id, ApiToken.revoked_at.is_(None))
+                    .with_for_update()
+                )
+            )
+            .scalars()
+            .all()
+        )
+        now = self.q.clock()
+        for row in rows:
+            row.revoked_at = now
+            self.q.audit.write(
+                session,
+                Events.API_TOKEN_REVOKED,
+                actor=actor,
+                ctx=ctx,
+                target_type="api_token",
+                target_id=str(row.id),
+                details={"owner": str(user_id), "reason": reason},
+            )
+        if commit:
+            await session.commit()
+        return len(rows)
 
     async def revoke(
         self,

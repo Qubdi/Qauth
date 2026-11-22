@@ -5,9 +5,9 @@ makes the write durable. Rows are locked while updated, so concurrent requests c
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -102,6 +102,17 @@ class DbThrottleStore:
 
     async def reset(self, session: AsyncSession, key: str) -> None:
         await session.execute(delete(ThrottleCounter).where(ThrottleCounter.key == key))
+
+    async def purge(self, session: AsyncSession, now: datetime, idle_seconds: int) -> int:
+        """Housekeeping: drop counters that are neither locked nor touched for `idle_seconds`.
+        Without this, random emails or addresses would grow the table without bound."""
+        result = await session.execute(
+            delete(ThrottleCounter).where(
+                ThrottleCounter.window_start < now - timedelta(seconds=idle_seconds),
+                or_(ThrottleCounter.locked_until.is_(None), ThrottleCounter.locked_until <= now),
+            )
+        )
+        return int(result.rowcount or 0)  # type: ignore[attr-defined]
 
 
 class _Retry(Exception):
