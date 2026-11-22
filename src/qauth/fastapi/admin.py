@@ -5,6 +5,7 @@ import uuid
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request, Response
+from pydantic import AfterValidator
 
 from ..audit import Actor, audit_to_csv
 from ..authz import Scope
@@ -14,6 +15,15 @@ from ..principal import Principal
 from . import schemas as sc
 
 MAX_EXPORT_ROWS = 10_000
+
+
+def _no_nul(value: str) -> str:
+    if "\x00" in value:
+        raise ValueError("NUL characters are not allowed")
+    return value
+
+
+Text = Annotated[str, AfterValidator(_no_nul)]
 
 
 def _admin_out(u: User) -> sc.AdminUserOut:
@@ -88,7 +98,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     async def list_users(
         _: Manager,
         session: SessionDep,
-        search: Annotated[str | None, Query(max_length=100)] = None,
+        search: Annotated[Text | None, Query(max_length=100)] = None,
         status: Annotated[str | None, Query(pattern="^(active|disabled)$")] = None,
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
         offset: Annotated[int, Query(ge=0)] = 0,
@@ -161,12 +171,22 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.post("/users/{user_id}/force-signout", status_code=204)
     async def force_signout(
-        user_id: uuid.UUID, manager: Manager, session: SessionDep, ctx: CtxDep
+        user_id: uuid.UUID,
+        manager: Manager,
+        session: SessionDep,
+        ctx: CtxDep,
+        include_api_tokens: bool = True,
     ) -> Response:
+        """End all of a person's sessions and, by default, revoke their API tokens too (the usual
+        reason for a forced sign-out is a compromised account)."""
         user = await target_of(session, manager, user_id)
         await q.sessions.revoke_user_sessions(
             session, user.id, "forced_by_admin", ctx=ctx, actor=actor_of(manager)
         )
+        if include_api_tokens:
+            await q.api_tokens.revoke_all_for_user(
+                session, user.id, reason="forced_by_admin", actor=actor_of(manager), ctx=ctx
+            )
         return Response(status_code=204)
 
     @router.post("/users/{user_id}/reset-mfa", status_code=204)
@@ -236,8 +256,8 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         request: Request,
         principal: Annotated[Principal, Depends(kit._current)],
         session: SessionDep,
-        scope_type: Annotated[str | None, Query(max_length=64)] = None,
-        scope_id: Annotated[str | None, Query(max_length=128)] = None,
+        scope_type: Annotated[Text | None, Query(max_length=64)] = None,
+        scope_id: Annotated[Text | None, Query(max_length=128)] = None,
     ) -> Principal:
         """`qauth.audit.read` at the instance sees everything. At a scope it sees that scope."""
         where = Scope(scope_type, scope_id or "") if scope_type else Scope()
@@ -253,12 +273,12 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     async def read_audit(
         _: AuditReader,
         session: SessionDep,
-        event: Annotated[str | None, Query(max_length=64)] = None,
+        event: Annotated[Text | None, Query(max_length=64)] = None,
         outcome: Annotated[str | None, Query(pattern="^(success|failure)$")] = None,
-        actor_id: Annotated[str | None, Query(max_length=64)] = None,
-        target_id: Annotated[str | None, Query(max_length=64)] = None,
-        scope_type: Annotated[str | None, Query(max_length=64)] = None,
-        scope_id: Annotated[str | None, Query(max_length=128)] = None,
+        actor_id: Annotated[Text | None, Query(max_length=64)] = None,
+        target_id: Annotated[Text | None, Query(max_length=64)] = None,
+        scope_type: Annotated[Text | None, Query(max_length=64)] = None,
+        scope_id: Annotated[Text | None, Query(max_length=128)] = None,
         before_id: Annotated[int | None, Query(ge=1)] = None,
         limit: Annotated[int, Query(ge=1, le=500)] = 100,
     ) -> sc.AuditPage:
@@ -283,10 +303,10 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         _: AuditReader,
         session: SessionDep,
         format: Annotated[str, Query(pattern="^(csv|json)$")] = "csv",
-        event: Annotated[str | None, Query(max_length=64)] = None,
+        event: Annotated[Text | None, Query(max_length=64)] = None,
         outcome: Annotated[str | None, Query(pattern="^(success|failure)$")] = None,
-        scope_type: Annotated[str | None, Query(max_length=64)] = None,
-        scope_id: Annotated[str | None, Query(max_length=128)] = None,
+        scope_type: Annotated[Text | None, Query(max_length=64)] = None,
+        scope_id: Annotated[Text | None, Query(max_length=128)] = None,
     ) -> Response:
         rows = await fetch_audit(
             session,

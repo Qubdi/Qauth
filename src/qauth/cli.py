@@ -19,6 +19,7 @@ import getpass
 import os
 import sys
 from collections.abc import Sequence
+from datetime import timedelta
 
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -27,8 +28,8 @@ from . import Qauth, QauthConfig
 from .audit import Actor, Events
 from .errors import AuthError
 from .migrations import migrate
-from .models import RefreshToken
-from .stores.db import DbEphemeralStore
+from .models import KnownAddress, RefreshToken
+from .stores.db import DbEphemeralStore, DbThrottleStore
 
 CLI_ACTOR = Actor("system", "cli", "")
 
@@ -126,10 +127,19 @@ async def _command(q: Qauth, session: AsyncSession, args: argparse.Namespace) ->
         tokens = await session.execute(
             delete(RefreshToken).where(RefreshToken.expires_at <= q.clock())
         )
+        idle = max(q.config.login_window, q.config.lockout_seconds) * 2
+        counters = await DbThrottleStore().purge(session, q.clock(), idle)
+        known = await session.execute(
+            delete(KnownAddress).where(
+                KnownAddress.last_success < q.clock() - timedelta(days=q.config.known_address_days)
+            )
+        )
         await session.commit()
         print(
             f"removed {audit} audit row(s), {ephemeral} expired mark(s), "
-            f"{tokens.rowcount} expired refresh token(s)"  # type: ignore[attr-defined]
+            f"{tokens.rowcount} expired refresh token(s), "  # type: ignore[attr-defined]
+            f"{counters} idle throttle counter(s), "
+            f"{known.rowcount} stale known address(es)"  # type: ignore[attr-defined]
         )
     return 0
 
