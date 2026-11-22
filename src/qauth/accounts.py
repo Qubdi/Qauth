@@ -1,0 +1,406 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Accounts: bootstrap, admin-created users and registration through invitations.
+
+These are service operations. Who may call them (`qauth.user.manage`, `qauth.invitation.manage`)
+is enforced by the HTTP layer and by products through `rbac.require`.
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from datetime import timedelta
+from typing import TYPE_CHECKING
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from . import events
+from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
+from .config import RequestContext
+from .errors import AuthError, Conflict, Forbidden, NotFound
+from .models import (
+    InstanceSetting,
+    Invitation,
+    InvitationRedemption,
+    RoleAssignment,
+    User,
+)
+from .tokens import hash_token, new_opaque_token, tokens_equal
+
+if TYPE_CHECKING:
+    from .app import Qauth
+
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+INVITE_PREFIX = "qi_"
+
+
+def normalize_email(email: str) -> str:
+    value = email.strip().lower()
+    if len(value) > 320 or not _EMAIL.match(value):
+        raise AuthError("invalid_email", status=422)
+    return value
+
+
+class InvitationInvalid(AuthError):
+    """Unknown, expired, revoked, used-up or wrongly bound: all answer the same."""
+
+    code = "invitation_invalid"
+    status = 400
+
+
+def _user_actor(user: User) -> Actor:
+    return Actor("user", str(user.id), user.email)
+
+
+class Accounts:
+    def __init__(self, q: Qauth) -> None:
+        self.q = q
+
+    # ---- bootstrap ----
+
+    async def bootstrap(
+        self,
+        session: AsyncSession,
+        *,
+        email: str,
+        password: str,
+        display_name: str = "",
+        setup_token: str | None = None,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> User:
+        """Create the first user, who becomes the instance admin. Works only once: the claim on
+        the `bootstrapped` setting is a unique row, so two parallel calls cannot both win."""
+        cfg = self.q.config
+        expected = cfg.setup_token
+        if expected is not None and not (
+            setup_token is not None and tokens_equal(setup_token, expected)
+        ):
+            self.q.audit.write(
+                session,
+                Events.BOOTSTRAP,
+                outcome="failure",
+                ctx=ctx,
+                details={"reason": "setup_token"},
+            )
+            await session.commit()
+            raise Forbidden("setup_token_invalid")
+        email = normalize_email(email)
+        self.q.policy.assert_ok(password, email)
+        if (await session.execute(select(func.count()).select_from(User))).scalar_one() > 0:
+            raise Forbidden("signup_disabled")
+        try:
+            async with session.begin_nested():
+                session.add(InstanceSetting(key="bootstrapped", value=True))
+        except IntegrityError:
+            raise Forbidden("signup_disabled") from None
+        user = self._new_user(email, password, display_name, is_admin=True)
+        session.add(user)
+        await session.flush()
+        self.q.audit.write(
+            session,
+            Events.BOOTSTRAP,
+            actor=_user_actor(user),
+            ctx=ctx,
+            target_type="user",
+            target_id=str(user.id),
+        )
+        await session.commit()
+        return user
+
+    # ---- admin-created ----
+
+    async def create_user(
+        self,
+        session: AsyncSession,
+        *,
+        email: str,
+        password: str | None,
+        display_name: str = "",
+        is_admin: bool = False,
+        must_change_password: bool = True,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> User:
+        """Create an account directly. With a password it is a temporary one by default, so the
+        person must choose their own at first sign-in. Without a password only SSO can sign in."""
+        email = normalize_email(email)
+        if password is not None:
+            self.q.policy.assert_ok(password, email)
+        user = self._new_user(
+            email,
+            password,
+            display_name,
+            is_admin=is_admin,
+            must_change_password=must_change_password and password is not None,
+        )
+        session.add(user)
+        try:
+            await session.flush()
+        except IntegrityError:
+            await session.rollback()
+            raise Conflict("email_taken") from None
+        self.q.audit.write(
+            session,
+            Events.CREATED_BY_ADMIN,
+            actor=actor,
+            ctx=ctx,
+            target_type="user",
+            target_id=str(user.id),
+            details={"is_admin": is_admin},
+        )
+        await session.commit()
+        return user
+
+    # ---- registration with an invitation ----
+
+    async def register(
+        self,
+        session: AsyncSession,
+        *,
+        token: str,
+        email: str,
+        password: str,
+        display_name: str = "",
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> User:
+        """Redeem an invitation. The use count, the new user and its role are written in one
+        transaction under a row lock, so a one-use invitation has exactly one winner."""
+        cfg = self.q.config
+        if cfg.signup_mode == "closed":
+            raise Forbidden("signup_disabled")
+        now = self.q.clock()
+        await self._rate_limit_redemptions(session, ctx)
+        email = normalize_email(email)
+        self.q.policy.assert_ok(password, email)  # a weak password never burns an invitation
+
+        inv = (
+            await session.execute(
+                select(Invitation)
+                .where(Invitation.token_hash == hash_token(token))
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        reason = None
+        if inv is None:
+            reason = "unknown"
+        elif inv.revoked_at is not None:
+            reason = "revoked"
+        elif inv.expires_at <= now:
+            reason = "expired"
+        elif inv.uses >= inv.max_uses:
+            reason = "used_up"
+        elif inv.email is not None and inv.email != email:
+            reason = "email_mismatch"
+        if reason is not None:
+            self.q.audit.write(
+                session,
+                Events.INVITATION_REJECTED,
+                outcome="failure",
+                ctx=ctx,
+                target_type="invitation",
+                target_id=str(inv.id) if inv else "",
+                details={"reason": reason},
+                identifier=email,
+            )
+            await session.commit()
+            raise InvitationInvalid()
+        assert inv is not None
+
+        user = self._new_user(email, password, display_name, is_admin=inv.make_admin)
+        session.add(user)
+        try:
+            await session.flush()
+        except IntegrityError:
+            await session.rollback()  # nothing consumed
+            raise Conflict("email_taken") from None
+        inv.uses += 1
+        session.add(InvitationRedemption(invitation_id=inv.id, user_id=user.id, redeemed_at=now))
+        assigned = False
+        if inv.role:
+            session.add(
+                RoleAssignment(
+                    user_id=user.id, role=inv.role, scope_type=inv.scope_type, scope_id=inv.scope_id
+                )
+            )
+            assigned = True
+        self.q.audit.write(
+            session,
+            Events.REGISTERED,
+            actor=_user_actor(user),
+            ctx=ctx,
+            target_type="user",
+            target_id=str(user.id),
+            details={"invitation_id": str(inv.id), "role": inv.role, "is_admin": inv.make_admin},
+        )
+        self.q.audit.write(
+            session,
+            Events.INVITATION_REDEEMED,
+            actor=_user_actor(user),
+            ctx=ctx,
+            target_type="invitation",
+            target_id=str(inv.id),
+        )
+        await session.commit()
+        if assigned:
+            await self.q.events.emit(
+                events.ROLE_CHANGED,
+                user_id=user.id,
+                role=inv.role,
+                scope_type=inv.scope_type,
+                scope_id=inv.scope_id,
+                action="assigned",
+            )
+        return user
+
+    async def _rate_limit_redemptions(self, session: AsyncSession, ctx: RequestContext) -> None:
+        cfg = self.q.config
+        key = "redeem:" + self.q.keyed.hash(ctx.ip or "unknown")
+        count = await self.q.stores.throttle.hit(
+            session, key, window=cfg.login_window, now=self.q.clock()
+        )
+        await session.commit()
+        if count > cfg.redeem_attempts:
+            raise AuthError("rate_limited", status=429, retry_after=cfg.login_window)
+
+    # ---- helpers ----
+
+    def _new_user(
+        self,
+        email: str,
+        password: str | None,
+        display_name: str,
+        *,
+        is_admin: bool,
+        must_change_password: bool = False,
+    ) -> User:
+        cfg = self.q.config
+        now = self.q.clock()
+        return User(
+            id=uuid.uuid4(),
+            email=email,
+            display_name=display_name.strip()[:200],
+            password_hash=None if password is None else self.q.hasher.hash(password),
+            is_admin=is_admin,
+            must_change_password=must_change_password,
+            mfa_grace_until=(now + timedelta(days=cfg.mfa_grace_days)) if is_admin else None,
+            created_at=now,
+        )
+
+    async def get_by_email(self, session: AsyncSession, email: str) -> User | None:
+        return (
+            await session.execute(select(User).where(User.email == email.strip().lower()))
+        ).scalar_one_or_none()
+
+    async def get(self, session: AsyncSession, user_id: uuid.UUID) -> User:
+        user = await session.get(User, user_id)
+        if user is None:
+            raise NotFound("user_not_found")
+        return user
+
+
+class Invitations:
+    def __init__(self, q: Qauth) -> None:
+        self.q = q
+
+    async def create(
+        self,
+        session: AsyncSession,
+        *,
+        role: str | None = None,
+        scope_type: str = "instance",
+        scope_id: str = "",
+        make_admin: bool = False,
+        email: str | None = None,
+        ttl_days: int | None = None,
+        max_uses: int = 1,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> tuple[Invitation, str]:
+        """Returns the invitation and its link token. The token is shown once; only its hash is
+        stored."""
+        cfg = self.q.config
+        if role is not None and not self.q.registry.has_role(role):
+            raise AuthError("unknown_role", status=422)
+        if not 1 <= max_uses <= 10_000:
+            raise AuthError("invalid_max_uses", status=422)
+        days = cfg.invite_ttl_days if ttl_days is None else ttl_days
+        if not 0 < days <= 365:
+            raise AuthError("invalid_ttl", status=422)
+        token = INVITE_PREFIX + new_opaque_token()
+        now = self.q.clock()
+        inv = Invitation(
+            token_hash=hash_token(token),
+            email=normalize_email(email) if email else None,
+            role=role,
+            scope_type=scope_type,
+            scope_id=scope_id,
+            make_admin=make_admin,
+            expires_at=now + timedelta(days=days),
+            max_uses=max_uses,
+            created_by=uuid.UUID(actor.id) if actor.id else None,
+            created_at=now,
+        )
+        session.add(inv)
+        await session.flush()
+        self.q.audit.write(
+            session,
+            Events.INVITATION_CREATED,
+            actor=actor,
+            ctx=ctx,
+            target_type="invitation",
+            target_id=str(inv.id),
+            details={
+                "role": role,
+                "make_admin": make_admin,
+                "max_uses": max_uses,
+                "bound": bool(email),
+            },
+        )
+        await session.commit()
+        return inv, token
+
+    async def list(self, session: AsyncSession, *, active_only: bool = False) -> list[Invitation]:
+        stmt = select(Invitation).order_by(Invitation.created_at.desc(), Invitation.id)
+        if active_only:
+            stmt = stmt.where(
+                Invitation.revoked_at.is_(None),
+                Invitation.expires_at > self.q.clock(),
+                Invitation.uses < Invitation.max_uses,
+            )
+        return list((await session.execute(stmt)).scalars().all())
+
+    async def redemptions(
+        self, session: AsyncSession, invitation_id: uuid.UUID
+    ) -> list[tuple[InvitationRedemption, User | None]]:
+        rows = await session.execute(
+            select(InvitationRedemption, User)
+            .join(User, User.id == InvitationRedemption.user_id, isouter=True)
+            .where(InvitationRedemption.invitation_id == invitation_id)
+            .order_by(InvitationRedemption.redeemed_at)
+        )
+        return [(r, u) for r, u in rows.all()]
+
+    async def revoke(
+        self,
+        session: AsyncSession,
+        invitation_id: uuid.UUID,
+        *,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> None:
+        inv = await session.get(Invitation, invitation_id, with_for_update=True)
+        if inv is None:
+            raise NotFound("invitation_not_found")
+        if inv.revoked_at is None:
+            inv.revoked_at = self.q.clock()
+            self.q.audit.write(
+                session,
+                Events.INVITATION_REVOKED,
+                actor=actor,
+                ctx=ctx,
+                target_type="invitation",
+                target_id=str(inv.id),
+            )
+        await session.commit()

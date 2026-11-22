@@ -41,3 +41,54 @@ async def session_factory(raw_engine: AsyncEngine) -> async_sessionmaker[AsyncSe
 
     await migrate(raw_engine)
     return async_sessionmaker(raw_engine, expire_on_commit=False)
+
+
+class FakeClock:
+    """A clock tests can move: `clock.advance(seconds=...)`."""
+
+    def __init__(self) -> None:
+        from datetime import UTC, datetime
+
+        self.now = datetime(2030, 1, 1, 12, 0, tzinfo=UTC)
+
+    def __call__(self):  # type: ignore[no-untyped-def]
+        return self.now
+
+    def advance(self, **kwargs: float) -> None:
+        from datetime import timedelta
+
+        self.now += timedelta(**kwargs)
+
+
+@pytest.fixture
+def clock() -> FakeClock:
+    return FakeClock()
+
+
+@pytest.fixture
+def make_qauth(clock: FakeClock):  # type: ignore[no-untyped-def]
+    """Build a Qauth with a fake clock, in-memory stores and a cheap password hasher."""
+    from qauth import Qauth, QauthConfig
+    from qauth.passwords import PasswordHasher
+    from qauth.stores import (
+        MemoryEphemeralStore,
+        MemoryThrottleStore,
+        NullRevocationCache,
+    )
+    from qauth.stores.factory import Stores
+
+    def build(**overrides):  # type: ignore[no-untyped-def]
+        stores = overrides.pop("stores", None) or Stores(
+            MemoryThrottleStore(), MemoryEphemeralStore(), NullRevocationCache(), "memory"
+        )
+        config = QauthConfig(secret_key="k" * 32, product="test", clock=clock, **overrides)
+        return Qauth(
+            config, stores=stores, hasher=PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
+        )
+
+    return build
+
+
+@pytest.fixture
+def q(make_qauth):  # type: ignore[no-untyped-def]
+    return make_qauth()
