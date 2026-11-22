@@ -8,8 +8,8 @@ docker network create qauth-net >/dev/null 2>&1 || true
 cleanup() { docker rm -f qauth-pg qauth-redis >/dev/null 2>&1 || true; docker network rm qauth-net >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 cleanup; docker network create qauth-net >/dev/null
-docker run -d --rm --name qauth-pg --network qauth-net -e POSTGRES_PASSWORD=qauth -e POSTGRES_DB=qauth postgres:14 >/dev/null
-docker run -d --rm --name qauth-redis --network qauth-net redis:7 >/dev/null
+docker run -d --rm --name qauth-pg --network qauth-net -e POSTGRES_PASSWORD=qauth -e POSTGRES_DB=qauth postgres:19 >/dev/null
+docker run -d --rm --name qauth-redis --network qauth-net redis:8 >/dev/null
 for _ in $(seq 1 30); do docker exec qauth-pg pg_isready -U postgres >/dev/null 2>&1 && break; sleep 1; done
 sleep 2
 docker run --rm --network qauth-net -v "$PWD":/app -w /app \
