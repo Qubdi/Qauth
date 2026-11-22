@@ -606,10 +606,11 @@ class AuthKit:
             if result.kind in ("login", "enroll", "upgrade"):
                 here = request.url.path + ("?" + request.url.query if request.url.query else "")
                 project = quote(request.query_params.get("client_id", ""), safe="")
+                # the person's authenticator for that project lives inside the project
                 target = {
                     "login": "/login",
-                    "enroll": f"/account/two-step?notice=app_mfa&project={project}",
-                    "upgrade": f"/account/two-step?notice=app_aal&project={project}",
+                    "enroll": f"/p/{project}/two-step?notice=app_mfa",
+                    "upgrade": f"/p/{project}/two-step?notice=app_aal",
                 }[result.kind]
                 sep = "&" if "?" in target else "?"
                 return RedirectResponse(
@@ -843,7 +844,21 @@ class AuthKit:
 
         @router.get("/projects")
         async def my_projects(principal: UserSession, session: SessionDep) -> list[dict[str, Any]]:
-            return await q.projects.projects_of(session, principal.user_id)
+            items = await q.projects.projects_of(
+                session, principal.user_id, include_all=principal.is_admin
+            )
+            for item in items:
+                scope = Scope("project", item["client_id"])
+                item["can_manage"] = await q.rbac.can(
+                    session, principal, "qauth.settings.manage", scope
+                )
+                item["roles"] = [
+                    a.role
+                    for a in await q.rbac.list_assignments(
+                        session, user_id=principal.user_id, scope=scope
+                    )
+                ]
+            return items
 
         @router.get("/projects/{client_id}/mfa")
         async def project_mfa_status(

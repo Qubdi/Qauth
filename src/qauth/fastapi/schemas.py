@@ -481,6 +481,14 @@ class SsoChoiceIn(Body):
     providers: list[str] = Field(default_factory=list, max_length=50)
 
 
+class ProjectInvitationIn(Body):
+    email: str | None = Field(default=None, max_length=320)
+    role: str | None = Field(default=None, max_length=64)
+    ttl_days: int = Field(default=7, ge=1, le=365)
+    max_uses: int = Field(default=1, ge=1, le=1000)
+    send_email: bool = False
+
+
 class MemberIn(Body):
     email: str = Field(max_length=320)
     role: str | None = Field(default=None, max_length=64)

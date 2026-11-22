@@ -9,7 +9,7 @@ const PERIODS = [7, 30, 90];
 const label = eventName;
 const METHODS = { password: "Password", sso: "Single sign-on" };
 
-function bars(days) {
+export function bars(days) {
   const peak = Math.max(1, ...days.map((d) => d.ok + d.failed));
   const total = days.reduce((n, d) => n + d.ok + d.failed, 0);
   const chart = h("div", { class: "bars", role: "img", "aria-label": `Sign-ins per day. ${total} in this period.` },
@@ -28,11 +28,11 @@ function bars(days) {
         h("tbody", {}, days.filter((d) => d.ok || d.failed).map((d) => h("tr", {}, h("td", {}, d.day), h("td", {}, d.ok), h("td", {}, d.failed))))))));
 }
 
-function meter(value, max, text) {
+export function meter(value, max, text) {
   return h("div", { class: "meter-row" }, h("progress", { value: String(value), max: String(Math.max(max, 1)), "aria-label": text }), h("span", {}, text));
 }
 
-const table = (head, rows, empty) => rows.length
+export const table = (head, rows, empty) => rows.length
   ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, head.map((t) => h("th", {}, t)))), h("tbody", {}, rows.map((r) => h("tr", {}, r.map((c) => h("td", {}, c)))))))
   : h("p", { class: "empty" }, empty);
 
@@ -89,7 +89,7 @@ export async function reportsView(body, box) {
         stat("Open invitations", g.invitations_outstanding), stat("Rejected links", g.invitations_rejected))),
     h("div", { class: "card" }, h("h2", {}, "Apps"),
       state.config?.oidc_provider === false ? h("p", { class: "hint" }, "Apps sign in here through OpenID Connect.") : null,
-      table(["App", "Sign-ins", "Failed"], r.apps.map((x) => [h("a", { href: `/admin/projects/${x.client_id}`, "data-link": true }, x.name), x.sign_ins, x.failed]), "No apps are registered yet.")),
+      table(["App", "Sign-ins", "Failed"], r.apps.map((x) => [h("a", { href: `/p/${x.client_id}`, "data-link": true }, x.name), x.sign_ins, x.failed]), "No apps are registered yet.")),
     h("div", { class: "grid-2" },
       h("div", { class: "card" }, h("h2", {}, "People by role"),
         table(["Role", "People"], r.roles.map((x) => [h("span", { class: "badge" }, x.role), x.people]), "Nobody has a role yet.")),

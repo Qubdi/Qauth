@@ -145,7 +145,7 @@ async function sharedLogin(c, out) {
         h("div", { class: "hint mono" }, k.client_id),
         h("div", { class: "hint mono" }, k.redirect_uris.join(", "))),
       h("div", { class: "row app-actions" },
-        h("a", { class: "button", href: `/admin/projects/${k.client_id}`, "data-link": true }, "Settings"),
+        h("a", { class: "button", href: `/p/${k.client_id}`, "data-link": true }, "Open"),
         k.public ? null : h("button", { type: "button", onclick: action(out, async () => { const r = await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "PATCH", body: { rotate_secret: true } })); secretBox("New secret.", r); }) }, "New secret"),
         h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "PATCH", body: { enabled: !k.enabled } })); redraw(); }) }, k.enabled ? "Turn off" : "Turn on"),
         h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "DELETE" })); redraw(); }) }, "Delete"))))) : h("p", { class: "empty" }, "None yet. Add a product below."),

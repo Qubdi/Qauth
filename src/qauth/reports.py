@@ -25,6 +25,8 @@ from .models import (
     AuthSession,
     Invitation,
     OidcClient,
+    ProjectMember,
+    ProjectMfa,
     RoleAssignment,
     User,
 )
@@ -264,6 +266,88 @@ class ReportService:
             entry[1 if outcome == "failure" else 0] += int(n)
         out = [{"event": e, "ok": v[0], "failed": v[1]} for e, v in merged.items()]
         return sorted(out, key=lambda r: (-(r["ok"] + r["failed"]), r["event"]))
+
+    # ---- one project ----
+
+    async def project(
+        self, session: AsyncSession, client_id: str, days: int = 30
+    ) -> dict[str, Any]:
+        """The same kind of numbers, for one project: its people, its sign-ins, its roles."""
+        days = self._days(days)
+        client = await self.q.projects._client(session, client_id)
+        now = self.q.clock()
+        since = now - timedelta(days=days)
+
+        async def count(model: Any, *where: Any) -> int:
+            return (
+                await session.execute(select(func.count()).select_from(model).where(*where))
+            ).scalar_one()
+
+        members = await count(ProjectMember, ProjectMember.client_id == client_id)
+        with_2fa = await count(
+            ProjectMfa, ProjectMfa.client_id == client_id, ProjectMfa.enabled.is_(True)
+        )
+        rows = (
+            await session.execute(
+                select(AuditLog.occurred_at, AuditLog.event, AuditLog.actor_id).where(
+                    AuditLog.occurred_at >= since,
+                    AuditLog.target_id == client_id,
+                    AuditLog.event.in_((Events.OIDC_TOKEN, Events.OIDC_FAILED)),
+                )
+            )
+        ).all()
+        per_day: dict[str, list[int]] = {
+            (since + timedelta(days=i)).date().isoformat(): [0, 0] for i in range(days + 1)
+        }
+        people: set[str] = set()
+        for when, event, actor in rows:
+            day = per_day.setdefault(when.date().isoformat(), [0, 0])
+            if event == Events.OIDC_TOKEN:
+                day[0] += 1
+                people.add(actor)
+            else:
+                day[1] += 1
+        ok = sum(d[0] for d in per_day.values())
+        failed = sum(d[1] for d in per_day.values())
+        roles = (
+            await session.execute(
+                select(RoleAssignment.role, func.count(func.distinct(RoleAssignment.user_id)))
+                .where(RoleAssignment.scope_type == "project", RoleAssignment.scope_id == client_id)
+                .group_by(RoleAssignment.role)
+                .order_by(RoleAssignment.role)
+            )
+        ).all()
+        events = (
+            await session.execute(
+                select(AuditLog.event, AuditLog.outcome, func.count())
+                .where(AuditLog.occurred_at >= since, AuditLog.target_id == client_id)
+                .group_by(AuditLog.event, AuditLog.outcome)
+            )
+        ).all()
+        merged: dict[str, list[int]] = {}
+        for event, outcome, n in events:
+            merged.setdefault(event, [0, 0])[1 if outcome == "failure" else 0] += int(n)
+        return {
+            "days": days,
+            "name": client.name,
+            "generated_at": now.isoformat(),
+            "members": members,
+            "with_2fa": with_2fa,
+            "with_2fa_percent": _pct(with_2fa, members),
+            "signed_in": len(people),
+            "sign_ins": {
+                "ok": ok,
+                "failed": failed,
+                "by_day": [
+                    {"day": d, "ok": v[0], "failed": v[1]} for d, v in sorted(per_day.items())
+                ],
+            },
+            "roles": [{"role": r, "people": int(n)} for r, n in roles],
+            "events": sorted(
+                ({"event": e, "ok": v[0], "failed": v[1]} for e, v in merged.items()),
+                key=lambda r: (-(r["ok"] + r["failed"]), r["event"]),
+            ),
+        }
 
     # ---- spreadsheets ----
 

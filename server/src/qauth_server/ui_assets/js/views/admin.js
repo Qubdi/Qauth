@@ -5,7 +5,6 @@ import { action, navigate, state, withStepUp } from "../shell.js";
 import { userDetail } from "./admin_user.js";
 import { rolesView } from "./admin_roles.js";
 import { settingsView, settingsTitle } from "./admin_settings.js";
-import { projectView } from "./admin_project.js";
 import { reportsView } from "./admin_reports.js";
 
 const TITLES = { "": ["Users", "Everyone who has an account here."], invitations: ["Invitations", "Invite people to create an account."], roles: ["Roles", "What each role may do, and custom roles of your own."], audit: ["Security log", "Every sign-in and change, in order."], reports: ["Reports", "Who is here, how they sign in, and how strong that sign-in is."], settings: ["Settings", ""], projects: ["App settings", "Who can open this app, and its own two-step verification, single sign-on and email."], users: ["Users", ""] };
@@ -23,7 +22,7 @@ export async function adminView({ match }) {
   else if (tab === "roles") run(() => rolesView(body, box));
   else if (tab === "reports") run(() => reportsView(body, box));
   else if (tab === "settings") run(() => settingsView(body, box, sub));
-  else if (tab === "projects" && sub) run(() => projectView(body, box, sub));
+  else if (tab === "projects" && sub) { navigate(`/p/${sub}/settings`, { replace: true }); return null; }
   else ({ "": users, invitations, audit }[tab] || users)(body, box);
   const [title, lead] = TITLES[tab] || TITLES[""];
   const detail = tab === "users" && sub;

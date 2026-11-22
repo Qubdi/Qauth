@@ -17,16 +17,17 @@ export function choices(name, current, options) {
   return { box, value: () => box.querySelector("input:checked")?.value };
 }
 
-export async function projectView(body, box, clientId, notice) {
+/** One project's people ("people") or its sign-in settings ("settings"). */
+export async function projectView(body, box, clientId, notice, part = "settings") {
   const out = h("div", {});
   mount(body, out);
-  const redraw = (text) => projectView(body, box, clientId, text);
+  const redraw = (text) => projectView(body, box, clientId, text, part);
   let p;
   try { p = await api(`/admin/projects/${clientId}`); } catch (err) {
     mount(body, message("error", err instanceof ApiError ? explain(err) : "Could not load this app."));
     return;
   }
-  const providers = await api("/admin/sso-providers").catch(() => []);
+  const providers = await api("/admin/sso-providers").catch(() => p.providers.map((x) => ({ ...x, enabled: true })));
   // ---- two-step verification ----
   const defaultWord = p.mfa_default === "required" ? "required" : "not required";
   const mfa = choices("mfa", p.mfa, [
@@ -104,7 +105,7 @@ export async function projectView(body, box, clientId, notice) {
   const peopleBox = h("div", {});
   const drawPeople = async () => {
     const rows = await api(`/admin/projects/${clientId}/members`);
-    const roles = (await api("/admin/roles").catch(() => [])).map((r) => r.name);
+    const roles = p.roles;
     mount(peopleBox,
       rows.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Person", "Role here", "Two-step", ""].map((t) => h("th", {}, t)))),
         h("tbody", {}, rows.map((m) => h("tr", {},
@@ -132,14 +133,13 @@ export async function projectView(body, box, clientId, notice) {
       await redraw("Access saved.");
     }) }, "Save access")),
     peopleBox);
-  drawPeople().catch(() => {});
+  if (part === "people") drawPeople().catch(() => {});
 
   if (notice) mount(out, message("ok", notice));
+  if (part === "people") { mount(body, out, peopleCard); return; }
   mount(body, out,
-    h("p", { class: "back" }, h("a", { href: "/admin/settings/shared-login", "data-link": true }, "← All apps")),
-    h("div", { class: "card tone" }, h("p", {}, h("strong", {}, p.name), " ", h("span", { class: "hint mono" }, p.client_id)),
-      h("p", { class: "hint" }, "Nothing here is global unless you leave it on “Follow the instance”. A choice made here applies to this app only.")),
-    peopleCard, mfaCard, ssoCard, emailCard);
+    h("div", { class: "card tone" }, h("p", { class: "hint" }, "Nothing here is global unless you leave it on “Follow the instance”. A choice made here applies to this project only.")),
+    mfaCard, ssoCard, emailCard);
 }
 
 /** The instance-wide default that apps follow until they choose. */
