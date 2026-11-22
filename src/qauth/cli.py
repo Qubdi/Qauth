@@ -116,6 +116,19 @@ async def _command(q: Qauth, session: AsyncSession, args: argparse.Namespace) ->
         print(
             f"new signing key {kid}" + (f"; retired {len(retired)} old key(s)" if retired else "")
         )
+    elif args.command == "retire-keys":
+        ring = await q.keys.ring(session)
+        old = [k for k in ring.keys if k != ring.active]
+        for kid in old:
+            await q.keys.retire(session, kid)
+        q.audit.write(
+            session,
+            Events.KEY_ROTATED,
+            actor=CLI_ACTOR,
+            details={"retired": old, "kid": ring.active},
+        )
+        await session.commit()
+        print(f"retired {len(old)} inactive key(s); the active key {ring.active} is unchanged")
     elif args.command == "purge-audit":
         days = args.days if args.days is not None else q.config.audit_retention_days
         removed = await q.audit.purge(session, days)
@@ -160,6 +173,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--email", required=True)
     p = sub.add_parser("rotate-keys", help="create a new signing key")
     p.add_argument("--retire-old", action="store_true", help="also remove the previous keys")
+    sub.add_parser(
+        "retire-keys", help="remove the inactive signing keys once their tokens have expired"
+    )
     p = sub.add_parser("purge-audit", help="delete audit rows past retention")
     p.add_argument("--days", type=int)
     sub.add_parser("maintenance", help="purge old audit rows, expired marks and refresh tokens")

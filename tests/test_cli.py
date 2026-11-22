@@ -171,6 +171,25 @@ def test_rotate_keys(env, capsys) -> None:  # type: ignore[no-untyped-def]
     assert with_db(env, audited) == 2
 
 
+def test_retire_keys_removes_only_the_inactive_ones(env, capsys) -> None:  # type: ignore[no-untyped-def]
+    async def active_kid(q, s):  # type: ignore[no-untyped-def]
+        return (await q.keys.ring(s)).active
+
+    async def keys(q, s):  # type: ignore[no-untyped-def]
+        return sorted((await q.keys.ring(s)).keys)
+
+    first = with_db(env, active_kid)
+    assert main(["rotate-keys"]) == 0
+    second = with_db(env, active_kid)
+    assert second != first and with_db(env, keys) == sorted([first, second])
+    capsys.readouterr()
+    assert main(["retire-keys"]) == 0
+    assert "retired 1 inactive key(s)" in capsys.readouterr().out
+    assert with_db(env, keys) == [second] and with_db(env, active_kid) == second  # nothing rotated
+    assert main(["retire-keys"]) == 0  # nothing left to retire is fine
+    assert "retired 0" in capsys.readouterr().out
+
+
 def test_purge_and_maintenance(env, monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
     stdin(monkeypatch, PW)
     main(["create-admin", "--email", "a@example.com", "--password-stdin"])
