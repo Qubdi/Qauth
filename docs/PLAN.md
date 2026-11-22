@@ -112,8 +112,8 @@ Each step ends with tests passing and a short commit. A step is not done until i
 ### Phase 0: Foundations
 
 - [x] **S0. Repository and tooling.** `pyproject`, ruff, pytest, a CI script, a dev Docker image, `.gitignore`, `NOTICE`, SPDX headers. *Acceptance:* `pytest` and `ruff` run green in the container on an empty test.
-- [ ] **S1. Core types and config.** `errors`, `QauthConfig`, `RequestContext`, UTC datetime type, injectable clock. (Scaffolded.) *Acceptance:* unit tests for config validation.
-- [ ] **S2. Models and migrations.** All tables in section 4. Initial Alembic migration. `create_all` helper for tests. *Acceptance:* migration applies to a clean Postgres and SQLite, and `alembic check` shows no drift.
+- [x] **S1. Core types and config.** `errors`, `QauthConfig`, `RequestContext`, UTC datetime type, injectable clock. (Scaffolded.) *Acceptance:* unit tests for config validation.
+- [x] **S2. Models and migrations.** All tables in section 4. Initial Alembic migration. `create_all` helper for tests. *Acceptance:* migration applies to a clean Postgres and SQLite, and `alembic check` shows no drift.
 
 ### Phase 1: Security primitives
 
