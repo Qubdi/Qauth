@@ -6,6 +6,7 @@ from __future__ import annotations
 from .accounts import Accounts, Invitations
 from .audit import AuditWriter
 from .config import QauthConfig
+from .credentials import Credentials
 from .crypto import KeyedHasher, SecretBox
 from .events import EventBus
 from .keys import KeyStore
@@ -44,3 +45,4 @@ class Qauth:
         self.accounts = Accounts(self)
         self.invitations = Invitations(self)
         self.sessions = Sessions(self)
+        self.credentials = Credentials(self)
