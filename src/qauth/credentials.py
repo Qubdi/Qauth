@@ -31,6 +31,7 @@ class Credentials:
         *,
         current_password: str,
         new_password: str,
+        mfa_code: str | None = None,
         ctx: RequestContext = NO_CONTEXT,
     ) -> None:
         """Change your own password. Needs the current one, which is throttled, so a stolen
@@ -64,6 +65,7 @@ class Credentials:
             )
             await session.commit()
             raise InvalidCredentials()
+        await q.mfa.require_code(session, user, mfa_code, ctx)  # no-op without MFA
         q.policy.assert_ok(new_password, user.email)
         if q.hasher.verify(stored or "", new_password):
             raise AuthError("password_unchanged", status=422)
