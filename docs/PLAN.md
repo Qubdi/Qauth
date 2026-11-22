@@ -171,7 +171,7 @@ Each step ends with tests passing and a short commit. A step is not done until i
 
 - [x] **S11. TOTP MFA.** Enroll, confirm, replay protection, recovery codes, disable, regenerate, login challenge flow, separate counter, admin MFA reset. *Acceptance:* a used code and a replayed step are rejected, and a recovery code works once.
 - [x] **S12. MFA enforcement and step-up.** Grace period, restricted principal after grace, `step_up_until`, `require_step_up`. *Acceptance:* a restricted principal can only reach enrollment and logout.
-- [ ] **S13. RBAC.** Role assignments by scope, `can()` with parent scopes, instance admin, role-change event, admin APIs. *Acceptance:* a role change applies on the next request.
+- [x] **S13. RBAC.** Role assignments by scope, `can()` with parent scopes, instance admin, role-change event, admin APIs. *Acceptance:* a role change applies on the next request.
 - [ ] **S14. API tokens.** Create, authenticate, scope intersection with the owner's rights, scope binding, expiry, revoke, throttling. *Acceptance:* a token never exceeds its owner's permissions, even after the owner is downgraded.
 
 ### Phase 4: Delivery layer
