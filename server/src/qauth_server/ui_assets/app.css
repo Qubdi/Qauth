@@ -53,3 +53,9 @@ dialog::backdrop { background: rgba(0,0,0,.5); }
 .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); font-size: .8rem; }
 @media (prefers-reduced-motion: no-preference) { button { transition: background-color .15s; } }
 @media (max-width: 560px) { th.hide-sm, td.hide-sm { display: none; } }
+
+textarea { width: 100%; padding: 10px 12px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); }
+fieldset { border: 1px solid var(--border); border-radius: var(--radius); margin: 12px 0; padding: 8px 12px; }
+legend { font-weight: 600; padding: 0 6px; }
+pre.mono { white-space: pre-wrap; max-height: 24rem; overflow: auto; }
+th[scope="row"] { width: 14rem; }

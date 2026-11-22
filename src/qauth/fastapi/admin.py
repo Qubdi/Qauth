@@ -518,6 +518,11 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         )
         return Response(status_code=204)
 
+    @router.get("/permissions")
+    async def list_permissions(_: RoleManager) -> dict[str, str]:
+        """Every permission products have registered, with its description (for the role editor)."""
+        return q.registry.describe()
+
     # --- role definitions ---
 
     @router.get("/roles")

@@ -390,3 +390,32 @@ async def test_my_history_shows_only_my_own_events(web) -> None:  # type: ignore
     theirs = (await web.get("/auth/me/history", headers=bearer(admin))).json()
     assert all(r["event"] in {"auth.sign_in", "auth.step_up"} for r in theirs["items"])
     assert (await web.get("/auth/me/history")).status_code == 401
+
+
+# ---- what the admin screens rely on ----
+
+
+async def test_me_and_config_carry_what_the_screens_need(web) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(web)
+    token = await signed_in(web)
+    me = (await web.get("/auth/me", headers=bearer(token))).json()
+    assert me["user"]["email_verified"] is False
+    await web.post("/auth/step-up", headers=bearer(token), json={"password": PW})
+    config = (await web.get("/auth/config")).json()
+    assert (
+        config["impersonation"] is False and config["oidc_provider"] is False
+    )  # both off by default
+
+
+async def test_the_role_editor_can_list_every_registered_permission(web) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(web)
+    web.q.registry.register(
+        "shop", {"shop.order.read": "Read orders", "shop.order.refund": "Refund orders"}
+    )
+    admin = await signed_in(web)
+    listed = (await web.get("/auth/admin/permissions", headers=bearer(admin))).json()
+    assert listed["shop.order.refund"] == "Refund orders" and "qauth.user.manage" in listed
+    await make_user(web, "plain@example.com", must_change_password=False)
+    plain = await signed_in(web, "plain@example.com")
+    assert (await web.get("/auth/admin/permissions", headers=bearer(plain))).status_code == 403
+    assert (await web.get("/auth/admin/permissions")).status_code == 401

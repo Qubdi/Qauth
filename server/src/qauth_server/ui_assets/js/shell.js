@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { h, mount, $, announce, field, message } from "./dom.js";
-import { api, ApiError, setToken } from "./api.js";
+import { api, ApiError, refresh, setToken } from "./api.js";
 import { explain } from "./strings.js";
 import * as webauthn from "./webauthn.js";
 
@@ -36,6 +36,13 @@ async function signOut() {
   navigate("/login");
 }
 
+async function stopImpersonating() {
+  try { await api("/impersonation/stop", { method: "POST" }); } catch { /* it may already have ended */ }
+  setToken(null); state.me = null;
+  if (await refresh()) await loadMe();  // back to the administrator's own session
+  navigate(state.me ? "/admin" : "/login");
+}
+
 function layout(view) {
   const signedIn = !!state.me;
   const nav = h("nav", { "aria-label": "Main" },
@@ -44,8 +51,13 @@ function layout(view) {
       signedIn && state.me.user.is_admin ? h("a", { href: "/admin", "data-link": true }, "Administration") : null,
       signedIn ? h("button", { type: "button", onclick: signOut }, "Sign out") : h("a", { href: "/login", "data-link": true }, "Sign in")));
   document.title = view.title ? `${view.title} · ${brand}` : brand;
+  const banner = state.me?.impersonator_id
+    ? h("div", { class: "msg error", role: "status" }, `You are signed in as ${state.me.user.email} for support. `,
+        h("button", { type: "button", onclick: stopImpersonating }, "Stop and go back to your own account"))
+    : null;
   mount(app,
     h("a", { class: "skip", href: "#main" }, "Skip to content"),
+    banner,
     h("header", { class: "bar" }, h("span", { class: "brand" }, brand), nav),
     h("main", { id: "main", tabindex: "-1", class: view.narrow ? "narrow" : "" }, h("h1", {}, view.title), view.nodes));
   // Move focus to the new screen after in-app navigation (so screen-reader and keyboard users land
