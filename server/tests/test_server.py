@@ -1,0 +1,144 @@
+# SPDX-License-Identifier: Apache-2.0
+import asyncio
+
+import httpx
+import pytest
+from qauth_server.app import create_app
+from qauth_server.background import Workers, _every
+from qauth_server.headers import CSP
+from qauth_server.settings import Settings
+
+PW = "correct horse battery"
+
+
+def settings(tmp_path, **extra: str) -> Settings:  # type: ignore[no-untyped-def]
+    env = {
+        "QAUTH_SECRET_KEY": "k" * 40,
+        "QAUTH_DATABASE_URL": f"sqlite+aiosqlite:///{tmp_path}/server.db",
+        "QAUTH_COOKIE_SECURE": "false",
+        "QAUTH_BACKGROUND": "false",
+        "QAUTH_UI": "false",
+        "QAUTH_SETUP_TOKEN": "setup-token-123456",
+        **extra,
+    }
+    return Settings.from_env(env)
+
+
+@pytest.fixture
+async def client(tmp_path):  # type: ignore[no-untyped-def]
+    app = create_app(settings(tmp_path))
+    transport = httpx.ASGITransport(app=app)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=transport, base_url="http://test") as c,
+    ):
+        c.app_ = app  # type: ignore[attr-defined]
+        yield c
+
+
+async def test_the_server_migrates_itself_and_answers(client) -> None:  # type: ignore[no-untyped-def]
+    assert (await client.get("/auth/health")).json() == {"status": "ok"}
+    config = (await client.get("/auth/config")).json()
+    assert config["signup_mode"] == "invite_only" and config["email"] is False
+
+
+async def test_the_first_admin_needs_the_setup_token(client) -> None:  # type: ignore[no-untyped-def]
+    body = {"email": "root@example.com", "password": PW}
+    assert (await client.post("/auth/bootstrap", json=body)).json()["error"][
+        "code"
+    ] == "setup_token_invalid"
+    assert (
+        await client.post("/auth/bootstrap", json={**body, "setup_token": "setup-token-123456"})
+    ).status_code == 201
+    login = await client.post("/auth/login", json=body)
+    assert login.status_code == 200 and login.json()["access_token"]
+
+
+async def test_security_headers_are_on_every_response(client) -> None:  # type: ignore[no-untyped-def]
+    for response in (
+        await client.get("/auth/health"),
+        await client.get("/nothing-here"),
+        await client.post("/auth/login", json={}),
+    ):
+        h = response.headers
+        assert (
+            h["content-security-policy"] == CSP
+            and "frame-ancestors 'none'" in CSP
+            and "script-src 'self'" in CSP
+        )
+        assert h["x-frame-options"] == "DENY" and h["x-content-type-options"] == "nosniff"
+        assert (
+            h["referrer-policy"] == "no-referrer"
+            and h["cross-origin-opener-policy"] == "same-origin"
+        )
+        assert (
+            "unsafe-inline" not in h["content-security-policy"]
+            and "unsafe-eval" not in h["content-security-policy"]
+        )
+        assert "strict-transport-security" not in h  # plain-http test setup: cookie_secure is off
+
+
+async def test_hsts_is_sent_when_the_site_is_secure(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    app = create_app(settings(tmp_path, QAUTH_COOKIE_SECURE="true"))
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as c,
+    ):
+        r = await c.get("/auth/health")
+    assert "max-age=31536000" in r.headers["strict-transport-security"]
+
+
+async def test_api_docs_are_not_exposed(client) -> None:  # type: ignore[no-untyped-def]
+    for path in ("/docs", "/redoc"):
+        assert (await client.get(path)).status_code == 404
+
+
+async def test_a_failing_job_never_stops_its_loop() -> None:
+    stop, calls = asyncio.Event(), []
+
+    async def job() -> None:
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("boom")  # the first run fails
+
+    task = asyncio.create_task(_every("t", 0.01, job, stop))
+    for _ in range(100):
+        if len(calls) >= 3:
+            break
+        await asyncio.sleep(0.01)
+    stop.set()
+    await asyncio.wait_for(task, 1)  # stops promptly
+    assert len(calls) >= 3
+
+
+async def test_the_workers_do_their_jobs(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from qauth.email import MemoryMailer
+    from qauth.sinks import MemorySink
+
+    app = create_app(settings(tmp_path))
+    q = app.state.qauth
+    q.mailer, sink = MemoryMailer(), MemorySink()
+    q.sinks.add(sink)
+    async with app.router.lifespan_context(app):
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+        engine = create_async_engine(app.state.settings.database_url)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        async with factory() as s:
+            await q.accounts.create_user(
+                s, email="ann@example.com", password=PW
+            )  # queues a verification email
+        workers = Workers(q, factory)
+        await workers._outbox()
+        await workers._sinks()
+        await workers._maintenance()
+        assert [m.to for m in q.mailer.sent] == ["ann@example.com"]
+        assert any(e["event"] == "user.created_by_admin" for e in sink.received)
+        await engine.dispose()
+
+
+async def test_the_workers_start_and_stop_cleanly(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    app = create_app(settings(tmp_path, QAUTH_BACKGROUND="true"))
+    async with app.router.lifespan_context(app):
+        await asyncio.sleep(0.05)  # the loops are running
+    # leaving the context stopped them without hanging or raising

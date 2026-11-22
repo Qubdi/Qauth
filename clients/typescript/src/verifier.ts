@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: Apache-2.0
+import { decodeProtectedHeader, errors, importJWK, jwtVerify } from "jose";
+import type { JWK, CryptoKey } from "jose";
+import { KeySetError, TokenError } from "./errors.js";
+import type { AccessClaims, FetchLike } from "./types.js";
+
+export interface VerifierOptions {
+  /** `https://qauth.example/auth/jwks` */
+  jwksUrl: string;
+  /** Expected `iss` (the qauth instance's `issuer` setting, default `qauth`). */
+  issuer: string;
+  /** Clock leeway for exp/iat. Default 30. */
+  leewaySeconds?: number;
+  /** How long the key set is cached. Default 600 (the contract's maximum). */
+  cacheSeconds?: number;
+  /** Defaults to the global `fetch`. */
+  fetch?: FetchLike;
+  /** Clock in milliseconds, for tests. Defaults to `Date.now`. */
+  now?: () => number;
+}
+
+export interface Verifier {
+  verify(token: string): Promise<AccessClaims>;
+}
+
+/** At most one forced key-set refetch per this many milliseconds (unknown `kid` flood guard). */
+export const REFETCH_MIN_INTERVAL_MS = 5000;
+const FETCH_TIMEOUT_MS = 10_000;
+
+interface KeySet {
+  fetchedAt: number;
+  keys: Map<string, JWK>;
+}
+
+export function createVerifier(options: VerifierOptions): Verifier {
+  const { jwksUrl, issuer } = options;
+  const leeway = options.leewaySeconds ?? 30;
+  const cacheMs = (options.cacheSeconds ?? 600) * 1000;
+  const doFetch: FetchLike | undefined =
+    options.fetch ?? (globalThis.fetch as unknown as FetchLike | undefined);
+  const now = options.now ?? Date.now;
+  if (!doFetch) throw new Error("No fetch implementation available; pass options.fetch");
+
+  let keySet: KeySet | undefined;
+  let inflight: Promise<KeySet> | undefined;
+  let lastRefetchAt = Number.NEGATIVE_INFINITY;
+  const keyObjects = new WeakMap<JWK, CryptoKey | Uint8Array>();
+
+  async function load(): Promise<KeySet> {
+    let res;
+    try {
+      res = await doFetch!(jwksUrl, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+    } catch {
+      throw new KeySetError();
+    }
+    if (res.status !== 200) throw new KeySetError();
+    let body: unknown;
+    try {
+      body = await res.json();
+    } catch {
+      throw new KeySetError();
+    }
+    const list = (body as { keys?: unknown } | null)?.keys;
+    if (!Array.isArray(list)) throw new KeySetError();
+    const keys = new Map<string, JWK>();
+    for (const k of list as JWK[]) {
+      if (
+        k &&
+        k.kty === "OKP" &&
+        k.crv === "Ed25519" &&
+        typeof k.kid === "string" &&
+        typeof k.x === "string" &&
+        (k.alg === undefined || k.alg === "EdDSA") &&
+        (k.use === undefined || k.use === "sig")
+      ) {
+        keys.set(k.kid, k);
+      }
+    }
+    return { fetchedAt: now(), keys };
+  }
+
+  /** Fetch the key set, sharing one request between concurrent callers. */
+  function refresh(): Promise<KeySet> {
+    if (!inflight) {
+      inflight = load()
+        .then((ks) => {
+          keySet = ks;
+          return ks;
+        })
+        .finally(() => {
+          inflight = undefined;
+        });
+    }
+    return inflight;
+  }
+
+  async function findKey(kid: string): Promise<JWK | undefined> {
+    let loadedNow = false;
+    let ks = keySet;
+    if (!ks || now() - ks.fetchedAt >= cacheMs) {
+      ks = await refresh();
+      loadedNow = true;
+    }
+    const hit = ks.keys.get(kid);
+    if (hit) return hit;
+    // Unknown kid: keys may have rotated. One refetch, rate limited, and never
+    // right after we just loaded the set for this very call.
+    if (!loadedNow && now() - lastRefetchAt >= REFETCH_MIN_INTERVAL_MS) {
+      lastRefetchAt = now();
+      ks = await refresh();
+      return ks.keys.get(kid);
+    }
+    return undefined;
+  }
+
+  async function verify(token: string): Promise<AccessClaims> {
+    if (typeof token !== "string" || token.length === 0) throw new TokenError("invalid_token");
+
+    let kid: unknown;
+    try {
+      const header = decodeProtectedHeader(token);
+      if (header.alg !== "EdDSA") throw new TokenError("invalid_token");
+      kid = header.kid;
+    } catch {
+      throw new TokenError("invalid_token");
+    }
+    if (typeof kid !== "string" || kid.length === 0) throw new TokenError("invalid_token");
+
+    const jwk = await findKey(kid); // KeySetError (outage) propagates as itself
+    if (!jwk) throw new TokenError("invalid_token");
+
+    let payload;
+    try {
+      let key = keyObjects.get(jwk);
+      if (!key) {
+        key = await importJWK(jwk, "EdDSA");
+        keyObjects.set(jwk, key);
+      }
+      ({ payload } = await jwtVerify(token, key, {
+        algorithms: ["EdDSA"],
+        issuer,
+        clockTolerance: leeway,
+        currentDate: new Date(now()),
+        requiredClaims: ["exp"],
+      }));
+    } catch (e) {
+      if (e instanceof errors.JWTExpired) throw new TokenError("token_expired");
+      throw new TokenError("invalid_token");
+    }
+
+    const nowSec = Math.floor(now() / 1000);
+    if (
+      payload.typ !== "access" ||
+      typeof payload.sub !== "string" ||
+      payload.sub.length === 0 ||
+      typeof payload.iat !== "number" ||
+      payload.iat > nowSec + leeway
+    ) {
+      throw new TokenError("invalid_token");
+    }
+    return payload as unknown as AccessClaims;
+  }
+
+  return { verify };
+}
