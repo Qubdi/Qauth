@@ -28,6 +28,7 @@ from .principal import Principal
 from .rbac import PermissionRegistry
 from .recovery import Recovery
 from .sessions import Sessions
+from .sinks import AuditSinks
 from .stepup import StepUp
 from .stores.factory import Stores, build_stores
 
@@ -101,6 +102,7 @@ class Qauth:
         self.rbac = Rbac(self)
         self.api_tokens = ApiTokens(self)
         self.recovery = Recovery(self)
+        self.sinks = AuditSinks(self)
         for service in (
             self.accounts,
             self.invitations,
