@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from qauth.audit import Actor
 from qauth.config import RequestContext
 from qauth.errors import AuthError, Conflict, InvalidCredentials, InvalidToken
-from qauth.models import AuditLog, AuthSession, RecoveryCode, User
+from qauth.models import AuditLog, AuthSession, KnownAddress, RecoveryCode, User
 
 PW = "correct horse battery"
 NEW = "a different long passphrase"
@@ -111,6 +111,21 @@ async def test_password_alone_creates_no_session_when_mfa_is_on(  # type: ignore
         assert result.status == "mfa_required" and result.tokens is None and result.mfa_ticket
         after = (await s.execute(select(func.count()).select_from(AuthSession))).scalar_one()
         assert after == before  # no session until the code is verified
+
+
+async def test_an_address_is_trusted_only_after_the_second_step(  # type: ignore[no-untyped-def]
+    q, session_factory: Factory, clock
+) -> None:
+    async with session_factory() as s:
+        await make_user(q, s)
+        _, _, secret, _ = await enroll(q, s, clock)
+        stranger = RequestContext(ip="203.0.113.77")
+        first = await q.sessions.login(s, email=EMAIL, password=PW, ctx=stranger)
+        assert first.status == "mfa_required"  # the password alone, from a new address
+        count = (await s.execute(select(func.count()).select_from(KnownAddress))).scalar_one()
+        await login_with_mfa(q, s, secret, clock, ctx=stranger)
+        after = (await s.execute(select(func.count()).select_from(KnownAddress))).scalar_one()
+        assert after == count + 1  # remembered once the code was accepted
 
 
 async def test_login_completes_with_a_code_and_the_ticket_works_once(  # type: ignore[no-untyped-def]

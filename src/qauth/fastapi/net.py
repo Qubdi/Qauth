@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 import uuid
 from collections.abc import Iterable
 
@@ -43,9 +44,17 @@ def client_ip(request: Request, trusted: list[Network]) -> str:
     return peer
 
 
+_REQUEST_ID = re.compile(r"[0-9a-fA-F-]{8,64}")  # hex or uuid; anything else is replaced
+
+
+def _request_id(sent: str) -> str:
+    """The caller's id when it looks like one (so logs and audit rows stay clean), else a new one."""
+    return sent if _REQUEST_ID.fullmatch(sent) else uuid.uuid4().hex
+
+
 def request_context(request: Request, trusted: list[Network]) -> RequestContext:
     return RequestContext(
         ip=client_ip(request, trusted),
         user_agent=request.headers.get("user-agent", "")[:400],
-        request_id=(request.headers.get("x-request-id") or uuid.uuid4().hex)[:64],
+        request_id=_request_id(request.headers.get("x-request-id", "")),
     )
