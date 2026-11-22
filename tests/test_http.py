@@ -550,6 +550,13 @@ def test_a_client_request_id_is_kept_only_when_it_looks_like_one() -> None:
 
     good = "3f2b8c1e-5d4a-4e6f-9a7b-0c1d2e3f4a5b"
     assert with_id(good) == good and with_id("deadbeef01") == "deadbeef01"
-    for bad in ("", "short", "x" * 20, "ok\nforged log line", "<script>alert(1)</script>", "a" * 65):
+    for bad in (
+        "",
+        "short",
+        "x" * 20,
+        "ok\nforged log line",
+        "<script>alert(1)</script>",
+        "a" * 65,
+    ):
         out = with_id(bad)
         assert out != bad and len(out) == 32 and out.isalnum()

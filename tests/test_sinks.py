@@ -151,7 +151,9 @@ async def test_public_addresses_and_url_rules() -> None:
 
 
 def test_pinning_keeps_the_name_for_host_and_tls() -> None:
-    url, headers, extensions = pin_address("https://hooks.example.com:8443/a?b=1", ["93.184.216.34"])
+    url, headers, extensions = pin_address(
+        "https://hooks.example.com:8443/a?b=1", ["93.184.216.34"]
+    )
     assert url == "https://93.184.216.34:8443/a?b=1"
     assert headers == {"Host": "hooks.example.com:8443"}
     assert extensions == {"sni_hostname": "hooks.example.com"}
