@@ -64,9 +64,9 @@ test("pages have no serious accessibility problems", async ({ page }) => {
   }
   await signIn(page, ADMIN);
   await expect(page).toHaveURL(/\/account$/); // sign-in finished
-  for (const path of ["/account", "/account/security", "/account/sessions", "/admin", "/admin/invitations", "/admin/audit"]) {
+  for (const path of ["/account", "/account/security", "/account/two-step", "/account/sessions", "/admin", "/admin/invitations", "/admin/audit"]) {
     await page.goto(path);
-    await expect(page.getByRole("heading", { name: /account|administration/i }).first()).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await page.waitForLoadState("networkidle");
     const results = await new AxeBuilder({ page }).analyze();
     expect(results.violations.filter((v) => v.impact === "serious" || v.impact === "critical"), path).toEqual([]);
@@ -92,7 +92,7 @@ test("two-step verification: set up an authenticator app, then sign in with a co
   const csp = await watchCsp(page);
   await signIn(page, ADMIN);
   await expect(page).toHaveURL(/\/account$/);
-  await page.goto("/account/security");
+  await page.goto("/account/two-step");
   await page.getByRole("button", { name: "Set up an authenticator app" }).click();
   await expect(page.getByRole("img", { name: /QR code/ })).toBeVisible();
   totpSecret = (await page.locator("#totp-secret").innerText()).trim();
@@ -127,7 +127,7 @@ test("a security key can be added and used to sign in (virtual authenticator)", 
   await page.getByRole("button", { name: "Verify" }).click();
   await expect(page).toHaveURL(/\/account$/);
 
-  await page.goto("/account/security");
+  await page.goto("/account/two-step");
   await page.getByLabel("Name for the new key").fill("Test key");
   await page.getByRole("button", { name: "Add a security key" }).click();
   const dialog = page.getByRole("dialog");

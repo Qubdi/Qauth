@@ -51,6 +51,7 @@ PAGES = [
     "/confirm-email-change",
     "/account",
     "/account/security",
+    "/account/two-step",
     "/account/tokens",
     "/admin",
     "/admin/audit",
