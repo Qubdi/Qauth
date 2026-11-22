@@ -548,6 +548,16 @@ async def test_the_login_next_path_is_sanitized_in_the_flow(
         assert result.redirect_to == "/"
 
 
+async def test_testing_a_provider_is_audited(qs, idp, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        await provider(qs, s)
+        await qs.sso.test_provider(s, "corp", ctx=HOME)
+        row = (
+            await s.execute(select(AuditLog).where(AuditLog.event == "sso.provider_tested"))
+        ).scalar_one()
+        assert row.outcome == "success" and row.target_id == "corp" and row.ip == HOME.ip
+
+
 # ---- signing out at the identity provider ----
 
 
