@@ -48,6 +48,8 @@ class Events:
     API_TOKEN_REVOKED = "api_token.revoked"
     ROLE_ASSIGNED = "role.assigned"
     ROLE_REMOVED = "role.removed"
+    ROLE_DEFINED = "role.defined"
+    ROLE_DELETED = "role.deleted"
     KEY_ROTATED = "key.rotated"
     ADMIN_CHANGED = "user.admin_changed"
     EMAIL_VERIFIED = "email.verified"
