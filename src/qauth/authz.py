@@ -164,6 +164,17 @@ class Rbac:
         held = await self.effective_patterns(session, granter, scope, parents)
         return all(matches(held, p) for p in self.q.registry.role_patterns(role))
 
+    async def may_grant(
+        self,
+        session: AsyncSession,
+        granter: Principal,
+        role: str,
+        scope: Scope = INSTANCE,
+        parents: Sequence[Scope] = (),
+    ) -> bool:
+        """Whether `granter` holds everything `role` would give (the no-escalation rule)."""
+        return await self._may_grant(session, granter, role, scope, parents)
+
     async def assign(
         self,
         session: AsyncSession,

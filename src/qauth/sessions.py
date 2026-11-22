@@ -527,6 +527,24 @@ class Sessions:
                 Actor("user", str(principal.user_id), principal.email),
             )
 
+    async def logout_by_refresh_token(
+        self, session: AsyncSession, refresh_token: str, *, ctx: RequestContext = NO_CONTEXT
+    ) -> bool:
+        """Sign out the session a refresh token belongs to (browser logout, which has only the
+        cookie). Returns False when the token is unknown; never reveals more than that."""
+        rt = (
+            await session.execute(
+                select(RefreshToken).where(RefreshToken.token_hash == hash_token(refresh_token))
+            )
+        ).scalar_one_or_none()
+        sess = await session.get(AuthSession, rt.session_id) if rt else None
+        if sess is None:
+            return False
+        user = await session.get(User, sess.user_id)
+        actor = _user_actor(user) if user else NO_ACTOR
+        await self._revoke(session, [sess.id], sess.user_id, "logout", ctx, actor)
+        return True
+
     async def logout_all(
         self, session: AsyncSession, principal: Principal, *, ctx: RequestContext = NO_CONTEXT
     ) -> None:
