@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Client address and request id, honoring X-Forwarded-For only from trusted proxies."""
+
+from __future__ import annotations
+
+import ipaddress
+import uuid
+from collections.abc import Iterable
+
+from fastapi import Request
+
+from ..config import RequestContext
+
+Network = ipaddress.IPv4Network | ipaddress.IPv6Network
+
+
+def parse_networks(values: Iterable[str]) -> list[Network]:
+    return [ipaddress.ip_network(v, strict=False) for v in values]
+
+
+def _in(ip: str, networks: list[Network]) -> bool:
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return any(address in n for n in networks)
+
+
+def client_ip(request: Request, trusted: list[Network]) -> str:
+    """The caller's address. X-Forwarded-For is read right to left, skipping trusted proxies,
+    and only when the direct peer is itself a trusted proxy."""
+    peer = request.client.host if request.client else ""
+    if not peer or not trusted or not _in(peer, trusted):
+        return peer
+    hops = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
+    for hop in reversed(hops):
+        try:
+            ipaddress.ip_address(hop)
+        except ValueError:
+            continue
+        if not _in(hop, trusted):
+            return hop
+    return peer
+
+
+def request_context(request: Request, trusted: list[Network]) -> RequestContext:
+    return RequestContext(
+        ip=client_ip(request, trusted),
+        user_agent=request.headers.get("user-agent", "")[:400],
+        request_id=(request.headers.get("x-request-id") or uuid.uuid4().hex)[:64],
+    )

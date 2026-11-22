@@ -58,6 +58,10 @@ class QauthConfig:
     revocation_cache_ttl: int = 60  # seconds, only used with Redis
     redis_cooldown: float = 5.0  # seconds to skip Redis after a failure
 
+    # Proxies whose X-Forwarded-For header is believed (IP addresses or CIDR ranges). With none,
+    # the socket address is used, so a client cannot choose its own "address".
+    trusted_proxies: tuple[str, ...] = ()
+
     audit_retention_days: int = 365
     clock: Callable[[], datetime] = field(default=utcnow, repr=False)
 

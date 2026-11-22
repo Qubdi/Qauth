@@ -1,0 +1,162 @@
+# SPDX-License-Identifier: Apache-2.0
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+
+from pydantic import BaseModel, Field
+
+
+class ConfigOut(BaseModel):
+    signup_mode: str
+    password_login: bool
+    mfa_required_for_admins: bool
+    email: bool
+    sso: list[str]
+
+
+class BootstrapIn(BaseModel):
+    email: str = Field(max_length=320)
+    password: str = Field(max_length=2048)
+    display_name: str = Field(default="", max_length=200)
+    setup_token: str | None = Field(default=None, max_length=512)
+
+
+class RegisterIn(BaseModel):
+    token: str = Field(max_length=512)
+    email: str = Field(max_length=320)
+    password: str = Field(max_length=2048)
+    display_name: str = Field(default="", max_length=200)
+
+
+class UserOut(BaseModel):
+    id: uuid.UUID
+    email: str
+    display_name: str
+    is_admin: bool
+    mfa_enabled: bool
+    must_change_password: bool
+
+
+class LoginIn(BaseModel):
+    email: str = Field(max_length=320)
+    password: str = Field(max_length=2048)
+
+
+class LoginOut(BaseModel):
+    status: str = "ok"
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int
+    must_change_password: bool = False
+    mfa_enrollment_required: bool = False
+    refresh_token: str | None = None  # only when the deployment returns it in the body
+
+
+class MfaRequiredOut(BaseModel):
+    status: str = "mfa_required"
+    mfa_ticket: str
+
+
+class MfaVerifyIn(BaseModel):
+    ticket: str = Field(max_length=4096)
+    code: str = Field(max_length=64)
+
+
+class RefreshIn(BaseModel):
+    refresh_token: str | None = Field(default=None, max_length=512)
+
+
+class ChangePasswordIn(BaseModel):
+    current_password: str = Field(max_length=2048)
+    new_password: str = Field(max_length=2048)
+    mfa_code: str | None = Field(default=None, max_length=64)
+
+
+class SessionOut(BaseModel):
+    id: uuid.UUID
+    created_at: datetime
+    last_seen_at: datetime
+    user_agent: str
+    ip: str
+    current: bool
+
+
+class MeOut(BaseModel):
+    kind: str
+    user: UserOut
+    restricted: bool
+    roles: list[dict[str, str]]
+    step_up_fresh: bool
+
+
+class EnrollOut(BaseModel):
+    secret: str
+    uri: str
+
+
+class CodeIn(BaseModel):
+    code: str = Field(max_length=64)
+
+
+class RecoveryCodesOut(BaseModel):
+    recovery_codes: list[str]
+
+
+class DisableMfaIn(BaseModel):
+    password: str = Field(max_length=2048)
+    code: str = Field(max_length=64)
+
+
+class StepUpIn(BaseModel):
+    password: str = Field(max_length=2048)
+    mfa_code: str | None = Field(default=None, max_length=64)
+
+
+class StepUpOut(BaseModel):
+    step_up_at: datetime
+    valid_for: int
+
+
+class InvitationIn(BaseModel):
+    role: str | None = Field(default=None, max_length=64)
+    scope_type: str = Field(default="instance", max_length=64)
+    scope_id: str = Field(default="", max_length=128)
+    make_admin: bool = False
+    email: str | None = Field(default=None, max_length=320)
+    ttl_days: int | None = Field(default=None, ge=1, le=365)
+    max_uses: int = Field(default=1, ge=1, le=10000)
+
+
+class InvitationOut(BaseModel):
+    id: uuid.UUID
+    role: str | None
+    scope_type: str
+    scope_id: str
+    make_admin: bool
+    email: str | None
+    expires_at: datetime
+    max_uses: int
+    uses: int
+    revoked: bool
+    token: str | None = None  # shown once, at creation
+
+
+class ApiTokenIn(BaseModel):
+    name: str = Field(max_length=120)
+    scopes: list[str] = Field(min_length=1, max_length=100)
+    bound_scope_type: str | None = Field(default=None, max_length=64)
+    bound_scope_id: str | None = Field(default=None, max_length=128)
+    expires_in_days: int | None = Field(default=365, ge=1, le=3650)
+
+
+class ApiTokenOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    prefix: str
+    scopes: list[str]
+    bound_scope_type: str
+    bound_scope_id: str
+    expires_at: datetime | None
+    last_used_at: datetime | None
+    token: str | None = None  # shown once, at creation
