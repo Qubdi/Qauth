@@ -481,7 +481,13 @@ class SsoChoiceIn(Body):
     providers: list[str] = Field(default_factory=list, max_length=50)
 
 
+class MemberIn(Body):
+    email: str = Field(max_length=320)
+    role: str | None = Field(default=None, max_length=64)
+
+
 class ProjectPolicyIn(Body):
+    access: str | None = Field(default=None, pattern="^(members|everyone)$")
     mfa: str | None = Field(default=None, pattern="^(inherit|required|off)$")
     sso: SsoChoiceIn | None = None
     email: str | None = Field(default=None, pattern="^(inherit|own|off)$")

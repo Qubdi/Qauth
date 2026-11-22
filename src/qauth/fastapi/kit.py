@@ -605,10 +605,11 @@ class AuthKit:
                 return oidc_error(result.error)
             if result.kind in ("login", "enroll", "upgrade"):
                 here = request.url.path + ("?" + request.url.query if request.url.query else "")
+                project = quote(request.query_params.get("client_id", ""), safe="")
                 target = {
                     "login": "/login",
-                    "enroll": "/account/two-step?notice=app_mfa",
-                    "upgrade": "/account/two-step?notice=app_aal",
+                    "enroll": f"/account/two-step?notice=app_mfa&project={project}",
+                    "upgrade": f"/account/two-step?notice=app_aal&project={project}",
                 }[result.kind]
                 sep = "&" if "?" in target else "?"
                 return RedirectResponse(
@@ -836,6 +837,61 @@ class AuthKit:
             body: sc.DisableMfaIn, principal: UserSession, session: SessionDep, ctx: CtxDep
         ) -> Response:
             await q.mfa.disable(session, principal, password=body.password, code=body.code, ctx=ctx)
+            return Response(status_code=204)
+
+        # --- the projects a person belongs to, and their authenticator for each ---
+
+        @router.get("/projects")
+        async def my_projects(principal: UserSession, session: SessionDep) -> list[dict[str, Any]]:
+            return await q.projects.projects_of(session, principal.user_id)
+
+        @router.get("/projects/{client_id}/mfa")
+        async def project_mfa_status(
+            client_id: str, principal: UserSession, session: SessionDep
+        ) -> dict[str, Any]:
+            return await q.project_mfa.status(session, principal, client_id)
+
+        @router.post("/projects/{client_id}/mfa/enroll")
+        async def project_mfa_enroll(
+            client_id: str, principal: UserSession, session: SessionDep
+        ) -> sc.EnrollOut:
+            """A new authenticator for one project: its own secret, so its own QR code."""
+            secret, uri = await q.project_mfa.begin(session, principal, client_id)
+            return sc.EnrollOut(secret=secret, uri=uri)
+
+        @router.post("/projects/{client_id}/mfa/confirm")
+        async def project_mfa_confirm(
+            client_id: str,
+            body: sc.CodeIn,
+            principal: UserSession,
+            session: SessionDep,
+            ctx: CtxDep,
+        ) -> sc.RecoveryCodesOut:
+            codes = await q.project_mfa.confirm(session, principal, client_id, body.code, ctx=ctx)
+            return sc.RecoveryCodesOut(recovery_codes=codes)
+
+        @router.post("/projects/{client_id}/mfa/verify", status_code=204)
+        async def project_mfa_verify(
+            client_id: str,
+            body: sc.CodeIn,
+            principal: UserSession,
+            session: SessionDep,
+            ctx: CtxDep,
+        ) -> Response:
+            """Pass the project's second step in this session (a code or a recovery code)."""
+            await q.project_mfa.verify(session, principal, client_id, body.code, ctx=ctx)
+            return Response(status_code=204)
+
+        @router.post("/projects/{client_id}/mfa/disable", status_code=204)
+        async def project_mfa_disable(
+            client_id: str,
+            body: sc.CodeIn,
+            principal: UserSession,
+            session: SessionDep,
+            ctx: CtxDep,
+        ) -> Response:
+            q.stepup.require(principal)
+            await q.project_mfa.disable(session, principal, client_id, body.code, ctx=ctx)
             return Response(status_code=204)
 
         # --- security keys (WebAuthn) ---

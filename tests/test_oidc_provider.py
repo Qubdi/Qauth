@@ -43,7 +43,10 @@ async def register(idp, **kw):  # type: ignore[no-untyped-def]
             "redirect_uris": [REDIRECT],
             "scopes": ["openid", "profile", "email", "roles"],
         }
-        return await idp.q.oidc.create_client(s, **{**args, **kw})
+        made = await idp.q.oidc.create_client(s, **{**args, **kw})
+        # most of these tests are about the protocol, not membership: let everyone in
+        await idp.q.projects.update(s, made[0].client_id, access="everyone")
+        return made
 
 
 def authorize_params(client_id: str, **kw: str) -> dict[str, str]:
@@ -221,7 +224,9 @@ async def test_the_whole_flow_gives_a_verifiable_id_token_with_roles(idp) -> Non
     client, secret = await register(idp)
     user = await sign_in_here(idp)
     async with idp.factory() as s:
-        await idp.q.rbac.assign(s, user.id, "member", __import__("qauth").Scope("workspace", "w1"))
+        scope = __import__("qauth").Scope
+        await idp.q.rbac.assign(s, user.id, "member", scope("workspace", "w1"))  # elsewhere
+        await idp.q.rbac.assign(s, user.id, "viewer", scope("project", client.client_id))
     code = await get_code(idp, client.client_id)
     r = await token(idp, client, secret, code)
     assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
@@ -238,7 +243,10 @@ async def test_the_whole_flow_gives_a_verifiable_id_token_with_roles(idp) -> Non
         and claims["email"] == "ann@example.com"
         and claims["email_verified"] is False
     )
-    assert claims["roles"] == [{"role": "member", "scope_type": "workspace", "scope_id": "w1"}]
+    # only what the person holds in this project; the role they hold elsewhere is not shared
+    assert claims["roles"] == [
+        {"role": "viewer", "scope_type": "project", "scope_id": client.client_id}
+    ]
     assert (
         claims["sid"] and claims["auth_time"] and "name" not in claims
     )  # profile was not asked for

@@ -242,11 +242,24 @@ class Accounts:
         session.add(InvitationRedemption(invitation_id=inv.id, user_id=user.id, redeemed_at=now))
         assigned = False
         await self.q.rbac.sync_roles(session)
+        scope_type, scope_id = inv.scope_type, inv.scope_id
+        if (
+            inv.project
+        ):  # an invitation to a project makes the person a member, and roles apply there
+            from .models import ProjectMember
+
+            session.add(
+                ProjectMember(
+                    user_id=user.id, client_id=inv.project, created_at=now, added_by=inv.created_by
+                )
+            )
+            if scope_type == "instance":
+                scope_type, scope_id = "project", inv.project
         if inv.role and self.q.registry.has_role(inv.role):
             self.start_mfa_grace(user, inv.role)
             session.add(
                 RoleAssignment(
-                    user_id=user.id, role=inv.role, scope_type=inv.scope_type, scope_id=inv.scope_id
+                    user_id=user.id, role=inv.role, scope_type=scope_type, scope_id=scope_id
                 )
             )
             assigned = True
@@ -274,8 +287,8 @@ class Accounts:
                 events.ROLE_CHANGED,
                 user_id=user.id,
                 role=inv.role,
-                scope_type=inv.scope_type,
-                scope_id=inv.scope_id,
+                scope_type=scope_type,
+                scope_id=scope_id,
                 action="assigned",
             )
         return user

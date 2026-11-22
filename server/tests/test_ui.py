@@ -135,6 +135,8 @@ async def test_the_qr_code_is_drawn_locally_and_needs_sign_in(client) -> None:
         and r.headers["content-type"].startswith("image/svg+xml")
         and "<svg" in r.text
     )
+    # shown as an <img>, a picture without its namespace is not drawn: the QR code looked broken
+    assert 'xmlns="http://www.w3.org/2000/svg"' in r.text
     assert r.headers["cache-control"] == "no-store"
     for bad in ("https://evil.example.com/x", "otpauth://hotp/x", "javascript:alert(1)", ""):
         assert (await client.post("/_ui/qr", json={"uri": bad}, headers=headers)).status_code == 422

@@ -1,0 +1,277 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Projects are independent: a person belongs only to the projects they were added to, holds roles
+per project, and has their own authenticator (their own QR code) for each one."""
+
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+import pytest
+from sqlalchemy import select
+
+from http_helpers import PW, Factory, bearer, bootstrap, build, csrf, make_user, signed_in
+from qauth import Scope
+from qauth.models import ProjectMember, ProjectMfa, RoleAssignment
+from test_mfa import code_at
+from test_oidc_provider import (
+    ISSUER_HOST,
+    REDIRECT,
+    authorize_params,
+    get_code,
+    sign_in_here,
+    token,
+    verify_id_token,
+)
+
+
+@pytest.fixture
+async def idp(make_qauth, session_factory: Factory):  # type: ignore[no-untyped-def]
+    q = make_qauth(oidc_provider_enabled=True, public_url=ISSUER_HOST)
+    app, kit = build(q, session_factory)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ISSUER_HOST) as c:
+        c.q, c.factory, c.kit = q, session_factory, kit  # type: ignore[attr-defined]
+        yield c
+
+
+async def project(idp, name):  # type: ignore[no-untyped-def]
+    """A project with the default access: members only."""
+    async with idp.factory() as s:
+        return await idp.q.oidc.create_client(
+            s, name=name, redirect_uris=[REDIRECT], scopes=["openid", "email", "roles"]
+        )
+
+
+async def go(idp, client, **kw):  # type: ignore[no-untyped-def]
+    r = await idp.get("/auth/oidc/authorize", params=authorize_params(client.client_id, **kw))
+    parts = urlsplit(r.headers["location"])
+    return parts.path, {k: v[0] for k, v in parse_qs(parts.query).items()}
+
+
+async def access(idp):  # type: ignore[no-untyped-def]
+    return (await idp.post("/auth/refresh", headers=csrf(idp))).json()["access_token"]
+
+
+async def user_of(idp, email="ann@example.com"):  # type: ignore[no-untyped-def]
+    async with idp.factory() as s:
+        return await idp.q.accounts.get_by_email(s, email)
+
+
+async def test_a_person_only_opens_the_projects_they_belong_to(idp) -> None:  # type: ignore[no-untyped-def]
+    (shop, _), (docs, _) = await project(idp, "Shop"), await project(idp, "Docs")
+    await sign_in_here(idp)
+    user = await user_of(idp)
+    for p in (shop, docs):  # nobody was added: both refuse
+        path, query = await go(idp, p)
+        assert path == "/callback" and query["error"] == "access_denied"
+        assert query["error_description"] == "not_a_member"
+    async with idp.factory() as s:
+        await idp.q.projects.add_member(s, shop.client_id, user.id)
+    assert "code" in (await go(idp, shop))[1]
+    assert (await go(idp, docs))[1]["error_description"] == "not_a_member"  # still no access here
+
+
+async def test_a_project_can_be_opened_to_everyone_on_the_instance(idp) -> None:  # type: ignore[no-untyped-def]
+    shop, _ = await project(idp, "Shop")
+    await sign_in_here(idp)
+    async with idp.factory() as s:
+        view = await idp.q.projects.update(s, shop.client_id, access="everyone")
+    assert view["access"] == "everyone" and "code" in (await go(idp, shop))[1]
+
+
+async def test_roles_are_per_project_and_never_leak_into_another_projects_tokens(idp) -> None:  # type: ignore[no-untyped-def]
+    (shop, secret1), (docs, secret2) = await project(idp, "Shop"), await project(idp, "Docs")
+    await sign_in_here(idp)
+    user = await user_of(idp)
+    async with idp.factory() as s:
+        for p in (shop, docs):
+            await idp.q.projects.add_member(s, p.client_id, user.id)
+        # admin of Shop only; just a viewer of Docs
+        await idp.q.rbac.assign(s, user.id, "admin", Scope("project", shop.client_id))
+        await idp.q.rbac.assign(s, user.id, "viewer", Scope("project", docs.client_id))
+    claims = {}
+    for p, secret in ((shop, secret1), (docs, secret2)):
+        code = await get_code(idp, p.client_id)
+        body = (await token(idp, p, secret, code)).json()
+        claims[p.name] = verify_id_token(idp, body["id_token"], p.client_id)["roles"]
+    assert [r["role"] for r in claims["Shop"]] == ["admin"]
+    assert [r["role"] for r in claims["Docs"]] == ["viewer"]
+
+
+async def test_an_invitation_to_a_project_adds_them_to_it_only(idp) -> None:  # type: ignore[no-untyped-def]
+    (shop, _), (docs, _) = await project(idp, "Shop"), await project(idp, "Docs")
+    async with idp.factory() as s:
+        _, tok = await idp.q.invitations.create(s, role="viewer", project=shop.client_id)
+    r = await idp.post(
+        "/auth/register",
+        json={"token": tok, "email": "new@example.com", "password": "a long unusual passphrase 42"},
+    )
+    assert r.status_code == 201, r.text
+    user = await user_of(idp, "new@example.com")
+    async with idp.factory() as s:
+        members = (await s.execute(select(ProjectMember))).scalars().all()
+        roles = (await s.execute(select(RoleAssignment))).scalars().all()
+    assert [(m.user_id, m.client_id) for m in members] == [(user.id, shop.client_id)]
+    assert [(a.role, a.scope_type, a.scope_id) for a in roles] == [
+        ("viewer", "project", shop.client_id)  # the role applies in Shop, not everywhere
+    ]
+    await idp.post(
+        "/auth/login", json={"email": "new@example.com", "password": "a long unusual passphrase 42"}
+    )
+    assert "code" in (await go(idp, shop))[1]
+    assert (await go(idp, docs))[1]["error_description"] == "not_a_member"
+
+
+async def enroll(idp, tok, client_id):  # type: ignore[no-untyped-def]
+    r = await idp.post(f"/auth/projects/{client_id}/mfa/enroll", headers=bearer(tok))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    r = await idp.post(
+        f"/auth/projects/{client_id}/mfa/confirm",
+        headers=bearer(tok),
+        json={"code": code_at(body["secret"], idp.q.clock)},
+    )
+    assert r.status_code == 200, r.text
+    return body, r.json()["recovery_codes"]
+
+
+async def test_every_project_has_its_own_qr_code_and_its_own_codes(idp) -> None:  # type: ignore[no-untyped-def]
+    (shop, _), (docs, _) = await project(idp, "Shop"), await project(idp, "Docs")
+    await sign_in_here(idp)
+    user = await user_of(idp)
+    async with idp.factory() as s:
+        for p in (shop, docs):
+            await idp.q.projects.add_member(s, p.client_id, user.id)
+    tok = await access(idp)
+    one, codes1 = await enroll(idp, tok, shop.client_id)
+    idp.q.clock.advance(seconds=60)
+    two, codes2 = await enroll(idp, tok, docs.client_id)
+    # different secrets, so different QR codes, and each entry is named after its project
+    assert one["secret"] != two["secret"] and one["uri"] != two["uri"]
+    assert "Shop" in one["uri"] and "Docs" in two["uri"]
+    assert not set(codes1) & set(codes2)
+    idp.q.clock.advance(seconds=60)
+    # a code from Shop does not open Docs
+    wrong = await idp.post(
+        f"/auth/projects/{docs.client_id}/mfa/verify",
+        headers=bearer(tok),
+        json={"code": code_at(one["secret"], idp.q.clock)},
+    )
+    assert wrong.status_code == 401
+    # a recovery code works once, for its own project only
+    path = f"/auth/projects/{shop.client_id}/mfa/verify"
+    assert (await idp.post(path, headers=bearer(tok), json={"code": codes1[0]})).status_code == 204
+    assert (await idp.post(path, headers=bearer(tok), json={"code": codes1[0]})).status_code == 401
+    other = f"/auth/projects/{docs.client_id}/mfa/verify"
+    assert (await idp.post(other, headers=bearer(tok), json={"code": codes1[1]})).status_code == 401
+    # the account's own two-step (for this instance's console) is a separate thing
+    assert (await idp.get("/auth/me", headers=bearer(tok))).json()["user"]["mfa_enabled"] is False
+
+
+async def test_someone_outside_a_project_cannot_even_start_its_authenticator(idp) -> None:  # type: ignore[no-untyped-def]
+    shop, _ = await project(idp, "Shop")
+    await sign_in_here(idp)
+    tok = await access(idp)
+    for method, path in (
+        ("get", f"/auth/projects/{shop.client_id}/mfa"),
+        ("post", f"/auth/projects/{shop.client_id}/mfa/enroll"),
+    ):
+        r = await getattr(idp, method)(path, headers=bearer(tok))
+        assert r.status_code == 404, (method, path)  # the project is not revealed to them
+    assert (await idp.get("/auth/projects", headers=bearer(tok))).json() == []
+
+
+async def test_leaving_a_project_removes_its_roles_and_its_authenticator(idp) -> None:  # type: ignore[no-untyped-def]
+    (shop, _), (docs, _) = await project(idp, "Shop"), await project(idp, "Docs")
+    await sign_in_here(idp)
+    user = await user_of(idp)
+    async with idp.factory() as s:
+        for p in (shop, docs):
+            await idp.q.projects.add_member(s, p.client_id, user.id, role="viewer")
+    tok = await access(idp)
+    await enroll(idp, tok, shop.client_id)
+    await enroll(idp, tok, docs.client_id)
+    async with idp.factory() as s:
+        await idp.q.projects.remove_member(s, shop.client_id, user.id)
+    async with idp.factory() as s:
+        assert await s.get(ProjectMfa, (user.id, shop.client_id)) is None
+        assert await s.get(ProjectMfa, (user.id, docs.client_id)) is not None  # untouched
+        kept = (await s.execute(select(RoleAssignment.scope_id))).scalars().all()
+    assert kept == [docs.client_id]
+
+
+async def test_administrators_manage_members_over_http(idp) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(idp)
+    await make_user(idp, "ann@example.com", must_change_password=False)
+    admin = await signed_in(idp)
+    shop, _ = await project(idp, "Shop")
+    base = f"/auth/admin/projects/{shop.client_id}/members"
+    await idp.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
+    r = await idp.post(
+        base, headers=bearer(admin), json={"email": "ann@example.com", "role": "viewer"}
+    )
+    assert r.status_code == 201 and r.json()[0]["email"] == "ann@example.com"
+    assert r.json()[0]["roles"] == ["viewer"] and r.json()[0]["two_step"] is False
+    assert (await idp.get(base, headers=bearer(admin))).json()[0]["email"] == "ann@example.com"
+    assert (
+        await idp.post(base, headers=bearer(admin), json={"email": "no@example.com"})
+    ).status_code == 404
+    ann = await user_of(idp)
+    assert (await idp.get(f"/auth/admin/projects/{shop.client_id}", headers=bearer(admin))).json()[
+        "members"
+    ] == 1
+    assert (await idp.get(f"/auth/admin/users/{ann.id}/projects", headers=bearer(admin))).json()[0][
+        "member"
+    ]
+    gone = await idp.delete(f"{base}/{ann.id}", headers=bearer(admin))
+    assert gone.status_code == 204 and (await idp.get(base, headers=bearer(admin))).json() == []
+
+
+async def test_an_administrator_can_reset_a_lost_authenticator(idp) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(idp)
+    admin = await signed_in(idp)
+    shop, _ = await project(idp, "Shop")
+    ann = await make_user(idp, "ann@example.com", must_change_password=False)
+    async with idp.factory() as s:
+        await idp.q.projects.add_member(s, shop.client_id, ann.id)
+    await idp.post("/auth/login", json={"email": "ann@example.com", "password": PW})
+    await enroll(idp, await access(idp), shop.client_id)
+    members = (
+        await idp.get(f"/auth/admin/projects/{shop.client_id}/members", headers=bearer(admin))
+    ).json()
+    assert members[0]["two_step"] is True
+    await idp.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
+    r = await idp.delete(
+        f"/auth/admin/projects/{shop.client_id}/members/{ann.id}/mfa", headers=bearer(admin)
+    )
+    assert r.status_code == 204
+    members = (
+        await idp.get(f"/auth/admin/projects/{shop.client_id}/members", headers=bearer(admin))
+    ).json()
+    assert members[0]["two_step"] is False
+
+
+async def test_only_settings_managers_see_or_change_members(idp) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(idp)
+    await make_user(idp, "plain@example.com", must_change_password=False)
+    plain = await signed_in(idp, "plain@example.com")
+    shop, _ = await project(idp, "Shop")
+    base = f"/auth/admin/projects/{shop.client_id}/members"
+    assert (await idp.get(base, headers=bearer(plain))).status_code == 403
+    assert (
+        await idp.post(base, headers=bearer(plain), json={"email": "x@example.com"})
+    ).status_code == 403
+    assert (await idp.get(base)).status_code == 401
+
+
+async def test_deleting_a_project_removes_its_members_and_authenticators(idp) -> None:  # type: ignore[no-untyped-def]
+    shop, _ = await project(idp, "Shop")
+    await sign_in_here(idp)
+    user = await user_of(idp)
+    async with idp.factory() as s:
+        await idp.q.projects.add_member(s, shop.client_id, user.id, role="viewer")
+    await enroll(idp, await access(idp), shop.client_id)
+    async with idp.factory() as s:
+        await idp.q.oidc.delete_client(s, shop.client_id)
+    async with idp.factory() as s:
+        assert (await s.execute(select(ProjectMember))).first() is None
+        assert (await s.execute(select(ProjectMfa))).first() is None
+        assert (await s.execute(select(RoleAssignment))).first() is None
