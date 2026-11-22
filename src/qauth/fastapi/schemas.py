@@ -347,3 +347,8 @@ class WebhookOut(BaseModel):
     url: str | None = None
     enabled: bool = False
     secret_set: bool = False
+
+
+class DeleteAccountIn(Body):
+    password: str = Field(max_length=2048)
+    mfa_code: str | None = Field(default=None, max_length=64)

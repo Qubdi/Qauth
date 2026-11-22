@@ -207,6 +207,22 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         )
         return sc.TempPasswordOut(temporary_password=password)
 
+    @router.get("/users/{user_id}/export")
+    async def export_user(
+        user_id: uuid.UUID, manager: ManagerStepUp, session: SessionDep
+    ) -> dict[str, Any]:
+        user = await target_of(session, manager, user_id)
+        return await q.privacy.export_user(session, user.id)
+
+    @router.delete("/users/{user_id}", status_code=204)
+    async def delete_user(
+        user_id: uuid.UUID, manager: ManagerStepUp, session: SessionDep, ctx: CtxDep
+    ) -> Response:
+        """Erase an account (its audit trail stays, anonymized)."""
+        user = await target_of(session, manager, user_id)
+        await q.privacy.delete_user(session, user.id, actor=actor_of(manager), ctx=ctx)
+        return Response(status_code=204)
+
     @router.post("/users/{user_id}/reset-link")
     async def reset_link(
         user_id: uuid.UUID, manager: ManagerStepUp, session: SessionDep, ctx: CtxDep
