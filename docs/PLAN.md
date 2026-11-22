@@ -184,7 +184,7 @@ Each step ends with tests passing and a short commit. A step is not done until i
 ### Phase 5: Quality and release of v1
 
 - [x] **S19. Threat model and security tests.** Written threat model, tests for enumeration, timing, CSRF, token confusion, replay, privilege escalation. *Acceptance:* every threat has a test or a documented mitigation.
-- [ ] **S20. Docs and example app.** Integration guide, configuration reference, error catalog, upgrade policy, and a runnable example FastAPI app. *Acceptance:* a new developer can integrate in under an hour using only the docs.
+- [x] **S20. Docs and example app.** Integration guide, configuration reference, error catalog, upgrade policy, and a runnable example FastAPI app. *Acceptance:* a new developer can integrate in under an hour using only the docs.
 - [ ] **S21. First integration: QPlan.** Replace `modules/identity` with `qauth` on a branch, migrate users, keep the existing e2e suite green. *Acceptance:* QPlan's full test and e2e suites pass.
 - [ ] **S22. External security review** before any customer data is protected.
 
