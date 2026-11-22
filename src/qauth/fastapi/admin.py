@@ -306,6 +306,48 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     # --- per-project choices (settings permission, step-up for changes) ---
 
+    # --- reports (permission qauth.audit.read) ---
+
+    @router.get("/reports")
+    async def reports(
+        _: AuditReaderPlain, session: SessionDep, days: Annotated[int, Query()] = 30
+    ) -> dict[str, Any]:
+        return await q.reports.overview(session, days)
+
+    @router.get("/reports/export")
+    async def reports_export(
+        _: AuditReaderPlain,
+        session: SessionDep,
+        kind: Annotated[str, Query(max_length=16)],
+        days: Annotated[int, Query()] = 30,
+    ) -> Response:
+        body = await q.reports.export(session, kind, days)
+        return Response(
+            body,
+            media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="qauth-{kind}.csv"'},
+        )
+
+    # --- who may sign up (settings permission, step-up for changes) ---
+
+    @router.get("/signup")
+    async def get_signup(_: SettingsReader, session: SessionDep) -> dict[str, Any]:
+        return {**await q.signup.settings(session), "roles": q.signup.assignable_roles()}
+
+    @router.put("/signup")
+    async def put_signup(
+        body: sc.SignupIO, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+    ) -> dict[str, Any]:
+        return await q.signup.update(
+            session,
+            mode=body.mode,
+            role=body.role or None,
+            domains=body.domains,
+            require_verified=body.require_verified,
+            actor=actor_of(admin),
+            ctx=ctx,
+        )
+
     @router.get("/app-defaults")
     async def get_app_defaults(_: SettingsReader, session: SessionDep) -> sc.AppDefaultsIO:
         return sc.AppDefaultsIO(**await q.projects.defaults(session))

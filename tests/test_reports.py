@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Administrator reports: counts computed from users, sessions and the audit log."""
+
+import csv
+import io
+
+import httpx
+import pytest
+
+from http_helpers import PW, Factory, bearer, bootstrap, build, make_user, signed_in
+
+
+@pytest.fixture
+async def c(make_qauth, session_factory: Factory):  # type: ignore[no-untyped-def]
+    q = make_qauth()
+    app, _kit = build(q, session_factory)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        c.q, c.factory = q, session_factory  # type: ignore[attr-defined]
+        yield c
+
+
+async def test_the_overview_counts_people_sign_ins_and_assurance(c) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(c)
+    await make_user(c, "ann@example.com", must_change_password=False)
+    await make_user(c, "bob@example.com", must_change_password=False)
+    admin = await signed_in(c)
+    await signed_in(c, "ann@example.com")
+    await c.post(
+        "/auth/login", json={"email": "bob@example.com", "password": "wrong password here"}
+    )
+
+    r = await c.get("/auth/admin/reports?days=7", headers=bearer(admin))
+    assert r.status_code == 200, r.text
+    rep = r.json()
+    assert rep["days"] == 7 and set(rep) >= {
+        "people",
+        "sign_ins",
+        "assurance",
+        "registration",
+        "apps",
+        "roles",
+        "events",
+    }
+    people = rep["people"]
+    assert people["total"] == 3 and people["active"] == 3 and people["admins"] == 1
+    assert people["with_2fa"] == 0 and people["signed_in"] == 2 and people["inactive"] == 1
+    s = rep["sign_ins"]
+    assert s["ok"] == 2 and s["failed"] == 1 and s["failed_percent"] == 33
+    assert len(s["by_day"]) == 8 and sum(d["ok"] for d in s["by_day"]) == 2
+    assert s["by_method"] == [{"method": "password", "count": 2}]
+    assert rep["assurance"]["aal1"] == 2 and rep["assurance"]["aal2"] == 0
+    assert rep["registration"]["mode"] == "invite_only"
+    assert any(e["event"] == "auth.sign_in" and e["ok"] == 2 for e in rep["events"])
+
+
+async def test_the_period_is_limited(c) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(c)
+    admin = await signed_in(c)
+    for days in (0, 91, -3):
+        r = await c.get(f"/auth/admin/reports?days={days}", headers=bearer(admin))
+        assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_report_period"
+
+
+async def test_reports_download_as_spreadsheets_without_formula_injection(c) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(c)
+    await make_user(c, "evil@example.com", display_name="=HYPERLINK(1)", must_change_password=False)
+    admin = await signed_in(c)
+    for kind in ("sign_ins", "people", "apps", "events"):
+        r = await c.get(f"/auth/admin/reports/export?kind={kind}&days=30", headers=bearer(admin))
+        assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv"), kind
+        assert f"qauth-{kind}.csv" in r.headers["content-disposition"]
+    rows = list(
+        csv.reader(
+            io.StringIO(
+                (await c.get("/auth/admin/reports/export?kind=people", headers=bearer(admin))).text
+            )
+        )
+    )
+    assert rows[0][0] == "email" and len(rows) == 3
+    assert any(row[1] == "'=HYPERLINK(1)" for row in rows)  # a spreadsheet will not run it
+    assert (
+        await c.get("/auth/admin/reports/export?kind=nope", headers=bearer(admin))
+    ).status_code == 404
+
+
+async def test_reports_need_the_audit_permission(c) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(c)
+    await make_user(c, "plain@example.com", must_change_password=False)
+    plain = await signed_in(c, "plain@example.com")
+    for path in ("/auth/admin/reports", "/auth/admin/reports/export?kind=people"):
+        assert (await c.get(path, headers=bearer(plain))).status_code == 403
+        assert (await c.get(path)).status_code == 401
+    assert PW  # the helpers sign in with the shared test password

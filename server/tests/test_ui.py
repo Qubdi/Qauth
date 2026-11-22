@@ -55,6 +55,8 @@ PAGES = [
     "/account/tokens",
     "/admin",
     "/admin/audit",
+    "/admin/reports",
+    "/admin/settings/sign-up",
     "/admin/roles",
     "/admin/settings/email",
     "/admin/settings/shared-login",

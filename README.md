@@ -75,6 +75,8 @@ A runnable version lives in [`examples/app.py`](examples/app.py).
 | Document | What it covers |
 |---|---|
 | [docs/INTEGRATION.md](docs/INTEGRATION.md) | Step by step guide, production checklist, events, Redis, maintenance |
+| [docs/REGISTRATION.md](docs/REGISTRATION.md) | Invitation only, open sign-up or closed, chosen by an administrator |
+| [docs/ASSURANCE.md](docs/ASSURANCE.md) | One-factor and two-factor sessions, `require_aal`, `acr` and `amr` |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Every setting with its default |
 | [docs/ERRORS.md](docs/ERRORS.md) | Error codes, statuses and what to do |
 | [docs/UPGRADING.md](docs/UPGRADING.md) | Versioning and migration policy |

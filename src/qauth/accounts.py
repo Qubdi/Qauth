@@ -175,8 +175,7 @@ class Accounts:
         """Redeem an invitation. `password=None` with an `identity` (provider id, subject) is the
         single sign-on path: the account has no password and the IdP vouches for the email. The use count, the new user and its role are written in one
         transaction under a row lock, so a one-use invitation has exactly one winner."""
-        cfg = self.q.config
-        if cfg.signup_mode == "closed":
+        if await self.q.signup.mode(session) == "closed":
             raise Forbidden("signup_disabled")
         now = self.q.clock()
         await self._rate_limit_redemptions(session, ctx)
