@@ -7,7 +7,7 @@ An embedded identity module for Python products (Apache 2.0). It gives a FastAPI
 - **Postgres only.** Redis is optional and runs on top of Postgres; Postgres stays the source of truth.
 - **Small surface.** A product mounts one router, registers its permissions, and uses two dependencies.
 
-> **Status: pre-release (0.1.0, not yet published).** The schema's first migration may still change until the first tag. See [docs/UPGRADING.md](docs/UPGRADING.md). It has not had an external security review ([docs/THREAT-MODEL.md](docs/THREAT-MODEL.md)).
+> **Status: pre-release (0.1.0, not yet published). The v1 library, FastAPI layer and CLI are built and tested (steps S0 to S20 of the [plan](docs/PLAN.md)).** The schema's first migration may still change until the first tag. See [docs/UPGRADING.md](docs/UPGRADING.md). It has not had an external security review ([docs/THREAT-MODEL.md](docs/THREAT-MODEL.md)).
 
 ## Quickstart
 
@@ -79,6 +79,7 @@ A runnable version lives in [`examples/app.py`](examples/app.py).
 | [docs/ERRORS.md](docs/ERRORS.md) | Error codes, statuses and what to do |
 | [docs/UPGRADING.md](docs/UPGRADING.md) | Versioning and migration policy |
 | [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) | What it defends against, with the test for each control |
+| [docs/QPLAN-INTEGRATION.md](docs/QPLAN-INTEGRATION.md) | How QPlan can adopt it, and what must exist first |
 | [docs/DESIGN.md](docs/DESIGN.md) | The full design |
 | [docs/PLAN.md](docs/PLAN.md) | Build plan and progress |
 
