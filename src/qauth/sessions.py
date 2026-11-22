@@ -400,6 +400,13 @@ class Sessions:
                 await self._revoke(session, [sess.id], user.id, "refresh_reuse", ctx)
                 raise InvalidToken()
             rt.replays += 1  # a tab restored with the old cookie: hand out a successor
+            # The earlier successor must not stay a second, unwatched chain: mark it used, so it
+            # still works inside the grace window but is caught by reuse detection afterwards.
+            await session.execute(
+                update(RefreshToken)
+                .where(RefreshToken.session_id == sess.id, RefreshToken.used_at.is_(None))
+                .values(used_at=now)
+            )
         else:
             rt.used_at = now
         sess.last_seen_at = now
@@ -429,6 +436,10 @@ class Sessions:
             return "session_version"
         if now - sess.last_seen_at > timedelta(seconds=cfg.idle_timeout):
             return "idle"
+        if cfg.session_max_age is not None and now - sess.created_at > timedelta(
+            seconds=cfg.session_max_age
+        ):
+            return "max_age"  # refreshing slides the idle window, never this one
         return None
 
     # ---- authenticating requests ----
