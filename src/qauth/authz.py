@@ -49,7 +49,7 @@ def _pairs(scope: Scope, parents: Iterable[Scope]) -> set[tuple[str, str]]:
     }
 
 
-CUSTOM_ROLE_REFRESH = 30.0  # seconds before a process re-reads admin-defined roles
+CUSTOM_ROLE_REFRESH = 10.0  # seconds before a process re-reads admin-defined roles
 _ROLE_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 
@@ -66,7 +66,7 @@ class Rbac:
         self._custom_loaded = time.monotonic()
 
     async def sync_roles(self, session: AsyncSession) -> None:
-        """Pick up roles created or changed by another process (at most every 30 s); changes made
+        """Pick up roles created or changed by another process (at most every 10 s); changes made
         by this process apply at once."""
         if time.monotonic() - self._custom_loaded > CUSTOM_ROLE_REFRESH:
             await self.load_custom_roles(session)
@@ -259,6 +259,7 @@ class Rbac:
         """Permission patterns the person's roles grant at `scope` (what a UI can show)."""
         if principal.is_admin:
             return frozenset({"*"})
+        await self.sync_roles(session)
         roles = await self.roles_in(session, principal.user_id, scope, parents)
         return frozenset(p for r in roles for p in self.q.registry.role_patterns(r))
 
@@ -279,6 +280,7 @@ class Rbac:
             raise RegistryError(f"unknown permission {permission!r}")
         if principal.restricted and not allow_restricted:
             return False
+        await self.sync_roles(session)  # a role cut made by another process shows up within 10 s
         if principal.kind == "token":
             if principal.scopes is None or not matches(principal.scopes, permission):
                 return False
