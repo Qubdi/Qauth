@@ -1,0 +1,111 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Token contract
+
+How a product written in any language checks who is calling it. Two ways, and you can use both:
+
+1. **Verify the access token yourself** with qauth's public keys. Fast, offline, but a revoked token keeps working until it expires (10 minutes by default).
+2. **Ask qauth** (`POST /auth/introspect`). One extra request, but revocation is seen at once, and you also get the person's roles.
+
+## 1. The access token
+
+A JWT (RFC 7519) signed with **EdDSA (Ed25519)**. Sent by clients as `Authorization: Bearer <token>`.
+
+Header:
+
+| Field | Value |
+|---|---|
+| `alg` | `EdDSA`. Anything else must be rejected (`none`, `HS*`, `RS*`, `ES*`) |
+| `kid` | Key id, used to pick the public key from the JWKS |
+| `typ` | not used |
+
+Claims:
+
+| Claim | Meaning |
+|---|---|
+| `iss` | The issuer. Equals the `issuer` setting of the qauth instance (default `qauth`) |
+| `sub` | The person's id (a UUID) |
+| `typ` | Always `access`. Tokens with another `typ` (for example the MFA ticket) are **not** access tokens and must be rejected |
+| `sid` | The session id |
+| `sv` | The session version (informational) |
+| `iat`, `exp` | Issue and expiry time, seconds since the epoch |
+| `jti` | Unique token id |
+| `imp` | Only during support impersonation: the id of the administrator acting as this person. Show a banner |
+
+There are no roles, e-mail or permissions in the token, because they change while the token lives. Ask qauth for those (section 3), or call `GET /auth/me` with the token.
+
+### The key set
+
+`GET <qauth>/auth/jwks` (public, no authentication) returns a JWKS:
+
+```json
+{"keys": [{"kty": "OKP", "crv": "Ed25519", "alg": "EdDSA", "use": "sig", "kid": "9f3a…", "x": "<base64url of the 32-byte public key>"}]}
+```
+
+### What a verifier must do
+
+1. Split the token; read the header. Reject unless `alg` is exactly `EdDSA`.
+2. Look up `kid` in the cached key set. If it is not there, fetch the key set again **once** (keys rotate) and look again; if it is still missing, reject.
+3. Verify the signature.
+4. Check `iss` equals the expected issuer, `typ` equals `access`, and `sub` is present.
+5. Check `exp` is in the future and `iat` is not in the future, with at most **30 seconds** of clock leeway.
+6. Cache the key set for at most 10 minutes. Never cache a rejection of a valid token for longer than one retry.
+
+Reject on any failure. Return the same `401` for all of them: do not tell the caller which check failed.
+
+### API tokens
+
+Tokens beginning with `q_` (or the configured prefix) are not JWTs. They are long-lived keys for scripts. Only qauth can check them: send them to introspection (section 3).
+
+## 2. Revocation: what the 10 minutes mean
+
+Verifying a JWT locally cannot see that a session was revoked, a person was disabled, or a password was changed. Such a token is accepted for at most `access_ttl` seconds longer. If your product cannot accept that for an action (deleting data, paying, changing permissions), either introspect for that action, or require a recent step-up, or shorten `access_ttl`.
+
+## 3. Introspection
+
+Enable by setting `introspection_secret` (a long random string) in qauth and giving the same secret to your product. Without it the endpoint answers `404`.
+
+```http
+POST /auth/introspect
+Authorization: Bearer <introspection secret>
+Content-Type: application/json
+
+{"token": "<access token or q_… API token>"}
+```
+
+Answer for a valid token:
+
+```json
+{
+  "active": true,
+  "sub": "0194…",
+  "token_type": "user",
+  "email": "ann@example.com",
+  "is_admin": false,
+  "restricted": false,
+  "roles": [{"role": "member", "scope_type": "workspace", "scope_id": "w1"}],
+  "sid": "0194…",
+  "imp": "0194…"
+}
+```
+
+- `token_type` is `user` or `token`. For an API token the answer also has `token_id`, `scopes` (the permissions the token may use) and, if it is limited to one place, `bound_scope: {"type": …, "id": …}`; there is no `sid`.
+- `restricted` is `true` when the person still owes MFA enrollment: treat them as signed in but not allowed to do anything else.
+- `imp` appears only during impersonation.
+- Answer for anything not valid right now (expired, revoked, owner disabled, wrong type, garbage, a refresh token): exactly `{"active": false}` with status `200`. No reason is ever given.
+
+A wrong or missing secret gives `401 {"error": {"code": "invalid_token"}}`. Repeated wrong secrets from one address are throttled (`429`, with `Retry-After`).
+
+Roles and permissions: qauth owns identity and which role someone holds at which scope. **Your product** decides what each role may do (the permission names it registered with qauth, or its own rules). Resolve "may this person do X here" from `roles` with your own mapping.
+
+## 4. Errors a client may see
+
+All qauth responses use `{"error": {"code": "…"}}` (see [ERRORS.md](ERRORS.md)). For token problems: `401` with `WWW-Authenticate: Bearer` and code `invalid_token` or `token_expired`.
+
+## 5. Conformance checklist for a verifier
+
+A verifier library should have a test for each of these:
+
+- accepts a freshly issued token;
+- rejects: `alg=none`; `HS256` signed with the public key bytes; an unknown `kid` (after one refresh); a bad signature; wrong `iss`; `typ` other than `access`; expired; issued in the future beyond leeway; missing `sub`;
+- follows a key rotation (new `kid` appears) with one extra fetch;
+- does not fetch the key set on every request.

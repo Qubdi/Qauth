@@ -22,6 +22,7 @@ from .email import EmailService, Mailer
 from .errors import WeakPassword
 from .events import EventBus
 from .impersonation import Impersonation
+from .introspection import Introspection
 from .keys import KeyStore
 from .mfa import Mfa
 from .ops import Ops
@@ -112,6 +113,7 @@ class Qauth:
         self.ops = Ops(self)
         self.impersonation = Impersonation(self)
         self.sso = SsoService(self)
+        self.introspection = Introspection(self)
         self.passkeys = Passkeys(self)
         for service in (
             self.accounts,
