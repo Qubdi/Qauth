@@ -51,11 +51,7 @@ header.bar {
   border-bottom: 1px solid var(--border);
 }
 header.bar .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.05rem; letter-spacing: -.01em; margin-right: auto; }
-.mark {
-  display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 9px;
-  background: linear-gradient(135deg, #6366f1, #4338ca); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .18), 0 2px 6px rgb(67 56 202 / .35);
-}
-.mark::before { content: ""; width: 13px; height: 15px; background: #fff; clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%); }
+.mark { display: inline-block; width: 30px; height: 30px; flex: none; background: url(/_ui/logo.svg) center / contain no-repeat; }
 header.bar nav .row { gap: 4px; }
 header.bar nav a { padding: 7px 12px; border-radius: var(--radius-sm); text-decoration: none; color: var(--muted); font-weight: 500; }
 header.bar nav a:hover { background: var(--surface-2); color: var(--text); }
@@ -364,7 +360,7 @@ select option, select optgroup { background: var(--surface); color: var(--text);
   background: radial-gradient(120% 90% at 0% 0%, #6366f1 0%, #4338ca 45%, #1e1b4b 100%);
 }
 .hero-panel .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.15rem; }
-.hero-panel .mark { background: rgb(255 255 255 / .18); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .3); }
+.hero-panel .mark { width: 34px; height: 34px; border-radius: 10px; background: #fff url(/_ui/logo.svg) center / 84% no-repeat; box-shadow: 0 2px 10px rgb(0 0 0 / .25); }
 .hero-title { font-size: clamp(1.8rem, 3vw, 2.6rem); line-height: 1.15; font-weight: 700; letter-spacing: -.02em; margin: 0 0 24px; max-width: 16ch; }
 .hero-copy ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
 .hero-copy li { display: flex; align-items: center; gap: 12px; font-size: 1rem; opacity: .92; }
