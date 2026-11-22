@@ -11,15 +11,17 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .accounts import Accounts, Invitations
-from .audit import AuditWriter
+from .apitokens import ApiTokens
+from .audit import NO_CONTEXT, AuditWriter
 from .authz import Rbac
-from .config import QauthConfig
+from .config import QauthConfig, RequestContext
 from .credentials import Credentials
 from .crypto import KeyedHasher, SecretBox
 from .events import EventBus
 from .keys import KeyStore
 from .mfa import Mfa
 from .passwords import PasswordHasher, PasswordPolicy
+from .principal import Principal
 from .rbac import PermissionRegistry
 from .sessions import Sessions
 from .stepup import StepUp
@@ -86,6 +88,7 @@ class Qauth:
         self.mfa = Mfa(self)
         self.stepup = StepUp(self)
         self.rbac = Rbac(self)
+        self.api_tokens = ApiTokens(self)
         for service in (
             self.accounts,
             self.invitations,
@@ -94,3 +97,12 @@ class Qauth:
             self.mfa,
         ):
             _guard_service(service)
+
+    async def authenticate(
+        self, session: AsyncSession, bearer: str, *, ctx: RequestContext = NO_CONTEXT
+    ) -> Principal:
+        """One entry point for `Authorization: Bearer ...`: an API token or a session access
+        token. Raises InvalidToken for anything else."""
+        if self.api_tokens.looks_like_token(bearer):
+            return await self.api_tokens.authenticate(session, bearer, ctx=ctx)
+        return await self.sessions.authenticate(session, bearer)
