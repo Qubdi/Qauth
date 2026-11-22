@@ -97,7 +97,7 @@ class Settings:
     log_level: str = "info"
     ui: bool = True
     prefix: str = "/auth"
-    ui_name: str = "Account"  # shown in the page title and header
+    ui_name: str = "QAuth"  # shown in the page title and header
     ui_theme: str | None = None  # extra CSS (theme variables) served at /_ui/custom.css
 
     @classmethod
