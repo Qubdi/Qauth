@@ -186,7 +186,7 @@ Each step ends with tests passing and a short commit. A step is not done until i
 - [x] **S19. Threat model and security tests.** Written threat model, tests for enumeration, timing, CSRF, token confusion, replay, privilege escalation. *Acceptance:* every threat has a test or a documented mitigation.
 - [x] **S20. Docs and example app.** Integration guide, configuration reference, error catalog, upgrade policy, and a runnable example FastAPI app. *Acceptance:* a new developer can integrate in under an hour using only the docs.
 - [ ] **S21. First integration: QPlan. BLOCKED, see [QPLAN-INTEGRATION.md](QPLAN-INTEGRATION.md).** Assessment done (nothing changed in QPlan). It needs, first: email verification and reset (N1, N2), a `signup_mode="open"`, API-token format compatibility, and a QPlan-side compatibility router for `/api/v1/auth/*`. Then Phase A (identity only) on a branch. *Acceptance:* QPlan's full test and e2e suites pass unchanged.
-- [ ] **S22. (needs a person, cannot be automated)** External security review** before any customer data is protected.
+- [ ] **S22. External security review (needs a person, cannot be automated)** before any customer data is protected.
 
 ### Phase 6: Server, UI and TypeScript client (after library v1)
 
