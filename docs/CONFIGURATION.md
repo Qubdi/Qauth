@@ -30,6 +30,7 @@ QauthConfig(secret_key="...", product="myapp", setup_token="...", trusted_proxie
 | `access_ttl` | `600` s | Life of an access token |
 | `refresh_ttl` | 30 days | Life of a session's refresh token |
 | `idle_timeout` | 14 days | A session unused for this long ends |
+| `session_max_age` | 90 days | A session ends this long after sign-in, however active it is (`None` = no limit) |
 | `refresh_grace` | `10` s | A just-rotated refresh token may be replayed this long (tabs restored together) |
 | `refresh_grace_max_replays` | `3` | How many replays inside the grace window before it counts as theft |
 | `last_seen_interval` | `300` s | How often `last_seen` is written at most |

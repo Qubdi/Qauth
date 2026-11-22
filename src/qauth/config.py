@@ -27,6 +27,7 @@ class QauthConfig:
     access_ttl: int = 600  # seconds
     refresh_ttl: int = 30 * 86400
     idle_timeout: int = 14 * 86400
+    session_max_age: int | None = 90 * 86400  # absolute: a session ends this long after sign-in
     refresh_grace: int = 10  # seconds a just-rotated refresh token may be replayed
     refresh_grace_max_replays: int = 3
     last_seen_interval: int = 300
