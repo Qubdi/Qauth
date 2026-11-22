@@ -25,6 +25,7 @@ from .impersonation import Impersonation
 from .keys import KeyStore
 from .mfa import Mfa
 from .ops import Ops
+from .passkeys import Passkeys
 from .passwords import PasswordHasher, PasswordPolicy
 from .principal import Principal
 from .privacy import Privacy
@@ -111,6 +112,7 @@ class Qauth:
         self.ops = Ops(self)
         self.impersonation = Impersonation(self)
         self.sso = SsoService(self)
+        self.passkeys = Passkeys(self)
         for service in (
             self.accounts,
             self.invitations,

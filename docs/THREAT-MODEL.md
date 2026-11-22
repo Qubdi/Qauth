@@ -2,7 +2,7 @@
 # qauth threat model
 
 Scope: the `qauth` library, its FastAPI layer (`qauth.fastapi`) and its CLI, as shipped in this repository.
-Out of scope: the host product's own routes and data, the database server, the reverse proxy, the browser, and the optional future parts (email, SSO, WebAuthn, the server and UI).
+Out of scope: the host product's own routes and data, the database server, the reverse proxy, the browser, the mail server, the identity provider's own security, and the not-yet-built server and UI.
 
 Each threat names who attacks, what they try, which control stops it and the test that proves the control. A control without a test is listed as a gap.
 
@@ -54,6 +54,15 @@ Boundaries: network to application (the FastAPI layer), application to database,
 | T14 | CSV injection through the audit export | Cells beginning with `=`, `+`, `-`, `@`, tab or carriage return are prefixed | `test_audit_export_csv_and_json` |
 | T15 | Race conditions: double-spending an invitation, two bootstraps, a replayed TOTP code, lost throttle counts | Row locks, unique claims, atomic claims in the throttle and ephemeral stores; run against real Postgres | the `*_have_one_winner` tests in `test_accounts.py`, `test_mfa.py`, `test_stores.py` (Postgres run) |
 | T16 | Redis outage, or a stale cache, lets a revoked session through | Redis is never the source of truth; a cache can only deny, never allow; a failed revoke makes the cache step aside; fallback to Postgres | `test_redis_integration.py` |
+| T17 | Account takeover through email: forged or replayed reset and verification links, flooding someone's inbox, learning which emails have accounts | Single-use hashed tokens with short life; older links die when a new one is issued; a weak password does not burn the link; identical answer for every address; per-address and per-account (3 an hour) limits; a reset ends every session and API token and never bypasses MFA; the old address is told of email changes; mail is queued and sent outside requests | `test_email.py`, `test_email_http.py` |
+| T18 | Forged or misdirected single sign-on: login CSRF, stolen authorization codes, replayed or forged ID tokens, `alg=none`, confused audience, an unverified email used to take over an account | `state` bound to the browser by a signed cookie, `nonce`, PKCE (the verifier never leaves the server), issuer, audience and expiry checked against the injectable clock, an algorithm whitelist, signature by the provider's published key (re-read once on an unknown key), unverified emails never link, invite-only, allowed domains, one generic error with the reason only in the audit log. Verified by breaking each check on purpose and watching tests fail | `test_sso.py`, `test_sso_http.py` |
+| T19 | A fake "logout" call that signs people out, or a replayed one | Logout tokens are verified like ID tokens, must carry the logout event and no nonce, `jti` cannot repeat | `test_backchannel_logout_*` |
+| T20 | Security-key attacks: a key used on another site, replayed assertions, cloned authenticators, a challenge answered twice, adding a key to someone else's account | Origin and relying-party id checked, counter must increase once it is above zero, challenges live in signed single-use state, adding or removing a key needs a fresh step-up, keys are per person | `test_passkeys.py`, `test_passkeys_http.py` |
+| T21 | Abuse of support impersonation | Off by default; instance admins only; fresh step-up and a written reason; never an admin or oneself; hard time limit, no refresh; the person is emailed; start and end are audited; every account-security action is refused while impersonating | `test_impersonation.py` |
+| T22 | Audit webhook used to reach internal services (SSRF), or to forge events | Private, loopback and link-local addresses refused when saved and before every send; redirects not followed; payload signed with HMAC; secret encrypted at rest | `test_sinks.py` |
+| T23 | Escalation through admin-defined roles | A custom role may only contain permissions its creator holds (and only added permissions are checked on update); code-defined roles cannot be edited; deleting a role in use needs an explicit force | `test_custom_roles.py` |
+| T24 | Personal data kept after a deletion request, or leaked by an export | Deletion removes sessions, tokens, roles, keys and identities and replaces the person in the audit trail with a one-way pseudonym (address and browser blanked); export never contains a secret; the last admin cannot be deleted | `test_privacy.py` |
+| T25 | Locking everyone out by switching password sign-in off | Refused unless an SSO provider is enabled; the last provider cannot be disabled or deleted while passwords are off; `qauth enable-password-login` reverses it | `test_password_login_*` |
 
 ## 4. Residual risks (accepted, with the mitigation the deployer must provide)
 
@@ -72,11 +81,12 @@ Boundaries: network to application (the FastAPI layer), application to database,
 
 ## 5. Not covered yet
 
-- Email-based flows (verification, reset), SSO/OIDC, WebAuthn, the server and UI. Each will get its own section before it ships.
+- The Docker server and the web UI (plan steps S23 onward). Each will get its own section before it ships.
+- Residual risks specific to the new features: an identity provider you trust can sign in as any linked person (choose it carefully and use allowed domains); a person whose only second factor is a security key depends on recovery codes if the key is lost; DNS rebinding can still defeat the webhook address check between the check and the connection (put outbound traffic behind a proxy for strict isolation); the outbox holds reset and verification links in clear text until they are sent and purged (restrict database access to the outbox table).
 - Clickjacking, CSP and open-redirect review of the UI (plan step S30).
 - An external review (plan step S22). This model is the author's own and has not been independently checked.
 
-## 6. Changes this review caused
+## 6. Changes reviews have caused
 
 Writing the model and its tests found and fixed these defects:
 
@@ -85,3 +95,6 @@ Writing the model and its tests found and fixed these defects:
 3. API tokens survived admin force sign-out and password reset (now revoked).
 4. A NUL character in a search term matched every row on SQLite and would have been a server error on Postgres (now rejected at the boundary and handled in the library).
 5. An error response put `retry_after` in the body, which made a locked account distinguishable from a wrong password (now header only).
+6. (SSO review) Completing an SSO step-up cleared the browser's refresh cookie: the callback used the helper that clears all auth cookies.
+7. (passkey review) Recovery codes did not work for an account whose only second factor is a security key.
+8. (route review) `DELETE /roles/assignments` was shadowed by `/roles/{name}` declared earlier.

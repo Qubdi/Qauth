@@ -258,3 +258,8 @@ Error codes (stable): `invalid_credentials`, `invalid_token`, `token_expired`, `
 - **Two backends to keep identical.** Redis and Postgres stores must behave the same. Mitigated by one shared test suite run against both (S6b, S16).
 - **Redis outage handling.** Wrong fallback logic could either lock people out or skip a revocation. Mitigated by the fail-closed rule for revocation and explicit outage tests.
 - **Scope is large.** If it needs trimming, cut in this order: N-items first, then S18, then F8's cookie options.
+
+
+## 8. Status (updated)
+
+Built and tested: S0 to S20, and the library-side extras N1, N2, N3, N7, N8, N9, N10, N11, N12 (as a second factor), N14, N16, N17, N18 (plus N4, N5, N6, N13, N15 from before). Deferred by decision: S21 (QPlan adoption) and QBase adoption. Needs a person: S22 (external security review). Not started: the Docker server, web UI, TypeScript client, shared login across products and the release pipeline (S23 to S30).

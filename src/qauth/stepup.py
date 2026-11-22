@@ -8,7 +8,7 @@ session removes it immediately and it can never be copied to another device.
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -52,6 +52,8 @@ class StepUp:
         password: str,
         mfa_code: str | None = None,
         ctx: RequestContext = NO_CONTEXT,
+        webauthn_state: str | None = None,
+        webauthn: dict[str, Any] | None = None,
     ) -> datetime:
         """Check the password (and an MFA code when enabled) and start the step-up window."""
         forbid_impersonated(principal)
@@ -87,7 +89,24 @@ class StepUp:
             )
             await session.commit()
             raise InvalidCredentials()
-        await q.mfa.require_code(session, user, mfa_code, ctx)
+        if webauthn is not None and webauthn_state is not None and user.mfa_enabled:
+            try:  # a security key assertion stands in for the code
+                await q.passkeys.verify_assertion(
+                    session, user, "", webauthn, state_token=webauthn_state
+                )
+            except (InvalidCredentials, InvalidToken):
+                await q.stores.throttle.fail(
+                    session,
+                    key,
+                    limit=cfg.login_attempts,
+                    window=cfg.login_window,
+                    lockout=cfg.lockout_seconds,
+                    now=now,
+                )
+                await session.commit()
+                raise InvalidCredentials() from None
+        else:
+            await q.mfa.require_code(session, user, mfa_code, ctx)
         await q.stores.throttle.reset(session, key)
         sess.step_up_at = now
         q.audit.write(

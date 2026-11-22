@@ -81,6 +81,10 @@ class QauthConfig:
     allow_private_idp: bool = False  # let an identity provider live on a private address
     sso_clock_leeway: int = 60  # seconds of clock difference tolerated on identity tokens
 
+    webauthn_rp_name: str = "Qauth"  # shown by the browser when asking for a security key
+    webauthn_rp_id: str | None = None  # defaults to the host of `public_url`
+    webauthn_origin: str | None = None  # defaults to the origin of `public_url`
+
     audit_retention_days: int = 365
     allow_private_webhooks: bool = False  # let the audit webhook reach private network addresses
     clock: Callable[[], datetime] = field(default=utcnow, repr=False)
