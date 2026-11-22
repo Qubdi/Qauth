@@ -134,7 +134,6 @@ class Sessions:
             changed = user.password_changed_at or user.created_at
             if now - changed > timedelta(days=cfg.password_max_age_days):
                 user.must_change_password = True
-        await throttle.reset(session, k_pair)
         new_address = not await self._is_known(session, user, ip_hash) and await self._has_history(
             session, user
         )
@@ -148,7 +147,6 @@ class Sessions:
         if stored is not None and q.hasher.needs_rehash(stored):
             user.password_hash = q.hasher.hash(password)
         user.last_login_at = now
-        await self._remember(session, user, ip_hash)
         if user.mfa_enabled:
             made = await q.passkeys.authentication_options(session, user)
             ticket = await self._mfa_ticket(
@@ -166,6 +164,7 @@ class Sessions:
                 mfa_methods=methods,
                 webauthn_options=made[0] if made else None,
             )
+        await self.sign_in_succeeded(session, user, ctx)
         pair = await self.start_session(session, user, ctx, method="password")
         await session.commit()
         return LoginResult(
@@ -174,6 +173,16 @@ class Sessions:
             must_change_password=user.must_change_password,
             mfa_enrollment_required=await q.accounts.mfa_enrollment_required(session, user),
         )
+
+    async def sign_in_succeeded(self, session: AsyncSession, user: User, ctx: RequestContext) -> None:
+        """Called once every step of a sign-in has passed (after two-step verification when it is
+        on): only now is the address trusted and the address-and-account failure count cleared. A
+        password alone must not lift a lockout or mark an address as the owner's."""
+        q = self.q
+        ip_hash = q.keyed.hash(ctx.ip or "unknown")
+        acct = q.keyed.hash(user.email.strip().lower())
+        await q.stores.throttle.reset(session, f"login:ae:{acct}:{ip_hash}")
+        await self._remember(session, user, ip_hash)
 
     async def _fail(
         self,

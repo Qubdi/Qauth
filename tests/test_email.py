@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from qauth import RequestContext
 from qauth.email import Mail, MemoryMailer, SmtpMailer
-from qauth.errors import AuthError, Conflict, InvalidCredentials, WeakPassword
+from qauth.errors import AuthError, InvalidCredentials, WeakPassword
 from qauth.models import AuditLog, InstanceSetting, OutboxMessage, User
 from qauth.recovery import LinkInvalid
 
@@ -511,7 +511,13 @@ async def test_email_change_needs_the_new_address_to_confirm(qm, session_factory
             m.to_address == "ann@example.com" and "email change" in m.subject for m in mails
         )  # old address told
         assert (await s.get(User, user.id)).email == "ann@example.com"  # nothing changed yet
+        await qm.recovery.forgot_password(s, "ann@example.com", ctx=HOME)
+        old_reset = token_in(
+            [m for m in await outbox(s) if "eset" in m.subject and m.to_address == "ann@example.com"][-1]
+        )
         await qm.recovery.confirm_email_change(s, token_in(to_new), ctx=HOME)
+        with pytest.raises(LinkInvalid):  # a reset link sent to the old address is retired too
+            await qm.recovery.reset_password(s, old_reset, "another long passphrase 1")
         changed = await s.get(User, user.id)
         assert changed.email == "new@example.com" and changed.email_verified
         assert any(
@@ -533,10 +539,13 @@ async def test_email_change_rejects_taken_addresses_and_needs_email(
         await person(qm, s, "bob@example.com")
         login = await qm.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
         principal = await qm.sessions.authenticate(s, login.tokens.access_token)
-        with pytest.raises(Conflict):
-            await qm.recovery.request_email_change(
-                s, principal, new_email="bob@example.com", password=PW
-            )
+        # the answer is the same as for a free address; the owner is told instead of the asker
+        await qm.recovery.request_email_change(
+            s, principal, new_email="bob@example.com", password=PW
+        )
+        to_bob = [m for m in await outbox(s) if "tried to use your email" in m.subject]
+        assert len(to_bob) == 1 and to_bob[0].to_address == "bob@example.com"
+        assert "token=" not in to_bob[0].body
         with pytest.raises(AuthError) as err:
             await q.recovery.request_email_change(
                 s, principal, new_email="x@example.com", password=PW
