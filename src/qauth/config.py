@@ -53,6 +53,11 @@ class QauthConfig:
     invite_ttl_days: int = 7
     api_token_prefix: str = "q"
 
+    redis_url: str | None = None  # optional; Postgres stays the source of truth
+    redis_prefix: str = "qauth:"
+    revocation_cache_ttl: int = 60  # seconds, only used with Redis
+    redis_cooldown: float = 5.0  # seconds to skip Redis after a failure
+
     audit_retention_days: int = 365
     clock: Callable[[], datetime] = field(default=utcnow, repr=False)
 

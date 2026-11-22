@@ -2,6 +2,7 @@
 """One suite, run against every store implementation, so they cannot drift apart."""
 
 import asyncio
+import os
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -68,7 +69,8 @@ class Bundle:
             return ok
 
 
-KINDS = ["memory", "db"]
+REDIS_URL = os.environ.get("QAUTH_TEST_REDIS_URL")
+KINDS = ["memory", "db"] + (["redis"] if REDIS_URL else [])
 
 
 @pytest.fixture(params=KINDS)
@@ -77,8 +79,22 @@ async def stores(
 ) -> AsyncIterator[Bundle]:
     if request.param == "memory":
         yield Bundle("memory", MemoryThrottleStore(), MemoryEphemeralStore(), session_factory)
-    else:
+    elif request.param == "db":
         yield Bundle("db", DbThrottleStore(), DbEphemeralStore(), session_factory)
+    else:
+        from redis.asyncio import Redis
+
+        from qauth.stores.redis_store import RedisEphemeralStore, RedisThrottleStore
+
+        client = Redis.from_url(REDIS_URL)  # type: ignore[arg-type]
+        prefix = f"qauth-test-{uuid.uuid4().hex}:"
+        yield Bundle(
+            "redis",
+            RedisThrottleStore(client, prefix),
+            RedisEphemeralStore(client, prefix),
+            session_factory,
+        )
+        await client.aclose()
 
 
 async def test_failures_below_the_limit_do_not_lock(stores: Bundle) -> None:
