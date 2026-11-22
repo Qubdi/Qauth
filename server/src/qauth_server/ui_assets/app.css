@@ -103,7 +103,6 @@ input, select, textarea {
   transition: border-color .15s, box-shadow .15s;
 }
 textarea { min-height: 88px; resize: vertical; }
-input:hover, select:hover, textarea:hover { border-color: var(--muted); }
 input:focus-visible, select:focus-visible, textarea:focus-visible {
   outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
 }
