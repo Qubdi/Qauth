@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { PASSWORD, SETUP_TOKEN, signIn, totp, watchCsp } from "./helpers";
 
 test.describe.configure({ mode: "serial" });
@@ -198,6 +198,175 @@ test("the administrator sees the new account and can disable it", async ({ page,
   await expect(gp.getByRole("alert")).toBeVisible();
   await expect(gp).toHaveURL(/\/login/);
   await guest.close();
+});
+
+/** Sign the administrator in (second step with a one-use recovery code) and wait for the account page. */
+async function adminSignIn(page: Page) {
+  await signIn(page, ADMIN);
+  await page.getByLabel("Code").fill(nextRecovery());
+  await page.getByRole("button", { name: "Verify" }).click();
+  await expect(page).toHaveURL(/\/account$/);
+}
+
+/** If the page asks to confirm it is you, do it (with a recovery code). */
+async function confirmIfAsked(page: Page) {
+  const dialog = page.getByRole("dialog");
+  try { await dialog.waitFor({ state: "visible", timeout: 2500 }); } catch { return; }
+  await dialog.getByLabel("Password").fill(PASSWORD);
+  await dialog.getByLabel(/Authenticator or recovery code/).fill(nextRecovery());
+  await dialog.getByRole("button", { name: "Confirm" }).click();
+  await expect(dialog).toBeHidden();
+}
+
+test("the settings screens: email, single sign-on, shared login, log delivery, password sign-in, health", async ({ page, browser }) => {
+  const csp = await watchCsp(page);
+  await adminSignIn(page);
+
+  // without email set up the account page offers no email controls
+  await expect(page.getByText("not verified")).toBeVisible();
+  await page.goto("/account/security");
+  await expect(page.getByRole("heading", { name: "Password" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Email address" })).toHaveCount(0);
+
+  // email: saving needs a fresh confirmation; a test message that cannot be delivered keeps it off
+  await page.goto("/admin/settings/email");
+  await page.getByLabel("Mail server").fill("127.0.0.1");
+  await page.getByLabel("Port").fill("1");
+  await page.locator("#smtp-sec").selectOption("none");
+  await page.getByLabel("Send from").fill("no-reply@example.com");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await confirmIfAsked(page);
+  await expect(page.getByText(/Saved\. Send a test message/)).toBeVisible();
+  await page.getByLabel("To", { exact: true }).fill("someone@example.com");
+  await page.getByRole("button", { name: "Send test message" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByText("Off", { exact: true })).toBeVisible();
+
+  // single sign-on: add, see the addresses to register, delete
+  await page.goto("/admin/settings/sso");
+  await page.getByLabel("Short name").fill("company");
+  await page.getByLabel("Button text").fill("Company login");
+  await page.getByLabel("Issuer address").fill("https://idp.example.test/realms/main");
+  await page.getByLabel("Client ID").fill("qauth-client");
+  await page.getByLabel("Client secret").fill("a-client-secret");
+  await page.getByRole("button", { name: "Add provider" }).click();
+  await expect(page.getByText(/Register the two addresses/)).toBeVisible();
+  await expect(page.getByText("/auth/sso/company/callback")).toBeVisible();
+  const visitor = await browser.newContext();
+  const anon = await visitor.newPage();
+  await anon.goto("/login");
+  await expect(anon.getByRole("link", { name: "Sign in with Company login" })).toBeVisible(); // the login page offers it
+  await visitor.close();
+  await page.goto("/admin/settings/sso");
+  await page.getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByText("None yet.")).toBeVisible();
+
+  // shared login: add a product, the secret is shown once, rotate it, delete it
+  await page.goto("/admin/settings/shared-login");
+  await expect(page.getByText(/oidc\/\.well-known\/openid-configuration/)).toBeVisible();
+  await page.getByLabel("Name", { exact: true }).fill("Shop");
+  await page.locator("#oc-uris").fill("https://shop.example.test/callback");
+  await page.getByRole("button", { name: "Add product" }).click();
+  const first = await page.locator(".msg.ok .secret").innerText();
+  expect(first.length).toBeGreaterThan(30);
+  await page.getByRole("button", { name: "New secret" }).click();
+  await expect(page.locator(".msg.ok .secret")).not.toHaveText(first);
+  await page.getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByText("None yet.")).toBeVisible();
+
+  // log delivery
+  await page.goto("/admin/settings/audit-webhook");
+  await page.getByLabel("Address").fill("https://logs.example.test/qauth");
+  await page.locator("#wh-secret").fill("a-long-random-signing-secret");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText(/Sending to https:\/\/logs\.example\.test\/qauth/)).toBeVisible();
+  await page.getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByText("Not set up.")).toBeVisible();
+
+  // password sign-in (read only here: switching it off would lock the test out)
+  await page.goto("/admin/settings/sign-in");
+  await expect(page.getByText("People can sign in with a password.")).toBeVisible();
+  await expect(page.getByText(/qauth enable-password-login/)).toBeVisible();
+
+  // health
+  await page.goto("/admin/settings/health");
+  await expect(page.getByText(/Status:/)).toContainText("ok");
+  await page.getByRole("button", { name: "Show metrics" }).click();
+  await expect(page.locator("pre")).toContainText("qauth_up 1");
+
+  // the new screens are accessible too
+  for (const path of ["/admin/settings/email", "/admin/settings/sso", "/admin/settings/shared-login", "/admin/settings/audit-webhook", "/admin/settings/health"]) {
+    await page.goto(path);
+    await page.waitForLoadState("networkidle");
+    const results = await new AxeBuilder({ page }).analyze();
+    expect(results.violations.filter((v) => v.impact === "serious" || v.impact === "critical"), path).toEqual([]);
+  }
+  expect(csp).toEqual([]);
+});
+
+test("roles, a person's page, administrator rights, support sign-in and deleting an account", async ({ page }) => {
+  await adminSignIn(page);
+
+  // a custom role from the permission picker
+  await page.goto("/admin/roles");
+  await page.getByRole("button", { name: "Create a role" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("auditor");
+  await page.getByLabel("Description").fill("Reads the security log");
+  await page.locator('input.perm[value="qauth.audit.read"]').check();
+  await page.getByRole("button", { name: "Save role" }).click();
+  await expect(page.getByRole("row", { name: /auditor/ })).toBeVisible();
+  await expect(page.getByRole("row", { name: /auditor/ })).toContainText("qauth.audit.read");
+  await expect(page.getByRole("row", { name: /owner/ }).getByText("built in")).toBeVisible();
+
+  // create a person, open their page, give and take away the role
+  await page.goto("/admin");
+  await page.getByLabel("Email", { exact: true }).fill("eve@example.com");
+  await page.locator("#new-name").fill("Eve Adams");
+  await page.locator("#new-pw").fill(PASSWORD);
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.getByText("Account created.")).toBeVisible();
+  await page.getByLabel("Search").fill("eve");
+  await page.getByRole("button", { name: "Search" }).click();
+  await page.getByRole("link", { name: "Eve Adams" }).click();
+  await expect(page.getByRole("heading", { name: "Eve Adams" })).toBeVisible();
+  await page.locator("#ar-role").selectOption("auditor");
+  await page.getByRole("button", { name: "Give role" }).click();
+  await expect(page.getByRole("row", { name: /auditor/ })).toContainText("everywhere");
+  await page.getByRole("row", { name: /auditor/ }).getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByText("No roles.")).toBeVisible();
+
+  // administrator rights need a fresh confirmation
+  await page.getByRole("button", { name: "Make administrator" }).click();
+  await confirmIfAsked(page);
+  await expect(page.getByText("This person is an administrator.")).toBeVisible();
+  await page.getByRole("button", { name: "Remove administrator rights" }).click();
+  await expect(page.getByText("This person is not an administrator.")).toBeVisible();
+
+  // sign in as her for support: a banner shows, and stopping returns to the administrator
+  await page.getByLabel(/Reason/).fill("Support ticket 4711, cannot find a file");
+  await page.getByRole("button", { name: "Sign in as this person" }).click();
+  await expect(page).toHaveURL(/\/account$/);
+  await expect(page.getByText(/You are signed in as eve@example.com for support/).first()).toBeVisible();
+  await page.getByRole("link", { name: "Security" }).click(); // in-app: an impersonated session cannot survive a reload
+  await page.getByLabel("Current password").fill("x");
+  await page.getByLabel("New password", { exact: true }).fill("another long passphrase");
+  await page.getByLabel("Repeat the new password").fill("another long passphrase");
+  await page.getByRole("button", { name: "Change password" }).click();
+  await expect(page.getByRole("alert")).toBeVisible(); // changing her password is blocked while impersonating
+  await page.getByRole("button", { name: "Stop and go back to your own account" }).click();
+  await expect(page).toHaveURL(/\/admin$/);
+  await expect(page.getByText(/for support/)).toHaveCount(0);
+
+  // delete her account
+  await page.getByLabel("Search").fill("eve");
+  await page.getByRole("button", { name: "Search" }).click();
+  await page.getByRole("link", { name: "Eve Adams" }).click();
+  await page.getByLabel(/I want to delete eve@example.com/).check();
+  await page.getByRole("button", { name: "Delete account" }).click();
+  await expect(page).toHaveURL(/\/admin$/);
+  await page.getByLabel("Search").fill("eve");
+  await page.getByRole("button", { name: "Search" }).click();
+  await expect(page.getByText("0 account(s)")).toBeVisible();
 });
 
 test("forgot password explains when email is not set up", async ({ page }) => {

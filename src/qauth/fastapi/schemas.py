@@ -37,6 +37,8 @@ class ConfigOut(BaseModel):
     mfa_required_for_admins: bool
     email: bool
     password_reset: bool
+    impersonation: bool = False
+    oidc_provider: bool = False
     sso: list[str]
     sso_providers: list[dict[str, str]] = Field(default_factory=list)
 
@@ -62,6 +64,7 @@ class UserOut(BaseModel):
     is_admin: bool
     mfa_enabled: bool
     must_change_password: bool
+    email_verified: bool = False
 
 
 class LoginIn(Body):

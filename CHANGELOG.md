@@ -16,7 +16,8 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 - Optional Redis on top of Postgres, with fallback; Alembic migrations shipped with the package; operator CLI.
 
 ### Server 0.1.0
-- Docker image (non-root, health check), compose file with Postgres 19 and optional Redis, web UI, background workers.
+- Docker image (non-root, health check), compose file with Postgres 19 and optional Redis, background workers.
+- Web UI: sign-in, account area, and a full admin area (users and a person's page, roles, invitations, security log, settings for email, single sign-on, shared login, log delivery, health) with browser tests.
 
 ### Client 0.1.0
 - Token verifier following `docs/TOKEN-CONTRACT.md`, introspection client, Express and Fastify helpers.
