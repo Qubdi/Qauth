@@ -139,14 +139,16 @@ async function sharedLogin(c, out) {
   const secretBox = (title, c2) => mount(out, h("div", { class: "msg ok" }, h("p", {}, h("strong", {}, `${title} Copy the secret now. It is shown only once.`)), h("p", { class: "secret mono" }, c2.client_secret || "(this client has no secret: it relies on PKCE)"), h("p", { class: "mono" }, `Client ID: ${c2.client_id}`)));
   mount(c, await defaultsCard(out, redraw), h("div", { class: "card" }, h("h2", {}, "Apps that sign in here"),
     h("p", { class: "hint" }, "Discovery address for the product: ", h("span", { class: "mono" }, `${location.origin}${prefix}/oidc/.well-known/openid-configuration`)),
-    list.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Product"), h("th", {}, "Redirect addresses"), h("th", {}, ""))),
-      h("tbody", {}, list.map((k) => h("tr", {}, h("td", {}, h("strong", {}, k.name), " ", k.enabled ? null : h("span", { class: "badge" }, "off"), h("div", { class: "hint mono" }, k.client_id)),
-        h("td", { class: "mono" }, k.redirect_uris.join(", ")),
-        h("td", {}, h("div", { class: "row" },
-          h("a", { class: "button", href: `/admin/projects/${k.client_id}`, "data-link": true }, "Settings"),
-          k.public ? null : h("button", { type: "button", onclick: action(out, async () => { const r = await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "PATCH", body: { rotate_secret: true } })); secretBox("New secret.", r); }) }, "New secret"),
-          h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "PATCH", body: { enabled: !k.enabled } })); redraw(); }) }, k.enabled ? "Turn off" : "Turn on"),
-          h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "DELETE" })); redraw(); }) }, "Delete")))))))) : h("p", {}, "None yet."),
+    list.length ? h("ul", { class: "app-list", role: "list" }, list.map((k) => h("li", { class: "app-item" },
+      h("div", { class: "app-main" },
+        h("strong", {}, k.name), " ", k.enabled ? null : h("span", { class: "badge off" }, "off"),
+        h("div", { class: "hint mono" }, k.client_id),
+        h("div", { class: "hint mono" }, k.redirect_uris.join(", "))),
+      h("div", { class: "row app-actions" },
+        h("a", { class: "button", href: `/admin/projects/${k.client_id}`, "data-link": true }, "Settings"),
+        k.public ? null : h("button", { type: "button", onclick: action(out, async () => { const r = await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "PATCH", body: { rotate_secret: true } })); secretBox("New secret.", r); }) }, "New secret"),
+        h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "PATCH", body: { enabled: !k.enabled } })); redraw(); }) }, k.enabled ? "Turn off" : "Turn on"),
+        h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "DELETE" })); redraw(); }) }, "Delete"))))) : h("p", { class: "empty" }, "None yet. Add a product below."),
     h("form", { onsubmit: action(out, async () => {
       const scopes = ["openid", ...["profile", "email", "roles"].filter((s2) => document.getElementById(`sc-${s2}`).checked)];
       const r = await withStepUp(() => api("/admin/oidc-clients", { method: "POST", body: { name: v("oc-name"), redirect_uris: lines("oc-uris"), scopes, public: document.getElementById("oc-public").checked, backchannel_logout_uri: v("oc-logout") || null } }));
