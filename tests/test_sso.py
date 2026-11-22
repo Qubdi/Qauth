@@ -571,6 +571,21 @@ async def test_backchannel_logout_ends_the_named_session_only(
         await qs.sessions.authenticate(s, second.tokens.access_token)  # the other device lives on
 
 
+async def test_backchannel_logout_only_touches_sessions_of_that_provider(
+    qs, idp, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        first, _ = await sso_users(qs, s, idp)
+        row = (
+            await s.execute(select(AuthSession).where(AuthSession.idp_sid == "sid-a"))
+        ).scalar_one()
+        row.auth_method = "sso:other"  # same sid, but another provider's session
+        await s.commit()
+        ended = await qs.sso.backchannel_logout(s, "corp", idp.logout_token(sub="u1", sid="sid-a"))
+        assert ended == 0
+        await qs.sessions.authenticate(s, first.tokens.access_token)
+
+
 async def test_backchannel_logout_by_subject_ends_every_sso_session_but_not_password_ones(
     qs, idp, session_factory: Factory
 ) -> None:  # type: ignore[no-untyped-def]

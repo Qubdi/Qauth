@@ -740,7 +740,10 @@ class SsoService:
                 )
             ).scalar_one_or_none()
             user_id = identity.user_id if identity else None
-        stmt = select(AuthSession.id, AuthSession.user_id).where(AuthSession.revoked_at.is_(None))
+        # only sessions this provider started: another provider could send a colliding sid
+        stmt = select(AuthSession.id, AuthSession.user_id).where(
+            AuthSession.revoked_at.is_(None), AuthSession.auth_method == f"sso:{provider.slug}"
+        )
         if sid:
             stmt = stmt.where(AuthSession.idp_sid == str(sid))
             if user_id is not None:

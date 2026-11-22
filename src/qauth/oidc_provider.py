@@ -40,7 +40,7 @@ from .models import (
     RoleAssignment,
     User,
 )
-from .sinks import ensure_public_host
+from .sinks import ensure_public_host, pin_address
 from .tokens import hash_token, new_opaque_token
 
 if TYPE_CHECKING:
@@ -577,7 +577,12 @@ class OidcProvider:
     async def _send_logout(self, url: str, token: str) -> bool:
         try:
             host = urlsplit(url).hostname or ""
-            await ensure_public_host(host, allow_private=self.q.config.allow_private_webhooks)
+            addresses = await ensure_public_host(
+                host, allow_private=self.q.config.allow_private_webhooks
+            )
+            target, headers, extensions = url, {}, {}
+            if not self.q.oidc_http:  # an injected client is the caller's own transport
+                target, headers, extensions = pin_address(url, addresses)
             client = (
                 self.q.oidc_http()
                 if self.q.oidc_http
@@ -585,7 +590,12 @@ class OidcProvider:
             )
             try:
                 response = await client.post(
-                    url, data={"logout_token": token}, timeout=5.0, follow_redirects=False
+                    target,
+                    data={"logout_token": token},
+                    headers=headers,
+                    timeout=5.0,
+                    follow_redirects=False,
+                    extensions=extensions,
                 )
             finally:
                 await client.aclose()
