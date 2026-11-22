@@ -43,6 +43,7 @@ class LoginResult:
     tokens: TokenPair | None = None
     mfa_ticket: str | None = None
     must_change_password: bool = False
+    mfa_enrollment_required: bool = False  # signed in, but must set up MFA before anything else
 
 
 def _user_actor(user: User) -> Actor:
@@ -123,7 +124,12 @@ class Sessions:
             return LoginResult("mfa_required", mfa_ticket=ticket)
         pair = await self.start_session(session, user, ctx, method="password")
         await session.commit()
-        return LoginResult("ok", tokens=pair, must_change_password=user.must_change_password)
+        return LoginResult(
+            "ok",
+            tokens=pair,
+            must_change_password=user.must_change_password,
+            mfa_enrollment_required=await q.accounts.mfa_enrollment_required(session, user),
+        )
 
     async def _fail(
         self,
@@ -387,9 +393,12 @@ class Sessions:
         ):
             sess.last_seen_at = now
             await session.commit()
-        return self.principal_for(user, sess)
+        return await self.principal_for(session, user, sess)
 
-    def principal_for(self, user: User, sess: AuthSession | None) -> Principal:
+    async def principal_for(
+        self, session: AsyncSession, user: User, sess: AuthSession | None
+    ) -> Principal:
+        restricted = await self.q.accounts.mfa_enrollment_required(session, user)
         return Principal(
             kind="user",
             user_id=user.id,
@@ -397,10 +406,10 @@ class Sessions:
             is_admin=user.is_admin,
             display_name=user.display_name,
             session_id=sess.id if sess else None,
-            step_up_until=sess.step_up_until if sess else None,
+            step_up_at=sess.step_up_at if sess else None,
             mfa_enabled=user.mfa_enabled,
             must_change_password=user.must_change_password,
-            restricted=self.q.accounts.needs_mfa_enrollment(user),
+            restricted=restricted,
         )
 
     # ---- revoking ----

@@ -190,7 +190,7 @@ def upgrade() -> None:
         sa.Column("last_seen_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("revoke_reason", sa.String(length=64), nullable=True),
-        sa.Column("step_up_until", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("step_up_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("user_agent", sa.String(length=400), nullable=False),
         sa.Column("ip", sa.String(length=64), nullable=False),
         sa.ForeignKeyConstraint(["user_id"], ["qauth_users.id"], ondelete="CASCADE"),

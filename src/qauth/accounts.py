@@ -27,6 +27,7 @@ from .models import (
     RoleAssignment,
     User,
 )
+from .principal import Principal
 from .tokens import hash_token, new_opaque_token, tokens_equal
 
 if TYPE_CHECKING:
@@ -219,6 +220,7 @@ class Accounts:
         session.add(InvitationRedemption(invitation_id=inv.id, user_id=user.id, redeemed_at=now))
         assigned = False
         if inv.role:
+            self.start_mfa_grace(user, inv.role)
             session.add(
                 RoleAssignment(
                     user_id=user.id, role=inv.role, scope_type=inv.scope_type, scope_id=inv.scope_id
@@ -288,13 +290,41 @@ class Accounts:
             created_at=now,
         )
 
-    def needs_mfa_enrollment(self, user: User) -> bool:
-        """True when MFA is required for this person, they have none, and the grace period is over."""
+    async def mfa_enrollment_required(self, session: AsyncSession, user: User) -> bool:
+        """True when this person must have MFA, has none, and the grace period is over. MFA is
+        required for instance admins and for holders of the roles in `mfa_required_roles`."""
         cfg = self.q.config
-        if not cfg.mfa_admins_required or user.mfa_enabled or not user.is_admin:
+        if not cfg.mfa_admins_required or user.mfa_enabled:
             return False
         grace = user.mfa_grace_until
-        return grace is None or grace <= self.q.clock()
+        if grace is not None and grace > self.q.clock():
+            return False  # still inside the grace period
+        if user.is_admin:
+            return True
+        held = (
+            await session.execute(
+                select(RoleAssignment.id)
+                .where(
+                    RoleAssignment.user_id == user.id,
+                    RoleAssignment.role.in_(cfg.mfa_required_roles),
+                )
+                .limit(1)
+            )
+        ).first()
+        return held is not None
+
+    def start_mfa_grace(self, user: User, role: str | None = None) -> None:
+        """Give someone who just became subject to MFA (admin, or a required role) time to enroll."""
+        cfg = self.q.config
+        if user.mfa_enabled or user.mfa_grace_until is not None or not cfg.mfa_admins_required:
+            return
+        if user.is_admin or (role is not None and role in cfg.mfa_required_roles):
+            user.mfa_grace_until = self.q.clock() + timedelta(days=cfg.mfa_grace_days)
+
+    def assert_not_restricted(self, principal: Principal) -> None:
+        """Refuse everything except MFA enrollment for someone who still owes it."""
+        if principal.restricted:
+            raise Forbidden("mfa_enrollment_required")
 
     async def disable_user(
         self,
