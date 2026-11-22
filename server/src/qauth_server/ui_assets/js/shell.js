@@ -58,8 +58,8 @@ function layout(view) {
   mount(app,
     h("a", { class: "skip", href: "#main" }, "Skip to content"),
     banner,
-    h("header", { class: "bar" }, h("span", { class: "brand" }, brand), nav),
-    h("main", { id: "main", tabindex: "-1", class: view.narrow ? "narrow" : "" }, h("h1", {}, view.title), view.nodes));
+    h("header", { class: "bar" }, h("span", { class: "brand" }, h("span", { class: "mark", "aria-hidden": "true" }), brand), nav),
+    h("main", { id: "main", tabindex: "-1", class: view.narrow ? "narrow" : "" }, h("h1", {}, view.title), view.narrow ? h("div", { class: "auth-card" }, view.nodes) : view.nodes));
   // Move focus to the new screen after in-app navigation (so screen-reader and keyboard users land
   // on it), but not on the very first load: there the first Tab must reach the "Skip to content" link.
   if (!firstScreen) $("#main").focus({ preventScroll: true });
