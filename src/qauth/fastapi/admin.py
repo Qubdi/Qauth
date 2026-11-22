@@ -270,6 +270,38 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         await q.email.disable(session, actor=actor_of(admin), ctx=ctx)
         return Response(status_code=204)
 
+    # --- audit webhook (settings permission, step-up for changes) ---
+
+    @router.get("/audit-webhook")
+    async def get_audit_webhook(_: SettingsReader, session: SessionDep) -> sc.WebhookOut:
+        return sc.WebhookOut(**await q.sinks.webhook_settings(session))
+
+    @router.put("/audit-webhook", status_code=204)
+    async def put_audit_webhook(
+        body: sc.WebhookIn, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+    ) -> Response:
+        await q.sinks.configure_webhook(
+            session,
+            url=body.url,
+            secret=body.secret,
+            enabled=body.enabled,
+            actor=actor_of(admin),
+            ctx=ctx,
+        )
+        return Response(status_code=204)
+
+    @router.post("/audit-webhook/test", status_code=204)
+    async def test_audit_webhook(admin: SettingsWriter, session: SessionDep) -> Response:
+        await q.sinks.test_webhook(session)
+        return Response(status_code=204)
+
+    @router.delete("/audit-webhook", status_code=204)
+    async def delete_audit_webhook(
+        admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+    ) -> Response:
+        await q.sinks.remove_webhook(session, actor=actor_of(admin), ctx=ctx)
+        return Response(status_code=204)
+
     # --- role assignments ---
 
     @router.get("/roles/assignments")
