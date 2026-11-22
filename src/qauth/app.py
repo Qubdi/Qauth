@@ -11,6 +11,7 @@ from .events import EventBus
 from .keys import KeyStore
 from .passwords import PasswordHasher, PasswordPolicy
 from .rbac import PermissionRegistry
+from .sessions import Sessions
 from .stores.factory import Stores, build_stores
 
 
@@ -42,3 +43,4 @@ class Qauth:
         self.audit = AuditWriter(config.product, self.keyed, self.clock)
         self.accounts = Accounts(self)
         self.invitations = Invitations(self)
+        self.sessions = Sessions(self)
