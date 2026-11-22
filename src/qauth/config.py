@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Configuration and request context."""
+
+from __future__ import annotations
+
+import secrets
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+@dataclass
+class QauthConfig:
+    # `secret_key` encrypts MFA secrets and signing keys at rest and keys the failed-login hashes.
+    # Keep it stable and secret. Losing it makes MFA secrets and stored keys unreadable.
+    secret_key: str
+    issuer: str = "qauth"
+    product: str = "app"
+
+    signup_mode: str = "invite_only"  # "invite_only" | "closed"
+    setup_token: str | None = None  # required for the bootstrap call when set
+
+    access_ttl: int = 600  # seconds
+    refresh_ttl: int = 30 * 86400
+    idle_timeout: int = 14 * 86400
+    refresh_grace: int = 10  # seconds a just-rotated refresh token may be replayed
+    refresh_grace_max_replays: int = 3
+    last_seen_interval: int = 300
+    max_sessions: int | None = None  # None = unlimited
+
+    password_min_length: int = 10
+
+    login_attempts: int = 10  # per account+address inside `login_window`
+    login_window: int = 300
+    account_ceiling_multiplier: int = 5  # per account across all addresses
+    lockout_seconds: int = 900
+    known_address_days: int = 30
+    rate_limit_per_minute: int = 30  # per address, any outcome
+    mfa_attempts: int = 5
+    redeem_attempts: int = 10  # invitation redemptions per address per window
+
+    mfa_required_roles: frozenset[str] = frozenset({"owner", "admin"})
+    mfa_admins_required: bool = True  # instance admins and mfa_required_roles holders
+    mfa_grace_days: int = 7
+    totp_issuer: str = "Qauth"
+    mfa_ticket_ttl: int = 300
+
+    step_up_ttl: int = 300
+    invite_ttl_days: int = 7
+    api_token_prefix: str = "q"
+
+    audit_retention_days: int = 365
+    clock: Callable[[], datetime] = field(default=utcnow, repr=False)
+
+    def __post_init__(self) -> None:
+        if len(self.secret_key) < 16:
+            raise ValueError("secret_key must be at least 16 characters")
+        if self.signup_mode not in {"invite_only", "closed"}:
+            raise ValueError("signup_mode must be 'invite_only' or 'closed'")
+
+    @staticmethod
+    def generate_secret() -> str:
+        return secrets.token_urlsafe(48)
+
+
+@dataclass(frozen=True)
+class RequestContext:
+    """What the library needs to know about the caller of one request."""
+
+    ip: str = ""
+    user_agent: str = ""
+    request_id: str = ""

@@ -1,0 +1,211 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Database tables. All are prefixed `qauth_` and live on their own metadata, so a product
+can create them with its own migrations or with `qauth.create_all`."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    UniqueConstraint,
+    Uuid,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from .types import UTCDateTime
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def _id() -> uuid.UUID:
+    return uuid.uuid4()
+
+
+class User(Base):
+    __tablename__ = "qauth_users"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
+    email: Mapped[str] = mapped_column(String(320), unique=True)  # stored lower-case
+    display_name: Mapped[str] = mapped_column(String(200), default="")
+    password_hash: Mapped[str | None] = mapped_column(String(255), default=None)
+    status: Mapped[str] = mapped_column(String(16), default="active")  # active | disabled
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    session_version: Mapped[int] = mapped_column(Integer, default=0)
+    mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    mfa_secret_enc: Mapped[str | None] = mapped_column(String(512), default=None)
+    mfa_pending_enc: Mapped[str | None] = mapped_column(String(512), default=None)
+    mfa_last_step: Mapped[int] = mapped_column(BigInteger, default=0)
+    mfa_grace_until: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+
+
+class AuthSession(Base):
+    __tablename__ = "qauth_sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("qauth_users.id", ondelete="CASCADE"))
+    sv: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    last_seen_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+    revoke_reason: Mapped[str | None] = mapped_column(String(64), default=None)
+    step_up_until: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+    user_agent: Mapped[str] = mapped_column(String(400), default="")
+    ip: Mapped[str] = mapped_column(String(64), default="")
+
+    __table_args__ = (Index("ix_qauth_sessions_user", "user_id"),)
+
+
+class RefreshToken(Base):
+    __tablename__ = "qauth_refresh_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("qauth_sessions.id", ondelete="CASCADE")
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+    replays: Mapped[int] = mapped_column(Integer, default=0)
+
+    __table_args__ = (Index("ix_qauth_refresh_session", "session_id"),)
+
+
+class Invitation(Base):
+    __tablename__ = "qauth_invitations"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    email: Mapped[str | None] = mapped_column(String(320), default=None)  # optional binding
+    role: Mapped[str | None] = mapped_column(String(64), default=None)
+    scope_type: Mapped[str] = mapped_column(String(64), default="instance")
+    scope_id: Mapped[str] = mapped_column(String(128), default="")
+    make_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    max_uses: Mapped[int] = mapped_column(Integer, default=1)
+    uses: Mapped[int] = mapped_column(Integer, default=0)
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, default=None)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+class InvitationRedemption(Base):
+    __tablename__ = "qauth_invitation_redemptions"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
+    invitation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("qauth_invitations.id"))
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    redeemed_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+class RecoveryCode(Base):
+    __tablename__ = "qauth_recovery_codes"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("qauth_users.id", ondelete="CASCADE"))
+    code_hash: Mapped[str] = mapped_column(String(64))
+    used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+
+    __table_args__ = (Index("ix_qauth_recovery_user", "user_id"),)
+
+
+class ThrottleCounter(Base):
+    __tablename__ = "qauth_throttle_counters"
+
+    key: Mapped[str] = mapped_column(String(200), primary_key=True)
+    count: Mapped[int] = mapped_column(Integer, default=0)
+    window_start: Mapped[datetime] = mapped_column(UTCDateTime)
+    locked_until: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+
+
+class KnownAddress(Base):
+    __tablename__ = "qauth_known_addresses"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("qauth_users.id", ondelete="CASCADE"), primary_key=True
+    )
+    ip_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    last_success: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+class ApiToken(Base):
+    __tablename__ = "qauth_api_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("qauth_users.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(120))
+    prefix: Mapped[str] = mapped_column(String(16), unique=True)
+    token_hash: Mapped[str] = mapped_column(String(64))
+    scopes: Mapped[list[str]] = mapped_column(JSON, default=list)
+    bound_scope_type: Mapped[str] = mapped_column(String(64), default="")
+    bound_scope_id: Mapped[str] = mapped_column(String(128), default="")
+    expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+    last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+class RoleAssignment(Base):
+    __tablename__ = "qauth_role_assignments"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("qauth_users.id", ondelete="CASCADE"))
+    role: Mapped[str] = mapped_column(String(64))
+    scope_type: Mapped[str] = mapped_column(String(64), default="instance")
+    scope_id: Mapped[str] = mapped_column(String(128), default="")
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "role", "scope_type", "scope_id", name="uq_qauth_assignment"),
+    )
+
+
+class AuditLog(Base):
+    __tablename__ = "qauth_audit_log"
+
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True)
+    occurred_at: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
+    event: Mapped[str] = mapped_column(String(64), index=True)
+    outcome: Mapped[str] = mapped_column(String(16))  # success | failure
+    product: Mapped[str] = mapped_column(String(32), default="")
+    scope_type: Mapped[str] = mapped_column(String(64), default="")
+    scope_id: Mapped[str] = mapped_column(String(128), default="")
+    actor_type: Mapped[str] = mapped_column(String(16), default="")  # user | token | system
+    actor_id: Mapped[str] = mapped_column(String(64), default="")
+    actor_email: Mapped[str] = mapped_column(String(320), default="")
+    target_type: Mapped[str] = mapped_column(String(32), default="")
+    target_id: Mapped[str] = mapped_column(String(64), default="")
+    ip: Mapped[str] = mapped_column(String(64), default="")
+    user_agent: Mapped[str] = mapped_column(String(400), default="")
+    request_id: Mapped[str] = mapped_column(String(64), default="")
+    details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
+class SigningKey(Base):
+    __tablename__ = "qauth_signing_keys"
+
+    kid: Mapped[str] = mapped_column(String(32), primary_key=True)
+    private_enc: Mapped[str] = mapped_column(String(1024))
+    active: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    retired_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+
+
+class InstanceSetting(Base):
+    __tablename__ = "qauth_instance_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[Any] = mapped_column(JSON)
