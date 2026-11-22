@@ -1,0 +1,246 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Optional Redis stores (`pip install qauth[redis]`), used on top of Postgres.
+
+Redis only holds short-lived state under the `qauth:` prefix; nothing lives only in Redis. The
+rules are the same pure functions the Postgres stores use, applied under WATCH/MULTI so concurrent
+requests cannot lose updates.
+
+If Redis is unreachable, `Fallback*` wrappers move the same job to Postgres, and the revocation
+cache stops answering (a miss means "ask the database"), so a revoked session is never allowed.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+import uuid
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
+
+from redis.asyncio import Redis
+from redis.exceptions import RedisError, WatchError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .base import (
+    CachedSession,
+    EphemeralStore,
+    FailResult,
+    ThrottleState,
+    ThrottleStore,
+    apply_fail,
+    apply_hit,
+    claim_until,
+    locked_until,
+)
+
+log = logging.getLogger("qauth.redis")
+
+_MARGIN = 60  # seconds a Redis key outlives the logical window, so cleanup never cuts a window
+
+
+def _ts(dt: datetime | None) -> float | None:
+    return None if dt is None else dt.timestamp()
+
+
+def _dt(value: float | None) -> datetime | None:
+    return None if value is None else datetime.fromtimestamp(value, UTC)
+
+
+def _encode(state: ThrottleState) -> str:
+    return json.dumps([state.count, _ts(state.window_start), _ts(state.locked_until)])
+
+
+def _decode(raw: bytes | str | None) -> ThrottleState | None:
+    if raw is None:
+        return None
+    count, start, locked = json.loads(raw)
+    return ThrottleState(count, _dt(start), _dt(locked))  # type: ignore[arg-type]
+
+
+async def _atomic(
+    client: Redis, key: str, compute: Callable[[bytes | None], tuple[str, int, Any]]
+) -> Any:
+    """Read-modify-write one key under WATCH. `compute(raw)` returns (new value, ttl, result)."""
+    async with client.pipeline(transaction=True) as pipe:
+        for _ in range(20):
+            try:
+                await pipe.watch(key)
+                raw = await pipe.get(key)
+                value, ttl, result = compute(raw)
+                pipe.multi()
+                pipe.set(key, value, ex=ttl)
+                await pipe.execute()
+                return result
+            except WatchError:
+                continue
+    raise RuntimeError("redis key kept changing; giving up")
+
+
+class RedisThrottleStore:
+    def __init__(self, client: Redis, prefix: str = "qauth:") -> None:
+        self._r = client
+        self._p = prefix + "thr:"
+
+    async def check(self, session: AsyncSession, key: str, now: datetime) -> datetime | None:
+        return locked_until(_decode(await self._r.get(self._p + key)), now)
+
+    async def fail(
+        self,
+        session: AsyncSession,
+        key: str,
+        *,
+        limit: int,
+        window: int,
+        lockout: int,
+        now: datetime,
+    ) -> FailResult:
+        def compute(raw: bytes | None) -> tuple[str, int, FailResult]:
+            new = apply_fail(_decode(raw), limit=limit, window=window, lockout=lockout, now=now)
+            return _encode(new), window + lockout + _MARGIN, FailResult(new.count, new.locked_until)
+
+        return await _atomic(self._r, self._p + key, compute)  # type: ignore[no-any-return]
+
+    async def hit(self, session: AsyncSession, key: str, *, window: int, now: datetime) -> int:
+        def compute(raw: bytes | None) -> tuple[str, int, int]:
+            new = apply_hit(_decode(raw), window=window, now=now)
+            return _encode(new), window + _MARGIN, new.count
+
+        return await _atomic(self._r, self._p + key, compute)  # type: ignore[no-any-return]
+
+    async def reset(self, session: AsyncSession, key: str) -> None:
+        await self._r.delete(self._p + key)
+
+
+class RedisEphemeralStore:
+    def __init__(self, client: Redis, prefix: str = "qauth:") -> None:
+        self._r = client
+        self._p = prefix + "eph:"
+
+    async def claim(self, session: AsyncSession, key: str, *, ttl: int, now: datetime) -> bool:
+        def compute(raw: bytes | None) -> tuple[str, int, bool]:
+            existing = _dt(float(raw)) if raw is not None else None
+            new = claim_until(existing, ttl=ttl, now=now)
+            if new is None:
+                return raw.decode() if raw else "0", ttl + _MARGIN, False  # unchanged
+            return str(_ts(new)), ttl + _MARGIN, True
+
+        return await _atomic(self._r, self._p + key, compute)  # type: ignore[no-any-return]
+
+
+class RedisRevocationCache:
+    """Per-session state with a short TTL. A revoke writes a tombstone first; if Redis cannot be
+    written, the cache stops answering for `max_ttl` seconds, so no stale "active" entry (which
+    would expire within that time anyway) can allow a revoked session."""
+
+    def __init__(self, client: Redis, prefix: str = "qauth:", max_ttl: int = 60) -> None:
+        self._r = client
+        self._p = prefix + "sess:"
+        self._max_ttl = max_ttl
+        self._bypass_until = 0.0
+
+    def _bypassed(self) -> bool:
+        return time.monotonic() < self._bypass_until
+
+    async def get(self, sid: uuid.UUID) -> CachedSession | None:
+        if self._bypassed():
+            return None
+        try:
+            raw = await self._r.get(self._p + sid.hex)
+        except (RedisError, OSError):
+            return None  # a miss: the caller asks the database
+        if raw is None:
+            return None
+        user, sv, active = json.loads(raw)
+        return CachedSession(uuid.UUID(user), sv, active)
+
+    async def put(self, sid: uuid.UUID, value: CachedSession, ttl: int) -> None:
+        if self._bypassed():
+            return
+        try:
+            # NX: an entry (above all a revocation tombstone) is never overwritten by a stale put
+            await self._r.set(
+                self._p + sid.hex,
+                json.dumps([str(value.user_id), value.sv, value.active]),
+                ex=max(1, min(ttl, self._max_ttl)),
+                nx=True,
+            )
+        except (RedisError, OSError):
+            pass
+
+    async def revoke(self, sids: list[uuid.UUID], ttl: int) -> None:
+        if not sids:
+            return
+        tomb = json.dumps([str(uuid.UUID(int=0)), -1, False])
+        try:
+            async with self._r.pipeline(transaction=False) as pipe:
+                for sid in sids:
+                    pipe.set(self._p + sid.hex, tomb, ex=max(1, ttl))
+                await pipe.execute()
+        except (RedisError, OSError):
+            log.warning("redis unreachable during revoke; cache bypassed for %ss", self._max_ttl)
+            self._bypass_until = time.monotonic() + self._max_ttl
+
+
+class _Breaker:
+    """After a Redis failure, skip Redis for a few seconds instead of timing out on every call."""
+
+    def __init__(self, cooldown: float) -> None:
+        self._cooldown = cooldown
+        self._open_until = 0.0
+
+    @property
+    def open(self) -> bool:
+        return time.monotonic() < self._open_until
+
+    def trip(self, what: str, exc: BaseException) -> None:
+        log.warning("redis %s failed (%s); using Postgres for %ss", what, exc, self._cooldown)
+        self._open_until = time.monotonic() + self._cooldown
+
+
+class FallbackThrottleStore:
+    def __init__(
+        self, primary: ThrottleStore, fallback: ThrottleStore, cooldown: float = 5.0
+    ) -> None:
+        self._primary, self._fallback = primary, fallback
+        self._breaker = _Breaker(cooldown)
+
+    async def _run(self, name: str, *args: Any, **kwargs: Any) -> Any:
+        if not self._breaker.open:
+            try:
+                return await getattr(self._primary, name)(*args, **kwargs)
+            except (RedisError, OSError) as exc:
+                self._breaker.trip(name, exc)
+        return await getattr(self._fallback, name)(*args, **kwargs)
+
+    async def check(self, session: AsyncSession, key: str, now: datetime) -> datetime | None:
+        return await self._run("check", session, key, now)  # type: ignore[no-any-return]
+
+    async def fail(self, session: AsyncSession, key: str, **kw: Any) -> FailResult:
+        return await self._run("fail", session, key, **kw)  # type: ignore[no-any-return]
+
+    async def hit(self, session: AsyncSession, key: str, **kw: Any) -> int:
+        return await self._run("hit", session, key, **kw)  # type: ignore[no-any-return]
+
+    async def reset(self, session: AsyncSession, key: str) -> None:
+        await self._run("reset", session, key)
+        # a lock set while Redis was down lives in Postgres, so clear both
+        if self._primary is not self._fallback:
+            await self._fallback.reset(session, key)
+
+
+class FallbackEphemeralStore:
+    def __init__(
+        self, primary: EphemeralStore, fallback: EphemeralStore, cooldown: float = 5.0
+    ) -> None:
+        self._primary, self._fallback = primary, fallback
+        self._breaker = _Breaker(cooldown)
+
+    async def claim(self, session: AsyncSession, key: str, *, ttl: int, now: datetime) -> bool:
+        if not self._breaker.open:
+            try:
+                return await self._primary.claim(session, key, ttl=ttl, now=now)
+            except (RedisError, OSError) as exc:
+                self._breaker.trip("claim", exc)
+        return await self._fallback.claim(session, key, ttl=ttl, now=now)
