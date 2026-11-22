@@ -27,7 +27,7 @@ PAGES = {
     "/verify-email",
     "/confirm-email-change",
 }
-PAGE_PREFIXES = ("/account", "/admin")
+PAGE_PREFIXES = ("/account", "/admin", "/p")
 ASSETS = Path(str(resources.files("qauth_server") / "ui_assets"))
 NO_STORE = {"Cache-Control": "no-store"}
 TYPES = {
@@ -93,6 +93,10 @@ def install_ui(app: FastAPI, kit: Any, settings: Any) -> None:
     @app.get("/admin", include_in_schema=False)
     async def admin_root() -> HTMLResponse:
         return shell_response()
+
+    @app.get("/p/{rest:path}", include_in_schema=False)
+    async def project_pages(rest: str) -> HTMLResponse:
+        return shell_response()  # inside one project (its own people, settings, authenticator)
 
     @app.get("/_ui/custom.css", include_in_schema=False)
     async def custom_css() -> Response:

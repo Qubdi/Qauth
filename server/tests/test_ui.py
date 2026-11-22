@@ -56,6 +56,8 @@ PAGES = [
     "/admin",
     "/admin/audit",
     "/admin/reports",
+    "/p/c_0123456789abcdef01234567",
+    "/p/c_0123456789abcdef01234567/two-step",
     "/admin/settings/sign-up",
     "/admin/roles",
     "/admin/settings/email",

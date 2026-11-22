@@ -20,7 +20,7 @@ When several applications sign people in through one qauth server (see [FEDERATI
 
 **What it does not do.** The administration console of this server keeps its own rules (`mfa_admins_required`). Accounts live on the server, but access does not: see *Membership* below. For products that must share no accounts at all, run separate instances, which is the default for embedded use.
 
-**Interface.** Under Connections, Apps lists each app; its Settings page has the three choices. Deleting an app deletes its own SMTP settings. Every change is written to the security log as `project.policy_changed`.
+**Interface.** Under Connections, Apps lists each project; **Open** takes you inside it (see *Inside a project* below). Deleting an app deletes its own SMTP settings. Every change is written to the security log as `project.policy_changed`.
 
 | Method and path | Needs |
 |---|---|
@@ -60,4 +60,33 @@ The authenticator under *Your account* (`/auth/mfa/*`) is separate: it protects 
 
 Audit events: `project.member_changed`, `project.mfa_changed`.
 
-**Not covered.** Only instance administrators manage members; a project's own administrator role does not yet let someone manage that project's people. Open sign-up creates people who belong to no project until they are added.
+**Not covered.** Open sign-up creates people who belong to no project until they are added.
+
+
+## Inside a project
+
+The switcher at the top left ("QAuth ▾") moves between QAuth itself and your projects. **Outside a project, every screen applies to QAuth itself** (your account, people, roles, single sign-on, email, reports, the security log). **Inside a project (`/p/<client_id>/…`) the same kinds of screens apply to that project only.** Members see only their projects in the switcher; instance administrators see all of them.
+
+| Screen | For | What it does |
+|---|---|---|
+| Overview | members | Your role here, whether your authenticator is on, and (for administrators) the last 7 days |
+| My two-step | members | Your authenticator and QR code for this project |
+| People | project administrators | Who may open it, add or remove people, their role *here*, reset a lost authenticator |
+| Invitations | project administrators | Invite people to this project only; the role applies here |
+| Sign-in settings | project administrators | Access, two-step, single sign-on and email for this project |
+| Activity, Reports | project administrators | This project's sign-ins and changes only |
+| Connection | project administrators | Client ID, addresses, secret (a QAuth administrator rotates or deletes) |
+
+**Project administrators.** A person who holds the `admin` role *in a project* (scope `project`/`<client_id>`) manages that project from inside it, and nothing else: the project screens check the permissions held in that project (`qauth.user.manage`, `qauth.settings.manage`, `qauth.invitation.manage`, `qauth.audit.read`), so they get `403` for any other project and for every QAuth-level screen. They cannot give a role that holds more than their own (`cannot_grant_more_than_you_hold`). Creating projects, rotating a secret and deleting a project stay with QAuth administrators. Changes need a fresh step-up, as at the QAuth level.
+
+Role definitions (admin, member, viewer and custom roles) are shared by the instance; each project only decides who holds which role.
+
+| Method and path | Needs, in the project |
+|---|---|
+| `GET /auth/projects` | signed in: your projects, with `can_manage` and your roles there |
+| `GET`/`PATCH /auth/admin/projects/{client_id}`, `PUT .../email`, `POST .../email/test` | `qauth.settings.manage` |
+| `GET`/`POST /auth/admin/projects/{client_id}/members`, `DELETE .../members/{user_id}` and `.../mfa` | `qauth.user.manage` |
+| `GET`/`POST /auth/admin/projects/{client_id}/invitations`, `DELETE .../invitations/{id}` | `qauth.invitation.manage` |
+| `GET /auth/admin/projects/{client_id}/reports`, `/audit` | `qauth.audit.read` |
+
+When an app sends someone to set up or confirm its two-step, they land inside the project on **My two-step** (`/p/<client_id>/two-step`).

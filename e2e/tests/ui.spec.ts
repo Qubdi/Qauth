@@ -276,8 +276,9 @@ test("the settings screens: email, single sign-on, shared login, log delivery, p
   await expect(page.locator(".msg.ok .secret")).not.toHaveText(first);
 
   // this app's own choices: nothing is global unless the app follows the instance
-  await page.getByRole("link", { name: "Settings" }).click();
-  await expect(page.getByRole("heading", { name: "App settings" })).toBeVisible();
+  await page.getByRole("link", { name: "Open" }).click();
+  await page.getByRole("link", { name: "Sign-in settings" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: /Sign-in settings/ })).toBeVisible();
   const card = (title: string) => page.locator(".card", { has: page.getByRole("heading", { name: title }) });
   await expect(card("Two-step verification (2FA)").getByRole("radio", { name: /Follow the instance setting/ })).toBeChecked();
   await card("Two-step verification (2FA)").getByRole("radio", { name: /Required for this app/ }).check();
@@ -294,7 +295,7 @@ test("the settings screens: email, single sign-on, shared login, log delivery, p
   await expect(card("Two-step verification (2FA)").getByRole("radio", { name: /Required for this app/ })).toBeChecked();
   await expect(card("Single sign-on").getByRole("radio", { name: /No single sign-on/ })).toBeChecked();
   await expect(card("Email").getByRole("radio", { name: /No email for this app/ })).toBeChecked();
-  await page.getByRole("link", { name: "All apps" }).click();
+  await page.goto("/admin/settings/shared-login");
   await page.getByRole("button", { name: "Delete" }).click();
   await expect(page.getByText("None yet.")).toBeVisible();
 
@@ -406,28 +407,33 @@ test("registration is chosen from the screen; projects are members-only with the
     await expect(page.locator(".msg.ok .secret")).toBeVisible();
   }
 
-  // Ann is added to Shop only
+  // Ann is added to Shop only. Docs (listed first) starts with nobody and isolated access
   await page.goto("/admin/settings/shared-login");
-  await page.getByRole("link", { name: "Settings" }).first().click(); // Docs (sorted first)
+  await page.getByRole("link", { name: "Open" }).first().click();
+  await page.getByRole("link", { name: "People" }).click();
   await expect(page.getByRole("radio", { name: /Only people I add/ })).toBeChecked(); // isolated by default
   await expect(page.getByText("Nobody belongs to this project yet.")).toBeVisible();
   await page.goto("/admin/settings/shared-login");
-  await page.getByRole("link", { name: "Settings" }).nth(1).click(); // Shop
+  await page.getByRole("link", { name: "Open" }).nth(1).click(); // Shop
+  await page.getByRole("link", { name: "People" }).click();
   await page.getByLabel(/Their email/).fill("ann@example.com");
   await page.getByRole("button", { name: "Add to this project" }).click();
   await confirmIfAsked(page);
   await expect(page.getByRole("row", { name: /ann@example.com/ })).toBeVisible();
 
-  // Ann sees Shop, not Docs, and sets up an authenticator that belongs to Shop alone
+  // Ann sees Shop, not Docs, and goes inside Shop to set up an authenticator that belongs to it alone
   const guest = await browser.newContext();
   const ap = await guest.newPage();
   await signIn(ap, "ann@example.com");
   await expect(ap).toHaveURL(/\/account$/); // signed in before going on
-  await ap.goto("/account/two-step");
-  await expect(ap.getByRole("heading", { name: "Your projects" })).toBeVisible();
+  await expect(ap.getByRole("heading", { name: "Your projects" })).toHaveCount(0); // not on the account page any more
+  await ap.getByRole("button", { name: /QAuth/ }).first().click(); // the switcher
+  await expect(ap.getByRole("menuitem", { name: "Docs" })).toHaveCount(0);
+  await ap.getByRole("menuitem", { name: "Shop" }).click();
+  await expect(ap.getByRole("heading", { level: 1, name: /Overview/ })).toBeVisible();
+  await expect(ap.getByRole("link", { name: "People" })).toHaveCount(0); // she is a member, not an administrator here
+  await ap.getByRole("link", { name: "My two-step" }).click();
   const shop = ap.locator(".card", { has: ap.getByRole("heading", { name: "Shop", exact: true }) });
-  await expect(shop).toBeVisible();
-  await expect(ap.getByRole("heading", { name: "Docs", exact: true })).toHaveCount(0);
   await shop.getByRole("button", { name: "Set up for Shop" }).click();
   const qr = shop.getByRole("img", { name: /QR code for Shop/ });
   await expect(qr).toBeVisible();
@@ -436,6 +442,8 @@ test("registration is chosen from the screen; projects are members-only with the
   await shop.getByLabel("Code from the app").fill(totp(secret));
   await shop.getByRole("button", { name: "Turn it on" }).click();
   await expect(shop.getByText("Save these recovery codes now")).toBeVisible();
+  await ap.goto("/admin"); // she is not a QAuth administrator
+  await expect(ap.getByText(/only administrators/i)).toBeVisible();
   await guest.close();
 
   // the administrator sees it, and can reset it
@@ -444,6 +452,28 @@ test("registration is chosen from the screen; projects are members-only with the
   await page.getByRole("button", { name: "Reset two-step" }).click();
   await confirmIfAsked(page);
   await expect(page.getByText(/authenticator for this project was cleared/)).toBeVisible();
+
+  // the administrator makes Ann an administrator of Shop only: she can now manage it from inside
+  await page.getByLabel(/Their email/).fill("ann@example.com");
+  await page.locator("#mem-role").selectOption("admin");
+  await page.getByRole("button", { name: "Add to this project" }).click();
+  await confirmIfAsked(page);
+  await expect(page.getByRole("row", { name: /ann@example.com/ })).toContainText("admin");
+  const guest2 = await browser.newContext();
+  const ap2 = await guest2.newPage();
+  await signIn(ap2, "ann@example.com");
+  await expect(ap2).toHaveURL(/\/account$/);
+  await ap2.getByRole("button", { name: /QAuth/ }).first().click();
+  await ap2.getByRole("menuitem", { name: "Shop" }).click();
+  await ap2.getByRole("link", { name: "People" }).click();
+  await expect(ap2.getByRole("row", { name: /ann@example.com/ })).toBeVisible();
+  await ap2.getByRole("link", { name: "Reports" }).click();
+  await expect(ap2.getByText("Sign-ins", { exact: true }).first()).toBeVisible();
+  const projectPage = await new AxeBuilder({ page: ap2 }).analyze();
+  expect(projectPage.violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
+  await ap2.goto("/admin/settings/sign-up"); // administrating Shop is not administrating QAuth
+  await expect(ap2.getByText(/only administrators/i)).toBeVisible();
+  await guest2.close();
 
   // clean up both projects
   await page.goto("/admin/settings/shared-login");

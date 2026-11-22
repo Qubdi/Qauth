@@ -4,7 +4,7 @@ import { api, ApiError, refresh, setToken } from "./api.js";
 import { explain } from "./strings.js";
 import * as webauthn from "./webauthn.js";
 
-export const state = { me: null, config: null, routes: [] };
+export const state = { me: null, config: null, routes: [], projects: [] };
 let firstScreen = true;
 const app = $("#app");
 const brand = document.querySelector('meta[name="qauth-name"]')?.content || "QAuth";
@@ -17,7 +17,19 @@ export async function loadConfig() {
 }
 export async function loadMe() {
   try { state.me = await api("/me"); } catch { state.me = null; }
+  await loadProjects();
   return state.me;
+}
+/** The projects this person can open (all of them for an instance administrator). */
+export async function loadProjects() {
+  state.projects = [];
+  if (state.me) { try { state.projects = await api("/projects"); } catch { state.projects = []; } }
+  return state.projects;
+}
+/** The project whose area is open (`/p/<id>/…`), or null at the QAuth level. */
+export function currentProject() {
+  const m = location.pathname.match(/^\/p\/([A-Za-z0-9_-]+)/);
+  return m ? (state.projects.find((p) => p.client_id === m[1]) || { client_id: m[1], name: "Project", unknown: true }) : null;
 }
 
 export function navigate(path, { replace = false } = {}) {
@@ -55,7 +67,47 @@ const SIDEBAR = [
     ["/admin/reports", "Reports", "chart"], ["/admin/audit", "Security log", "list"], ["/admin/settings/email", "Email", "mail"], ["/admin/settings/sign-in", "Password sign-in", "key"], ["/admin/settings/health", "Health", "heart"]] },
 ];
 
+function projectSidebar(p) {
+  const base = `/p/${p.client_id}`;
+  const path = location.pathname.replace(/\/+$/, "") || "/";
+  const groups = [{ label: p.name, items: [[base, "Overview", "home"], [`${base}/two-step`, "My two-step", "shield"]] }];
+  if (p.can_manage) groups.push({ label: "Manage", items: [
+    [`${base}/people`, "People", "users"], [`${base}/invitations`, "Invitations", "invite"], [`${base}/settings`, "Sign-in settings", "sliders"],
+    [`${base}/activity`, "Activity", "list"], [`${base}/reports`, "Reports", "chart"], [`${base}/connection`, "Connection", "link"]] });
+  return h("nav", { class: "sidebar", "aria-label": `${p.name} sections` },
+    h("a", { class: "back-link", href: "/account", "data-link": true }, icon("back"), h("span", {}, "Back to QAuth")),
+    groups.map((g) => h("div", { class: "side-group" }, h("p", { class: "side-label" }, g.label),
+      h("ul", { role: "list" }, g.items.map(([href, label, ic]) =>
+        h("li", {}, h("a", { href, "data-link": true, "aria-current": path === href ? "page" : null }, icon(ic), h("span", {}, label))))))));
+}
+
+function switcher() {
+  const here = currentProject();
+  const label = here ? here.name : brand;
+  const menu = h("div", { class: "menu", role: "menu", hidden: true },
+    h("a", { role: "menuitem", href: "/account", "data-link": true, "aria-current": here ? null : "true" }, h("span", { class: "mark", "aria-hidden": "true" }), h("span", {}, brand)),
+    h("p", { class: "side-label" }, "Projects"),
+    state.projects.length ? state.projects.map((p) => h("a", { role: "menuitem", href: `/p/${p.client_id}`, "data-link": true, "aria-current": here?.client_id === p.client_id ? "true" : null },
+      h("span", { class: "dot", "aria-hidden": "true" }, (p.name || "?").slice(0, 1).toUpperCase()), h("span", {}, p.name)))
+      : h("p", { class: "hint menu-empty" }, "You are not part of any project yet."),
+    state.me.user.is_admin ? h("a", { role: "menuitem", class: "menu-more", href: "/admin/settings/shared-login", "data-link": true }, icon("grid"), h("span", {}, "All projects")) : null);
+  const button = h("button", { type: "button", class: "switch", "aria-haspopup": "menu", "aria-expanded": "false" },
+    h("span", { class: "mark", "aria-hidden": "true" }), h("span", { class: "switch-name" }, label), icon("chevron"));
+  const close = (focus) => { menu.hidden = true; button.setAttribute("aria-expanded", "false"); if (focus) button.focus(); };
+  button.addEventListener("click", () => {
+    const open = menu.hidden;
+    menu.hidden = !open; button.setAttribute("aria-expanded", String(open));
+    if (open) menu.querySelector("a")?.focus();
+  });
+  const wrap = h("div", { class: "switcher" }, button, menu);
+  wrap.addEventListener("keydown", (e) => { if (e.key === "Escape") close(true); });
+  document.addEventListener("click", (e) => { if (!wrap.isConnected) return; if (!wrap.contains(e.target)) close(false); });
+  return wrap;
+}
+
 function sidebar() {
+  const here_ = currentProject();
+  if (here_ && !here_.unknown) return projectSidebar(here_);
   const path = location.pathname.replace(/\/+$/, "") || "/";
   const here = (href) => path === href || (href === "/admin" && path.startsWith("/admin/users"))
     || (href === "/admin/settings/shared-login" && path.startsWith("/admin/projects"));
@@ -72,7 +124,7 @@ function layout(view) {
     h("div", { class: "row" },
       signedIn ? avatar(state.me.user.display_name || state.me.user.email, "sm") : null,
       signedIn ? h("button", { type: "button", onclick: signOut }, "Sign out") : h("a", { href: "/login", "data-link": true }, "Sign in")));
-  document.title = view.title ? `${view.title} \u00b7 ${brand}` : brand;
+  document.title = view.docTitle ? `${view.docTitle} \u00b7 ${brand}` : view.title ? `${view.title} \u00b7 ${brand}` : brand;
   const banner = state.me?.impersonator_id
     ? h("div", { class: "msg error", role: "status" }, `You are signed in as ${state.me.user.email} for support. `,
         h("button", { type: "button", onclick: stopImpersonating }, "Stop and go back to your own account"))
@@ -100,7 +152,7 @@ function layout(view) {
   mount(app,
     h("a", { class: "skip", href: "#main" }, "Skip to content"),
     banner,
-    h("header", { class: "bar" }, h("span", { class: "brand" }, h("span", { class: "mark", "aria-hidden": "true" }), brand), nav),
+    h("header", { class: "bar" }, signedIn ? switcher() : h("span", { class: "brand" }, h("span", { class: "mark", "aria-hidden": "true" }), brand), nav),
     shell ? h("div", { class: "app" }, sidebar(), main) : main);
   // Move focus to the new screen after in-app navigation (so screen-reader and keyboard users land
   // on it), but not on the very first load: there the first Tab must reach the "Skip to content" link.

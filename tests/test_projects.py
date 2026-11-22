@@ -56,13 +56,13 @@ async def test_projects_follow_the_instance_default_until_they_choose(idp) -> No
     # the instance now asks for it from every project that has not chosen
     await set_defaults(idp, "required")
     url, query = await authorize(idp, client)
-    assert url.endswith("/account/two-step") and query["notice"] == "app_mfa"
+    assert url.endswith(f"/p/{client.client_id}/two-step") and query["notice"] == "app_mfa"
     assert query["next"].startswith("/auth/oidc/authorize?")  # and they come back afterwards
     # this project opts out; another one still follows the instance
     other, _ = await register(idp, name="Wiki")
     await update(idp, client, mfa="off")
     assert (await authorize(idp, client))[0].endswith("/callback")
-    assert (await authorize(idp, other))[0].endswith("/account/two-step")
+    assert (await authorize(idp, other))[0].endswith(f"/p/{other.client_id}/two-step")
 
 
 async def test_a_project_can_demand_two_step_when_the_instance_does_not(idp) -> None:  # type: ignore[no-untyped-def]
@@ -70,8 +70,8 @@ async def test_a_project_can_demand_two_step_when_the_instance_does_not(idp) -> 
     await sign_in_here(idp)
     await update(idp, client, mfa="required")
     url, query = await authorize(idp, client)
-    assert url.endswith("/account/two-step") and query["notice"] == "app_mfa"
-    assert query["project"] == client.client_id
+    # the person's authenticator for a project is set up inside that project
+    assert url.endswith(f"/p/{client.client_id}/two-step") and query["notice"] == "app_mfa"
     # prompt=none cannot send them anywhere: the project is told no
     _, denied = await authorize(idp, client, prompt="none")
     assert denied["error"] == "access_denied" and denied["error_description"] == "two_step_required"

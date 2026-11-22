@@ -40,6 +40,7 @@ from .models import (
     RoleAssignment,
     User,
 )
+from .principal import Principal
 
 if TYPE_CHECKING:
     from .app import Qauth
@@ -129,6 +130,9 @@ class ProjectService:
         return {
             "client_id": client.client_id,
             "name": client.name,
+            "redirect_uris": list(client.redirect_uris or []),
+            "public": client.secret_hash is None,
+            "enabled": client.enabled,
             "access": policy["access"],
             "members": (
                 await session.execute(
@@ -140,6 +144,11 @@ class ProjectService:
             "mfa": policy["mfa"],
             "mfa_required": await self.mfa_required(session, client),
             "mfa_default": defaults["mfa"],
+            "providers": [
+                {"slug": x["slug"], "label": x["label"]}
+                for x in await self.q.sso.public_providers(session)
+            ],
+            "roles": self.q.registry.roles(),
             "sso": policy["sso"],
             "sso_effective": sorted(live if allowed is None else live & allowed),
             "email": policy["email"],
@@ -255,6 +264,7 @@ class ProjectService:
         user_id: uuid.UUID,
         *,
         role: str | None = None,
+        granter: Principal | None = None,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
         commit: bool = True,
@@ -277,7 +287,13 @@ class ProjectService:
             await session.flush()
         if role:
             await self.q.rbac.assign(
-                session, user_id, role, Scope("project", client_id), actor=actor, ctx=ctx
+                session,
+                user_id,
+                role,
+                Scope("project", client_id),
+                granter=granter,  # nobody gives a role that holds more than they do
+                actor=actor,
+                ctx=ctx,
             )
         if added or role:
             self.q.audit.write(
@@ -365,8 +381,11 @@ class ProjectService:
             for m, u in rows
         ]
 
-    async def projects_of(self, session: AsyncSession, user_id: uuid.UUID) -> list[dict[str, Any]]:
-        """The projects a person can open, with what each asks of them."""
+    async def projects_of(
+        self, session: AsyncSession, user_id: uuid.UUID, *, include_all: bool = False
+    ) -> list[dict[str, Any]]:
+        """The projects a person can open, with what each asks of them. `include_all` (for
+        instance administrators) also lists the ones they do not belong to."""
         clients = (
             (await session.execute(select(OidcClient).order_by(OidcClient.name))).scalars().all()
         )
@@ -386,7 +405,7 @@ class ProjectService:
         out = []
         for c in clients:
             policy = self.normalized(c.policy)
-            if policy["access"] == "members" and c.client_id not in member_of:
+            if policy["access"] == "members" and c.client_id not in member_of and not include_all:
                 continue
             out.append(
                 {

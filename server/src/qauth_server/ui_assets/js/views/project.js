@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: Apache-2.0
+// Inside one project: its own people, sign-in settings, authenticator and numbers. Everything here
+// applies to this project only; outside it (at the QAuth level) the same kinds of screens apply to
+// QAuth itself.
+import { h, mount, field, message, stat, fmt, eventName, icon } from "../dom.js";
+import { api, ApiError } from "../api.js";
+import { explain } from "../strings.js";
+import { action, currentProject, loadProjects, navigate, state, withStepUp } from "../shell.js";
+import { projectAuthenticator } from "./account.js";
+import { projectView } from "./admin_project.js";
+import { bars, meter, table } from "./admin_reports.js";
+
+const PAGES = {
+  "": ["Overview", "Your access to this project."],
+  "two-step": ["My two-step", "Your authenticator app for this project. It has its own QR code."],
+  people: ["People", "Who can open this project, and what they may do in it."],
+  invitations: ["Invitations", "Invite people to this project."],
+  settings: ["Sign-in settings", "Two-step, single sign-on and email for this project only."],
+  activity: ["Activity", "Sign-ins and changes in this project, newest first."],
+  reports: ["Reports", "People and sign-ins in this project."],
+  connection: ["Connection", "How the application connects to QAuth."],
+};
+const MANAGE = new Set(["people", "invitations", "settings", "activity", "reports", "connection"]);
+const v = (id) => document.getElementById(id)?.value ?? "";
+
+export async function projectArea({ match, query }) {
+  if (!state.me) return navigate(`/login?next=${encodeURIComponent(location.pathname)}`, { replace: true });
+  const cid = match[1];
+  const page = (match[2] || "").replace(/^\//, "");
+  if (!state.projects.length) await loadProjects();
+  const p = currentProject();
+  if (!p || p.unknown || !PAGES[page]) {
+    return { title: "Project", nodes: [message("error", "You do not have access to this project, or it does not exist."),
+      h("p", {}, h("a", { href: "/account", "data-link": true }, "Back to QAuth"))] };
+  }
+  const box = h("div", {});
+  const body = h("div", {});
+  const run = (fn) => fn().catch((err) => mount(box, message("error", err instanceof ApiError ? explain(err) : String(err.message || err))));
+  const [title, lead] = PAGES[page];
+  if (MANAGE.has(page) && !p.can_manage) {
+    return { title, nodes: [message("error", "Only administrators of this project can open this page."), h("p", {}, h("a", { href: `/p/${cid}`, "data-link": true }, "Back to the project"))] };
+  }
+  const notice = query.get("notice");
+  if (notice === "app_mfa") mount(box, message("error", `${p.name} requires two-step verification. Set up your authenticator for it below.`));
+  if (notice === "app_aal") mount(box, message("error", `Enter the code from your authenticator for ${p.name} to continue.`));
+  const pages = { "": overview, "two-step": twoStep, people: (b, bx) => projectView(b, bx, cid, null, "people"), settings: (b, bx) => projectView(b, bx, cid, null, "settings"), invitations, activity, reports, connection };
+  run(() => pages[page](body, box, p, query));
+  return { title, docTitle: `${title} · ${p.name}`, lead, nodes: [box, body] };
+}
+
+async function overview(body, box, p) {
+  const roles = p.roles.length ? p.roles.map((r) => h("span", { class: "badge" }, r)) : [h("span", { class: "hint" }, "member")];
+  const cards = [h("div", { class: "card profile" },
+    h("span", { class: "dot big", "aria-hidden": "true" }, p.name.slice(0, 1).toUpperCase()),
+    h("div", { class: "profile-text" }, h("h2", {}, p.name),
+      h("p", {}, "Your role here: ", roles),
+      h("p", {}, p.two_step ? h("span", { class: "badge ok" }, "authenticator on") : h("span", { class: "badge warn" }, "no authenticator"), " ",
+        p.two_step_required ? h("span", { class: "badge" }, "required to sign in here") : h("span", { class: "hint" }, "two-step is optional here"))))];
+  if (!p.two_step) cards.push(h("div", { class: "card" }, h("h2", {}, "Protect your access"),
+    h("p", { class: "hint" }, "Set up an authenticator app for this project. Its QR code belongs to this project only."),
+    h("a", { class: "button primary", href: `/p/${p.client_id}/two-step`, "data-link": true }, "Set up two-step")));
+  mount(body, cards);
+  if (p.can_manage) {
+    const r = await api(`/admin/projects/${p.client_id}/reports?days=7`);
+    mount(body, cards, h("h2", { class: "section" }, "Last 7 days"),
+      h("div", { class: "stats" }, stat("People", r.members), stat("With two-step", `${r.with_2fa_percent}%`, `${r.with_2fa} of ${r.members}`),
+        stat("Signed in", r.signed_in, "different people"), stat("Sign-ins", r.sign_ins.ok, `${r.sign_ins.failed} failed`)),
+      h("p", {}, h("a", { href: `/p/${p.client_id}/reports`, "data-link": true }, "More in Reports")));
+  }
+}
+
+async function twoStep(body, box, p, query) {
+  const next = query.get("next") || "";
+  const redraw = async () => { await loadProjects(); const fresh = currentProject(); mount(body, projectAuthenticator(fresh, { next, redraw })); };
+  mount(body, projectAuthenticator(p, { next, redraw }));
+}
+
+async function invitations(body, box, p) {
+  const cid = p.client_id;
+  const out = h("div", {});
+  const list = h("div", {});
+  const info = await api(`/admin/projects/${cid}`);
+  async function load() {
+    const rows = await api(`/admin/projects/${cid}/invitations`);
+    if (!rows.length) { mount(list, h("p", { class: "empty" }, "No invitations yet. Create one above and send the link.")); return; }
+    mount(list, h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["For", "Role", "Uses", "Expires", ""].map((t) => h("th", {}, t)))),
+      h("tbody", {}, rows.map((i) => h("tr", {}, h("td", {}, i.email || "anyone with the link"), h("td", {}, i.role || "–"), h("td", {}, `${i.uses}/${i.max_uses}`),
+        h("td", {}, i.revoked ? "revoked" : fmt(i.expires_at)),
+        h("td", {}, i.revoked ? null : h("button", { type: "button", class: "danger", onclick: action(box, async () => { await withStepUp(() => api(`/admin/projects/${cid}/invitations/${i.id}`, { method: "DELETE" })); load(); }) }, "Revoke"))))))));
+  }
+  mount(body, out, h("form", { class: "card", onsubmit: action(out, async () => {
+    const r = await withStepUp(() => api(`/admin/projects/${cid}/invitations`, { method: "POST", body: { email: v("pi-email") || null, role: v("pi-role") || null, max_uses: Number(v("pi-uses")) || 1, ttl_days: Number(v("pi-days")) || 7, send_email: !!document.getElementById("pi-mail")?.checked } }));
+    const link = `${location.origin}/register?invite=${r.token}`;
+    mount(out, h("div", { class: "msg ok" }, h("p", {}, h("strong", {}, "Send this link. It is shown only once:")), h("p", { class: "secret mono" }, link),
+      h("button", { type: "button", onclick: () => navigator.clipboard?.writeText(link) }, "Copy link")));
+    load();
+  }) }, h("h2", {}, `Invite someone to ${p.name}`),
+  h("p", { class: "hint" }, "They create an account and become a member of this project only. The role applies here."),
+  field("pi-email", "Email (optional)", { type: "email" }, "If set, only this address can use the link."),
+  h("div", {}, h("label", { for: "pi-role" }, "Role in this project"), h("select", { id: "pi-role" }, h("option", { value: "" }, "No role"), info.roles.map((r) => h("option", { value: r }, r)))),
+  h("p", {}, h("label", {}, h("input", { type: "checkbox", id: "pi-mail" }), " Send it by email to the address above")),
+  h("div", { class: "grid-2" }, field("pi-uses", "Number of uses", { type: "number", value: "1", min: "1" }), field("pi-days", "Valid for (days)", { type: "number", value: "7", min: "1", max: "365" })),
+  h("p", {}, h("button", { class: "primary", type: "submit" }, "Create invitation"))), list);
+  await load();
+}
+
+async function activity(body, box, p) {
+  const cid = p.client_id;
+  const rows = h("tbody", {});
+  const more = h("p", {});
+  async function load(before) {
+    const page = await api(`/admin/projects/${cid}/audit?limit=50${before ? `&before_id=${before}` : ""}`);
+    if (!before) rows.replaceChildren();
+    page.items.forEach((r) => rows.append(h("tr", {}, h("td", {}, fmt(r.occurred_at)),
+      h("td", {}, eventName(r.event), r.outcome === "failure" ? [" ", h("span", { class: "badge off" }, "failed")] : null),
+      h("td", { class: "hide-sm" }, r.actor_email || r.actor_type))));
+    if (!before && !page.items.length) rows.append(h("tr", {}, h("td", { colspan: "3" }, "Nothing has happened in this project yet.")));
+    mount(more, page.next_before_id ? h("button", { type: "button", onclick: () => load(page.next_before_id) }, "Show older") : null);
+  }
+  mount(body, h("div", { class: "card" }, h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "What"), h("th", { class: "hide-sm" }, "Who"))), rows)), more));
+  await load();
+}
+
+async function reports(body, box, p) {
+  const days = [7, 30, 90].includes(Number(new URLSearchParams(location.search).get("days"))) ? Number(new URLSearchParams(location.search).get("days")) : 30;
+  const r = await api(`/admin/projects/${p.client_id}/reports?days=${days}`);
+  const s = r.sign_ins;
+  mount(body,
+    h("nav", { class: "chips", "aria-label": "Period" }, [7, 30, 90].map((n) => h("a", { class: "chip", href: `/p/${p.client_id}/reports?days=${n}`, "data-link": true, "aria-current": n === days ? "page" : null }, `Last ${n} days`))),
+    h("div", { class: "stats" }, stat("People", r.members), stat("With two-step", `${r.with_2fa_percent}%`, `${r.with_2fa} of ${r.members}`), stat("Signed in", r.signed_in, `different people, ${days} days`), stat("Failed", s.failed)),
+    h("div", { class: "card" }, h("h2", {}, "Sign-ins"), s.ok + s.failed ? bars(s.by_day) : h("p", { class: "empty" }, "No sign-ins in this period yet.")),
+    h("div", { class: "grid-2" },
+      h("div", { class: "card" }, h("h2", {}, "Two-step"), meter(r.with_2fa, r.members, `${r.with_2fa} of ${r.members} people`)),
+      h("div", { class: "card" }, h("h2", {}, "People by role"), table(["Role", "People"], r.roles.map((x) => [h("span", { class: "badge" }, x.role), x.people]), "Nobody has a role here yet."))),
+    h("div", { class: "card" }, h("h2", {}, "What happened"), table(["Event", "Done", "Failed"], r.events.slice(0, 12).map((x) => [eventName(x.event), x.ok, x.failed]), "Nothing in this period.")));
+}
+
+async function connection(body, box, p) {
+  const out = h("div", {});
+  const c = await api(`/admin/projects/${p.client_id}`);
+  const admin = state.me.user.is_admin;
+  const row = (k, val) => h("tr", {}, h("th", { scope: "row" }, k), h("td", {}, val));
+  const patch = (b) => withStepUp(() => api(`/admin/oidc-clients/${p.client_id}`, { method: "PATCH", body: b }));
+  mount(body, out, h("div", { class: "card" }, h("h2", {}, "How the application connects"),
+    h("div", { class: "table-wrap" }, h("table", {}, h("tbody", {},
+      row("Client ID", h("span", { class: "mono" }, c.client_id)),
+      row("Sign-in address", h("span", { class: "mono" }, `${location.origin}/auth/oidc/authorize`)),
+      row("Discovery address", h("span", { class: "mono" }, `${location.origin}/auth/oidc/.well-known/openid-configuration`)),
+      row("Redirect addresses", h("span", { class: "mono" }, c.redirect_uris.join(", "))),
+      row("Client secret", c.public ? "None (a public client relies on PKCE)" : "Kept hidden. An instance administrator can issue a new one."),
+      row("Status", c.enabled ? h("span", { class: "badge ok" }, "on") : h("span", { class: "badge off" }, "off"))))),
+    admin ? h("div", { class: "row" },
+      c.public ? null : h("button", { type: "button", onclick: action(out, async () => { const r = await patch({ rotate_secret: true }); mount(out, h("div", { class: "msg ok" }, h("p", {}, h("strong", {}, "New secret. Copy it now. It is shown only once.")), h("p", { class: "secret mono" }, r.client_secret))); }) }, "New secret"),
+      h("button", { type: "button", onclick: action(out, async () => { await patch({ enabled: !c.enabled }); connection(body, box, p); }) }, c.enabled ? "Turn off" : "Turn on"),
+      h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api(`/admin/oidc-clients/${p.client_id}`, { method: "DELETE" })); await loadProjects(); navigate("/admin/settings/shared-login"); }) }, "Delete project"))
+      : h("p", { class: "hint" }, "Changing the secret or deleting the project is done by a QAuth administrator.")));
+}

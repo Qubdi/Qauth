@@ -29,7 +29,7 @@ export async function userDetail(body, box, id) {
 
     h("div", { class: "card" }, h("h2", {}, "Projects"),
       h("p", { class: "hint" }, "Where this person can sign in. Add or remove people on each project's page."),
-      projects.length ? h("ul", { class: "plain" }, projects.map((p) => h("li", {}, h("a", { href: `/admin/projects/${p.client_id}`, "data-link": true }, p.name), " ",
+      projects.length ? h("ul", { class: "plain" }, projects.map((p) => h("li", {}, h("a", { href: `/p/${p.client_id}`, "data-link": true }, p.name), " ",
         p.member ? h("span", { class: "badge" }, "member") : h("span", { class: "badge off" }, "open to everyone"), " ",
         p.two_step ? h("span", { class: "badge ok" }, "authenticator on") : null))) : h("p", { class: "empty" }, "Not part of any project.")),
 
