@@ -133,6 +133,9 @@ async def _command(q: Qauth, session: AsyncSession, args: argparse.Namespace) ->
             + (f"; failing: {errors}" if errors else "")
         )
         return 1 if errors else 0
+    elif args.command == "enable-password-login":
+        await q.sso.set_password_login(session, True, actor=CLI_ACTOR)
+        print("password sign-in is on again")
     elif args.command == "retire-keys":
         ring = await q.keys.ring(session)
         old = [k for k in ring.keys if k != ring.active]
@@ -195,6 +198,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, default=50)
     p = sub.add_parser("deliver-audit", help="send new audit events to the configured sinks")
     p.add_argument("--batch", type=int, default=200)
+    sub.add_parser(
+        "enable-password-login",
+        help="turn password sign-in back on (if SSO breaks and you are locked out)",
+    )
     sub.add_parser(
         "retire-keys", help="remove the inactive signing keys once their tokens have expired"
     )

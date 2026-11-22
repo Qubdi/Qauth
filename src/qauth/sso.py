@@ -1,0 +1,761 @@
+# SPDX-License-Identifier: Apache-2.0
+"""OpenID Connect sign-in (authorization code flow with PKCE) and back-channel logout.
+
+qauth is the OIDC *client*: a person signs in at a company identity provider (Keycloak, Okta, Entra,
+Google, ...). It stays invite-only: a login succeeds only for an existing account (linked by the
+IdP's subject, or by a verified email) or while redeeming a valid invitation. SSO accounts have no
+password, and the IdP owns their second factor.
+
+Every check below is explicit on purpose: `state` bound to the browser, `nonce`, PKCE, issuer,
+audience, an algorithm whitelist (never `none` or HMAC), signature by the IdP's published key, and
+expiry. Any failure gives the caller the same generic error, and the reason goes to the audit log.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import re
+import secrets
+import time
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlencode, urlsplit
+
+import httpx
+import jwt
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
+from .config import RequestContext
+from .errors import AuthError, Conflict, Forbidden, InvalidToken, NotFound
+from .models import AuthIdentity, AuthSession, InstanceSetting, SsoProvider, User
+from .principal import Principal
+from .sessions import TokenPair
+from .sinks import ensure_public_host
+
+if TYPE_CHECKING:
+    from .app import Qauth
+
+ALLOWED_ALGS = ("RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "EdDSA")
+BACKCHANNEL_EVENT = "http://schemas.openid.net/event/backchannel-logout"
+PASSWORD_LOGIN_SETTING = "password_login"
+DISCOVERY_TTL, JWKS_TTL = 3600.0, 600.0
+_SLUG = re.compile(r"[a-z][a-z0-9-]{1,47}")
+
+
+class SsoFailed(AuthError):
+    """Any problem with a single sign-on attempt. The reason is audited, never shown."""
+
+    code = "sso_failed"
+    status = 400
+
+
+class SsoNotInvited(AuthError):
+    code = "sso_not_invited"
+    status = 403
+
+
+@dataclass(frozen=True)
+class SsoResult:
+    kind: str  # "login" | "step_up"
+    redirect_to: str
+    tokens: TokenPair | None = None
+
+
+def _b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def safe_next(value: str | None) -> str:
+    """Only a path on this site (no open redirect): starts with one slash, no scheme, no `//`."""
+    if not value or not value.startswith("/") or value.startswith("//") or "\\" in value:
+        return "/"
+    if urlsplit(value).scheme or urlsplit(value).netloc or "\n" in value or "\r" in value:
+        return "/"
+    return value[:500]
+
+
+class SsoService:
+    def __init__(self, q: Qauth) -> None:
+        self.q = q
+        # tests replace this to talk to a fake identity provider
+        self.client_factory: Callable[[], httpx.AsyncClient] = lambda: httpx.AsyncClient(
+            timeout=10.0, follow_redirects=False
+        )
+        self._discovery: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._jwks: dict[str, tuple[float, dict[str, Any]]] = {}
+
+    # ---- password login switch (lockout-safe: `qauth enable-password-login` reverses it) ----
+
+    async def password_login_enabled(self, session: AsyncSession) -> bool:
+        row = await session.get(InstanceSetting, PASSWORD_LOGIN_SETTING)
+        return True if row is None else bool(row.value.get("enabled", True))
+
+    async def set_password_login(
+        self,
+        session: AsyncSession,
+        enabled: bool,
+        *,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> None:
+        """Turn password sign-in off (SSO only) or back on. Off is refused unless at least one
+        provider is enabled, so an admin cannot lock everyone out by accident."""
+        if not enabled:
+            providers = await self.list_providers(session)
+            if not any(p.enabled for p in providers):
+                raise Conflict("no_sso_provider")
+        row = await session.get(InstanceSetting, PASSWORD_LOGIN_SETTING)
+        if row is None:
+            session.add(InstanceSetting(key=PASSWORD_LOGIN_SETTING, value={"enabled": enabled}))
+        else:
+            row.value = {"enabled": enabled}
+        self.q.audit.write(
+            session, Events.PASSWORD_LOGIN, actor=actor, ctx=ctx, details={"enabled": enabled}
+        )
+        await session.commit()
+
+    # ---- providers (admin) ----
+
+    async def list_providers(self, session: AsyncSession) -> list[SsoProvider]:
+        rows = await session.execute(select(SsoProvider).order_by(SsoProvider.slug))
+        return list(rows.scalars().all())
+
+    async def public_providers(self, session: AsyncSession) -> list[dict[str, str]]:
+        return [
+            {"slug": p.slug, "label": p.label}
+            for p in await self.list_providers(session)
+            if p.enabled
+        ]
+
+    async def _check_issuer(self, issuer: str) -> None:
+        parts = urlsplit(issuer)
+        if parts.scheme != "https" or not parts.hostname or parts.username or parts.query:
+            raise AuthError("invalid_issuer", status=422)
+        await ensure_public_host(parts.hostname, allow_private=self.q.config.allow_private_idp)
+
+    async def create_provider(
+        self,
+        session: AsyncSession,
+        *,
+        slug: str,
+        label: str,
+        issuer: str,
+        client_id: str,
+        client_secret: str,
+        scopes: str = "openid email profile",
+        allowed_domains: list[str] | None = None,
+        enabled: bool = True,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> SsoProvider:
+        if not _SLUG.fullmatch(slug) or not label.strip() or not client_id or not client_secret:
+            raise AuthError("invalid_provider", status=422)
+        if "openid" not in scopes.split():
+            raise AuthError("invalid_provider", status=422)
+        await self._check_issuer(issuer)
+        provider = SsoProvider(
+            slug=slug,
+            label=label.strip()[:100],
+            issuer=issuer.rstrip("/"),
+            client_id=client_id,
+            client_secret_enc=self.q.box.encrypt(client_secret),
+            scopes=scopes[:300],
+            allowed_domains=[d.lower().strip() for d in (allowed_domains or []) if d.strip()],
+            enabled=enabled,
+            created_at=self.q.clock(),
+        )
+        session.add(provider)
+        try:
+            await session.flush()
+        except IntegrityError:
+            await session.rollback()
+            raise Conflict("provider_exists") from None
+        self.q.audit.write(
+            session,
+            Events.SSO_PROVIDER,
+            actor=actor,
+            ctx=ctx,
+            target_type="sso_provider",
+            target_id=slug,
+            details={"issuer": provider.issuer, "enabled": enabled, "action": "created"},
+        )
+        await session.commit()
+        return provider
+
+    async def update_provider(
+        self,
+        session: AsyncSession,
+        slug: str,
+        *,
+        label: str | None = None,
+        client_secret: str | None = None,
+        scopes: str | None = None,
+        allowed_domains: list[str] | None = None,
+        enabled: bool | None = None,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> SsoProvider:
+        provider = await self._provider(session, slug, require_enabled=False, lock=True)
+        if label is not None:
+            provider.label = label.strip()[:100]
+        if client_secret:
+            provider.client_secret_enc = self.q.box.encrypt(client_secret)
+        if scopes is not None:
+            if "openid" not in scopes.split():
+                raise AuthError("invalid_provider", status=422)
+            provider.scopes = scopes[:300]
+        if allowed_domains is not None:
+            provider.allowed_domains = [d.lower().strip() for d in allowed_domains if d.strip()]
+        if enabled is not None:
+            if not enabled and not await self.password_login_enabled(session):
+                others = [
+                    p for p in await self.list_providers(session) if p.enabled and p.slug != slug
+                ]
+                if not others:
+                    raise Conflict("last_sign_in_method")  # nobody could sign in
+            provider.enabled = enabled
+        self.q.audit.write(
+            session,
+            Events.SSO_PROVIDER,
+            actor=actor,
+            ctx=ctx,
+            target_type="sso_provider",
+            target_id=slug,
+            details={"action": "updated", "enabled": provider.enabled},
+        )
+        await session.commit()
+        return provider
+
+    async def delete_provider(
+        self,
+        session: AsyncSession,
+        slug: str,
+        *,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> None:
+        provider = await self._provider(session, slug, require_enabled=False, lock=True)
+        if not await self.password_login_enabled(session):
+            others = [p for p in await self.list_providers(session) if p.enabled and p.slug != slug]
+            if not others:
+                raise Conflict("last_sign_in_method")
+        await session.execute(delete(AuthIdentity).where(AuthIdentity.provider_id == provider.id))
+        await session.delete(provider)
+        self.q.audit.write(
+            session,
+            Events.SSO_PROVIDER,
+            actor=actor,
+            ctx=ctx,
+            target_type="sso_provider",
+            target_id=slug,
+            details={"action": "deleted"},
+        )
+        await session.commit()
+        self._discovery.pop(provider.issuer, None)
+        self._jwks.pop(provider.issuer, None)
+
+    async def _provider(
+        self, session: AsyncSession, slug: str, *, require_enabled: bool = True, lock: bool = False
+    ) -> SsoProvider:
+        stmt = select(SsoProvider).where(SsoProvider.slug == slug)
+        if lock:
+            stmt = stmt.with_for_update()
+        provider = (await session.execute(stmt)).scalar_one_or_none()
+        if provider is None or (require_enabled and not provider.enabled):
+            raise NotFound("provider_not_found")
+        return provider
+
+    # ---- talking to the identity provider ----
+
+    async def _get_json(self, url: str) -> dict[str, Any]:
+        client = self.client_factory()
+        try:
+            response = await client.get(url, headers={"Accept": "application/json"})
+            response.raise_for_status()
+            data = response.json()
+        finally:
+            await client.aclose()
+        if not isinstance(data, dict):
+            raise ValueError("not a JSON object")  # noqa: TRY004  (callers catch ValueError)
+        return data
+
+    async def discovery(self, provider: SsoProvider) -> dict[str, Any]:
+        cached = self._discovery.get(provider.issuer)
+        if cached and time.monotonic() - cached[0] < DISCOVERY_TTL:
+            return cached[1]
+        doc = await self._get_json(provider.issuer + "/.well-known/openid-configuration")
+        if doc.get("issuer", "").rstrip("/") != provider.issuer:
+            raise ValueError("issuer mismatch in discovery document")
+        for key in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
+            if not str(doc.get(key, "")).startswith("https://"):
+                raise ValueError(f"discovery document has no https {key}")
+        self._discovery[provider.issuer] = (time.monotonic(), doc)
+        return doc
+
+    async def _signing_key(self, provider: SsoProvider, kid: str | None, alg: str) -> Any:
+        doc = await self.discovery(provider)
+        for attempt in (0, 1):
+            cached = self._jwks.get(provider.issuer)
+            if attempt == 1 or cached is None or time.monotonic() - cached[0] > JWKS_TTL:
+                jwks = await self._get_json(doc["jwks_uri"])
+                self._jwks[provider.issuer] = (time.monotonic(), jwks)
+            keys = self._jwks[provider.issuer][1].get("keys", [])
+            usable = [
+                k
+                for k in keys
+                if k.get("use", "sig") == "sig" and (kid is None or k.get("kid") == kid)
+            ]
+            if kid is None and len(usable) != 1:
+                usable = []
+            if usable:
+                return jwt.PyJWK.from_dict(usable[0], algorithm=alg).key
+        raise SsoFailed()  # unknown key even after re-reading the key set
+
+    async def _verify_jwt(
+        self, provider: SsoProvider, token: str, *, require: list[str]
+    ) -> dict[str, Any]:
+        """Check an ID token or logout token from this provider."""
+        header = jwt.get_unverified_header(token)
+        alg = header.get("alg", "")
+        if alg not in ALLOWED_ALGS:  # never `none`, never HMAC with a public key
+            raise jwt.InvalidAlgorithmError("algorithm not allowed")
+        key = await self._signing_key(provider, header.get("kid"), alg)
+        claims: dict[str, Any] = jwt.decode(
+            token,
+            key,
+            algorithms=[alg],
+            audience=provider.client_id,
+            issuer=provider.issuer,
+            options={
+                "require": require,
+                "verify_exp": False,
+                "verify_iat": False,
+                "verify_nbf": False,
+            },
+        )
+        now, leeway = self.q.clock().timestamp(), self.q.config.sso_clock_leeway
+        if "exp" in claims and float(claims["exp"]) < now - leeway:
+            raise jwt.ExpiredSignatureError("token expired")
+        if "iat" in claims and float(claims["iat"]) > now + leeway:
+            raise jwt.ImmatureSignatureError("token issued in the future")
+        if "nbf" in claims and float(claims["nbf"]) > now + leeway:
+            raise jwt.ImmatureSignatureError("token not valid yet")
+        aud = claims.get("aud")
+        if isinstance(aud, list) and len(aud) > 1 and claims.get("azp") != provider.client_id:
+            raise jwt.InvalidAudienceError("azp does not match")
+        return claims
+
+    def _redirect_uri(self, slug: str) -> str:
+        base = self.q.config.public_url
+        if not base:
+            raise AuthError("public_url_required", status=500)
+        return f"{base.rstrip('/')}/auth/sso/{slug}/callback"
+
+    async def test_provider(self, session: AsyncSession, slug: str) -> dict[str, Any]:
+        """Fetch the discovery document and key set, to show an admin that the setup is right."""
+        provider = await self._provider(session, slug, require_enabled=False)
+        try:
+            doc = await self.discovery(provider)
+            jwks = await self._get_json(doc["jwks_uri"])
+        except Exception as exc:
+            raise AuthError("sso_test_failed", status=502, reason=str(exc)[:200]) from exc
+        return {
+            "issuer": doc["issuer"],
+            "keys": len(jwks.get("keys", [])),
+            "redirect_uri": self._redirect_uri(slug) if self.q.config.public_url else None,
+        }
+
+    # ---- sign in ----
+
+    async def _begin(
+        self,
+        session: AsyncSession,
+        slug: str,
+        *,
+        purpose: str,
+        invite: str | None,
+        next_path: str | None,
+        user_id: uuid.UUID | None,
+        reauth: bool,
+    ) -> tuple[str, str]:
+        provider = await self._provider(session, slug)
+        try:
+            doc = await self.discovery(provider)
+        except Exception as exc:
+            raise SsoFailed() from exc
+        state, nonce, verifier = (
+            secrets.token_urlsafe(24),
+            secrets.token_urlsafe(24),
+            secrets.token_urlsafe(48),
+        )
+        ring = await self.q.keys.ring(session)
+        cookie = self.q.keys.issue(
+            ring,
+            sub=slug,
+            typ="sso",
+            ttl=600,
+            claims={
+                "st": state,
+                "nonce": nonce,
+                "cv": verifier,
+                "inv": invite,
+                "next": safe_next(next_path),
+                "purpose": purpose,
+                "uid": str(user_id) if user_id else None,
+            },
+        )
+        params = {
+            "response_type": "code",
+            "client_id": provider.client_id,
+            "redirect_uri": self._redirect_uri(slug),
+            "scope": provider.scopes,
+            "state": state,
+            "nonce": nonce,
+            "code_challenge": _b64(hashlib.sha256(verifier.encode()).digest()),
+            "code_challenge_method": "S256",
+        }
+        if reauth:
+            params.update({"max_age": "0", "prompt": "login"})
+        return doc["authorization_endpoint"] + "?" + urlencode(params), cookie
+
+    async def begin_login(
+        self,
+        session: AsyncSession,
+        slug: str,
+        *,
+        invite: str | None = None,
+        next_path: str | None = None,
+    ) -> tuple[str, str]:
+        """Returns (URL to send the browser to, signed cookie value to set)."""
+        return await self._begin(
+            session,
+            slug,
+            purpose="login",
+            invite=invite,
+            next_path=next_path,
+            user_id=None,
+            reauth=False,
+        )
+
+    async def begin_step_up(
+        self,
+        session: AsyncSession,
+        principal: Principal,
+        slug: str,
+        *,
+        next_path: str | None = None,
+    ) -> tuple[str, str]:
+        """Re-authenticate an SSO user at the IdP (they have no password to re-enter)."""
+        if principal.kind != "user" or principal.session_id is None:
+            raise Forbidden("step_up_not_available_for_tokens")
+        return await self._begin(
+            session,
+            slug,
+            purpose="step_up",
+            invite=None,
+            next_path=next_path,
+            user_id=principal.user_id,
+            reauth=True,
+        )
+
+    async def _fail(
+        self,
+        session: AsyncSession,
+        slug: str,
+        reason: str,
+        ctx: RequestContext,
+        error: AuthError | None = None,
+    ) -> AuthError:
+        self.q.audit.write(
+            session,
+            Events.SSO_FAILED,
+            outcome="failure",
+            ctx=ctx,
+            target_type="sso_provider",
+            target_id=slug,
+            details={"reason": reason},
+        )
+        await session.commit()
+        return error or SsoFailed()
+
+    async def handle_callback(
+        self,
+        session: AsyncSession,
+        slug: str,
+        *,
+        code: str | None,
+        state: str | None,
+        state_cookie: str | None,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> SsoResult:
+        q = self.q
+        if not code or not state or not state_cookie:
+            raise await self._fail(session, slug, "missing_parameters", ctx)
+        try:
+            saved = await q.keys.verify(session, state_cookie, typ="sso")
+        except InvalidToken:
+            raise await self._fail(session, slug, "bad_state_cookie", ctx) from None
+        if saved["sub"] != slug or not hmac.compare_digest(saved["st"].encode(), state.encode()):
+            raise await self._fail(
+                session, slug, "state_mismatch", ctx
+            )  # login CSRF / wrong browser
+        try:
+            provider = await self._provider(session, slug)
+            doc = await self.discovery(provider)
+        except (NotFound, ValueError, httpx.HTTPError):
+            raise await self._fail(session, slug, "provider_unavailable", ctx) from None
+
+        # 1. exchange the code (with the PKCE verifier) for tokens
+        client = self.client_factory()
+        try:
+            response = await client.post(
+                doc["token_endpoint"],
+                data={
+                    "grant_type": "authorization_code",
+                    "code": code,
+                    "redirect_uri": self._redirect_uri(slug),
+                    "client_id": provider.client_id,
+                    "client_secret": q.box.decrypt(provider.client_secret_enc),
+                    "code_verifier": saved["cv"],
+                },
+                headers={"Accept": "application/json"},
+            )
+            response.raise_for_status()
+            id_token = response.json().get("id_token")
+        except (httpx.HTTPError, ValueError):
+            raise await self._fail(session, slug, "token_exchange_failed", ctx) from None
+        finally:
+            await client.aclose()
+        if not isinstance(id_token, str):
+            raise await self._fail(session, slug, "no_id_token", ctx)
+
+        # 2. check the ID token
+        try:
+            claims = await self._verify_jwt(
+                provider, id_token, require=["exp", "iat", "sub", "iss", "aud", "nonce"]
+            )
+        except (jwt.PyJWTError, ValueError, httpx.HTTPError, KeyError):
+            raise await self._fail(session, slug, "invalid_id_token", ctx) from None
+        except SsoFailed:
+            raise await self._fail(session, slug, "unknown_signing_key", ctx) from None
+        if not hmac.compare_digest(str(claims["nonce"]).encode(), saved["nonce"].encode()):
+            raise await self._fail(session, slug, "nonce_mismatch", ctx)
+        subject = str(claims["sub"])[:255]
+        email_raw = claims.get("email")
+        verified = claims.get("email_verified") in (True, "true")
+        email = ""
+        if isinstance(email_raw, str):
+            try:
+                from .accounts import normalize_email
+
+                email = normalize_email(email_raw)
+            except AuthError:
+                email = ""
+        idp_sid = str(claims["sid"])[:255] if claims.get("sid") else None
+
+        if saved["purpose"] == "step_up":
+            return await self._finish_step_up(session, provider, saved, subject, claims, ctx)
+
+        # 3. find the account this identity belongs to (invite-only: never create one freely)
+        user = await self._resolve_user(
+            session, provider, slug, subject, email, verified, saved.get("inv"), claims, ctx
+        )
+        if user.status != "active":
+            raise await self._fail(session, slug, "user_disabled", ctx)
+        user.last_login_at = q.clock()
+        pair = await q.sessions.start_session(
+            session, user, ctx, method=f"sso:{slug}", idp_sid=idp_sid
+        )
+        await session.commit()
+        return SsoResult("login", safe_next(saved.get("next")), pair)
+
+    def _domain_ok(self, provider: SsoProvider, email: str) -> bool:
+        if not provider.allowed_domains:
+            return True
+        return bool(email) and email.rsplit("@", 1)[-1] in provider.allowed_domains
+
+    async def _resolve_user(
+        self,
+        session: AsyncSession,
+        provider: SsoProvider,
+        slug: str,
+        subject: str,
+        email: str,
+        verified: bool,
+        invite: str | None,
+        claims: dict[str, Any],
+        ctx: RequestContext,
+    ) -> User:
+        q = self.q
+        identity = (
+            await session.execute(
+                select(AuthIdentity).where(
+                    AuthIdentity.provider_id == provider.id, AuthIdentity.subject == subject
+                )
+            )
+        ).scalar_one_or_none()
+        if identity is not None:
+            user = await session.get(User, identity.user_id)
+            if user is not None:
+                return user
+        # a person who already has an account, and the IdP vouches for their email
+        if email and verified and q.config.sso_link_by_email:
+            existing = await q.accounts.get_by_email(session, email)
+            if existing is not None:
+                if not self._domain_ok(provider, email):
+                    raise await self._fail(session, slug, "domain_not_allowed", ctx)
+                session.add(
+                    AuthIdentity(
+                        user_id=existing.id,
+                        provider_id=provider.id,
+                        subject=subject,
+                        email=email,
+                        created_at=q.clock(),
+                    )
+                )
+                q.audit.write(
+                    session,
+                    Events.SSO_LINKED,
+                    ctx=ctx,
+                    target_type="user",
+                    target_id=str(existing.id),
+                    details={"provider": slug, "by": "verified_email"},
+                )
+                await session.flush()
+                return existing
+        # a new person with a valid invitation
+        if invite and email:
+            if not self._domain_ok(provider, email):
+                raise await self._fail(session, slug, "domain_not_allowed", ctx)
+            try:
+                return await q.accounts.register(
+                    session,
+                    token=invite,
+                    email=email,
+                    password=None,
+                    display_name=str(claims.get("name") or "")[:200],
+                    ctx=ctx,
+                    identity=(provider.id, subject),
+                    email_verified=verified,
+                )
+            except AuthError as exc:
+                raise await self._fail(
+                    session, slug, f"invitation:{exc.code}", ctx, SsoNotInvited()
+                ) from None
+        raise await self._fail(session, slug, "no_account_or_invitation", ctx, SsoNotInvited())
+
+    async def _finish_step_up(
+        self,
+        session: AsyncSession,
+        provider: SsoProvider,
+        saved: dict[str, Any],
+        subject: str,
+        claims: dict[str, Any],
+        ctx: RequestContext,
+    ) -> SsoResult:
+        q = self.q
+        slug = provider.slug
+        identity = (
+            await session.execute(
+                select(AuthIdentity).where(
+                    AuthIdentity.provider_id == provider.id, AuthIdentity.subject == subject
+                )
+            )
+        ).scalar_one_or_none()
+        if identity is None or str(identity.user_id) != saved.get("uid"):
+            raise await self._fail(session, slug, "step_up_wrong_person", ctx)
+        auth_time = claims.get("auth_time", claims["iat"])
+        if q.clock().timestamp() - float(auth_time) > 120:  # they must have just logged in again
+            raise await self._fail(session, slug, "step_up_not_fresh", ctx)
+        sessions = (
+            (
+                await session.execute(
+                    select(AuthSession)
+                    .where(
+                        AuthSession.user_id == identity.user_id, AuthSession.revoked_at.is_(None)
+                    )
+                    .order_by(AuthSession.last_seen_at.desc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if not sessions:
+            raise await self._fail(session, slug, "no_session", ctx)
+        sessions[0].step_up_at = q.clock()
+        user = await session.get(User, identity.user_id)
+        q.audit.write(
+            session,
+            Events.STEP_UP,
+            actor=Actor("user", str(identity.user_id), user.email if user else ""),
+            ctx=ctx,
+            details={"method": f"sso:{slug}"},
+        )
+        await session.commit()
+        return SsoResult("step_up", safe_next(saved.get("next")))
+
+    # ---- back-channel logout (the IdP tells us someone signed out there) ----
+
+    async def backchannel_logout(
+        self,
+        session: AsyncSession,
+        slug: str,
+        logout_token: str,
+        *,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> int:
+        """OIDC Back-Channel Logout 1.0. Returns how many sessions were ended."""
+        q = self.q
+        try:
+            provider = await self._provider(session, slug)
+            claims = await self._verify_jwt(
+                provider, logout_token, require=["iss", "aud", "iat", "jti", "events"]
+            )
+        except (NotFound, jwt.PyJWTError, ValueError, httpx.HTTPError, SsoFailed):
+            raise await self._fail(session, slug, "invalid_logout_token", ctx) from None
+        events = claims.get("events")
+        if not isinstance(events, dict) or BACKCHANNEL_EVENT not in events or "nonce" in claims:
+            raise await self._fail(session, slug, "not_a_logout_token", ctx)
+        sub, sid = claims.get("sub"), claims.get("sid")
+        if not sub and not sid:
+            raise await self._fail(session, slug, "no_subject", ctx)
+        if not await q.stores.ephemeral.claim(
+            session, f"idp-jti:{provider.id.hex}:{claims['jti']}", ttl=3600, now=q.clock()
+        ):
+            raise await self._fail(session, slug, "replayed", ctx)
+        user_id: uuid.UUID | None = None
+        if sub:
+            identity = (
+                await session.execute(
+                    select(AuthIdentity).where(
+                        AuthIdentity.provider_id == provider.id, AuthIdentity.subject == str(sub)
+                    )
+                )
+            ).scalar_one_or_none()
+            user_id = identity.user_id if identity else None
+        stmt = select(AuthSession.id, AuthSession.user_id).where(AuthSession.revoked_at.is_(None))
+        if sid:
+            stmt = stmt.where(AuthSession.idp_sid == str(sid))
+            if user_id is not None:
+                stmt = stmt.where(AuthSession.user_id == user_id)
+        elif user_id is not None:
+            stmt = stmt.where(AuthSession.user_id == user_id, AuthSession.idp_sid.is_not(None))
+        else:
+            await session.commit()
+            return 0
+        rows = (await session.execute(stmt)).all()
+        ended = 0
+        for owner in {r[1] for r in rows}:
+            ended += len(
+                await q.sessions._revoke(
+                    session, [r[0] for r in rows if r[1] == owner], owner, "idp_logout", ctx
+                )
+            )
+        return ended

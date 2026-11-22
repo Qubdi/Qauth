@@ -336,6 +336,85 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         await q.sinks.remove_webhook(session, actor=actor_of(admin), ctx=ctx)
         return Response(status_code=204)
 
+    # --- single sign-on providers (settings permission, step-up for changes) ---
+
+    def provider_out(p: Any) -> sc.SsoProviderOut:
+        return sc.SsoProviderOut(
+            slug=p.slug,
+            label=p.label,
+            issuer=p.issuer,
+            client_id=p.client_id,
+            scopes=p.scopes,
+            allowed_domains=p.allowed_domains,
+            enabled=p.enabled,
+        )
+
+    @router.get("/sso-providers")
+    async def list_sso_providers(_: SettingsReader, session: SessionDep) -> list[sc.SsoProviderOut]:
+        return [provider_out(p) for p in await q.sso.list_providers(session)]
+
+    @router.post("/sso-providers", status_code=201)
+    async def create_sso_provider(
+        body: sc.SsoProviderIn, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+    ) -> sc.SsoProviderOut:
+        provider = await q.sso.create_provider(
+            session,
+            slug=body.slug,
+            label=body.label,
+            issuer=body.issuer,
+            client_id=body.client_id,
+            client_secret=body.client_secret,
+            scopes=body.scopes,
+            allowed_domains=body.allowed_domains,
+            enabled=body.enabled,
+            actor=actor_of(admin),
+            ctx=ctx,
+        )
+        return provider_out(provider)
+
+    @router.patch("/sso-providers/{slug}")
+    async def update_sso_provider(
+        slug: str,
+        body: sc.SsoProviderPatchIn,
+        admin: SettingsWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> sc.SsoProviderOut:
+        provider = await q.sso.update_provider(
+            session,
+            slug,
+            label=body.label,
+            client_secret=body.client_secret,
+            scopes=body.scopes,
+            allowed_domains=body.allowed_domains,
+            enabled=body.enabled,
+            actor=actor_of(admin),
+            ctx=ctx,
+        )
+        return provider_out(provider)
+
+    @router.delete("/sso-providers/{slug}", status_code=204)
+    async def delete_sso_provider(
+        slug: str, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+    ) -> Response:
+        await q.sso.delete_provider(session, slug, actor=actor_of(admin), ctx=ctx)
+        return Response(status_code=204)
+
+    @router.post("/sso-providers/{slug}/test")
+    async def test_sso_provider(
+        slug: str, _: SettingsReader, session: SessionDep
+    ) -> dict[str, Any]:
+        return await q.sso.test_provider(session, slug)
+
+    @router.put("/password-login", status_code=204)
+    async def put_password_login(
+        body: sc.PasswordLoginIn, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+    ) -> Response:
+        """Switch password sign-in off (SSO only) or on. `qauth enable-password-login` reverses
+        it from the command line if the identity provider ever breaks."""
+        await q.sso.set_password_login(session, body.enabled, actor=actor_of(admin), ctx=ctx)
+        return Response(status_code=204)
+
     # --- role assignments ---
 
     @router.get("/roles/assignments")

@@ -10,9 +10,10 @@ import secrets
 import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Annotated, Any
+from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Depends, FastAPI, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -24,6 +25,7 @@ from ..errors import AuthError, Forbidden, InvalidToken
 from ..impersonation import forbid_impersonated
 from ..principal import Principal
 from ..sessions import LoginResult
+from ..sso import SsoFailed
 from . import schemas as sc
 from .net import parse_networks, request_context
 
@@ -213,7 +215,31 @@ class AuthKit:
             path="/",
         )
 
+    def _sso_cookie_name(self, request: Request) -> str:
+        return "__Host-qauth_sso" if self._is_secure(request) else "qauth_sso"
+
+    def _set_sso_cookie(self, request: Request, response: Response, value: str) -> None:
+        response.set_cookie(
+            self._sso_cookie_name(request),
+            value,
+            max_age=600,
+            httponly=True,
+            secure=self._is_secure(request),
+            samesite="lax",
+            path="/",
+        )
+
+    def _clear_sso_cookie(self, request: Request, response: Response) -> None:
+        response.delete_cookie(
+            self._sso_cookie_name(request),
+            path="/",
+            secure=self._is_secure(request),
+            samesite="lax",
+        )
+
     def _clear_cookies(self, request: Request, response: Response) -> None:
+        """Sign-out: the refresh and CSRF cookies, and any half-finished SSO attempt."""
+        self._clear_sso_cookie(request, response)
         for name in self._names(request):
             response.delete_cookie(name, path="/", secure=self._is_secure(request), samesite="lax")
 
@@ -258,13 +284,15 @@ class AuthKit:
         async def get_config(session: SessionDep) -> sc.ConfigOut:
             cfg = q.config
             email = await q.email.enabled(session)
+            providers = await q.sso.public_providers(session)
             return sc.ConfigOut(
                 signup_mode=cfg.signup_mode,
-                password_login=True,
+                password_login=await q.sso.password_login_enabled(session),
                 mfa_required_for_admins=cfg.mfa_admins_required,
                 email=email,
                 password_reset=email,
-                sso=[],
+                sso=[p["slug"] for p in providers],
+                sso_providers=providers,
             )
 
         @router.get("/health")
@@ -374,6 +402,90 @@ class AuthKit:
                         pass  # already signed out
             reply = Response(status_code=204)
             kit._clear_cookies(request, reply)
+            return reply
+
+        # --- single sign-on (OpenID Connect) ---
+
+        def site(path: str) -> str:
+            return (q.config.public_url or "").rstrip("/") + path
+
+        @router.get("/sso/{slug}/login")
+        async def sso_login(
+            slug: str,
+            request: Request,
+            session: SessionDep,
+            invite: str | None = None,
+            next: str | None = None,
+        ) -> Response:
+            """Send the browser to the identity provider. `invite` is a registration token for
+            someone who has no account yet; `next` is a path on this site to return to."""
+            try:
+                url, cookie = await q.sso.begin_login(session, slug, invite=invite, next_path=next)
+            except AuthError as exc:
+                return RedirectResponse(site(f"/login?error={exc.code}"), status_code=302)
+            reply = RedirectResponse(url, status_code=302)
+            kit._set_sso_cookie(request, reply, cookie)
+            return reply
+
+        @router.get("/sso/{slug}/callback")
+        async def sso_callback(
+            slug: str,
+            request: Request,
+            session: SessionDep,
+            ctx: CtxDep,
+            code: str | None = None,
+            state: str | None = None,
+            error: str | None = None,
+        ) -> Response:
+            cookie = request.cookies.get(kit._sso_cookie_name(request))
+            try:
+                if error:  # the provider refused (the person said no, for example)
+                    raise SsoFailed()
+                result = await q.sso.handle_callback(
+                    session, slug, code=code, state=state, state_cookie=cookie, ctx=ctx
+                )
+            except AuthError as exc:
+                failed = RedirectResponse(site(f"/login?error={exc.code}"), status_code=302)
+                kit._clear_sso_cookie(request, failed)
+                return failed
+            reply = RedirectResponse(site(result.redirect_to), status_code=302)
+            kit._clear_sso_cookie(request, reply)
+            if result.tokens is not None:  # the page then calls /auth/refresh for an access token
+                kit._set_cookies(request, reply, result.tokens.refresh_token)
+            return reply
+
+        @router.post("/sso/{slug}/backchannel-logout")
+        async def sso_backchannel_logout(
+            slug: str, request: Request, session: SessionDep, ctx: CtxDep
+        ) -> Response:
+            """The identity provider calls this when someone signs out there (form field
+            `logout_token`). No browser, no cookies, no CSRF: the signed token is the proof."""
+            fields = parse_qs((await request.body()).decode(errors="replace"))
+            token = (fields.get("logout_token") or [""])[0]
+            try:
+                await q.sso.backchannel_logout(session, slug, token, ctx=ctx)
+            except AuthError:
+                return JSONResponse(
+                    {"error": "invalid_request"},
+                    status_code=400,
+                    headers={"Cache-Control": "no-store"},
+                )
+            return Response(status_code=200, headers={"Cache-Control": "no-store"})
+
+        @router.post("/sso/{slug}/step-up")
+        async def sso_step_up(
+            slug: str,
+            request: Request,
+            principal: UserSession,
+            session: SessionDep,
+            next: str | None = None,
+        ) -> JSONResponse:
+            """For an account with no password: re-authenticate at the identity provider. The
+            page navigates to `url`; coming back marks this session as freshly verified."""
+            forbid_impersonated(principal)
+            url, cookie = await q.sso.begin_step_up(session, principal, slug, next_path=next)
+            reply = JSONResponse({"url": url})
+            kit._set_sso_cookie(request, reply, cookie)
             return reply
 
         # --- email flows (404 `not_available` unless email is set up) ---
