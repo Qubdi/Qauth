@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from .base import EphemeralStore, RevocationCache, ThrottleStore
@@ -13,6 +14,7 @@ class Stores:
     ephemeral: EphemeralStore
     revocation: RevocationCache
     backend: str  # "postgres" | "redis"
+    ping: Callable[[], Awaitable[bool]] | None = None  # Redis reachability (None without Redis)
 
 
 def build_stores(
@@ -43,9 +45,17 @@ def build_stores(
         ) from exc
 
     client = Redis.from_url(redis_url)
+
+    async def ping() -> bool:
+        try:
+            return bool(await client.ping())
+        except Exception:  # noqa: BLE001  (any failure means "not reachable")
+            return False
+
     return Stores(
         FallbackThrottleStore(RedisThrottleStore(client, prefix), db_throttle, cooldown),
         FallbackEphemeralStore(RedisEphemeralStore(client, prefix), db_ephemeral, cooldown),
         RedisRevocationCache(client, prefix, revocation_ttl),
         "redis",
+        ping,
     )

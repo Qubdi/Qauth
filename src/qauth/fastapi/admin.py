@@ -78,6 +78,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     ManagerStepUp = Annotated[Principal, Depends(manager_with_step_up)]
     RoleManager = Annotated[Principal, Depends(kit.require("qauth.role.manage"))]
+    AuditReaderPlain = Annotated[Principal, Depends(kit.require("qauth.audit.read"))]
 
     def actor_of(p: Principal) -> Actor:
         return Actor("user", str(p.user_id), p.email)
@@ -405,6 +406,16 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     ) -> Response:
         await q.rbac.delete_role(session, name, force=force, actor=actor_of(manager), ctx=ctx)
         return Response(status_code=204)
+
+    # --- health and metrics (permission qauth.audit.read) ---
+
+    @router.get("/health")
+    async def admin_health(_: AuditReaderPlain, session: SessionDep) -> dict[str, Any]:
+        return await q.ops.health(session)
+
+    @router.get("/metrics")
+    async def metrics(_: AuditReaderPlain, session: SessionDep) -> Response:
+        return Response(await q.ops.metrics(session), media_type="text/plain; version=0.0.4")
 
     # --- audit ---
 
