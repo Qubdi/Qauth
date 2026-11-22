@@ -89,6 +89,12 @@ class QauthConfig:
     # (`POST /auth/introspect`). Unset = the endpoint does not exist.
     introspection_secret: str | None = None
 
+    # Provider mode ("one login for several products"): this instance becomes an OpenID Connect
+    # provider that other products sign in against. Off by default; clients are added by an admin.
+    oidc_provider_enabled: bool = False
+    oidc_code_ttl: int = 60  # seconds an authorization code lives
+    oidc_id_token_ttl: int = 300
+
     audit_retention_days: int = 365
     allow_private_webhooks: bool = False  # let the audit webhook reach private network addresses
     clock: Callable[[], datetime] = field(default=utcnow, repr=False)

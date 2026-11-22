@@ -107,6 +107,17 @@ Providers are added by an admin (`/auth/admin/sso-providers`), not in configurat
 | `webauthn_rp_id` | host of `public_url` | Relying party id |
 | `webauthn_origin` | origin of `public_url` | The only origin a key is accepted on |
 
+## One login for several products (provider mode)
+
+See [FEDERATION.md](FEDERATION.md). Off by default.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `oidc_provider_enabled` | `False` | Make this instance an OpenID Connect provider that products sign in against |
+| `oidc_code_ttl` | `60` s | Life of an authorization code |
+| `oidc_id_token_ttl` | `300` s | Life of an ID token |
+| `introspection_secret` | `None` | Shared secret for `POST /auth/introspect`; unset means the endpoint does not exist ([TOKEN-CONTRACT.md](TOKEN-CONTRACT.md)) |
+
 ## Support impersonation
 
 | Setting | Default | Meaning |

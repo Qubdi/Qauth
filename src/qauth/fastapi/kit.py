@@ -5,12 +5,14 @@ Note: no `from __future__ import annotations` here. FastAPI reads dependency ann
 function is defined, and these functions are built inside a class from per-instance objects.
 """
 
+import base64
 import hmac
 import secrets
 import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import asynccontextmanager
 from typing import Annotated, Any
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote, unquote
 
 from fastapi import APIRouter, Depends, FastAPI, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -23,6 +25,7 @@ from ..authz import INSTANCE, Scope
 from ..config import RequestContext
 from ..errors import AuthError, Forbidden, InvalidToken
 from ..impersonation import forbid_impersonated
+from ..oidc_provider import OidcError
 from ..principal import Principal
 from ..sessions import LoginResult
 from ..sso import SsoFailed
@@ -95,6 +98,20 @@ class AuthKit:
         self._trusted = parse_networks(q.config.trusted_proxies)
 
         self.get_session = get_session
+
+        @asynccontextmanager
+        async def open_session() -> AsyncIterator[AsyncSession]:
+            """A session outside a request (used to notify products of a logout)."""
+            generator = get_session()
+            opened = await generator.__anext__()
+            try:
+                yield opened
+            finally:
+                await generator.aclose()
+
+        q.session_factory = open_session
+        if q.config.public_url:
+            q.oidc_issuer = f"{q.config.public_url.rstrip('/')}{prefix}/oidc"
         self.SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
         def get_ctx(request: Request) -> RequestContext:
@@ -502,6 +519,93 @@ class AuthKit:
             reply = JSONResponse({"url": url})
             kit._set_sso_cookie(request, reply, cookie)
             return reply
+
+        # --- OpenID Connect provider (off unless oidc_provider_enabled) ---
+
+        def oidc_error(exc: OidcError) -> JSONResponse:
+            headers = {"Cache-Control": "no-store", "Pragma": "no-cache"}
+            if exc.status == 401:
+                headers["WWW-Authenticate"] = 'Basic realm="qauth"'
+            body = {"error": exc.error}
+            if exc.description:
+                body["error_description"] = exc.description
+            return JSONResponse(body, status_code=exc.status, headers=headers)
+
+        @router.get("/oidc/.well-known/openid-configuration")
+        async def oidc_discovery() -> dict[str, Any]:
+            base = site("") + kit.prefix
+            return q.oidc.discovery(
+                q.oidc_issuer,
+                {
+                    "authorization_endpoint": f"{base}/oidc/authorize",
+                    "token_endpoint": f"{base}/oidc/token",
+                    "userinfo_endpoint": f"{base}/oidc/userinfo",
+                    "jwks_uri": f"{base}/jwks",
+                },
+            )
+
+        @router.get("/oidc/authorize")
+        async def oidc_authorize(request: Request, session: SessionDep) -> Response:
+            """Where a product sends the browser. Whoever is signed in here (the refresh cookie,
+            read without using it up) is vouched for; otherwise the person signs in first and
+            comes back to this same address."""
+            refresh_name, _ = kit._names(request)
+            cookie = request.cookies.get(refresh_name)
+            who = await q.sessions.peek_refresh(session, cookie) if cookie else None
+            try:
+                result = await q.oidc.authorize(session, dict(request.query_params), who)
+            except AuthError as exc:
+                if isinstance(exc, OidcError):
+                    return oidc_error(exc)
+                raise
+            if result.kind == "error":
+                assert result.error is not None
+                return oidc_error(result.error)
+            if result.kind == "login":
+                here = request.url.path + ("?" + request.url.query if request.url.query else "")
+                return RedirectResponse(
+                    site(f"/login?next={quote(here, safe='')}"), status_code=302
+                )
+            return RedirectResponse(
+                result.url, status_code=302, headers={"Cache-Control": "no-store"}
+            )
+
+        @router.post("/oidc/token")
+        async def oidc_token(request: Request, session: SessionDep, ctx: CtxDep) -> Response:
+            form = {
+                k: v[0]
+                for k, v in parse_qs((await request.body()).decode(errors="replace")).items()
+            }
+            basic = None
+            header = request.headers.get("authorization", "")
+            if header.lower().startswith("basic "):
+                try:
+                    user, _, secret = base64.b64decode(header[6:]).decode().partition(":")
+                    basic = (unquote(user), unquote(secret))
+                except ValueError:
+                    return oidc_error(OidcError("invalid_client", status=401))
+            try:
+                tokens = await q.oidc.exchange(
+                    session, form, basic=basic, issuer=q.oidc_issuer, ctx=ctx
+                )
+            except OidcError as exc:
+                return oidc_error(exc)
+            return JSONResponse(tokens, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+
+        @router.api_route("/oidc/userinfo", methods=["GET", "POST"])
+        async def oidc_userinfo(request: Request, session: SessionDep) -> Response:
+            header = request.headers.get("authorization", "")
+            try:
+                info = await q.oidc.userinfo(
+                    session, header[7:] if header.lower().startswith("bearer ") else ""
+                )
+            except InvalidToken:
+                return JSONResponse(
+                    {"error": "invalid_token"},
+                    status_code=401,
+                    headers={"WWW-Authenticate": 'Bearer error="invalid_token"'},
+                )
+            return JSONResponse(info, headers={"Cache-Control": "no-store"})
 
         # --- email flows (404 `not_available` unless email is set up) ---
 

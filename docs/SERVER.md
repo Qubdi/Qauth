@@ -1,0 +1,57 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# qauth-server: run it as a service
+
+The library in a container, with a web UI and the background jobs, for products that are not written in Python or that want one place for sign-in. By default each product runs **its own** server with **its own** database, so nothing is shared. Several products share one only if you point them at it ([FEDERATION.md](FEDERATION.md)).
+
+## Quick start
+
+```bash
+cp .env.example .env            # fill in POSTGRES_PASSWORD, QAUTH_SECRET_KEY, QAUTH_SETUP_TOKEN
+docker compose up --build       # add --profile redis for the optional Redis
+```
+
+Open <http://localhost:8080>, create the first administrator (the setup token protects this step):
+
+```bash
+curl -X POST localhost:8080/auth/bootstrap -H 'content-type: application/json' \
+  -d '{"email":"you@example.com","password":"a long passphrase","setup_token":"<your token>"}'
+```
+
+then sign in. Over HTTPS (production), leave `QAUTH_COOKIE_SECURE` at its default (`true`).
+
+## Settings (environment)
+
+Every library setting from [CONFIGURATION.md](CONFIGURATION.md) is `QAUTH_<NAME>` in upper case (`QAUTH_PUBLIC_URL`, `QAUTH_REDIS_URL`, `QAUTH_TRUSTED_PROXIES=10.0.0.0/8,192.168.0.0/16`, `QAUTH_MFA_REQUIRED_ROLES=owner,admin`). Any of them can instead be `QAUTH_<NAME>_FILE=/run/secrets/...`, which reads the value from a file (Docker and Kubernetes secrets). A misspelled `QAUTH_` variable stops the server with a message rather than being ignored.
+
+Server-only settings:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `QAUTH_DATABASE_URL` | required | `postgresql+asyncpg://user:pass@host/db` |
+| `QAUTH_SECRET_KEY` | required | See the configuration reference. Keep it safe and stable |
+| `QAUTH_HOST`, `QAUTH_PORT` | `0.0.0.0`, `8080` | Listen address |
+| `QAUTH_AUTO_MIGRATE` | `true` | Create or upgrade the tables when the server starts |
+| `QAUTH_BACKGROUND` | `true` | Send queued email, deliver audit events and tidy up inside the server. Safe with several replicas |
+| `QAUTH_COOKIE_SECURE` | `true` | Set `false` only for plain-http development |
+| `QAUTH_UI` | `true` | Serve the web UI |
+| `QAUTH_UI_NAME` | `Account` | Name in the page title and header |
+| `QAUTH_UI_THEME` | none | Path to a CSS file that overrides the theme variables (`--accent`, `--bg`, ...) |
+| `QAUTH_PREFIX` | `/auth` | Where the API is mounted |
+| `QAUTH_LOG_LEVEL` | `info` | |
+
+## The container
+
+Based on `python:3.15-slim`, runs as a non-root user, works with a read-only filesystem and no capabilities (the compose file does both), and has a health check on `/auth/health`. It has no extra ports: put your TLS-terminating proxy in front of port 8080 and set `QAUTH_TRUSTED_PROXIES` to that proxy.
+
+## The web UI
+
+Sign-in (with an authenticator app or a security key), registration from an invitation link, forgotten password, an account area (password, two-step verification, security keys, devices, API tokens, activity, export and deletion) and a small admin area (users, invitations, security log). It is plain JavaScript with no build step and no inline script or style, so the content security policy is strict (`script-src 'self'`). Browser tests (`scripts/e2e-ui.sh`) run it in Chromium against the real image, including axe accessibility checks on every screen.
+
+Theme it by overriding CSS variables in your own file (`QAUTH_UI_THEME`); the defaults follow the visitor's light or dark preference.
+
+## Operations
+
+- **Backups:** the Postgres database. Redis, if used, holds nothing that must survive.
+- **Upgrades:** pull the new image and restart; with `QAUTH_AUTO_MIGRATE=true` it migrates itself. For a rolling deploy with several replicas, run `qauth migrate` once first and set `QAUTH_AUTO_MIGRATE=false`.
+- **CLI:** the image contains the `qauth` command too (`docker compose exec qauth qauth create-admin --email ...`).
+- **Health and metrics:** `GET /auth/health` (public), `GET /auth/admin/metrics` (Prometheus, needs `qauth.audit.read`).
