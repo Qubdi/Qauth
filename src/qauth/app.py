@@ -34,7 +34,9 @@ from .privacy import Privacy
 from .projects import ProjectService
 from .rbac import PermissionRegistry
 from .recovery import Recovery
+from .reports import ReportService
 from .sessions import Sessions
+from .signup import SignupService
 from .sinks import AuditSinks
 from .sso import SsoService
 from .stepup import StepUp
@@ -124,6 +126,8 @@ class Qauth:
         self.passkeys = Passkeys(self)
         self.oidc = OidcProvider(self)
         self.projects = ProjectService(self)
+        self.signup = SignupService(self)
+        self.reports = ReportService(self)
         for service in (
             self.accounts,
             self.invitations,

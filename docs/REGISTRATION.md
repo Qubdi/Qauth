@@ -1,0 +1,24 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Registration
+
+Who may create an account is an administrator's choice, made in the web UI (**People → Registration**) or with `PUT /auth/admin/signup` (needs the settings permission and a fresh step-up). `QauthConfig.signup_mode` only sets the starting point; once a choice is saved it is kept in the database and wins.
+
+| Mode | Behaviour |
+|---|---|
+| `invite_only` (default) | Registration needs an invitation. `POST /auth/register` without a token is `403 signup_disabled`. |
+| `open` | Anyone may register with an email and a password: `POST /auth/register` without `token`. Invitations still work. |
+| `closed` | Nobody registers, not even with an invitation. Administrators create accounts. |
+
+## Open sign-up options
+
+- **Role** given to new people. Only roles that cannot administer are accepted (nothing matching `*` or `qauth.*`), and the first administrator is always created locally. No role means they can sign in but nothing more.
+- **Email domains** (optional). When listed, only those domains may sign up (`403 email_domain_not_allowed`).
+- **Require a verified email.** People who signed themselves up cannot sign in until they open the link (`403 email_not_verified`). It needs email to be set up first (`409 email_not_set_up`); invited people and accounts made by an administrator are not held back.
+
+`GET /auth/config` reports the effective `signup_mode`, so the sign-in page shows or hides "Create an account".
+
+## Things to know
+
+- Open sign-up is rate limited per address with the same limit as invitation redemption (`redeem_attempts`), and a weak or breached password is refused.
+- An address that already exists answers `409 email_taken`, so open sign-up lets a visitor learn whether an address has an account. Turn on "require a verified email" and limit the domains if that matters.
+- Every change is in the audit log as `signup.settings_changed`. People who joined this way are marked `self_registered` and counted in the reports.

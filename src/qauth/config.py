@@ -21,7 +21,7 @@ class QauthConfig:
     issuer: str = "qauth"
     product: str = "app"
 
-    signup_mode: str = "invite_only"  # "invite_only" | "closed"
+    signup_mode: str = "invite_only"  # "invite_only" | "open" | "closed"
     setup_token: str | None = None  # required for the bootstrap call when set
 
     access_ttl: int = 600  # seconds
@@ -102,8 +102,8 @@ class QauthConfig:
     def __post_init__(self) -> None:
         if len(self.secret_key) < 16:
             raise ValueError("secret_key must be at least 16 characters")
-        if self.signup_mode not in {"invite_only", "closed"}:
-            raise ValueError("signup_mode must be 'invite_only' or 'closed'")
+        if self.signup_mode not in {"invite_only", "open", "closed"}:
+            raise ValueError("signup_mode must be 'invite_only', 'open' or 'closed'")
 
     @staticmethod
     def generate_secret() -> str:

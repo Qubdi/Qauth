@@ -26,6 +26,7 @@ export async function loginView({ query }) {
   const sso = state.config.sso_providers || [];
   if (query.get("error")) mount(box, message("error", explain({ code: query.get("error"), extra: {} })));
   if (query.get("notice") === "registered") mount(box, message("ok", "Your account is ready. Sign in."));
+  if (query.get("notice") === "verify") mount(box, message("ok", "Your account is ready. We sent a link to your email. Open it to verify your address, then sign in."));
   if (query.get("notice") === "reset") mount(box, message("ok", "Your password was changed. Sign in with it."));
   const next = query.get("next");
 
@@ -40,7 +41,8 @@ export async function loginView({ query }) {
         field("password", "Password", { type: "password", autocomplete: "current-password", required: true }),
         h("p", {}, h("button", { class: "primary", type: "submit" }, "Sign in"))),
       sso.map((p) => h("p", {}, h("a", { class: "button", href: `/auth/sso/${p.slug}/login?next=${encodeURIComponent(safeNext(next))}` }, `Sign in with ${p.label}`))),
-      state.config.password_reset ? h("p", {}, h("a", { href: "/forgot-password", "data-link": true }, "Forgot your password?")) : null);
+      state.config.password_reset ? h("p", {}, h("a", { href: "/forgot-password", "data-link": true }, "Forgot your password?")) : null,
+      state.config.signup_mode === "open" ? h("p", {}, "New here? ", h("a", { href: "/register", "data-link": true }, "Create an account")) : null);
   }
   function $v(id) { return document.getElementById(id).value; }
 
@@ -71,12 +73,14 @@ export async function registerView({ query }) {
   await loadConfig();
   const invite = query.get("invite") || "";
   const box = h("div", {});
-  if (!invite) return { title: "Create your account", narrow: true, nodes: [h("p", {}, "You need an invitation link to create an account. Ask the person who runs this service.")] };
+  const open = state.config.signup_mode === "open";
+  if (state.me && !invite) return navigate("/account", { replace: true });
+  if (!invite && !open) return { title: "Create your account", narrow: true, nodes: [h("p", {}, state.config.signup_mode === "closed" ? "Creating accounts is closed here. Ask the person who runs this service." : "You need an invitation link to create an account. Ask the person who runs this service.")] };
   const form = h("form", { onsubmit: action(box, async () => {
     const v = (id) => document.getElementById(id).value;
     if (v("password") !== v("again")) throw new Error("The two passwords are not the same.");
-    await api("/register", { method: "POST", auth: false, body: { token: invite, email: v("email"), password: v("password"), display_name: v("name") } });
-    return navigate("/login?notice=registered", { replace: true });
+    await api("/register", { method: "POST", auth: false, body: { token: invite || undefined, email: v("email"), password: v("password"), display_name: v("name") } });
+    return navigate(`/login?notice=${!invite && state.config.email ? "verify" : "registered"}`, { replace: true });
   }) },
     field("email", "Email", { type: "email", autocomplete: "username", required: true }),
     field("name", "Your name", { autocomplete: "name" }),

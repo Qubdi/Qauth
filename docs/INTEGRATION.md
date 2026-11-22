@@ -87,6 +87,7 @@ async def remove(
 
 - `kit.Principal` rejects callers who still owe MFA enrollment or a password change (`403 mfa_enrollment_required`, `403 must_change_password`), so a restricted account cannot reach your data.
 - `kit.require(...)` returns the `Principal` and raises `403 forbidden` otherwise. `scope` and `parents` can be fixed values or functions of the request.
+- `kit.require_aal(2)` demands a session that proved two factors, not just one with two-step set up (`403 aal2_required` or `403 mfa_enrollment_required`). See [ASSURANCE.md](ASSURANCE.md).
 - `kit.require_step_up(max_age=60)` demands a step-up newer than `max_age` seconds. API tokens can never step up, so they cannot do those actions.
 - Inside a handler, use the services directly when you need more than a yes or no: `await q.rbac.can(session, principal, "myapp.note.read", scope)`, `await q.rbac.assign(...)`.
 

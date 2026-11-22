@@ -184,6 +184,24 @@ class AuthKit:
 
         return dependency
 
+    def require_aal(self, level: int = 2) -> Callable[..., Any]:
+        """A dependency demanding a session that proved `level` factors (2: password and a code
+        or key). A person without two-step verification set up is told to enroll; one who has it
+        but signed in with one factor (single sign-on) is told to step up."""
+        current = self._current
+
+        async def dependency(principal: Annotated[Principal, Depends(current)]) -> Principal:
+            if principal.kind != "user":
+                raise Forbidden("session_required")
+            if principal.aal < level:
+                raise AuthError(
+                    "aal2_required" if principal.mfa_enabled else "mfa_enrollment_required",
+                    status=403,
+                )
+            return principal
+
+        return dependency
+
     def require_step_up(self, max_age: int | None = None) -> Callable[..., Any]:
         """A dependency demanding a recent step-up (password and MFA re-entered)."""
         q = self.q
@@ -319,7 +337,7 @@ class AuthKit:
                     providers = [p for p in providers if p["slug"] in allowed]
             email = await q.email.enabled(session, project=project.client_id if project else None)
             return sc.ConfigOut(
-                signup_mode=cfg.signup_mode,
+                signup_mode=(await q.signup.settings(session))["mode"],
                 password_login=await q.sso.password_login_enabled(session),
                 mfa_required_for_admins=cfg.mfa_admins_required,
                 email=email,
@@ -368,6 +386,15 @@ class AuthKit:
 
         @router.post("/register", status_code=201)
         async def register(body: sc.RegisterIn, session: SessionDep, ctx: CtxDep) -> sc.UserOut:
+            if body.token is None:  # no invitation: only when an administrator opened sign-up
+                user = await q.signup.register(
+                    session,
+                    email=body.email,
+                    password=body.password,
+                    display_name=body.display_name,
+                    ctx=ctx,
+                )
+                return _user_out(user)
             user = await q.accounts.register(
                 session,
                 token=body.token,
@@ -576,9 +603,13 @@ class AuthKit:
             if result.kind == "error":
                 assert result.error is not None
                 return oidc_error(result.error)
-            if result.kind in ("login", "enroll"):
+            if result.kind in ("login", "enroll", "upgrade"):
                 here = request.url.path + ("?" + request.url.query if request.url.query else "")
-                target = "/login" if result.kind == "login" else "/account/two-step?notice=app_mfa"
+                target = {
+                    "login": "/login",
+                    "enroll": "/account/two-step?notice=app_mfa",
+                    "upgrade": "/account/two-step?notice=app_aal",
+                }[result.kind]
                 sep = "&" if "?" in target else "?"
                 return RedirectResponse(
                     site(f"{target}{sep}next={quote(here, safe='')}"), status_code=302
@@ -665,6 +696,8 @@ class AuthKit:
                     for a in assignments
                 ],
                 step_up_fresh=q.stepup.is_fresh(principal),
+                aal=principal.aal,
+                aal_possible=2 if principal.mfa_enabled else 1,
                 impersonator_id=principal.impersonator_id,
             )
 

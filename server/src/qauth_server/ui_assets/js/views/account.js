@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { h, mount, field, message, fmt, avatar } from "../dom.js";
 import { api } from "../api.js";
-import { action, loadMe, navigate, state, withStepUp } from "../shell.js";
+import { action, loadMe, navigate, state, stepUpDialog, withStepUp } from "../shell.js";
 import * as webauthn from "../webauthn.js";
 
 const v = (id) => document.getElementById(id).value;
@@ -24,6 +24,7 @@ export async function accountView({ match, query }) {
   const panels = { "": overview, security, "two-step": twoStep, sessions, tokens, history, data };
   if (query.get("notice") === "password") mount(box, message("error", "Choose a new password before you do anything else."));
   if (query.get("notice") === "mfa") mount(box, message("error", "Two-step verification is required. Set it up below."));
+  if (query.get("notice") === "app_aal") mount(box, message("error", "The app you are signing in to needs both steps. Confirm below with your authenticator code or security key."));
   if (query.get("notice") === "app_mfa") mount(box, message("error", "The app you are signing in to requires two-step verification. Set it up below."));
   (panels[tab] || overview)(body, box, query);
   const [title, lead] = PAGES[tab] || PAGES[""];
@@ -91,7 +92,20 @@ function twoStep(body, box, query) {
     ? h("div", { class: "card tone" }, h("p", {}, "Once two-step verification is on, carry on to the app you were signing in to."),
         h("a", { class: "button primary", href: next }, "Continue to the app"))  // a full page load: it is a server address
     : null;
-  mount(body, back,
+  const me = state.me;
+  const raise = me.aal < 2 && me.aal_possible === 2;
+  const toApp = next.startsWith("/auth/oidc/authorize?");
+  const level = me.aal_possible === 2 ? h("div", { class: "card" }, h("h2", {}, "This sign-in"),
+    h("p", {}, h("span", { class: `badge ${me.aal >= 2 ? "ok" : "warn"}` }, `Level ${me.aal >= 2 ? 2 : 1}`), " ",
+      me.aal >= 2 ? "You proved two factors when you signed in." : "You signed in with one factor (for example single sign-on)."),
+    h("p", { class: "hint" }, "Some apps and actions need level 2. Confirm your second step to raise this device to it."),
+    raise ? h("p", {}, h("button", { type: "button", class: "primary", onclick: action(mfaBox, async () => {
+      if (!(await stepUpDialog())) return;
+      await loadMe();
+      if (toApp) { location.assign(next); return; }
+      await navigate(location.pathname, { replace: true });
+    }) }, toApp ? "Confirm and continue to the app" : "Confirm my second step")) : null) : null;
+  mount(body, raise && toApp ? null : back, level,
     h("div", { class: "card" }, h("h2", {}, "Authenticator app"), h("p", { class: "hint" }, "A 6-digit code from an app such as Google Authenticator, 1Password or Authy."), mfaBox),
     h("div", { class: "card" }, h("h2", {}, "Security keys"), h("p", { class: "hint" }, "A hardware key or your device's passkey (fingerprint, face or PIN)."), keyBox));
   drawMfa(mfaBox); drawKeys(keyBox);

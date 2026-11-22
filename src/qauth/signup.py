@@ -1,0 +1,169 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Who may create an account, chosen at runtime by an administrator.
+
+    invite_only  an invitation is needed (the default)
+    open         anyone may sign up with their email and a password
+    closed       nobody signs up; administrators create the accounts
+
+`QauthConfig.signup_mode` is only the starting point. Once an administrator saves a choice it is
+kept in the database and wins. Invitations keep working in `invite_only` and `open`.
+
+Open sign-up never grants more than a plain role: the role given to new people may not hold any
+administration permission, and the first administrator is always created locally.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from . import events
+from .accounts import normalize_email
+from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
+from .config import RequestContext
+from .errors import AuthError, Conflict, Forbidden
+from .models import InstanceSetting, RoleAssignment, User
+
+if TYPE_CHECKING:
+    from .app import Qauth
+
+MODES = ("invite_only", "open", "closed")
+KEY = "signup"
+
+
+class SignupService:
+    def __init__(self, q: Qauth) -> None:
+        self.q = q
+
+    async def settings(self, session: AsyncSession) -> dict[str, Any]:
+        row = await session.get(InstanceSetting, KEY)
+        saved = dict(row.value) if row is not None else {}
+        mode = saved.get("mode")
+        return {
+            "mode": mode if mode in MODES else self.q.config.signup_mode,
+            "role": saved.get("role") or None,
+            "domains": [str(d) for d in saved.get("domains", [])],
+            "require_verified": bool(saved.get("require_verified", False)),
+        }
+
+    async def mode(self, session: AsyncSession) -> str:
+        return (await self.settings(session))["mode"]
+
+    def _administers(self, role: str) -> bool:
+        return any(p == "*" or p.startswith("qauth.") for p in self.q.registry.role_patterns(role))
+
+    def assignable_roles(self) -> list[str]:
+        """Roles that may be given to people who sign themselves up: none that administer."""
+        return [r for r in self.q.registry.roles() if not self._administers(r)]
+
+    def _check_role(self, role: str | None) -> None:
+        if role is None:
+            return
+        if not self.q.registry.has_role(role):
+            raise AuthError("invalid_signup_settings", status=422, reason="unknown role")
+        if self._administers(role):
+            raise AuthError("invalid_signup_settings", status=422, reason="role may not administer")
+
+    @staticmethod
+    def _domains(values: list[str]) -> list[str]:
+        out: set[str] = set()
+        for value in values:
+            domain = value.strip().lower().removeprefix("@")
+            if not domain:
+                continue
+            if "." not in domain or " " in domain or "@" in domain or len(domain) > 253:
+                raise AuthError("invalid_signup_settings", status=422, reason="bad domain")
+            out.add(domain)
+        return sorted(out)
+
+    async def update(
+        self,
+        session: AsyncSession,
+        *,
+        mode: str,
+        role: str | None = None,
+        domains: list[str] | None = None,
+        require_verified: bool = False,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> dict[str, Any]:
+        if mode not in MODES:
+            raise AuthError("invalid_signup_settings", status=422, reason="unknown mode")
+        self._check_role(role)
+        clean = self._domains(domains or [])
+        if require_verified and not await self.q.email.enabled(session):
+            raise Conflict("email_not_set_up")  # nobody could ever verify
+        value = {"mode": mode, "role": role, "domains": clean, "require_verified": require_verified}
+        row = await session.get(InstanceSetting, KEY)
+        if row is None:
+            session.add(InstanceSetting(key=KEY, value=value))
+        else:
+            row.value = value
+        self.q.audit.write(
+            session,
+            Events.SIGNUP_SETTINGS,
+            actor=actor,
+            ctx=ctx,
+            target_type="signup",
+            details=value,
+        )
+        await session.commit()
+        return await self.settings(session)
+
+    async def register(
+        self,
+        session: AsyncSession,
+        *,
+        email: str,
+        password: str,
+        display_name: str = "",
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> User:
+        """Create an account without an invitation. Only when an administrator allowed it."""
+        q = self.q
+        cfg = await self.settings(session)
+        if cfg["mode"] != "open":
+            raise Forbidden("signup_disabled")
+        await q.accounts._rate_limit_redemptions(session, ctx)
+        email = normalize_email(email)
+        if cfg["domains"] and email.rpartition("@")[2] not in cfg["domains"]:
+            raise Forbidden("email_domain_not_allowed")
+        await q.check_password(password, email)
+        user = q.accounts._new_user(email, password, display_name, is_admin=False)
+        user.self_registered = True
+        session.add(user)
+        try:
+            await session.flush()
+        except IntegrityError:
+            await session.rollback()
+            raise Conflict("email_taken") from None
+        role = cfg["role"] if cfg["role"] and q.registry.has_role(cfg["role"]) else None
+        if role:
+            await q.rbac.sync_roles(session)
+            q.accounts.start_mfa_grace(user, role)
+            session.add(
+                RoleAssignment(user_id=user.id, role=role, scope_type="instance", scope_id="")
+            )
+        q.audit.write(
+            session,
+            Events.REGISTERED,
+            actor=Actor("user", str(user.id), user.email),
+            ctx=ctx,
+            target_type="user",
+            target_id=str(user.id),
+            details={"source": "open", "role": role},
+        )
+        await session.commit()
+        await q.recovery.send_verification(session, user)
+        if role:
+            await q.events.emit(
+                events.ROLE_CHANGED,
+                user_id=user.id,
+                role=role,
+                scope_type="instance",
+                scope_id="",
+                action="assigned",
+            )
+        return user

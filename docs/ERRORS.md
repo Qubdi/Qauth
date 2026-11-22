@@ -34,7 +34,9 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `csrf_failed` | The `X-CSRF-Token` header did not match the CSRF cookie |
 | `cannot_grant_more_than_you_hold` | A role, invitation or admin grant would exceed the caller's own rights |
 | `cannot_manage_admin` | Only instance admins may act on instance admins |
-| `signup_disabled` | Registration is closed, or the first user already exists |
+| `signup_disabled` | Registration is closed, or sign-up without an invitation is not open, or the first user already exists |
+| `email_domain_not_allowed` | Open sign-up only accepts the email domains an administrator listed |
+| `aal2_required` | The session proved only one factor (for example single sign-on) and the action or app needs two. Step up with the second factor (`/auth/step-up`) |
 | `setup_token_invalid` | Bootstrap needs the configured setup token |
 | `impersonation_disabled`, `impersonation_not_allowed`, `cannot_impersonate_admin` | Support impersonation is off, the caller is not an instance admin, or the target is an admin |
 | `not_while_impersonating` | Account-security actions are refused during an impersonation |
@@ -75,6 +77,9 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `smtp_test_failed`, `sso_test_failed`, `webhook_test_failed` | 502 | The test connection failed (`reason` is shown to the admin) |
 | `invalid_project_policy` | 422 | A per-app choice is not one of the allowed values, or "only these providers" lists none |
 | `unknown_project` | 422 | An invitation names an app that is not registered |
+| `invalid_report_period` | 422 | A report covers 1 to 90 days |
+| `invalid_signup_settings` | 422 | The sign-up mode, role or domain list is not acceptable (the role may not hold administration permissions) |
+| `email_not_set_up` | 409 | "Require a verified email" needs email to be set up first |
 | `smtp_not_tested` | 409 | An app cannot use its own mail server until a real test message has been delivered with it |
 | `webauthn_not_configured`, `public_url_required` | 404 / 500 | Security keys or SSO need `public_url` (or explicit WebAuthn settings) |
 | (validation errors) | 422 | FastAPI's standard body for malformed requests, including NUL characters |

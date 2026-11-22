@@ -54,6 +54,7 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
     last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
     password_changed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+    self_registered: Mapped[bool] = mapped_column(Boolean, default=False)  # joined by open sign-up
 
 
 class AuthSession(Base):
@@ -75,6 +76,7 @@ class AuthSession(Base):
     auth_method: Mapped[str] = mapped_column(
         String(64), default="password"
     )  # password, sso:<slug>, ...
+    aal: Mapped[int] = mapped_column(Integer, default=1)  # assurance level, see assurance.py
 
     __table_args__ = (Index("ix_qauth_sessions_user", "user_id"),)
 
