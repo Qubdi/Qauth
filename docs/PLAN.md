@@ -178,7 +178,7 @@ Each step ends with tests passing and a short commit. A step is not done until i
 
 - [x] **S15. FastAPI layer.** Routers (endpoints in section 5), dependencies (`current_principal`, `require_permission`, `require_step_up`), cookies and CSRF, client-IP and trusted-proxy handling, error mapping, `Retry-After`. *Acceptance:* end-to-end tests with httpx for every endpoint, including CSRF failure and cookie flags.
 - [x] **S16. Postgres and Redis runs.** The whole suite on `postgres:19` alone, and again on `postgres:19` + `redis:8`, including advisory lock bootstrap and row-lock redemption. *Acceptance:* green in both setups.
-- [ ] **S17. CLI (N5).** `create-admin`, `mfa-reset`, `rotate-keys`, `purge-audit`, `enable-password-login`. *Acceptance:* each command tested against a temp database.
+- [x] **S17. CLI (N5).** `create-admin`, `reset-password`, `mfa-reset`, `rotate-keys`, `purge-audit`, `maintenance`, `migrate`. `enable-password-login` is deferred until SSO exists (password login cannot be switched off before then). *Acceptance:* each command tested against a temp database.
 - [ ] **S18. Admin and audit APIs (N4, N6).** User management, audit query and export, sign-in history. *Acceptance:* per-scope visibility rules tested.
 
 ### Phase 5: Quality and release of v1
