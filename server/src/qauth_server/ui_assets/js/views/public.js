@@ -32,17 +32,29 @@ export async function loginView({ query }) {
 
   function passwordStep() {
     mount(body,
-      state.config.password_login === false ? null : h("form", { onsubmit: action(box, async () => {
+      state.config.password_login === false ? null : h("form", { class: "signin-form", onsubmit: action(box, async () => {
         const r = await api("/login", { method: "POST", auth: false, body: { email: $v("email"), password: $v("password") } });
         if (r.status === "mfa_required") return mfaStep(r);
         return signedIn(r, next);
       }) },
         field("email", "Email", { type: "email", autocomplete: "username", required: true }),
-        field("password", "Password", { type: "password", autocomplete: "current-password", required: true }),
+        passwordField(),
+        state.config.password_reset ? h("p", { class: "forgot" }, h("a", { href: "/forgot-password", "data-link": true }, "Forgot your password?")) : null,
         h("p", {}, h("button", { class: "primary", type: "submit" }, "Sign in"))),
+      sso.length ? h("div", { class: "divider" }, h("span", {}, state.config.password_login === false ? "Single sign-on" : "or")) : null,
       sso.map((p) => h("p", {}, h("a", { class: "button", href: `/auth/sso/${p.slug}/login?next=${encodeURIComponent(safeNext(next))}` }, `Sign in with ${p.label}`))),
-      state.config.password_reset ? h("p", {}, h("a", { href: "/forgot-password", "data-link": true }, "Forgot your password?")) : null,
-      state.config.signup_mode === "open" ? h("p", {}, "New here? ", h("a", { href: "/register", "data-link": true }, "Create an account")) : null);
+      state.config.signup_mode === "open" ? h("p", { class: "alt" }, "New here? ", h("a", { href: "/register", "data-link": true }, "Create an account")) : null);
+  }
+  function passwordField() {
+    const input = h("input", { id: "password", name: "password", type: "password", autocomplete: "current-password", required: true });
+    const toggle = h("button", { type: "button", class: "reveal", "aria-pressed": "false", "aria-label": "Show what you typed", onclick: () => {
+      const show = input.type === "password";
+      input.type = show ? "text" : "password";
+      toggle.setAttribute("aria-pressed", String(show));
+      toggle.setAttribute("aria-label", show ? "Hide what you typed" : "Show what you typed");
+      toggle.textContent = show ? "Hide" : "Show";
+    } }, "Show");
+    return h("div", {}, h("label", { for: "password" }, "Password"), h("div", { class: "pw" }, input, toggle));
   }
   function $v(id) { return document.getElementById(id).value; }
 
@@ -66,7 +78,7 @@ export async function loginView({ query }) {
   }
 
   passwordStep();
-  return { title: "Sign in", lead: "Welcome back. Sign in to manage your account.", narrow: true, nodes: [box, body] };
+  return { title: "Sign in", lead: "Welcome back. Enter your details to continue.", hero: true, nodes: [box, body] };
 }
 
 export async function registerView({ query }) {
