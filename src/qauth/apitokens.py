@@ -237,6 +237,7 @@ class ApiTokens:
     ) -> None:
         """Revoke a token: its owner may, and so may anyone holding `qauth.apitoken.manage`.
         Someone else's token looks like not-found to everybody else."""
+        forbid_impersonated(by)
         row = await session.get(ApiToken, token_id, with_for_update=True)
         allowed = row is not None and (
             row.user_id == by.user_id or await self.q.rbac.can(session, by, "qauth.apitoken.manage")

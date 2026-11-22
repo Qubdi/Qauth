@@ -71,6 +71,20 @@ async def test_bootstrap_needs_the_setup_token_when_configured(  # type: ignore[
         assert await count(s, User) == 1
 
 
+async def test_setup_token_guesses_are_limited_per_address(  # type: ignore[no-untyped-def]
+    make_qauth, session_factory: Factory
+) -> None:
+    q = make_qauth(setup_token="s3cret-setup-token", login_attempts=3)
+    async with session_factory() as s:
+        for _ in range(3):
+            with pytest.raises(Forbidden):
+                await bootstrap(q, s, setup_token="wrong")
+        with pytest.raises(AuthError) as err:  # the right token is not even compared now
+            await bootstrap(q, s, setup_token="s3cret-setup-token")
+        assert err.value.code == "rate_limited" and err.value.status == 429
+        assert await count(s, User) == 0
+
+
 async def test_failed_bootstrap_keeps_the_door_open(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
         with pytest.raises(WeakPassword):
