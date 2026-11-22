@@ -7,7 +7,7 @@ import * as webauthn from "./webauthn.js";
 export const state = { me: null, config: null, routes: [] };
 let firstScreen = true;
 const app = $("#app");
-const brand = document.querySelector('meta[name="qauth-name"]')?.content || "Account";
+const brand = document.querySelector('meta[name="qauth-name"]')?.content || "QAuth";
 
 export function route(pattern, handler) { state.routes.push({ pattern, handler }); }
 

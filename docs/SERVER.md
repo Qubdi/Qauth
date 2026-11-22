@@ -34,7 +34,7 @@ Server-only settings:
 | `QAUTH_BACKGROUND` | `true` | Send queued email, deliver audit events and tidy up inside the server. Safe with several replicas |
 | `QAUTH_COOKIE_SECURE` | `true` | Set `false` only for plain-http development |
 | `QAUTH_UI` | `true` | Serve the web UI |
-| `QAUTH_UI_NAME` | `Account` | Name in the page title and header |
+| `QAUTH_UI_NAME` | `QAuth` | Name in the page title and header |
 | `QAUTH_UI_THEME` | none | Path to a CSS file that overrides the theme variables (`--accent`, `--bg`, ...) |
 | `QAUTH_PREFIX` | `/auth` | Where the API is mounted |
 | `QAUTH_LOG_LEVEL` | `info` | |
