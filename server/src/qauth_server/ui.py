@@ -7,15 +7,15 @@ JSON API on the same origin.
 """
 
 import html
-import io
 from importlib import resources
 from pathlib import Path
 from typing import Any
 
-import segno
 from fastapi import FastAPI, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
+
+from .qrstyle import soft_qr_svg
 
 # screens the script can draw; email links and SSO errors land on these paths
 PAGES = {
@@ -115,18 +115,5 @@ def install_ui(app: FastAPI, kit: Any, settings: Any) -> None:
         """A QR code for an authenticator-app link, drawn here so no third party sees the secret."""
         if not body.uri.startswith("otpauth://totp/"):
             return JSONResponse({"error": {"code": "invalid_request"}}, status_code=422)
-        # svg_inline() leaves out the namespace; shown as an <img>, a picture without it is not drawn
-        buffer = io.BytesIO()
-        segno.make(body.uri, error="m").save(
-            buffer,
-            kind="svg",
-            scale=5,
-            dark="#000",
-            light="#fff",
-            border=2,
-            xmldecl=False,
-            svgns=True,
-            nl=False,
-        )
-        svg = buffer.getvalue().decode()
+        svg = soft_qr_svg(body.uri)
         return Response(svg, media_type="image/svg+xml", headers=NO_STORE)
