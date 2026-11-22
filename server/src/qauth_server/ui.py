@@ -54,6 +54,7 @@ def _shell(settings: Any, custom_css: bool) -> str:
 <meta name="qauth-prefix" content="{prefix}">
 <meta name="qauth-name" content="{name}">
 <title>{name}</title>
+<link rel="icon" type="image/svg+xml" href="/_ui/logo.svg">
 <link rel="stylesheet" href="/_ui/app.css">
 {css}
 <script type="module" src="/_ui/js/main.js"></script>
