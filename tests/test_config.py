@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: Apache-2.0
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from sqlalchemy import Column, MetaData, Table, insert, select
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from qauth.config import QauthConfig, RequestContext, utcnow
+from qauth.errors import AuthError, InvalidCredentials, WeakPassword
+from qauth.types import UTCDateTime
+
+SECRET = "x" * 32
+
+
+def test_defaults_are_invite_only_and_safe() -> None:
+    cfg = QauthConfig(secret_key=SECRET)
+    assert cfg.signup_mode == "invite_only"
+    assert cfg.access_ttl == 600
+    assert cfg.max_sessions is None
+    assert cfg.setup_token is None
+
+
+def test_short_secret_rejected() -> None:
+    with pytest.raises(ValueError, match="secret_key"):
+        QauthConfig(secret_key="short")
+
+
+def test_unknown_signup_mode_rejected() -> None:
+    with pytest.raises(ValueError, match="signup_mode"):
+        QauthConfig(secret_key=SECRET, signup_mode="open")
+
+
+def test_generated_secret_is_valid() -> None:
+    assert QauthConfig(secret_key=QauthConfig.generate_secret())
+
+
+def test_clock_is_injectable() -> None:
+    fixed = datetime(2030, 1, 1, tzinfo=UTC)
+    assert QauthConfig(secret_key=SECRET, clock=lambda: fixed).clock() == fixed
+
+
+def test_utcnow_is_aware() -> None:
+    assert utcnow().tzinfo is not None
+    assert abs(utcnow() - datetime.now(UTC)) < timedelta(seconds=1)
+
+
+def test_request_context_defaults_empty() -> None:
+    assert RequestContext() == RequestContext(ip="", user_agent="", request_id="")
+
+
+def test_error_codes_and_status() -> None:
+    assert AuthError("x", status=418).status == 418
+    err = InvalidCredentials(retry_after=30)
+    assert (err.code, err.status, err.retry_after) == ("invalid_credentials", 401, 30)
+    weak = WeakPassword(["min_length"])
+    assert (weak.code, weak.status, weak.rules) == ("weak_password", 422, ["min_length"])
+
+
+async def test_utc_datetime_roundtrip_and_naive_rejected() -> None:
+    engine = create_async_engine("sqlite+aiosqlite://")
+    meta = MetaData()
+    t = Table("t", meta, Column("at", UTCDateTime))
+    async with engine.begin() as conn:
+        await conn.run_sync(meta.create_all)
+        moment = datetime(2030, 5, 1, 12, 0, tzinfo=UTC)
+        await conn.execute(insert(t).values(at=moment))
+        got = (await conn.execute(select(t.c.at))).scalar_one()
+        assert got == moment and got.tzinfo is not None
+        with pytest.raises(Exception, match="naive datetime"):
+            await conn.execute(insert(t).values(at=datetime(2030, 1, 1)))
+    await engine.dispose()
