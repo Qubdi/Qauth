@@ -72,6 +72,9 @@ class AuthSession(Base):
     expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)  # hard limit
     impersonator_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, default=None)
     idp_sid: Mapped[str | None] = mapped_column(String(255), default=None)  # SSO session id
+    auth_method: Mapped[str] = mapped_column(
+        String(64), default="password"
+    )  # password, sso:<slug>, ...
 
     __table_args__ = (Index("ix_qauth_sessions_user", "user_id"),)
 
@@ -104,6 +107,7 @@ class Invitation(Base):
     scope_type: Mapped[str] = mapped_column(String(64), default="instance")
     scope_id: Mapped[str] = mapped_column(String(128), default="")
     make_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    project: Mapped[str | None] = mapped_column(String(64), default=None)  # client_id it is for
     emailed: Mapped[bool] = mapped_column(Boolean, default=False)  # sent by the system to `email`
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
     max_uses: Mapped[int] = mapped_column(Integer, default=1)
@@ -266,6 +270,7 @@ class OutboxMessage(Base):
     last_error: Mapped[str] = mapped_column(String(500), default="")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
     sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+    project: Mapped[str | None] = mapped_column(String(64), default=None)  # client_id, or None
 
     __table_args__ = (Index("ix_qauth_outbox_due", "status", "next_attempt_at"),)
 
@@ -366,6 +371,8 @@ class OidcClient(Base):
     backchannel_logout_uri: Mapped[str | None] = mapped_column(String(500), default=None)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    # Per-project choices (see projects.py). Anything missing means "inherit the instance setting".
+    policy: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
 
 
 class OidcGrant(Base):

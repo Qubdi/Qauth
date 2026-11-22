@@ -50,14 +50,15 @@ const SIDEBAR = [
     ["/account/tokens", "API tokens", "terminal"], ["/account/history", "Activity", "activity"], ["/account/data", "Your data", "download"]] },
   { label: "People", admin: true, items: [["/admin", "Users", "users"], ["/admin/invitations", "Invitations", "invite"], ["/admin/roles", "Roles", "lock"]] },
   { label: "Connections", admin: true, items: [
-    ["/admin/settings/sso", "Single sign-on", "link"], ["/admin/settings/shared-login", "Login for other apps", "grid"], ["/admin/settings/audit-webhook", "Log delivery", "send"]] },
+    ["/admin/settings/sso", "Single sign-on", "link"], ["/admin/settings/shared-login", "Apps", "grid"], ["/admin/settings/audit-webhook", "Log delivery", "send"]] },
   { label: "System", admin: true, items: [
     ["/admin/audit", "Security log", "list"], ["/admin/settings/email", "Email", "mail"], ["/admin/settings/sign-in", "Password sign-in", "key"], ["/admin/settings/health", "Health", "heart"]] },
 ];
 
 function sidebar() {
   const path = location.pathname.replace(/\/+$/, "") || "/";
-  const here = (href) => path === href || (href === "/admin" && path.startsWith("/admin/users"));
+  const here = (href) => path === href || (href === "/admin" && path.startsWith("/admin/users"))
+    || (href === "/admin/settings/shared-login" && path.startsWith("/admin/projects"));
   return h("nav", { class: "sidebar", "aria-label": "Sections" },
     SIDEBAR.filter((g) => !g.admin || state.me.user.is_admin).map((g) =>
       h("div", { class: "side-group" }, h("p", { class: "side-label" }, g.label),

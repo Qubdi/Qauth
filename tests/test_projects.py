@@ -1,0 +1,300 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Per-project choices: two-step verification, single sign-on and email follow the instance
+setting unless a project decides otherwise."""
+
+from typing import ClassVar
+
+import httpx
+import pytest
+from sqlalchemy import select
+
+from http_helpers import PW, Factory, bearer, bootstrap, build, signed_in
+from qauth.errors import AuthError
+from qauth.models import AuditLog, AuthSession, InstanceSetting, OutboxMessage, SsoProvider, User
+from test_oidc_provider import ISSUER_HOST, authorize_params, location, register, sign_in_here
+
+
+@pytest.fixture
+async def idp(make_qauth, session_factory: Factory):  # type: ignore[no-untyped-def]
+    q = make_qauth(oidc_provider_enabled=True, public_url=ISSUER_HOST)
+    app, kit = build(q, session_factory)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ISSUER_HOST) as c:
+        c.q, c.factory, c.kit = q, session_factory, kit  # type: ignore[attr-defined]
+        yield c
+
+
+async def authorize(idp, client, **kw):  # type: ignore[no-untyped-def]
+    r = await idp.get("/auth/oidc/authorize", params=authorize_params(client.client_id, **kw))
+    assert r.status_code == 302, r.text
+    return location(r)
+
+
+async def update(idp, client, **kw):  # type: ignore[no-untyped-def]
+    async with idp.factory() as s:
+        return await idp.q.projects.update(s, client.client_id, **kw)
+
+
+async def set_defaults(idp, mfa):  # type: ignore[no-untyped-def]
+    async with idp.factory() as s:
+        await idp.q.projects.set_defaults(s, mfa=mfa)
+
+
+async def user_row(idp, email="ann@example.com"):  # type: ignore[no-untyped-def]
+    async with idp.factory() as s:
+        return (await s.execute(select(User).where(User.email == email))).scalar_one()
+
+
+# ---- two-step verification ----
+
+
+async def test_projects_follow_the_instance_default_until_they_choose(idp) -> None:  # type: ignore[no-untyped-def]
+    client, _ = await register(idp)
+    await sign_in_here(idp)
+    # nothing is forced by default: a person without two-step gets in
+    assert (await authorize(idp, client))[0].endswith("/callback")
+    # the instance now asks for it from every project that has not chosen
+    await set_defaults(idp, "required")
+    url, query = await authorize(idp, client)
+    assert url.endswith("/account/two-step") and query["notice"] == "app_mfa"
+    assert query["next"].startswith("/auth/oidc/authorize?")  # and they come back afterwards
+    # this project opts out; another one still follows the instance
+    other, _ = await register(idp, name="Wiki")
+    await update(idp, client, mfa="off")
+    assert (await authorize(idp, client))[0].endswith("/callback")
+    assert (await authorize(idp, other))[0].endswith("/account/two-step")
+
+
+async def test_a_project_can_demand_two_step_when_the_instance_does_not(idp) -> None:  # type: ignore[no-untyped-def]
+    client, _ = await register(idp)
+    user = await sign_in_here(idp)
+    await update(idp, client, mfa="required")
+    assert (await authorize(idp, client))[0].endswith("/account/two-step")
+    # prompt=none cannot send them anywhere: the project is told no
+    _, query = await authorize(idp, client, prompt="none")
+    assert query["error"] == "access_denied" and query["error_description"] == "two_step_required"
+    async with idp.factory() as s:
+        (await s.get(User, user.id)).mfa_enabled = True
+        await s.commit()
+    assert (await authorize(idp, client))[0].endswith("/callback")
+
+
+# ---- single sign-on ----
+
+
+async def add_providers(idp, *slugs):  # type: ignore[no-untyped-def]
+    async with idp.factory() as s:
+        for slug in slugs:
+            s.add(
+                SsoProvider(
+                    slug=slug,
+                    label=slug.title(),
+                    issuer=f"https://{slug}.example.com",
+                    client_id="x",
+                    client_secret_enc="x",
+                    enabled=True,
+                    created_at=idp.q.clock(),
+                )
+            )
+        await s.commit()
+
+
+async def via(idp, method):  # type: ignore[no-untyped-def]
+    """Pretend the current session was started by this sign-in method."""
+    async with idp.factory() as s:
+        for sess in (await s.execute(select(AuthSession))).scalars():
+            sess.auth_method = method
+        await s.commit()
+
+
+async def test_a_project_chooses_which_single_sign_on_providers_it_takes(idp) -> None:  # type: ignore[no-untyped-def]
+    client, _ = await register(idp)
+    await add_providers(idp, "google", "okta")
+    await sign_in_here(idp)
+    await via(idp, "sso:okta")
+    assert (await authorize(idp, client))[0].endswith("/callback")  # inherit: everything on
+    await update(idp, client, sso_mode="selected", sso_providers=["google"])
+    _, query = await authorize(idp, client)
+    assert (
+        query["error"] == "access_denied"
+        and query["error_description"] == "sign_in_method_not_allowed"
+    )
+    await update(idp, client, sso_providers=["google", "okta"])
+    assert (await authorize(idp, client))[0].endswith("/callback")
+    await update(idp, client, sso_mode="none")
+    assert (await authorize(idp, client))[1]["error"] == "access_denied"
+    await via(idp, "password")  # a password sign-in is not an SSO sign-in: still fine
+    assert (await authorize(idp, client))[0].endswith("/callback")
+
+
+async def test_the_sign_in_page_shows_only_what_the_project_accepts(idp) -> None:  # type: ignore[no-untyped-def]
+    client, _ = await register(idp)
+    await add_providers(idp, "google", "okta")
+
+    async def shown(**params):  # type: ignore[no-untyped-def]
+        body = (await idp.get("/auth/config", params=params)).json()
+        return sorted(p["slug"] for p in body["sso_providers"]), body["project"]
+
+    assert await shown() == (["google", "okta"], None)
+    assert await shown(client_id=client.client_id) == (["google", "okta"], "Shop")
+    await update(idp, client, sso_mode="selected", sso_providers=["okta"])
+    assert await shown(client_id=client.client_id) == (["okta"], "Shop")
+    await update(idp, client, sso_mode="none")
+    assert await shown(client_id=client.client_id) == ([], "Shop")
+    assert (await shown())[0] == ["google", "okta"]  # the instance itself is unchanged
+    assert await shown(client_id="c_unknown") == (["google", "okta"], None)
+
+
+# ---- email ----
+
+
+class FakeSmtp:
+    sent: ClassVar[list[tuple[str, str]]] = []  # (sender, recipient)
+
+    def __init__(self, host, port, sender, **kw):  # type: ignore[no-untyped-def]
+        self.sender = sender
+
+    async def send(self, mail):  # type: ignore[no-untyped-def]
+        FakeSmtp.sent.append((self.sender, mail.to))
+
+
+@pytest.fixture
+def smtp(monkeypatch):  # type: ignore[no-untyped-def]
+    FakeSmtp.sent = []
+    monkeypatch.setattr("qauth.email.SmtpMailer", FakeSmtp)
+    return FakeSmtp
+
+
+async def invite(idp, client, email):  # type: ignore[no-untyped-def]
+    async with idp.factory() as s:
+        inv, _ = await idp.q.invitations.create(
+            s, email=email, send_email=True, project=client.client_id if client else None
+        )
+        return inv
+
+
+async def outbox(idp):  # type: ignore[no-untyped-def]
+    async with idp.factory() as s:
+        return list((await s.execute(select(OutboxMessage))).scalars())
+
+
+async def test_invitations_for_a_project_follow_that_projects_email_choice(idp, smtp) -> None:  # type: ignore[no-untyped-def]
+    client, _ = await register(idp)
+    # the instance has email (an injected mailer), the project has chosen nothing: it is sent
+    idp.q.mailer = type("M", (), {"sent": [], "send": lambda self, m: _record(self.sent, m)})()
+    assert (await invite(idp, client, "a@example.com")).emailed is True
+    assert [m.project for m in await outbox(idp)] == [client.client_id]
+    # the project turns email off: nothing is queued and the link is only shown
+    await update(idp, client, email="off")
+    assert (await invite(idp, client, "b@example.com")).emailed is False
+    assert len(await outbox(idp)) == 1
+    # mail without a project is not affected by that choice
+    assert (await invite(idp, None, "c@example.com")).emailed is True
+
+
+async def _record(sent, mail):  # type: ignore[no-untyped-def]
+    sent.append(mail.to)
+
+
+async def test_a_project_can_use_its_own_smtp_but_only_after_a_real_test(idp, smtp) -> None:  # type: ignore[no-untyped-def]
+    from qauth.email import project_key
+
+    client, _ = await register(idp)
+    with pytest.raises(AuthError) as err:
+        await update(idp, client, email="own")  # nothing configured or tested yet
+    assert err.value.code == "smtp_not_tested"
+    async with idp.factory() as s:
+        key = project_key(client.client_id)
+        await idp.q.email.configure(
+            s, host="smtp.shop.example", port=587, sender="no-reply@shop.example", key=key
+        )
+        assert not await idp.q.email.enabled_own(s, client.client_id)  # saved, not yet working
+        await idp.q.email.send_test(s, "me@example.com", key=key)
+        assert await idp.q.email.enabled_own(s, client.client_id)
+    smtp.sent.clear()
+    await update(idp, client, email="own")
+    # an instance mailer exists too, but this project's mail leaves through its own server
+    idp.q.mailer = type("M", (), {"sent": [], "send": lambda self, m: _record(self.sent, m)})()
+    inv = await invite(idp, client, "d@example.com")
+    assert inv.emailed
+    async with idp.factory() as s:
+        assert await idp.q.email.process(s) == (1, 0)
+    assert smtp.sent == [("no-reply@shop.example", "d@example.com")]
+    assert idp.q.mailer.sent == []  # not through the instance's mailer
+
+
+async def test_an_invitation_for_an_unknown_project_is_refused(idp) -> None:  # type: ignore[no-untyped-def]
+    async with idp.factory() as s:
+        with pytest.raises(AuthError) as err:
+            await idp.q.invitations.create(s, email="a@example.com", project="c_nope")
+    assert err.value.code == "unknown_project"
+
+
+# ---- the admin interface ----
+
+
+async def test_project_choices_over_http(idp) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(idp)
+    admin = await signed_in(idp)
+    client, _ = await register(idp)
+    path = f"/auth/admin/projects/{client.client_id}"
+    got = await idp.get(path, headers=bearer(admin))
+    assert got.status_code == 200
+    body = got.json()
+    assert body["mfa"] == "inherit" and body["mfa_required"] is False and body["email"] == "inherit"
+    assert body["sso"] == {"mode": "inherit", "providers": []}
+    # changing it needs a fresh confirmation, like the other settings
+    r = await idp.patch(path, headers=bearer(admin), json={"mfa": "required"})
+    assert r.json()["error"]["code"] == "step_up_required"
+    await idp.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
+    r = await idp.patch(path, headers=bearer(admin), json={"mfa": "required"})
+    assert r.status_code == 200 and r.json()["mfa_required"] is True
+    bad = await idp.patch(
+        path, headers=bearer(admin), json={"sso": {"mode": "selected", "providers": []}}
+    )
+    assert bad.status_code == 422  # "selected" with nothing selected would lock everyone out
+    assert (await idp.patch(path, headers=bearer(admin), json={"mfa": "maybe"})).status_code == 422
+    assert (await idp.get("/auth/admin/projects/c_nope", headers=bearer(admin))).status_code == 404
+    # instance default
+    d = await idp.put("/auth/admin/app-defaults", headers=bearer(admin), json={"mfa": "required"})
+    assert d.json() == {"mfa": "required"}
+    assert (await idp.get("/auth/admin/app-defaults", headers=bearer(admin))).json() == {
+        "mfa": "required"
+    }
+    async with idp.factory() as s:
+        events = (await s.execute(select(AuditLog.event))).scalars().all()
+    assert events.count("project.policy_changed") >= 2
+
+
+async def test_deleting_a_project_takes_its_own_smtp_settings_with_it(idp) -> None:  # type: ignore[no-untyped-def]
+    from qauth.email import project_key
+
+    client, _ = await register(idp)
+    key = project_key(client.client_id)
+    async with idp.factory() as s:
+        await idp.q.email.configure(s, host="h.example", port=25, sender="a@h.example", key=key)
+        await idp.q.oidc.delete_client(s, client.client_id)
+        assert await s.get(InstanceSetting, key) is None
+
+
+async def test_only_administrators_with_the_settings_permission_may_read_or_change(idp) -> None:  # type: ignore[no-untyped-def]
+    from http_helpers import make_user
+
+    await bootstrap(idp)
+    await make_user(idp, "plain@example.com", must_change_password=False)
+    plain = await signed_in(idp, "plain@example.com")
+    client, _ = await register(idp)
+    for method, path, body in (
+        ("get", f"/auth/admin/projects/{client.client_id}", None),
+        ("patch", f"/auth/admin/projects/{client.client_id}", {"mfa": "off"}),
+        ("get", "/auth/admin/app-defaults", None),
+        ("put", "/auth/admin/app-defaults", {"mfa": "off"}),
+        (
+            "put",
+            f"/auth/admin/projects/{client.client_id}/email",
+            {"host": "h", "port": 25, "sender": "a@h"},
+        ),
+    ):
+        r = await getattr(idp, method)(
+            path, headers=bearer(plain), **({"json": body} if body else {})
+        )
+        assert r.status_code == 403, (method, path)

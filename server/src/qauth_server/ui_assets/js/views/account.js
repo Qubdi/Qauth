@@ -24,7 +24,8 @@ export async function accountView({ match, query }) {
   const panels = { "": overview, security, "two-step": twoStep, sessions, tokens, history, data };
   if (query.get("notice") === "password") mount(box, message("error", "Choose a new password before you do anything else."));
   if (query.get("notice") === "mfa") mount(box, message("error", "Two-step verification is required. Set it up below."));
-  (panels[tab] || overview)(body, box);
+  if (query.get("notice") === "app_mfa") mount(box, message("error", "The app you are signing in to requires two-step verification. Set it up below."));
+  (panels[tab] || overview)(body, box, query);
   const [title, lead] = PAGES[tab] || PAGES[""];
   return { title, lead, nodes: [box, body] };
 }
@@ -58,7 +59,7 @@ function overview(body) {
       h("ul", { class: "checklist", role: "list" },
         step(!!state.config?.email, "Email", "Needed for password resets, verification and security alerts.", "/admin/settings/email"),
         step((state.config?.sso_providers || []).length > 0, "Single sign-on", "Let people sign in with Google, Microsoft, Okta or another OpenID Connect provider.", "/admin/settings/sso"),
-        step(!!state.config?.oidc_provider, "Login for other apps", "Use this as the one login for your other products.", "/admin/settings/shared-login"))) : null,
+        step(!!state.config?.oidc_provider, "Apps", "Let your other products sign in here, each with its own two-step, single sign-on and email choices.", "/admin/settings/shared-login"))) : null,
     state.me.roles.length ? h("div", { class: "card" }, h("h2", {}, "Your roles"), h("ul", { class: "plain" }, state.me.roles.map((r) => h("li", {}, h("span", { class: "badge" }, r.role), r.scope_id ? ` in ${r.scope_type} ${r.scope_id}` : "")))) : null);
 }
 
@@ -82,10 +83,15 @@ function security(body, box) {
     null);
 }
 
-function twoStep(body) {
+function twoStep(body, box, query) {
   const mfaBox = h("div", {});
   const keyBox = h("div", {});
-  mount(body,
+  const next = query?.get("next") || "";
+  const back = next.startsWith("/auth/oidc/authorize?")
+    ? h("div", { class: "card tone" }, h("p", {}, "Once two-step verification is on, carry on to the app you were signing in to."),
+        h("a", { class: "button primary", href: next }, "Continue to the app"))  // a full page load: it is a server address
+    : null;
+  mount(body, back,
     h("div", { class: "card" }, h("h2", {}, "Authenticator app"), h("p", { class: "hint" }, "A 6-digit code from an app such as Google Authenticator, 1Password or Authy."), mfaBox),
     h("div", { class: "card" }, h("h2", {}, "Security keys"), h("p", { class: "hint" }, "A hardware key or your device's passkey (fingerprint, face or PIN)."), keyBox));
   drawMfa(mfaBox); drawKeys(keyBox);

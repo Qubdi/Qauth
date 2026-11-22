@@ -302,6 +302,7 @@ class Sessions:
             user_agent=ctx.user_agent[:400],
             ip=ctx.ip[:64],
             idp_sid=idp_sid,
+            auth_method=method[:64],
         )
         session.add(sess)
         await session.flush()
