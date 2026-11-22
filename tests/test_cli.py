@@ -1,0 +1,193 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The CLI is synchronous (it runs its own event loop), so these tests are too."""
+
+import asyncio
+import io
+
+import pyotp
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from qauth import Qauth, QauthConfig
+from qauth.cli import main
+from qauth.models import AuditLog, RefreshToken, SigningKey, User
+from qauth.passwords import PasswordHasher
+
+PW = "correct horse battery"
+SECRET = "k" * 32
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):  # type: ignore[no-untyped-def]
+    url = f"sqlite+aiosqlite:///{tmp_path}/qauth.db"
+    monkeypatch.setenv("QAUTH_DATABASE_URL", url)
+    monkeypatch.setenv("QAUTH_SECRET_KEY", SECRET)
+    monkeypatch.setenv("QAUTH_PRODUCT", "clitest")
+    monkeypatch.delenv("QAUTH_REDIS_URL", raising=False)
+    assert main(["migrate"]) == 0
+    return url
+
+
+def with_db(url, fn):  # type: ignore[no-untyped-def]
+    """Run `fn(q, session)` against the CLI's database from synchronous test code."""
+
+    async def go():  # type: ignore[no-untyped-def]
+        engine = create_async_engine(url)
+        q = Qauth(
+            QauthConfig(secret_key=SECRET),
+            hasher=PasswordHasher(time_cost=1, memory_cost=8, parallelism=1),
+        )
+        try:
+            async with async_sessionmaker(engine, expire_on_commit=False)() as s:
+                return await fn(q, s)
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(go())
+
+
+def stdin(monkeypatch, text: str) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr("sys.stdin", io.StringIO(text + "\n"))
+
+
+def test_migrate_is_repeatable(env, capsys) -> None:  # type: ignore[no-untyped-def]
+    assert main(["migrate"]) == 0
+    assert "up to date" in capsys.readouterr().out
+
+
+def test_missing_settings_are_reported(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.delenv("QAUTH_DATABASE_URL", raising=False)
+    with pytest.raises(SystemExit, match="QAUTH_DATABASE_URL"):
+        main(["migrate"])
+
+
+def test_create_admin_reads_the_password_from_stdin(env, monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
+    stdin(monkeypatch, PW)
+    assert (
+        main(["create-admin", "--email", "Root@Example.com", "--name", "Root", "--password-stdin"])
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "root@example.com" in out and PW not in out
+
+    async def check(q, s):  # type: ignore[no-untyped-def]
+        user = await q.accounts.get_by_email(s, "root@example.com")
+        assert user.is_admin and not user.must_change_password and user.display_name == "Root"
+        assert (await q.sessions.login(s, email="root@example.com", password=PW)).status == "ok"
+        audit = (
+            await s.execute(select(AuditLog).where(AuditLog.event == "user.created_by_admin"))
+        ).scalar_one()
+        assert audit.actor_type == "system" and audit.actor_id == "cli"
+
+    with_db(env, check)
+
+
+def test_create_admin_rejects_weak_passwords_and_duplicates(env, monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
+    stdin(monkeypatch, "short")
+    assert main(["create-admin", "--email", "a@example.com", "--password-stdin"]) == 1
+    assert "weak_password" in capsys.readouterr().err
+    stdin(monkeypatch, PW)
+    assert main(["create-admin", "--email", "a@example.com", "--password-stdin"]) == 0
+    stdin(monkeypatch, PW)
+    assert main(["create-admin", "--email", "a@example.com", "--password-stdin"]) == 1
+    assert "email_taken" in capsys.readouterr().err
+
+
+def test_reset_password_ends_sessions_and_prints_a_working_temporary_password(  # type: ignore[no-untyped-def]
+    env, monkeypatch, capsys
+) -> None:
+    stdin(monkeypatch, PW)
+    main(["create-admin", "--email", "a@example.com", "--password-stdin"])
+    token = with_db(env, lambda q, s: _login(q, s))
+    capsys.readouterr()
+    assert main(["reset-password", "--email", "a@example.com"]) == 0
+    temp = capsys.readouterr().out.strip().splitlines()[-1]
+
+    async def check(q, s):  # type: ignore[no-untyped-def]
+        from qauth.errors import InvalidToken
+
+        with pytest.raises(InvalidToken):
+            await q.sessions.authenticate(s, token)
+        result = await q.sessions.login(s, email="a@example.com", password=temp)
+        assert result.status == "ok" and result.must_change_password
+
+    with_db(env, check)
+    assert main(["reset-password", "--email", "nobody@example.com"]) == 1
+
+
+async def _login(q, s):  # type: ignore[no-untyped-def]
+    return (await q.sessions.login(s, email="a@example.com", password=PW)).tokens.access_token
+
+
+def test_mfa_reset(env, monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
+    stdin(monkeypatch, PW)
+    main(["create-admin", "--email", "a@example.com", "--password-stdin"])
+
+    async def enroll(q, s):  # type: ignore[no-untyped-def]
+        token = await _login(q, s)
+        principal = await q.sessions.authenticate(s, token)
+        start = await q.mfa.begin_enrollment(s, principal)
+        await q.mfa.confirm_enrollment(
+            s, principal, pyotp.TOTP(start.secret).at(int(q.clock().timestamp()))
+        )
+        return (await q.sessions.login(s, email="a@example.com", password=PW)).status
+
+    assert with_db(env, enroll) == "mfa_required"
+    capsys.readouterr()
+    assert main(["mfa-reset", "--email", "a@example.com"]) == 0
+    assert "MFA removed" in capsys.readouterr().out
+    assert with_db(env, lambda q, s: _status(q, s)) == "ok"  # password alone works again
+    assert main(["mfa-reset", "--email", "nobody@example.com"]) == 1
+
+
+async def _status(q, s):  # type: ignore[no-untyped-def]
+    return (await q.sessions.login(s, email="a@example.com", password=PW)).status
+
+
+def test_rotate_keys(env, capsys) -> None:  # type: ignore[no-untyped-def]
+    async def count(q, s):  # type: ignore[no-untyped-def]
+        await q.keys.ring(s)
+        return (
+            await s.execute(
+                select(func.count()).select_from(SigningKey).where(SigningKey.retired_at.is_(None))
+            )
+        ).scalar_one()
+
+    assert with_db(env, count) == 1
+    assert main(["rotate-keys"]) == 0
+    assert with_db(env, count) == 2  # the old key still verifies existing tokens
+    assert main(["rotate-keys", "--retire-old"]) == 0
+    assert "retired 2 old key(s)" in capsys.readouterr().out
+    assert with_db(env, count) == 1
+
+    async def audited(q, s):  # type: ignore[no-untyped-def]
+        return (
+            await s.execute(
+                select(func.count()).select_from(AuditLog).where(AuditLog.event == "key.rotated")
+            )
+        ).scalar_one()
+
+    assert with_db(env, audited) == 2
+
+
+def test_purge_and_maintenance(env, monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
+    stdin(monkeypatch, PW)
+    main(["create-admin", "--email", "a@example.com", "--password-stdin"])
+    capsys.readouterr()
+    assert main(["purge-audit", "--days", "0"]) == 0  # everything is older than "now minus nothing"
+    assert "removed" in capsys.readouterr().out
+
+    async def left(q, s):  # type: ignore[no-untyped-def]
+        return (await s.execute(select(func.count()).select_from(AuditLog))).scalar_one()
+
+    assert with_db(env, left) == 0
+    assert main(["maintenance"]) == 0
+    assert "expired refresh token(s)" in capsys.readouterr().out
+
+    async def users(q, s):  # type: ignore[no-untyped-def]
+        return (await s.execute(select(func.count()).select_from(User))).scalar_one(), (
+            await s.execute(select(func.count()).select_from(RefreshToken))
+        ).scalar_one()
+
+    assert with_db(env, users)[0] == 1  # maintenance never touches accounts

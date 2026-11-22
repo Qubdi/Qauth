@@ -13,6 +13,9 @@ dependencies = [
     "alembic>=1.18",
 ]
 
+[project.scripts]
+qauth = "qauth.cli:main"
+
 [project.optional-dependencies]
 fastapi = ["fastapi>=0.130", "pydantic>=2.12", "email-validator>=2.3"]
 postgres = ["asyncpg>=0.31"]
