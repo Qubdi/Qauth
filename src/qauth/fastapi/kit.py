@@ -266,6 +266,14 @@ class AuthKit:
                 sso=[],
             )
 
+        @router.get("/health")
+        async def health(session: SessionDep, response: Response) -> sc.StatusOut:
+            """For load balancers: ok, degraded (Redis down, still serving) or down (503)."""
+            status = await q.ops.status(session)
+            if status == "down":
+                response.status_code = 503
+            return sc.StatusOut(status=status)
+
         @router.get("/jwks")
         async def get_jwks(session: SessionDep) -> dict[str, Any]:
             return await q.keys.jwks(session)

@@ -23,6 +23,7 @@ from .errors import WeakPassword
 from .events import EventBus
 from .keys import KeyStore
 from .mfa import Mfa
+from .ops import Ops
 from .passwords import PasswordHasher, PasswordPolicy
 from .principal import Principal
 from .privacy import Privacy
@@ -105,6 +106,7 @@ class Qauth:
         self.recovery = Recovery(self)
         self.sinks = AuditSinks(self)
         self.privacy = Privacy(self)
+        self.ops = Ops(self)
         for service in (
             self.accounts,
             self.invitations,
