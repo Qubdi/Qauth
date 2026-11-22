@@ -307,6 +307,17 @@ class AuthKit:
                 response.status_code = 503
             return sc.StatusOut(status=status)
 
+        @router.post("/introspect")
+        async def introspect(
+            body: sc.IntrospectIn, request: Request, session: SessionDep, ctx: CtxDep
+        ) -> dict[str, Any]:
+            """For other products: is this token valid right now, and whose is it? The caller
+            sends the shared introspection secret as a bearer token."""
+            header = request.headers.get("authorization", "")
+            presented = header[7:] if header.lower().startswith("bearer ") else ""
+            await q.introspection.check_caller(session, presented, ctx)
+            return await q.introspection.introspect(session, body.token, ctx)
+
         @router.get("/jwks")
         async def get_jwks(session: SessionDep) -> dict[str, Any]:
             return await q.keys.jwks(session)
