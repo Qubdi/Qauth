@@ -15,6 +15,7 @@ log = logging.getLogger("qauth.events")
 SESSION_REVOKED = "session.revoked"  # session_ids, user_id, reason
 USER_DISABLED = "user.disabled"  # user_id
 USER_ENABLED = "user.enabled"  # user_id
+USER_DELETED = "user.deleted"  # user_id (the account and its data are gone)
 ROLE_CHANGED = "role.changed"  # user_id, role, scope_type, scope_id, action ("assigned"|"removed")
 
 Handler = Callable[..., Awaitable[None] | None]

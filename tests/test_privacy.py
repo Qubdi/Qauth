@@ -1,0 +1,219 @@
+# SPDX-License-Identifier: Apache-2.0
+import httpx
+import pyotp
+import pytest
+from sqlalchemy import func, select
+
+from http_helpers import PW, Factory, bearer, bootstrap, build, login, make_user, signed_in
+from qauth import RequestContext
+from qauth.errors import Conflict, InvalidCredentials, InvalidToken, NotFound
+from qauth.models import (
+    ApiToken,
+    AuditLog,
+    AuthSession,
+    KnownAddress,
+    RecoveryCode,
+    RefreshToken,
+    RoleAssignment,
+    User,
+)
+
+HOME = RequestContext(ip="198.51.100.1", user_agent="UA-secret-browser")
+
+
+async def lived_in(q, s, email="ann@example.com", **kw):  # type: ignore[no-untyped-def]
+    """A person who has signed in, got a role, an API token, MFA and an invitation sent."""
+    user = await q.accounts.create_user(
+        s, email=email, password=PW, must_change_password=False, **kw
+    )
+    login = await q.sessions.login(s, email=email, password=PW, ctx=HOME)
+    principal = await q.sessions.authenticate(s, login.tokens.access_token)
+    await q.rbac.assign(s, user.id, "member", None or __import__("qauth").Scope("workspace", "w1"))
+    _, secret = await q.api_tokens.create(s, principal, name="ci", scopes=["qauth.audit.read"])
+    start = await q.mfa.begin_enrollment(s, principal)
+    await q.mfa.confirm_enrollment(
+        s, principal, pyotp.TOTP(start.secret).at(int(q.clock().timestamp()))
+    )
+    await q.invitations.create(
+        s, actor=__import__("qauth").audit.Actor("user", str(user.id), email)
+    )
+    return user, login.tokens, secret
+
+
+async def count(s, model) -> int:  # type: ignore[no-untyped-def]
+    return (await s.execute(select(func.count()).select_from(model))).scalar_one()
+
+
+async def test_export_has_everything_and_no_secrets(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        user, tokens, secret = await lived_in(q, s)
+        data = await q.privacy.export_user(s, user.id)
+        assert (
+            data["profile"]["email"] == "ann@example.com" and data["profile"]["mfa_enabled"] is True
+        )
+        assert data["roles"] == [{"role": "member", "scope_type": "workspace", "scope_id": "w1"}]
+        assert data["sessions"][0]["ip"] == HOME.ip and data["api_tokens"][0]["name"] == "ci"
+        assert len(data["invitations_created"]) == 1
+        assert {e["event"] for e in data["audit_events"]} >= {
+            "auth.sign_in",
+            "mfa.enrolled",
+            "api_token.created",
+        }
+        text = str(data)
+        row = await s.get(User, user.id)
+        for secret_value in (
+            row.password_hash,
+            row.mfa_secret_enc,
+            tokens.refresh_token,
+            tokens.access_token,
+            secret.split("_", 2)[2],
+        ):
+            assert secret_value not in text
+        assert "$argon2" not in text and "password_hash" not in text
+        with pytest.raises(NotFound):
+            await q.privacy.export_user(s, __import__("uuid").uuid4())
+
+
+async def test_deleting_removes_the_account_and_anonymizes_the_audit_trail(
+    q, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
+    seen = []
+    q.events.on("user.deleted", lambda **kw: seen.append(kw["user_id"]))
+    async with session_factory() as s:
+        ann, tokens, secret = await lived_in(q, s)
+        bob = await q.accounts.create_user(
+            s, email="bob@example.com", password=PW, must_change_password=False
+        )
+        await q.sessions.login(
+            s,
+            email="bob@example.com",
+            password=PW,
+            ctx=RequestContext(ip="203.0.113.5", user_agent="UA-bob"),
+        )
+        ann_id = str(ann.id)
+        await q.privacy.delete_user(
+            s, ann.id, actor=__import__("qauth").audit.Actor("system", "cli")
+        )
+
+        assert await s.get(User, ann.id) is None and seen == [ann.id]
+        for model in (AuthSession, RecoveryCode, KnownAddress, ApiToken, RoleAssignment):
+            rows = (await s.execute(select(model))).scalars().all()
+            assert all(getattr(r, "user_id", None) != ann.id for r in rows), model
+        assert await count(s, RefreshToken) == 1  # only Bob's remains
+        with pytest.raises(InvalidToken):
+            await q.sessions.authenticate(s, tokens.access_token)
+        with pytest.raises(InvalidToken):
+            await q.sessions.refresh(s, tokens.refresh_token)
+        with pytest.raises(InvalidToken):
+            await q.api_tokens.authenticate(s, secret, ctx=HOME)
+        rows = (await s.execute(select(AuditLog))).scalars().all()
+        everything = str(
+            [(r.actor_id, r.actor_email, r.target_id, r.ip, r.user_agent, r.details) for r in rows]
+        )
+        assert ann_id not in everything and "ann@example.com" not in everything
+        assert "UA-secret-browser" not in everything and HOME.ip not in everything
+        pseudonyms = {r.actor_id for r in rows if r.actor_id.startswith("deleted:")}
+        assert len(pseudonyms) == 1  # one stable pseudonym, so the trail still hangs together
+        assert any(r.event == "user.deleted" and r.target_id in pseudonyms for r in rows)
+        bobs = [r for r in rows if r.actor_id == str(bob.id)]
+        assert bobs and all(
+            r.actor_email == "bob@example.com" and r.user_agent == "UA-bob" for r in bobs
+        )
+
+
+async def test_the_last_active_admin_cannot_be_deleted(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        a = await q.accounts.create_user(s, email="a@example.com", password=PW, is_admin=True)
+        b = await q.accounts.create_user(s, email="b@example.com", password=PW, is_admin=True)
+        with pytest.raises(Conflict) as err:
+            await q.privacy.delete_user(s, b.id)  # fine: a stays
+            await q.privacy.delete_user(s, a.id)  # now a is the last one
+        assert err.value.code == "last_admin"
+        assert await s.get(User, a.id) is not None
+
+
+async def test_self_deletion_needs_the_password_and_the_code(
+    q, session_factory: Factory, clock
+) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        user = await q.accounts.create_user(
+            s, email="ann@example.com", password=PW, must_change_password=False
+        )
+        login = await q.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
+        principal = await q.sessions.authenticate(s, login.tokens.access_token)
+        with pytest.raises(InvalidCredentials):
+            await q.privacy.delete_self(s, principal, password="wrong wrong wrong")
+        assert await s.get(User, user.id) is not None
+        start = await q.mfa.begin_enrollment(s, principal)
+        await q.mfa.confirm_enrollment(
+            s, principal, pyotp.TOTP(start.secret).at(int(clock().timestamp()))
+        )
+        clock.advance(seconds=30)
+        with pytest.raises(Exception, match="mfa_required"):
+            await q.privacy.delete_self(s, principal, password=PW)
+        await q.privacy.delete_self(
+            s,
+            principal,
+            password=PW,
+            mfa_code=pyotp.TOTP(start.secret).at(int(clock().timestamp())),
+        )
+        assert await s.get(User, user.id) is None
+
+
+async def test_self_deletion_is_throttled(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    q = make_qauth(login_attempts=2)
+    async with session_factory() as s:
+        user = await q.accounts.create_user(
+            s, email="ann@example.com", password=PW, must_change_password=False
+        )
+        login = await q.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
+        principal = await q.sessions.authenticate(s, login.tokens.access_token)
+        for _ in range(2):
+            with pytest.raises(InvalidCredentials):
+                await q.privacy.delete_self(s, principal, password="wrong wrong wrong")
+        with pytest.raises(InvalidCredentials):  # locked: even the right password is refused
+            await q.privacy.delete_self(s, principal, password=PW)
+        assert await s.get(User, user.id) is not None
+
+
+async def test_privacy_endpoints(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    app, _ = build(q, session_factory)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as c:
+        c.q, c.factory = q, session_factory  # type: ignore[attr-defined]
+        await bootstrap(c)
+        admin = await signed_in(c)
+        victim = await make_user(c, "v@example.com", must_change_password=False)
+        mine = await signed_in(c, "v@example.com")
+        export = await c.get("/auth/me/export", headers=bearer(mine))
+        assert export.status_code == 200 and export.json()["profile"]["email"] == "v@example.com"
+        assert (await c.get("/auth/me/export")).status_code == 401
+
+        r = await c.request("DELETE", "/auth/me", headers=bearer(mine), json={"password": PW})
+        assert r.status_code == 403 and r.json()["error"]["code"] == "step_up_required"
+        await c.post("/auth/step-up", headers=bearer(mine), json={"password": PW})
+        wrong = await c.request(
+            "DELETE", "/auth/me", headers=bearer(mine), json={"password": "wrong wrong wrong"}
+        )
+        assert wrong.status_code == 401
+        assert (
+            await c.get("/auth/admin/users/" + str(victim.id) + "/export", headers=bearer(admin))
+        ).json()["error"]["code"] == "step_up_required"
+        await c.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
+        assert (
+            await c.get(f"/auth/admin/users/{victim.id}/export", headers=bearer(admin))
+        ).status_code == 200
+        gone = await c.request("DELETE", "/auth/me", headers=bearer(mine), json={"password": PW})
+        assert gone.status_code == 204
+        assert (await c.get("/auth/me", headers=bearer(mine))).status_code == 401
+        assert (await login(c, "v@example.com")).status_code == 401
+
+        other = await make_user(c, "o@example.com", must_change_password=False)
+        assert (
+            await c.delete(f"/auth/admin/users/{other.id}", headers=bearer(admin))
+        ).status_code == 204
+        me = (await c.get("/auth/me", headers=bearer(admin))).json()["user"]["id"]
+        assert (
+            await c.delete(f"/auth/admin/users/{me}", headers=bearer(admin))
+        ).status_code == 409  # not yourself
