@@ -18,7 +18,7 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `invalid_credentials` | Wrong password, unknown email, disabled, password-less or locked account, wrong MFA code. Deliberately identical for all of them | Show "email or password is incorrect"; honor `Retry-After` |
 | `invalid_token` | Missing, malformed, revoked, wrong-type or unknown token | Try `/auth/refresh` once, then sign in again |
 | `token_expired` | Access token expired | Call `/auth/refresh` |
-| `mfa_required` | The action needs an MFA code and none was sent | Ask for a code and retry |
+| `mfa_required` | The action needs an MFA code (or a security-key step-up) and none was sent | Ask for a code and retry |
 
 ## Authorization (403)
 
@@ -36,10 +36,14 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `cannot_manage_admin` | Only instance admins may act on instance admins |
 | `signup_disabled` | Registration is closed, or the first user already exists |
 | `setup_token_invalid` | Bootstrap needs the configured setup token |
+| `impersonation_disabled`, `impersonation_not_allowed`, `cannot_impersonate_admin` | Support impersonation is off, the caller is not an instance admin, or the target is an admin |
+| `not_while_impersonating` | Account-security actions are refused during an impersonation |
+| `email_not_verified` | Sign-in requires a verified email (only shown after the correct password) |
+| `builtin_role` | A role defined in code cannot be edited or deleted |
 
 ## Not found (404)
 
-`user_not_found`, `session_not_found`, `invitation_not_found`, `token_not_found`. Someone else's session or token looks the same as one that does not exist.
+`user_not_found`, `session_not_found`, `invitation_not_found`, `token_not_found`, `role_not_found`, `provider_not_found`, `security_key_not_found`, `not_available` (email flows when email is not set up). Someone else's session or token looks the same as one that does not exist.
 
 ## Conflict (409)
 
@@ -50,17 +54,28 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `last_admin` | The last active instance admin cannot be disabled or demoted |
 | `cannot_modify_self` | Use the account pages, not the admin endpoints, on yourself |
 | `cannot_retire_active_key` | Rotate keys first |
+| `role_exists`, `provider_exists`, `security_key_exists` | The name or key is already registered |
+| `role_in_use` | A role still has holders (`force` removes the assignments) |
+| `no_sso_provider`, `last_sign_in_method` | Turning off password sign-in, or the last SSO provider, would lock everyone out |
+| `user_disabled`, `not_impersonating` | The target of an impersonation is disabled / you are not impersonating |
+| `too_many_keys` | At most ten security keys per person |
+| `no_security_keys` | The person has no security key to step up with |
 
 ## Invalid input
 
 | Code | Status | Meaning |
 |---|---|---|
+| `link_invalid` | 400 | A verification, reset or confirmation link that is unknown, used or expired |
+| `sso_failed` | 400 | Any problem with a single sign-on attempt (the reason is only in the audit log) |
+| `sso_not_invited` | 403 | The identity provider signed the person in, but they have no account and no invitation |
 | `invitation_invalid` | 400 | Unknown, expired, revoked, used-up or wrongly bound. One answer for all of them |
-| `weak_password` | 422 | `rules` lists the broken rules: `min_length`, `too_long`, `contains_email_name`, `too_common`, `all_same_char` |
-| `invalid_email`, `invalid_code`, `invalid_name`, `invalid_scope`, `invalid_expiry`, `invalid_ttl`, `invalid_max_uses`, `unknown_role`, `password_unchanged` | 422 | The value is not acceptable |
+| `weak_password` | 422 | `rules` lists the broken rules: `min_length`, `too_long`, `contains_email_name`, `too_common`, `all_same_char`, `breached`, `recently_used` |
+| `invalid_email`, `invalid_code`, `invalid_name`, `invalid_scope`, `invalid_expiry`, `invalid_ttl`, `invalid_max_uses`, `invalid_role_name`, `invalid_permission`, `invalid_provider`, `invalid_issuer`, `invalid_smtp_settings`, `invalid_security_key`, `unknown_role`, `password_unchanged`, `reason_required`, `webhook_url_not_allowed`, `webhook_secret_required` | 422 | The value is not acceptable |
+| `smtp_test_failed`, `sso_test_failed`, `webhook_test_failed` | 502 | The test connection failed (`reason` is shown to the admin) |
+| `webauthn_not_configured`, `public_url_required` | 404 / 500 | Security keys or SSO need `public_url` (or explicit WebAuthn settings) |
 | (validation errors) | 422 | FastAPI's standard body for malformed requests, including NUL characters |
 | `rate_limited` | 429 | Too many attempts from this address. Honor `Retry-After` |
 
 ## Server (500)
 
-`secret_unreadable` (the `secret_key` does not match what encrypted the stored value) and `bad_signing_key`. Both mean a configuration problem, not a client mistake.
+`secret_unreadable` (the `secret_key` does not match what encrypted the stored value), `bad_signing_key` and `public_url_required`. These mean a configuration problem, not a client mistake.

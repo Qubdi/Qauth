@@ -66,6 +66,62 @@ QauthConfig(secret_key="...", product="myapp", setup_token="...", trusted_proxie
 |---|---|---|
 | `api_token_prefix` | `"q"` | Tokens look like `q_<prefix>_<secret>`. Change it per product if you want to tell them apart |
 
+## Email (optional)
+
+Email is off until an admin saves SMTP settings (`PUT /auth/admin/email`) and a real test message succeeds, or a mailer is passed to `Qauth(..., mailer=...)`. Without it the email flows return `not_available`.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `public_url` | `None` | Base of the links in emails and of the SSO callback, for example `https://app.example.com`. Also gives the WebAuthn origin |
+| `require_verified_email` | `False` | Refuse sign-in until the address is verified (only when email is on, so enabling SMTP later locks nobody out) |
+| `send_alerts` | `True` | Email "password changed", "MFA changed", "security key added", "new sign-in address", "administrator signed in as you" |
+| `verify_token_hours` | `24` | Life of verification and email-change links |
+| `reset_token_minutes` | `60` | Life of password reset links |
+| `outbox_max_attempts` | `6` | Delivery attempts (with backoff) before a message is marked failed |
+
+Send queued mail with `qauth send-outbox` every minute or so.
+
+## Passwords
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `breached_password_check` | `False` | Ask Have I Been Pwned (only the first five characters of the hash leave the server). Needs network access; unreachable service lets the password through |
+| `password_history` | `0` | Refuse reusing the last N passwords |
+| `password_max_age_days` | `None` | Force a change after this many days |
+
+## Single sign-on (OpenID Connect)
+
+Providers are added by an admin (`/auth/admin/sso-providers`), not in configuration.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `sso_link_by_email` | `True` | An identity provider login links to an existing account when the provider vouches for the email |
+| `allow_private_idp` | `False` | Allow an identity provider (or audit webhook) on a private address |
+| `sso_clock_leeway` | `60` s | Clock difference tolerated on identity tokens |
+
+## Security keys (WebAuthn)
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `webauthn_rp_name` | `"Qauth"` | Name the browser shows |
+| `webauthn_rp_id` | host of `public_url` | Relying party id |
+| `webauthn_origin` | origin of `public_url` | The only origin a key is accepted on |
+
+## Support impersonation
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `impersonation_enabled` | `False` | Let an instance admin sign in as a user for support |
+| `impersonation_ttl` | `1800` s | Hard limit, no refresh |
+
+## Audit sinks
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `allow_private_webhooks` | `False` | Let the audit webhook reach private addresses |
+
+Webhook URL and secret are saved by an admin (`PUT /auth/admin/audit-webhook`); `qauth deliver-audit` sends new events.
+
 ## Redis (optional)
 
 | Setting | Default | Meaning |

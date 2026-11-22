@@ -40,6 +40,8 @@ class Events:
     CREATED_BY_ADMIN = "user.created_by_admin"
     DISABLED = "user.disabled"
     USER_DELETED = "user.deleted"
+    PASSKEY_ADDED = "mfa.security_key_added"
+    PASSKEY_REMOVED = "mfa.security_key_removed"
     SSO_FAILED = "auth.sso_failed"
     SSO_LINKED = "auth.sso_linked"
     SSO_PROVIDER = "sso.provider_changed"

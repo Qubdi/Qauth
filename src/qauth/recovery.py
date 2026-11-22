@@ -315,7 +315,7 @@ class Recovery:
             raise NotFound("user_not_found")
         if not q.hasher.verify_or_dummy(user.password_hash, password):
             raise InvalidCredentials()
-        await q.mfa.require_code(session, user, mfa_code, ctx)
+        await q.mfa.require_code(session, user, mfa_code, ctx, principal)
         if await q.accounts.get_by_email(session, new_email) is not None:
             raise Conflict("email_taken")
         token = await self._new_token(

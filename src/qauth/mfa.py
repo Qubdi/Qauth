@@ -12,7 +12,7 @@ import re
 import secrets
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pyotp
 from sqlalchemy import delete, func, select
@@ -22,7 +22,7 @@ from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError, Conflict, InvalidCredentials, InvalidToken, NotFound
 from .impersonation import forbid_impersonated
-from .models import RecoveryCode, User
+from .models import RecoveryCode, User, WebAuthnCredential
 from .principal import Principal
 from .sessions import LoginResult
 from .tokens import hash_token
@@ -65,7 +65,7 @@ class Mfa:
         """Start setting up an authenticator app. MFA stays off until a code is confirmed."""
         forbid_impersonated(principal)
         user = await self._user(session, principal.user_id)
-        if user.mfa_enabled:
+        if user.mfa_secret_enc is not None:
             raise Conflict("mfa_already_enabled")
         secret = pyotp.random_base32()
         user.mfa_pending_enc = self.q.box.encrypt(secret)
@@ -87,7 +87,7 @@ class Mfa:
         which are shown only now."""
         forbid_impersonated(principal)
         user = await self._user(session, principal.user_id, lock=True)
-        if user.mfa_enabled:
+        if user.mfa_secret_enc is not None:
             raise Conflict("mfa_already_enabled")
         if user.mfa_pending_enc is None:
             raise AuthError("mfa_not_started", status=409)
@@ -178,10 +178,12 @@ class Mfa:
         """Verify a TOTP or recovery code for a user who has MFA on. Returns "totp", "recovery"
         or None. A TOTP code works once (its time step must be newer than the last used one) and
         a recovery code works once. The caller commits."""
-        if not user.mfa_enabled or user.mfa_secret_enc is None:
+        if not user.mfa_enabled:
             return None
         normalized = _NORMALIZE.sub("", code)
         if normalized.isdigit() and len(normalized) == DIGITS:
+            if user.mfa_secret_enc is None:
+                return None  # a security-key-only account has no authenticator app to check
             step = self._match(self.q.box.decrypt(user.mfa_secret_enc), normalized)
             if step is None or step <= user.mfa_last_step:
                 return None
@@ -217,10 +219,24 @@ class Mfa:
         return "recovery"
 
     async def require_code(
-        self, session: AsyncSession, user: User, code: str | None, ctx: RequestContext = NO_CONTEXT
+        self,
+        session: AsyncSession,
+        user: User,
+        code: str | None,
+        ctx: RequestContext = NO_CONTEXT,
+        principal: Principal | None = None,
     ) -> None:
-        """For sensitive actions: when the user has MFA, a valid code must come with the request."""
+        """For sensitive actions: when the user has MFA, a valid code must come with the request.
+        Someone whose only factor is a security key has no code to type, so for them a fresh
+        step-up (which needed their key) stands in, if the caller passes the principal."""
         if not user.mfa_enabled:
+            return
+        if (
+            not code
+            and user.mfa_secret_enc is None
+            and principal is not None
+            and self.q.stepup.is_fresh(principal)
+        ):
             return
         if not code:
             raise AuthError("mfa_required", status=401)
@@ -237,18 +253,29 @@ class Mfa:
         session: AsyncSession,
         *,
         ticket: str,
-        code: str,
+        code: str | None = None,
         ctx: RequestContext = NO_CONTEXT,
+        webauthn: dict[str, Any] | None = None,
     ) -> LoginResult:
-        """Second step of a login: the MFA ticket from the password step plus a code. Only now does
-        a session exist. A ticket works once."""
+        """Second step of a login: the MFA ticket from the password step plus a code (or a signed
+        security-key assertion). Only now does a session exist. A ticket works once."""
         q, cfg = self.q, self.q.config
         claims = await q.keys.verify(session, ticket, typ="mfa")
         user = await session.get(User, uuid.UUID(claims["sub"]), with_for_update=True)
         if user is None or user.status != "active" or not user.mfa_enabled:
             raise InvalidCredentials()
         await self._guard(session, user, ctx)
-        method = await self.check_code(session, user, code, ctx)
+        method: str | None
+        if webauthn is not None:
+            method = "webauthn"
+            try:
+                if "wch" not in claims:
+                    raise InvalidCredentials()
+                await q.passkeys.verify_assertion(session, user, str(claims["wch"]), webauthn)
+            except InvalidCredentials:
+                method = None
+        else:
+            method = await self.check_code(session, user, code or "", ctx)
         if method is None:
             await self._fail(session, user, ctx, "login")
             raise InvalidCredentials()
@@ -294,7 +321,7 @@ class Mfa:
         user = await self._user(session, principal.user_id, lock=True)
         if not user.mfa_enabled:
             raise AuthError("mfa_not_enabled", status=409)
-        await self.require_code(session, user, code, ctx)
+        await self.require_code(session, user, code, ctx, principal)
         codes = await self._new_recovery_codes(session, user.id)
         self.q.audit.write(
             session,
@@ -326,9 +353,12 @@ class Mfa:
         if not q.hasher.verify_or_dummy(user.password_hash, password):
             await self._fail(session, user, ctx, "disable")
             raise InvalidCredentials()
-        await self.require_code(session, user, code, ctx)
+        await self.require_code(session, user, code, ctx, principal)
         self._clear(user)
         await session.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user.id))
+        await session.execute(
+            delete(WebAuthnCredential).where(WebAuthnCredential.user_id == user.id)
+        )
         revoked = await q.sessions.revoke_user_sessions(
             session,
             user.id,
@@ -373,6 +403,9 @@ class Mfa:
                 days=q.config.mfa_grace_days
             )
         await session.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user.id))
+        await session.execute(
+            delete(WebAuthnCredential).where(WebAuthnCredential.user_id == user.id)
+        )
         await q.stores.throttle.reset(session, self._key(user))
         revoked = await q.sessions.revoke_user_sessions(
             session, user.id, "mfa_reset", ctx=ctx, actor=actor, commit=False

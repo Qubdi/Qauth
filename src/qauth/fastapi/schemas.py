@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -12,6 +13,10 @@ def _reject_nul(value: object) -> None:
         raise ValueError("NUL characters are not allowed")
     if isinstance(value, (list, tuple)):
         for item in value:
+            _reject_nul(item)
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _reject_nul(key)
             _reject_nul(item)
 
 
@@ -77,11 +82,14 @@ class LoginOut(BaseModel):
 class MfaRequiredOut(BaseModel):
     status: str = "mfa_required"
     mfa_ticket: str
+    methods: list[str] = Field(default_factory=list)
+    webauthn_options: dict[str, Any] | None = None
 
 
 class MfaVerifyIn(Body):
     ticket: str = Field(max_length=4096)
-    code: str = Field(max_length=64)
+    code: str | None = Field(default=None, max_length=64)
+    webauthn: dict[str, Any] | None = None  # the browser's signed assertion, instead of a code
 
 
 class RefreshIn(Body):
@@ -133,6 +141,8 @@ class DisableMfaIn(Body):
 class StepUpIn(Body):
     password: str = Field(max_length=2048)
     mfa_code: str | None = Field(default=None, max_length=64)
+    webauthn_state: str | None = Field(default=None, max_length=4096)
+    webauthn: dict[str, Any] | None = None
 
 
 class StepUpOut(BaseModel):
@@ -403,3 +413,26 @@ class PasswordLoginIn(Body):
 
 class UrlOut(BaseModel):
     url: str
+
+
+class WebAuthnStateOut(BaseModel):
+    options: dict[str, Any]
+    state: str
+
+
+class WebAuthnRegisterIn(Body):
+    state: str = Field(max_length=4096)
+    credential: dict[str, Any]
+    name: str = Field(default="Security key", max_length=120)
+
+
+class WebAuthnRegisterOut(BaseModel):
+    id: uuid.UUID
+    recovery_codes: list[str] | None = None  # only when this key is the first second factor
+
+
+class WebAuthnKeyOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    created_at: datetime
+    last_used_at: datetime | None
