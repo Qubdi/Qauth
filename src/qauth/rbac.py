@@ -44,7 +44,8 @@ QAUTH_PERMISSIONS: dict[str, str] = {
 class PermissionRegistry:
     def __init__(self) -> None:
         self._permissions: dict[str, str] = {}
-        self._roles: dict[str, set[str]] = {}
+        self._roles: dict[str, set[str]] = {}  # defined in code by products
+        self._custom: dict[str, set[str]] = {}  # created by admins, stored in the database
         self.register("qauth", QAUTH_PERMISSIONS)
         self.set_role("owner", ["*"])
         self.set_role("admin", ["qauth.*"])
@@ -79,13 +80,35 @@ class PermissionRegistry:
             bucket.add(perm)
 
     def roles(self) -> list[str]:
-        return sorted(self._roles)
+        return sorted({*self._roles, *self._custom})
 
     def has_role(self, role: str) -> bool:
+        return role in self._roles or role in self._custom
+
+    def is_builtin(self, role: str) -> bool:
+        """Defined in code (by qauth or a product), so it cannot be edited at runtime."""
         return role in self._roles
 
     def role_patterns(self, role: str) -> frozenset[str]:
-        return frozenset(self._roles.get(role, ()))
+        return frozenset(self._roles.get(role, ())) | frozenset(self._custom.get(role, ()))
+
+    def validate_permissions(self, permissions: Iterable[str]) -> list[str]:
+        """Check names and patterns; returns them sorted and de-duplicated."""
+        clean: set[str] = set()
+        for perm in permissions:
+            if is_pattern(perm):
+                if not _PATTERN.match(perm):
+                    raise RegistryError(f"invalid permission pattern: {perm!r}")
+            elif perm not in self._permissions:
+                raise RegistryError(f"unknown permission {perm!r}")
+            clean.add(perm)
+        return sorted(clean)
+
+    def replace_custom(self, roles: Mapping[str, Iterable[str]]) -> None:
+        """Swap in the admin-defined roles loaded from the database."""
+        self._custom = {
+            name: set(perms) for name, perms in roles.items() if name not in self._roles
+        }
 
     def is_known(self, permission: str) -> bool:
         return permission in self._permissions
@@ -94,4 +117,4 @@ class PermissionRegistry:
         return dict(sorted(self._permissions.items()))
 
     def role_grants(self, roles: Iterable[str], permission: str) -> bool:
-        return matches((p for r in roles for p in self._roles.get(r, ())), permission)
+        return matches((p for r in roles for p in self.role_patterns(r)), permission)

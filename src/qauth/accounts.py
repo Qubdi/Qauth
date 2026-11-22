@@ -223,7 +223,8 @@ class Accounts:
         inv.uses += 1
         session.add(InvitationRedemption(invitation_id=inv.id, user_id=user.id, redeemed_at=now))
         assigned = False
-        if inv.role:
+        await self.q.rbac.sync_roles(session)
+        if inv.role and self.q.registry.has_role(inv.role):
             self.start_mfa_grace(user, inv.role)
             session.add(
                 RoleAssignment(
@@ -529,6 +530,7 @@ class Invitations:
         """Returns the invitation and its link token. The token is shown once; only its hash is
         stored."""
         cfg = self.q.config
+        await self.q.rbac.sync_roles(session)
         if role is not None and not self.q.registry.has_role(role):
             raise AuthError("unknown_role", status=422)
         if not 1 <= max_uses <= 10_000:

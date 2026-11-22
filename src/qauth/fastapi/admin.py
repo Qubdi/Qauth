@@ -313,6 +313,51 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         )
         return Response(status_code=204)
 
+    # --- role definitions ---
+
+    @router.get("/roles")
+    async def list_roles(_: RoleManager, session: SessionDep) -> list[sc.RoleOut]:
+        return [sc.RoleOut(**r) for r in await q.rbac.list_roles(session)]  # type: ignore[arg-type]
+
+    @router.post("/roles", status_code=201)
+    async def create_role(
+        body: sc.RoleIn, manager: RoleManager, session: SessionDep, ctx: CtxDep
+    ) -> sc.RoleOut:
+        await q.rbac.create_role(
+            session,
+            body.name,
+            body.permissions,
+            description=body.description,
+            granter=manager,
+            actor=actor_of(manager),
+            ctx=ctx,
+        )
+        return next(
+            sc.RoleOut(**r) for r in await q.rbac.list_roles(session) if r["name"] == body.name
+        )  # type: ignore[arg-type]
+
+    @router.patch("/roles/{name}")
+    async def update_role(
+        name: str, body: sc.RolePatchIn, manager: RoleManager, session: SessionDep, ctx: CtxDep
+    ) -> sc.RoleOut:
+        await q.rbac.update_role(
+            session,
+            name,
+            permissions=body.permissions,
+            description=body.description,
+            granter=manager,
+            actor=actor_of(manager),
+            ctx=ctx,
+        )
+        return next(sc.RoleOut(**r) for r in await q.rbac.list_roles(session) if r["name"] == name)  # type: ignore[arg-type]
+
+    @router.delete("/roles/{name}", status_code=204)
+    async def delete_role(
+        name: str, manager: RoleManager, session: SessionDep, ctx: CtxDep, force: bool = False
+    ) -> Response:
+        await q.rbac.delete_role(session, name, force=force, actor=actor_of(manager), ctx=ctx)
+        return Response(status_code=204)
+
     # --- audit ---
 
     async def audit_scope_guard(

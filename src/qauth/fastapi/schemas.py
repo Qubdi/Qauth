@@ -317,3 +317,21 @@ class SmtpSettingsOut(BaseModel):
 
 class StatusOut(BaseModel):
     status: str = "ok"
+
+
+class RoleIn(Body):
+    name: str = Field(max_length=64)
+    description: str = Field(default="", max_length=300)
+    permissions: list[str] = Field(default_factory=list, max_length=500)
+
+
+class RolePatchIn(Body):
+    description: str | None = Field(default=None, max_length=300)
+    permissions: list[str] | None = Field(default=None, max_length=500)
+
+
+class RoleOut(BaseModel):
+    name: str
+    builtin: bool
+    description: str
+    permissions: list[str]
