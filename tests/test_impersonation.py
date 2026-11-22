@@ -158,6 +158,7 @@ async def test_account_security_actions_are_refused_while_impersonating(
             "disable MFA": qi.mfa.disable(s, p, password=PW, code="123456"),
             "recovery codes": qi.mfa.regenerate_recovery_codes(s, p, code="123456"),
             "create API token": qi.api_tokens.create(s, p, name="x", scopes=["qauth.audit.read"]),
+            "revoke API token": qi.api_tokens.revoke(s, p, __import__("uuid").uuid4()),
             "sign out everywhere": qi.sessions.logout_all(s, p),
             "revoke a device": qi.sessions.revoke_session(s, p, __import__("uuid").uuid4()),
             "delete account": qi.privacy.delete_self(s, p, password=PW),

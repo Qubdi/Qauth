@@ -50,7 +50,8 @@ class HibpChecker:
                 if self._client is None:
                     await client.aclose()
         except httpx.HTTPError as exc:
-            log.warning("breached-password check unavailable: %s", exc)
+            # only the class: the message holds the request URL, which carries the hash prefix
+            log.warning("breached-password check unavailable: %s", type(exc).__name__)
             return self._fail_closed
         for line in response.text.splitlines():
             found, _, count = line.partition(":")
