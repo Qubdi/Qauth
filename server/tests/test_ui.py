@@ -54,6 +54,10 @@ PAGES = [
     "/account/tokens",
     "/admin",
     "/admin/audit",
+    "/admin/roles",
+    "/admin/settings/email",
+    "/admin/settings/shared-login",
+    "/admin/users/0194c0de-0000-7000-8000-000000000001",
 ]
 
 
@@ -178,10 +182,16 @@ def test_the_scripts_never_write_markup() -> None:
         assert not forbidden.search(path.read_text()), path.name
 
 
-def test_every_script_has_a_licence_header_and_there_are_no_external_urls() -> None:
+def test_every_script_has_a_licence_header_and_nothing_loads_from_elsewhere() -> None:
+    sinks = re.compile(
+        r"(fetch|import|XMLHttpRequest|WebSocket|EventSource|sendBeacon|Worker)\s*\(\s*[\"'`]https?://"
+        r"|\b(src|href|action)\s*[:=]\s*[\"'`]https?://"
+    )
     for path in ASSETS.rglob("*.js"):
         text = path.read_text()
         assert "SPDX-License-Identifier: Apache-2.0" in text.splitlines()[0], path.name
-        assert not re.search(r"https?://(?!www\.w3\.org)", text.replace("http://schemas", "")), (
+        assert not sinks.search(text), (
             path.name
-        )  # nothing loads from elsewhere
+        )  # example addresses in placeholders are fine; loading is not
+    for path in ASSETS.glob("*.css"):
+        assert "url(http" not in path.read_text() and "@import" not in path.read_text(), path.name

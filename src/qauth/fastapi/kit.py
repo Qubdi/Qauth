@@ -73,6 +73,7 @@ def _user_out(user: Any) -> sc.UserOut:
         is_admin=user.is_admin,
         mfa_enabled=user.mfa_enabled,
         must_change_password=user.must_change_password,
+        email_verified=user.email_verified,
     )
 
 
@@ -312,6 +313,8 @@ class AuthKit:
                 mfa_required_for_admins=cfg.mfa_admins_required,
                 email=email,
                 password_reset=email,
+                impersonation=cfg.impersonation_enabled,
+                oidc_provider=cfg.oidc_provider_enabled,
                 sso=[p["slug"] for p in providers],
                 sso_providers=providers,
             )

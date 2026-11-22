@@ -28,7 +28,12 @@ function overview(body) {
   const u = state.me.user;
   mount(body, h("div", { class: "card" },
     h("p", {}, h("strong", {}, u.display_name || u.email)),
-    h("p", {}, u.email, " ", u.is_admin ? h("span", { class: "badge" }, "administrator") : null),
+    h("p", {}, u.email, " ", u.is_admin ? h("span", { class: "badge" }, "administrator") : null, " ",
+      u.email_verified ? h("span", { class: "badge" }, "verified") : h("span", { class: "badge" }, "not verified")),
+    !u.email_verified && state.config?.email ? h("p", {}, h("button", { type: "button", onclick: async (e) => {
+      try { await api("/resend-verification", { method: "POST" }); e.target.textContent = "Verification email sent"; e.target.disabled = true; }
+      catch { e.target.textContent = "Could not send. Try later."; }
+    } }, "Send me the verification email")) : null,
     h("p", {}, "Two-step verification: ", u.mfa_enabled ? "on" : "off"),
     state.me.impersonator_id ? message("error", "An administrator is signed in as you for support.") : null,
     state.me.roles.length ? h("div", {}, h("h2", {}, "Your roles"), h("ul", {}, state.me.roles.map((r) => h("li", {}, `${r.role}${r.scope_id ? ` in ${r.scope_type} ${r.scope_id}` : ""}`)))) : null));
@@ -52,9 +57,23 @@ function security(body, box) {
         field("again", "Repeat the new password", { type: "password", autocomplete: "new-password", required: true }),
         u.mfa_enabled ? field("pwcode", "Authenticator or recovery code", { autocomplete: "one-time-code" }) : null,
         h("p", {}, h("button", { class: "primary", type: "submit" }, "Change password")))),
+    state.config?.email ? h("div", { class: "card" }, h("h2", {}, "Email address"), emailBox(u, pwBox)) : null,
     h("div", { class: "card" }, h("h2", {}, "Two-step verification"), mfaBox),
     h("div", { class: "card" }, h("h2", {}, "Security keys"), keyBox));
   drawMfa(mfaBox); drawKeys(keyBox);
+}
+
+function emailBox(u) {
+  const out = h("div", {});
+  return h("div", {}, out, h("p", {}, "Now: ", h("strong", {}, u.email)),
+    h("form", { onsubmit: action(out, async () => {
+      await api("/email-change", { method: "POST", body: { new_email: v("new-email"), password: v("email-pw"), mfa_code: u.mfa_enabled && v("email-code") ? v("email-code").trim() : undefined } });
+      mount(out, message("ok", "We sent a link to the new address. Your address changes when you open it."));
+    }) },
+      field("new-email", "New email address", { type: "email", autocomplete: "email", required: true }),
+      field("email-pw", "Your password", { type: "password", autocomplete: "current-password", required: true }),
+      u.mfa_enabled ? field("email-code", "Authenticator or recovery code", { autocomplete: "one-time-code" }) : null,
+      h("p", {}, h("button", { type: "submit" }, "Change email address"))));
 }
 
 function recoveryCodes(codes) {
