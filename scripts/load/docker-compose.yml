@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: Apache-2.0
+# Throwaway stack for load tests: the real server image, its own Postgres, optional Redis.
+# Driven by run.sh, which sets the variables. The per-address limits are raised because every
+# virtual user comes from one address; CPU, memory and Redis are the things being measured.
+name: qauth-load
+
+services:
+  db:
+    image: postgres:19
+    environment:
+      POSTGRES_USER: qauth
+      POSTGRES_PASSWORD: ${LOAD_DB_PASSWORD:?run this through run.sh}
+      POSTGRES_DB: qauth
+    shm_size: 256mb
+    command: [postgres, -c, max_connections=200, -c, shared_buffers=256MB]
+    tmpfs: [/var/lib/postgresql]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U qauth -d qauth"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:8
+    profiles: [redis]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  app:
+    build:
+      context: ../..
+      dockerfile: server/Dockerfile
+    image: qauth-server:load
+    depends_on:
+      db: {condition: service_healthy}
+    cpus: ${LOAD_APP_CPUS:-1}
+    mem_limit: ${LOAD_APP_MEM:-1g}
+    memswap_limit: ${LOAD_APP_MEM:-1g}   # no swap: a memory limit means what it says
+    ports: ["127.0.0.1:${LOAD_PORT:-18090}:8080"]
+    environment:
+      QAUTH_DATABASE_URL: postgresql+asyncpg://qauth:${LOAD_DB_PASSWORD}@db:5432/qauth
+      QAUTH_SECRET_KEY: ${LOAD_SECRET_KEY:?run this through run.sh}
+      QAUTH_SETUP_TOKEN: ${LOAD_SETUP_TOKEN:?run this through run.sh}
+      QAUTH_PUBLIC_URL: http://localhost:8080
+      QAUTH_COOKIE_SECURE: "false"
+      QAUTH_REFRESH_IN_BODY: "true"
+      QAUTH_LOG_LEVEL: warning
+      QAUTH_REDIS_URL: ${LOAD_REDIS_URL:-}
+      QAUTH_RATE_LIMIT_PER_MINUTE: "100000000"
+      QAUTH_LOGIN_ATTEMPTS: "100000000"
+      QAUTH_ACCOUNT_CEILING_MULTIPLIER: "1000"
+      QAUTH_MFA_ADMINS_REQUIRED: "false"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/auth/health', timeout=2).status == 200 else 1)"]
+      start_period: 15s
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+  k6:
+    image: grafana/k6:latest
+    profiles: [tools]
+    working_dir: /load
+    volumes: ["./:/load"]
+    environment:
+      BASE_URL: http://app:8080
+      LOAD_PASSWORD: ${LOAD_PASSWORD:-}
+      USERS: ${USERS:-500}
+      THINK: ${THINK:-30}
+      DURATION: ${DURATION:-60s}
+      LOGIN_PCT: ${LOGIN_PCT:-2}
+      ACCOUNTS: ${ACCOUNTS:-1000}
