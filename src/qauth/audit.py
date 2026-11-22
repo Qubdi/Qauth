@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import RequestContext
@@ -229,10 +229,13 @@ class AuditWriter:
         scope_id: str | None = None,
         since: datetime | None = None,
         until: datetime | None = None,
+        project: str | None = None,
         before_id: int | None = None,
         limit: int = 100,
     ) -> list[AuditLog]:
-        """Newest first. Page with `before_id` (the smallest id of the previous page)."""
+        """Newest first. Page with `before_id` (the smallest id of the previous page). `project`
+        (a client_id) gives everything about that project: rows that target it, and role rows
+        whose scope is it (those target the person)."""
         stmt = select(AuditLog).order_by(AuditLog.id.desc()).limit(max(1, min(limit, 1000)))
         for column, value in (
             (AuditLog.event, event),
@@ -244,6 +247,13 @@ class AuditWriter:
         ):
             if value is not None:
                 stmt = stmt.where(column == value)
+        if project is not None:
+            stmt = stmt.where(
+                or_(
+                    AuditLog.target_id == project,
+                    and_(AuditLog.scope_type == "project", AuditLog.scope_id == project),
+                )
+            )
         if since is not None:
             stmt = stmt.where(AuditLog.occurred_at >= since)
         if until is not None:

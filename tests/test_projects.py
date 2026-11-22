@@ -332,3 +332,20 @@ async def test_only_administrators_with_the_settings_permission_may_read_or_chan
             path, headers=bearer(plain), **({"json": body} if body else {})
         )
         assert r.status_code == 403, (method, path)
+
+
+async def test_project_activity_includes_role_changes_in_the_project(idp) -> None:  # type: ignore[no-untyped-def]
+    client, _ = await register(idp)
+    user = await sign_in_here(idp)
+    from qauth import Scope
+
+    async with idp.factory() as s:
+        await idp.q.projects.add_member(s, client.client_id, user.id)
+        await idp.q.rbac.assign(s, user.id, "viewer", Scope("project", client.client_id))
+        await idp.q.rbac.assign(s, user.id, "viewer", Scope("project", "c_other"))
+        await idp.q.rbac.remove(s, user.id, "viewer", Scope("project", client.client_id))
+        rows = await idp.q.audit.query(s, project=client.client_id)
+    events = [(r.event, r.scope_id) for r in rows]
+    assert ("role.assigned", client.client_id) in events
+    assert ("role.removed", client.client_id) in events
+    assert all(scope in ("", client.client_id) for _, scope in events)  # not the other project's

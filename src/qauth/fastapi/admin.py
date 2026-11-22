@@ -603,7 +603,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         before_id: Annotated[int | None, Query(ge=1)] = None,
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
     ) -> sc.AuditPage:
-        rows = await fetch_audit(session, target_id=client_id, before_id=before_id, limit=limit)
+        rows = await fetch_audit(session, project=client_id, before_id=before_id, limit=limit)
         return sc.AuditPage(
             items=[_audit_out(r) for r in rows],
             next_before_id=rows[-1].id if len(rows) == limit else None,
