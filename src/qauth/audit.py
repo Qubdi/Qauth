@@ -3,13 +3,16 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import re
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import RequestContext
@@ -46,6 +49,65 @@ class Events:
     ROLE_ASSIGNED = "role.assigned"
     ROLE_REMOVED = "role.removed"
     KEY_ROTATED = "key.rotated"
+    ADMIN_CHANGED = "user.admin_changed"
+    USER_UPDATED = "user.updated"
+
+
+_HISTORY_EVENTS = (
+    Events.SIGN_IN,
+    Events.SIGN_IN_FAILED,
+    Events.LOCKOUT,
+    Events.LOGOUT,
+    Events.SESSION_REVOKED,
+    Events.REFRESH_REUSE,
+    Events.PASSWORD_CHANGED,
+    Events.PASSWORD_RESET_BY_ADMIN,
+    Events.MFA_ENROLLED,
+    Events.MFA_DISABLED,
+    Events.MFA_RESET,
+    Events.MFA_FAILED,
+    Events.RECOVERY_CODE_USED,
+    Events.STEP_UP,
+)
+
+_CSV_COLUMNS = (
+    "id",
+    "occurred_at",
+    "event",
+    "outcome",
+    "product",
+    "scope_type",
+    "scope_id",
+    "actor_type",
+    "actor_id",
+    "actor_email",
+    "target_type",
+    "target_id",
+    "ip",
+    "user_agent",
+    "request_id",
+    "details",
+)
+
+
+def _csv_safe(value: object) -> str:
+    """Stop spreadsheets from running a cell as a formula (CSV injection)."""
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
+def audit_to_csv(rows: list[AuditLog]) -> str:
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(_CSV_COLUMNS)
+    for r in rows:
+        writer.writerow(
+            [
+                _csv_safe(r.occurred_at.isoformat() if c == "occurred_at" else getattr(r, c))
+                for c in _CSV_COLUMNS
+            ]
+        )
+    return out.getvalue()
 
 
 @dataclass(frozen=True)
@@ -160,6 +222,32 @@ class AuditWriter:
         if before_id is not None:
             stmt = stmt.where(AuditLog.id < before_id)
         return list((await session.execute(stmt)).scalars().all())
+
+    async def history_for_user(
+        self,
+        session: AsyncSession,
+        user_id: uuid.UUID | str,
+        *,
+        before_id: int | None = None,
+        limit: int = 50,
+    ) -> list[AuditLog]:
+        """Security-relevant events about one person: their sign-ins (successful and failed),
+        password and MFA changes, and sessions ended. Newest first."""
+        uid = str(user_id)
+        stmt = (
+            select(AuditLog)
+            .where(
+                or_(AuditLog.actor_id == uid, AuditLog.target_id == uid),
+                AuditLog.event.in_(_HISTORY_EVENTS),
+            )
+            .order_by(AuditLog.id.desc())
+            .limit(max(1, min(limit, 200)))
+        )
+        if before_id is not None:
+            stmt = stmt.where(AuditLog.id < before_id)
+        rows = (await session.execute(stmt)).scalars().all()
+        # a session id is the target of session events; keep only this person's own actions
+        return [r for r in rows if r.target_type != "session" or r.actor_id == uid]
 
     async def purge(self, session: AsyncSession, retention_days: int) -> int:
         """Maintenance job: delete rows older than the retention period. In production this runs
