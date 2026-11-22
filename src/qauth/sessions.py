@@ -17,6 +17,7 @@ from . import events
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError, InvalidCredentials, InvalidToken, NotFound
+from .impersonation import forbid_impersonated
 from .models import AuthSession, KnownAddress, RefreshToken, User
 from .principal import Principal
 from .stores.base import CachedSession
@@ -376,6 +377,8 @@ class Sessions:
 
     def _session_problem(self, sess: AuthSession, user: User, now: datetime) -> str | None:
         cfg = self.q.config
+        if sess.expires_at is not None and now >= sess.expires_at:
+            return "expired"
         if user.status != "active":
             return "user_disabled"
         if sess.sv != user.session_version:
@@ -436,6 +439,7 @@ class Sessions:
             display_name=user.display_name,
             session_id=sess.id if sess else None,
             step_up_at=sess.step_up_at if sess else None,
+            impersonator_id=sess.impersonator_id if sess else None,
             mfa_enabled=user.mfa_enabled,
             must_change_password=user.must_change_password,
             restricted=restricted,
@@ -577,6 +581,7 @@ class Sessions:
     async def logout_all(
         self, session: AsyncSession, principal: Principal, *, ctx: RequestContext = NO_CONTEXT
     ) -> None:
+        forbid_impersonated(principal)
         await self.revoke_user_sessions(
             session,
             principal.user_id,
@@ -602,6 +607,7 @@ class Sessions:
         ctx: RequestContext = NO_CONTEXT,
     ) -> None:
         """Sign out one of the caller's own devices. Someone else's session looks like not-found."""
+        forbid_impersonated(principal)
         sess = await session.get(AuthSession, session_id)
         if sess is None or sess.user_id != principal.user_id:
             raise NotFound("session_not_found")

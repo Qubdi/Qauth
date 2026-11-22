@@ -22,4 +22,5 @@ class Principal:
     step_up_at: datetime | None = None  # when this session last re-entered its credentials
     mfa_enabled: bool = False
     must_change_password: bool = False
+    impersonator_id: uuid.UUID | None = None  # an admin acting as this user (support)
     restricted: bool = False  # signed in, but must enroll MFA before anything else

@@ -13,6 +13,7 @@ from . import events
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import InvalidCredentials, NotFound
+from .impersonation import forbid_impersonated
 from .models import (
     ApiToken,
     AuditLog,
@@ -138,6 +139,7 @@ class Privacy:
         ctx: RequestContext = NO_CONTEXT,
     ) -> None:
         """A person erases their own account: password (throttled) and, with MFA, a code."""
+        forbid_impersonated(principal)
         q, cfg = self.q, self.q.config
         user = await session.get(User, principal.user_id, with_for_update=True)
         if user is None:

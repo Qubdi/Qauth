@@ -21,6 +21,7 @@ from ..audit import Actor
 from ..authz import INSTANCE, Scope
 from ..config import RequestContext
 from ..errors import AuthError, Forbidden, InvalidToken
+from ..impersonation import forbid_impersonated
 from ..principal import Principal
 from ..sessions import LoginResult
 from . import schemas as sc
@@ -416,6 +417,7 @@ class AuthKit:
                     for a in assignments
                 ],
                 step_up_fresh=q.stepup.is_fresh(principal),
+                impersonator_id=principal.impersonator_id,
             )
 
         @router.post("/logout-all", status_code=204)
@@ -482,6 +484,7 @@ class AuthKit:
         @router.get("/me/export")
         async def export_me(principal: UserSession, session: SessionDep) -> dict[str, Any]:
             """Everything qauth holds about the caller, as JSON."""
+            forbid_impersonated(principal)
             return await q.privacy.export_user(session, principal.user_id)
 
         @router.delete("/me", status_code=204)
@@ -500,6 +503,14 @@ class AuthKit:
             reply = Response(status_code=204)
             kit._clear_cookies(request, reply)
             return reply
+
+        @router.post("/impersonation/stop", status_code=204)
+        async def stop_impersonation(
+            principal: UserSession, session: SessionDep, ctx: CtxDep
+        ) -> Response:
+            """End the support session you are in (it also ends by itself at its time limit)."""
+            await q.impersonation.stop(session, principal, ctx=ctx)
+            return Response(status_code=204)
 
         @router.post("/step-up")
         async def step_up(

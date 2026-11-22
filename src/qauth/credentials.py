@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError, InvalidCredentials, NotFound, WeakPassword
+from .impersonation import forbid_impersonated
 from .models import PasswordHistory, User
 from .principal import Principal
 
@@ -76,6 +77,7 @@ class Credentials:
     ) -> None:
         """Change your own password. Needs the current one, which is throttled, so a stolen
         session cannot be used to guess it. All other sessions end in the same transaction."""
+        forbid_impersonated(principal)
         q, cfg = self.q, self.q.config
         now = q.clock()
         key = f"pwchange:{principal.user_id.hex}"
