@@ -119,6 +119,20 @@ async def _command(q: Qauth, session: AsyncSession, args: argparse.Namespace) ->
     elif args.command == "send-outbox":
         sent, failed = await q.email.process(session, limit=args.limit)
         print(f"sent {sent} message(s), {failed} failed this pass")
+    elif args.command == "deliver-audit":
+        total = 0
+        while True:  # keep going until the sinks have caught up or one is failing
+            results = await q.sinks.deliver(session, batch=args.batch)
+            moved = sum(r.delivered for r in results.values())
+            total += moved
+            if moved == 0 or any(r.error for r in results.values()):
+                break
+        errors = {n: r.error for n, r in results.items() if r.error}
+        print(
+            f"delivered {total} event(s) to {len(results)} sink(s)"
+            + (f"; failing: {errors}" if errors else "")
+        )
+        return 1 if errors else 0
     elif args.command == "retire-keys":
         ring = await q.keys.ring(session)
         old = [k for k in ring.keys if k != ring.active]
@@ -179,6 +193,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--retire-old", action="store_true", help="also remove the previous keys")
     p = sub.add_parser("send-outbox", help="send queued email (run it every minute or so)")
     p.add_argument("--limit", type=int, default=50)
+    p = sub.add_parser("deliver-audit", help="send new audit events to the configured sinks")
+    p.add_argument("--batch", type=int, default=200)
     sub.add_parser(
         "retire-keys", help="remove the inactive signing keys once their tokens have expired"
     )

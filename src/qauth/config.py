@@ -75,6 +75,7 @@ class QauthConfig:
     password_max_age_days: int | None = None  # force a change after this long (None = never)
 
     audit_retention_days: int = 365
+    allow_private_webhooks: bool = False  # let the audit webhook reach private network addresses
     clock: Callable[[], datetime] = field(default=utcnow, repr=False)
 
     def __post_init__(self) -> None:

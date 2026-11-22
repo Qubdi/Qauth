@@ -1,0 +1,353 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Send the audit log to other systems (a webhook, syslog) with at-least-once, in-order delivery.
+
+The audit table is the single source. Each sink keeps a cursor (`qauth_sink_state.last_id`) that
+only moves forward after a successful delivery, so a failing sink never loses events and never
+blocks the others. A receiver may see an event twice after a failure: de-duplicate on `id`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import ipaddress
+import json
+import socket
+import uuid
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Protocol
+from urllib.parse import urlsplit
+
+import httpx
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
+from .config import RequestContext
+from .errors import AuthError
+from .models import AuditLog, InstanceSetting, SinkState
+
+if TYPE_CHECKING:
+    from .app import Qauth
+
+WEBHOOK_SETTING = "audit_webhook"
+WEBHOOK_SINK = "webhook"
+
+
+def row_to_dict(row: AuditLog) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "occurred_at": row.occurred_at.isoformat(),
+        "event": row.event,
+        "outcome": row.outcome,
+        "product": row.product,
+        "scope_type": row.scope_type,
+        "scope_id": row.scope_id,
+        "actor_type": row.actor_type,
+        "actor_id": row.actor_id,
+        "actor_email": row.actor_email,
+        "target_type": row.target_type,
+        "target_id": row.target_id,
+        "ip": row.ip,
+        "user_agent": row.user_agent,
+        "request_id": row.request_id,
+        "details": row.details,
+    }
+
+
+class AuditSink(Protocol):
+    name: str
+
+    async def send(self, events: list[dict[str, Any]]) -> None:
+        """Deliver the batch or raise (the batch is then retried later)."""
+
+
+async def ensure_public_host(host: str, *, allow_private: bool = False) -> None:
+    """Refuse addresses on the private network, so a webhook cannot be used to reach internal
+    services (SSRF). Checked when the webhook is saved and again before every delivery."""
+    if allow_private:
+        return
+    bad = AuthError("webhook_url_not_allowed", status=422)
+    if not host or host.lower() in {"localhost", "localhost.localdomain"}:
+        raise bad
+    try:
+        addresses = [ipaddress.ip_address(host)]
+    except ValueError:
+        try:
+            infos = await asyncio.get_running_loop().getaddrinfo(host, None)
+        except OSError as exc:
+            raise bad from exc
+        addresses = [ipaddress.ip_address(info[4][0]) for info in infos]
+    if not addresses or not all(a.is_global for a in addresses):
+        raise bad
+
+
+def validate_webhook_url(url: str) -> str:
+    parts = urlsplit(url)
+    if parts.scheme not in ("https", "http") or not parts.hostname or parts.username:
+        raise AuthError("webhook_url_not_allowed", status=422)
+    return url
+
+
+class WebhookSink:
+    """POSTs `{"events": [...]}` as JSON, signed: `X-Qauth-Signature: sha256=<hmac of the body>`."""
+
+    def __init__(
+        self,
+        url: str,
+        secret: str,
+        *,
+        name: str = WEBHOOK_SINK,
+        client: httpx.AsyncClient | None = None,
+        allow_private: bool = False,
+        timeout: float = 10.0,
+    ) -> None:
+        self.name, self.url, self._secret = name, validate_webhook_url(url), secret
+        self._client, self._allow_private, self._timeout = client, allow_private, timeout
+
+    @staticmethod
+    def sign(secret: str, body: bytes) -> str:
+        return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+    async def send(self, events: list[dict[str, Any]]) -> None:
+        host = urlsplit(self.url).hostname or ""
+        await ensure_public_host(host, allow_private=self._allow_private)
+        body = json.dumps({"events": events}, separators=(",", ":")).encode()
+        headers = {
+            "Content-Type": "application/json",
+            "X-Qauth-Signature": self.sign(self._secret, body),
+            "X-Qauth-Delivery": uuid.uuid4().hex,
+        }
+        client = self._client or httpx.AsyncClient()
+        try:
+            # redirects are not followed: a 302 could point at an internal address
+            response = await client.post(
+                self.url,
+                content=body,
+                headers=headers,
+                timeout=self._timeout,
+                follow_redirects=False,
+            )
+            response.raise_for_status()
+        finally:
+            if self._client is None:
+                await client.aclose()
+
+
+class SyslogSink:
+    """RFC 5424 lines over UDP or TCP (octet-counted)."""
+
+    def __init__(
+        self,
+        host: str,
+        port: int = 514,
+        *,
+        protocol: str = "udp",
+        facility: int = 13,
+        hostname: str | None = None,
+        name: str = "syslog",
+    ) -> None:
+        self.name, self.host, self.port, self.protocol = name, host, port, protocol
+        self.facility, self.hostname = facility, hostname or socket.gethostname()
+
+    def format(self, event: dict[str, Any]) -> str:
+        severity = 4 if event["outcome"] == "failure" else 6  # warning / informational
+        pri = self.facility * 8 + severity
+        payload = json.dumps(event, separators=(",", ":"))
+        return (
+            f"<{pri}>1 {event['occurred_at']} {self.hostname} qauth - {event['event']} - {payload}"
+        )
+
+    def _send_blocking(self, lines: list[str]) -> None:
+        if self.protocol == "udp":
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                for line in lines:
+                    sock.sendto(line.encode()[:60000], (self.host, self.port))
+            return
+        with socket.create_connection((self.host, self.port), timeout=10) as sock:
+            for line in lines:
+                data = line.encode()
+                sock.sendall(f"{len(data)} ".encode() + data)
+
+    async def send(self, events: list[dict[str, Any]]) -> None:
+        await asyncio.to_thread(self._send_blocking, [self.format(e) for e in events])
+
+
+class MemorySink:
+    def __init__(self, name: str = "memory") -> None:
+        self.name = name
+        self.received: list[dict[str, Any]] = []
+        self.fail = False
+
+    async def send(self, events: list[dict[str, Any]]) -> None:
+        if self.fail:
+            raise RuntimeError("sink is down")
+        self.received.extend(events)
+
+
+@dataclass
+class DeliveryResult:
+    delivered: int = 0
+    error: str = ""
+
+
+class AuditSinks:
+    def __init__(self, q: Qauth) -> None:
+        self.q = q
+        self._sinks: list[AuditSink] = []
+
+    def add(self, sink: AuditSink) -> None:
+        """Register a sink in code (a webhook can also be configured by an admin)."""
+        self._sinks.append(sink)
+
+    # ---- the admin-configured webhook ----
+
+    async def webhook_settings(self, session: AsyncSession) -> dict[str, Any]:
+        row = await session.get(InstanceSetting, WEBHOOK_SETTING)
+        value = dict(row.value) if row else {}
+        return {
+            "url": value.get("url"),
+            "enabled": bool(value.get("enabled")),
+            "secret_set": bool(value.get("secret_enc")),
+        }
+
+    async def configure_webhook(
+        self,
+        session: AsyncSession,
+        *,
+        url: str,
+        secret: str | None = None,
+        enabled: bool = True,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> None:
+        validate_webhook_url(url)
+        await ensure_public_host(
+            urlsplit(url).hostname or "", allow_private=self.q.config.allow_private_webhooks
+        )
+        row = await session.get(InstanceSetting, WEBHOOK_SETTING)
+        previous = dict(row.value) if row else {}
+        secret_enc = self.q.box.encrypt(secret) if secret else previous.get("secret_enc", "")
+        if not secret_enc:
+            raise AuthError("webhook_secret_required", status=422)
+        value = {"url": url, "secret_enc": secret_enc, "enabled": enabled}
+        if row is None:
+            session.add(InstanceSetting(key=WEBHOOK_SETTING, value=value))
+        else:
+            row.value = value
+        self.q.audit.write(
+            session,
+            Events.SINK_SETTINGS,
+            actor=actor,
+            ctx=ctx,
+            details={"sink": WEBHOOK_SINK, "url": url, "enabled": enabled},
+        )
+        await session.commit()
+
+    async def remove_webhook(
+        self, session: AsyncSession, *, actor: Actor = NO_ACTOR, ctx: RequestContext = NO_CONTEXT
+    ) -> None:
+        row = await session.get(InstanceSetting, WEBHOOK_SETTING)
+        if row is not None:
+            await session.delete(row)
+            self.q.audit.write(
+                session,
+                Events.SINK_SETTINGS,
+                actor=actor,
+                ctx=ctx,
+                details={"sink": WEBHOOK_SINK, "removed": True},
+            )
+        await session.commit()
+
+    async def _configured(self, session: AsyncSession) -> list[AuditSink]:
+        sinks = list(self._sinks)
+        row = await session.get(InstanceSetting, WEBHOOK_SETTING)
+        if row is not None and row.value.get("enabled"):
+            sinks.append(
+                WebhookSink(
+                    row.value["url"],
+                    self.q.box.decrypt(row.value["secret_enc"]),
+                    allow_private=self.q.config.allow_private_webhooks,
+                )
+            )
+        return sinks
+
+    async def test_webhook(self, session: AsyncSession) -> None:
+        row = await session.get(InstanceSetting, WEBHOOK_SETTING)
+        if row is None:
+            raise AuthError("not_available", status=404)
+        sink = WebhookSink(
+            row.value["url"],
+            self.q.box.decrypt(row.value["secret_enc"]),
+            allow_private=self.q.config.allow_private_webhooks,
+        )
+        try:
+            await sink.send(
+                [
+                    {
+                        "id": 0,
+                        "event": "audit.test",
+                        "occurred_at": self.q.clock().isoformat(),
+                        "outcome": "success",
+                    }
+                ]
+            )
+        except Exception as exc:
+            raise AuthError("webhook_test_failed", status=502, reason=str(exc)[:200]) from exc
+
+    # ---- delivery ----
+
+    async def deliver(
+        self, session: AsyncSession, *, batch: int = 200, backfill: bool = True
+    ) -> dict[str, DeliveryResult]:
+        """One pass: send up to `batch` new events to every sink. A sink that fails keeps its
+        place and is retried on the next pass. With `backfill=False` a new sink starts at the
+        current end of the log instead of replaying history."""
+        results: dict[str, DeliveryResult] = {}
+        for sink in await self._configured(session):
+            result = results.setdefault(sink.name, DeliveryResult())
+            state = (
+                await session.execute(
+                    select(SinkState).where(SinkState.name == sink.name).with_for_update()
+                )
+            ).scalar_one_or_none()
+            if state is None:
+                start = (
+                    0
+                    if backfill
+                    else (await session.execute(select(func.max(AuditLog.id)))).scalar() or 0
+                )
+                state = SinkState(name=sink.name, last_id=start, updated_at=self.q.clock())
+                session.add(state)
+                await session.flush()
+            rows = (
+                (
+                    await session.execute(
+                        select(AuditLog)
+                        .where(AuditLog.id > state.last_id)
+                        .order_by(AuditLog.id)
+                        .limit(batch)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if rows:
+                try:
+                    await sink.send([row_to_dict(r) for r in rows])
+                except Exception as exc:  # noqa: BLE001  (any failure means "retry this batch later")
+                    state.last_error = str(exc)[:500]
+                    result.error = state.last_error
+                else:
+                    state.last_id, state.last_error = rows[-1].id, ""
+                    result.delivered = len(rows)
+            state.updated_at = self.q.clock()
+            await session.commit()
+        return results
+
+    async def lag(self, session: AsyncSession) -> dict[str, int]:
+        """How many events each sink still has to receive (for monitoring)."""
+        newest = (await session.execute(select(func.max(AuditLog.id)))).scalar() or 0
+        rows = await session.execute(select(SinkState.name, SinkState.last_id))
+        return {name: max(0, newest - last) for name, last in rows.all()}

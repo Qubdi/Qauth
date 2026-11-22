@@ -335,3 +335,15 @@ class RoleOut(BaseModel):
     builtin: bool
     description: str
     permissions: list[str]
+
+
+class WebhookIn(Body):
+    url: str = Field(max_length=1000)
+    secret: str | None = Field(default=None, max_length=512)  # omit to keep the saved one
+    enabled: bool = True
+
+
+class WebhookOut(BaseModel):
+    url: str | None = None
+    enabled: bool = False
+    secret_set: bool = False
