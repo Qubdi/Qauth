@@ -15,4 +15,4 @@ sleep 2
 docker run --rm --network qauth-net -v "$PWD":/app -w /app \
   -e QAUTH_TEST_POSTGRES_URL=postgresql+asyncpg://postgres:qauth@qauth-pg:5432/qauth \
   -e QAUTH_TEST_REDIS_URL=redis://qauth-redis:6379/0 \
-  qauth-dev sh -c 'ruff check src tests && pytest "$@"' sh "$@"
+  qauth-dev sh -c 'ruff check src tests server scripts && pytest "$@"' sh "$@"

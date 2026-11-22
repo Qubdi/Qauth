@@ -1,0 +1,142 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Settings from the environment.
+
+Every `QauthConfig` field can be set as `QAUTH_<FIELD>` (for example `QAUTH_SECRET_KEY`,
+`QAUTH_PUBLIC_URL`, `QAUTH_REDIS_URL`, `QAUTH_TRUSTED_PROXIES=10.0.0.0/8,192.168.0.0/16`). Any
+variable also accepts `QAUTH_<NAME>_FILE`, which names a file holding the value (Docker secrets).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import os
+import types
+import typing
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+from qauth import QauthConfig
+
+SERVER_ONLY = {
+    "DATABASE_URL",
+    "HOST",
+    "PORT",
+    "AUTO_MIGRATE",
+    "BACKGROUND",
+    "COOKIE_SECURE",
+    "REFRESH_IN_BODY",
+    "LOG_LEVEL",
+    "UI",
+    "PREFIX",
+}
+SKIP = {"clock"}
+TRUE, FALSE = {"1", "true", "yes", "on"}, {"0", "false", "no", "off"}
+
+
+class SettingsError(ValueError):
+    """The environment is wrong. The message says which variable and why."""
+
+
+def _read(env: Mapping[str, str], name: str) -> str | None:
+    key = f"QAUTH_{name}"
+    if f"{key}_FILE" in env:
+        try:
+            with open(env[f"{key}_FILE"], encoding="utf-8") as handle:
+                return handle.read().strip()
+        except OSError as exc:
+            raise SettingsError(
+                f"{key}_FILE: cannot read {env[f'{key}_FILE']}: {exc.strerror}"
+            ) from exc
+    return env.get(key)
+
+
+def _bool(name: str, raw: str) -> bool:
+    value = raw.strip().lower()
+    if value in TRUE:
+        return True
+    if value in FALSE:
+        return False
+    raise SettingsError(f"QAUTH_{name}: expected true or false, got {raw!r}")
+
+
+def _coerce(name: str, raw: str, annotation: object) -> object:
+    """Turn a string into the type of the config field."""
+    origin = typing.get_origin(annotation)
+    args = [a for a in typing.get_args(annotation) if a is not type(None)]
+    if origin in (typing.Union, types.UnionType):
+        if raw.strip().lower() in {"", "none", "null"}:
+            return None
+        return _coerce(name, raw, args[0])
+    if annotation is bool:
+        return _bool(name, raw)
+    try:
+        if annotation is int:
+            return int(raw)
+        if annotation is float:
+            return float(raw)
+    except ValueError as exc:
+        raise SettingsError(f"QAUTH_{name}: expected a number, got {raw!r}") from exc
+    if origin in (tuple, frozenset):
+        items = [part.strip() for part in raw.split(",") if part.strip()]
+        return tuple(items) if origin is tuple else frozenset(items)
+    return raw
+
+
+@dataclass
+class Settings:
+    config: QauthConfig
+    database_url: str
+    host: str = "0.0.0.0"
+    port: int = 8080
+    auto_migrate: bool = True
+    background: bool = True
+    cookie_secure: bool = True
+    refresh_in_body: bool = False
+    log_level: str = "info"
+    ui: bool = True
+    prefix: str = "/auth"
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
+        env = os.environ if env is None else env
+        hints = typing.get_type_hints(QauthConfig)
+        values: dict[str, object] = {}
+        for field in dataclasses.fields(QauthConfig):
+            if field.name in SKIP:
+                continue
+            raw = _read(env, field.name.upper())
+            if raw is not None:
+                values[field.name] = _coerce(field.name.upper(), raw, hints[field.name])
+        known = {
+            f.name.upper() for f in dataclasses.fields(QauthConfig) if f.name not in SKIP
+        } | SERVER_ONLY
+        for key in env:
+            if key.startswith("QAUTH_"):
+                name = key[6:].removesuffix("_FILE")
+                if name not in known:
+                    raise SettingsError(f"{key}: unknown setting (a typo?)")
+        if "secret_key" not in values:
+            raise SettingsError("QAUTH_SECRET_KEY (or QAUTH_SECRET_KEY_FILE) is required")
+        database_url = _read(env, "DATABASE_URL")
+        if not database_url:
+            raise SettingsError("QAUTH_DATABASE_URL (or QAUTH_DATABASE_URL_FILE) is required")
+        try:
+            config = QauthConfig(**values)  # type: ignore[arg-type]
+        except ValueError as exc:
+            raise SettingsError(str(exc)) from exc
+        extra: dict[str, object] = {}
+        for attr, annotation in (
+            ("host", str),
+            ("port", int),
+            ("auto_migrate", bool),
+            ("background", bool),
+            ("cookie_secure", bool),
+            ("refresh_in_body", bool),
+            ("log_level", str),
+            ("ui", bool),
+            ("prefix", str),
+        ):
+            raw = _read(env, attr.upper())
+            if raw is not None:
+                extra[attr] = _coerce(attr.upper(), raw, annotation)
+        return cls(config=config, database_url=database_url, **extra)  # type: ignore[arg-type]

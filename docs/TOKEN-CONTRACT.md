@@ -16,7 +16,7 @@ Header:
 |---|---|
 | `alg` | `EdDSA`. Anything else must be rejected (`none`, `HS*`, `RS*`, `ES*`) |
 | `kid` | Key id, used to pick the public key from the JWKS |
-| `typ` | not used |
+| `typ` | not used (the *claim* `typ` in the payload, below, is what matters) |
 
 Claims:
 
@@ -44,11 +44,12 @@ There are no roles, e-mail or permissions in the token, because they change whil
 ### What a verifier must do
 
 1. Split the token; read the header. Reject unless `alg` is exactly `EdDSA`.
-2. Look up `kid` in the cached key set. If it is not there, fetch the key set again **once** (keys rotate) and look again; if it is still missing, reject.
+2. Look up `kid` in the cached key set. If it is not there, fetch the key set again **once** (keys rotate) and look again; if it is still missing, reject. Limit forced refetches to **one every 5 seconds**, so a flood of tokens with random `kid`s cannot make you hammer qauth.
 3. Verify the signature.
-4. Check `iss` equals the expected issuer, `typ` equals `access`, and `sub` is present.
-5. Check `exp` is in the future and `iat` is not in the future, with at most **30 seconds** of clock leeway.
-6. Cache the key set for at most 10 minutes. Never cache a rejection of a valid token for longer than one retry.
+4. Check `iss` equals the expected issuer, `typ` equals `access`, and `sub` is present. (`sid`, `sv` and `jti` are always there but a verifier need not check them.)
+5. Check `exp` is in the future and `iat` is present and not in the future, with at most **30 seconds** of clock leeway. A token without `iat` is rejected.
+6. Cache the key set for at most 10 minutes, and never serve a key set older than that, even if qauth is unreachable.
+7. If the key set cannot be fetched at all, **fail closed** but report it as a server-side problem (`503`/`500`), not as `401`: the caller's token may be fine, and answering `401` would hide an outage and make clients sign out.
 
 Reject on any failure. Return the same `401` for all of them: do not tell the caller which check failed.
 
@@ -93,7 +94,7 @@ Answer for a valid token:
 - `imp` appears only during impersonation.
 - Answer for anything not valid right now (expired, revoked, owner disabled, wrong type, garbage, a refresh token): exactly `{"active": false}` with status `200`. No reason is ever given.
 
-A wrong or missing secret gives `401 {"error": {"code": "invalid_token"}}`. Repeated wrong secrets from one address are throttled (`429`, with `Retry-After`).
+Status codes: `200` (valid or `active:false`), `401` wrong or missing secret (`{"error": {"code": "invalid_token"}}`), `404` introspection is not enabled on this instance, `429` too many wrong secrets from one address (with `Retry-After`). Treat any other status or a malformed body as "qauth is unavailable" and fail closed. Never put the secret in a log line or an error message.
 
 Roles and permissions: qauth owns identity and which role someone holds at which scope. **Your product** decides what each role may do (the permission names it registered with qauth, or its own rules). Resolve "may this person do X here" from `roles` with your own mapping.
 
@@ -108,4 +109,8 @@ A verifier library should have a test for each of these:
 - accepts a freshly issued token;
 - rejects: `alg=none`; `HS256` signed with the public key bytes; an unknown `kid` (after one refresh); a bad signature; wrong `iss`; `typ` other than `access`; expired; issued in the future beyond leeway; missing `sub`;
 - follows a key rotation (new `kid` appears) with one extra fetch;
-- does not fetch the key set on every request.
+- does not fetch the key set on every request;
+- limits forced refetches under a flood of unknown `kid`s;
+- reports an unreachable key set as an outage, not as `401`.
+
+The TypeScript package in `clients/typescript` passes all of these, including a test that verifies tokens made by the real qauth library (`scripts/gen_ts_fixtures.py` regenerates those fixtures).

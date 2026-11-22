@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: Apache-2.0
+import pytest
+from qauth_server.settings import Settings, SettingsError
+
+SECRET = "s" * 40
+BASE = {"QAUTH_SECRET_KEY": SECRET, "QAUTH_DATABASE_URL": "postgresql+asyncpg://u:p@db/qauth"}
+
+
+def load(**extra: str) -> Settings:
+    return Settings.from_env({**BASE, **extra})
+
+
+def test_minimal_environment_uses_safe_defaults() -> None:
+    s = load()
+    assert s.config.secret_key == SECRET and s.config.signup_mode == "invite_only"
+    assert s.database_url.startswith("postgresql+asyncpg://")
+    assert (s.cookie_secure, s.auto_migrate, s.background, s.ui, s.port, s.prefix) == (
+        True,
+        True,
+        True,
+        True,
+        8080,
+        "/auth",
+    )
+    assert s.config.redis_url is None and s.config.setup_token is None
+
+
+def test_every_config_field_is_settable_with_the_right_type() -> None:
+    s = load(
+        QAUTH_PUBLIC_URL="https://app.example.com",
+        QAUTH_ACCESS_TTL="300",
+        QAUTH_MFA_ADMINS_REQUIRED="false",
+        QAUTH_TRUSTED_PROXIES="10.0.0.0/8, 192.168.0.0/16",
+        QAUTH_MFA_REQUIRED_ROLES="owner,admin,billing",
+        QAUTH_MAX_SESSIONS="3",
+        QAUTH_REDIS_COOLDOWN="2.5",
+        QAUTH_PASSWORD_MAX_AGE_DAYS="90",
+        QAUTH_REDIS_URL="redis://redis:6379/0",
+        QAUTH_SETUP_TOKEN="a-long-setup-token",
+    )
+    c = s.config
+    assert (
+        c.public_url == "https://app.example.com"
+        and c.access_ttl == 300
+        and c.mfa_admins_required is False
+    )
+    assert c.trusted_proxies == ("10.0.0.0/8", "192.168.0.0/16")
+    assert c.mfa_required_roles == frozenset({"owner", "admin", "billing"})
+    assert c.max_sessions == 3 and c.redis_cooldown == 2.5 and c.password_max_age_days == 90
+    assert c.redis_url == "redis://redis:6379/0" and c.setup_token == "a-long-setup-token"
+
+
+def test_optional_values_can_be_cleared() -> None:
+    assert load(QAUTH_MAX_SESSIONS="none").config.max_sessions is None
+    assert load(QAUTH_SETUP_TOKEN="").config.setup_token is None
+
+
+def test_server_only_settings() -> None:
+    s = load(
+        QAUTH_HOST="127.0.0.1",
+        QAUTH_PORT="9000",
+        QAUTH_AUTO_MIGRATE="no",
+        QAUTH_BACKGROUND="0",
+        QAUTH_COOKIE_SECURE="false",
+        QAUTH_REFRESH_IN_BODY="yes",
+        QAUTH_UI="off",
+        QAUTH_LOG_LEVEL="debug",
+        QAUTH_PREFIX="/id",
+    )
+    assert (s.host, s.port, s.auto_migrate, s.background, s.cookie_secure) == (
+        "127.0.0.1",
+        9000,
+        False,
+        False,
+        False,
+    )
+    assert (s.refresh_in_body, s.ui, s.log_level, s.prefix) == (True, False, "debug", "/id")
+
+
+def test_secrets_can_come_from_files(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    secret, db = tmp_path / "secret", tmp_path / "db"
+    secret.write_text(SECRET + "\n")
+    db.write_text("sqlite+aiosqlite:///x.db\n")
+    s = Settings.from_env(
+        {"QAUTH_SECRET_KEY_FILE": str(secret), "QAUTH_DATABASE_URL_FILE": str(db)}
+    )
+    assert (
+        s.config.secret_key == SECRET and s.database_url == "sqlite+aiosqlite:///x.db"
+    )  # trailing newline stripped
+
+
+@pytest.mark.parametrize(
+    ("env", "message"),
+    [
+        ({"QAUTH_DATABASE_URL": "x"}, "QAUTH_SECRET_KEY"),
+        ({"QAUTH_SECRET_KEY": SECRET}, "QAUTH_DATABASE_URL"),
+        ({**BASE, "QAUTH_SECRET_KEY": "short"}, "at least 16"),
+        ({**BASE, "QAUTH_ACCESS_TTL": "ten minutes"}, "QAUTH_ACCESS_TTL: expected a number"),
+        ({**BASE, "QAUTH_COOKIE_SECURE": "maybe"}, "QAUTH_COOKIE_SECURE: expected true or false"),
+        ({**BASE, "QAUTH_SIGNUP_MODE": "open"}, "signup_mode"),
+        ({**BASE, "QAUTH_SECRT_KEY": "typo"}, "QAUTH_SECRT_KEY: unknown setting"),
+        ({**BASE, "QAUTH_CLOCK": "x"}, "unknown setting"),
+        ({**BASE, "QAUTH_SECRET_KEY_FILE": "/nonexistent/secret"}, "cannot read"),
+    ],
+)
+def test_mistakes_are_reported_by_name(env: dict[str, str], message: str) -> None:
+    with pytest.raises(SettingsError, match=message):
+        Settings.from_env(env)
+
+
+def test_unrelated_environment_variables_are_ignored() -> None:
+    assert load(PATH="/usr/bin", HOME="/root", DATABASE_URL="ignored").config.secret_key == SECRET
+
+
+def test_main_exits_with_a_clear_message_on_bad_settings(monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
+    from qauth_server.__main__ import main
+
+    for key in list(__import__("os").environ):
+        if key.startswith("QAUTH_"):
+            monkeypatch.delenv(key)
+    assert main() == 2
+    assert "QAUTH_SECRET_KEY" in capsys.readouterr().err

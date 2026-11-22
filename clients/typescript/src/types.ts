@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/** Claims of a qauth access token (see docs/TOKEN-CONTRACT.md, section 1). */
+export interface AccessClaims {
+  /** The person's id (a UUID). */
+  sub: string;
+  /** The session id. */
+  sid: string;
+  /** The session version (informational). */
+  sv: number;
+  iss: string;
+  typ: "access";
+  /** Seconds since the epoch. */
+  iat: number;
+  exp: number;
+  /** Unique token id. */
+  jti: string;
+  /** Only during support impersonation: the administrator acting as this person. */
+  imp?: string;
+}
+
+/** The subset of `fetch` this package needs, so any implementation can be injected. */
+export type FetchLike = (
+  input: string,
+  init?: {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    signal?: AbortSignal;
+  },
+) => Promise<{
+  status: number;
+  headers: { get(name: string): string | null };
+  json(): Promise<unknown>;
+}>;
+
+export interface RoleGrant {
+  role: string;
+  scope_type: string;
+  scope_id: string;
+}
+
+export interface BoundScope {
+  type: string;
+  id: string;
+}
+
+export interface InactiveIntrospection {
+  active: false;
+}
+
+export interface ActiveIntrospection {
+  active: true;
+  sub: string;
+  token_type: "user" | "token";
+  email?: string;
+  is_admin: boolean;
+  /** True while the person still owes MFA enrollment: signed in, but allowed to do nothing else. */
+  restricted: boolean;
+  roles: RoleGrant[];
+  /** Absent for API tokens. */
+  sid?: string;
+  /** Only during impersonation. */
+  imp?: string;
+  /** API tokens only. */
+  token_id?: string;
+  scopes?: string[];
+  bound_scope?: BoundScope;
+}
+
+export type Introspection = ActiveIntrospection | InactiveIntrospection;
