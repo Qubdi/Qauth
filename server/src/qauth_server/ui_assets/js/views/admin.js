@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, mount, field, message, fmt, avatar, stat } from "../dom.js";
+import { h, mount, field, message, fmt, avatar, stat, eventName, icon } from "../dom.js";
 import { api, token } from "../api.js";
 import { action, navigate, state, withStepUp } from "../shell.js";
 import { userDetail } from "./admin_user.js";
@@ -63,13 +63,14 @@ async function users(body, box) {
         h("div", {}, h("label", { for: "status" }, "Status"), h("select", { id: "status" }, h("option", { value: "" }, "All"), h("option", { value: "active" }, "Active"), h("option", { value: "disabled" }, "Disabled"))),
         h("div", {}, h("button", { id: "go", class: "primary", type: "submit" }, "Search")))),
     list,
-    h("form", { class: "card", onsubmit: action(box, async () => {
+    h("details", { class: "card fold" }, h("summary", {}, icon("plus"), " Add an account"),
+    h("form", { onsubmit: action(box, async () => {
       await api("/admin/users", { method: "POST", body: { email: v("new-email"), display_name: v("new-name"), password: v("new-pw") || null } });
       mount(box, message("ok", "Account created.")); load();
-    }) }, h("h2", {}, "Create an account"),
+    }) },
     field("new-email", "Email", { type: "email", required: true }), field("new-name", "Name"),
     field("new-pw", "Temporary password (optional)", { type: "password", autocomplete: "new-password" }, "They must change it at first sign-in."),
-    h("p", {}, h("button", { type: "submit" }, "Create"))));
+    h("p", {}, h("button", { type: "submit" }, "Create")))));
   await load();
 }
 
@@ -82,6 +83,7 @@ async function invitations(body, box) {
   try { apps = await api("/admin/oidc-clients"); } catch { apps = []; }  // only when apps can sign in here
   async function load() {
     const rows = await api("/invitations");
+    if (!rows.length) { mount(list, h("p", { class: "empty" }, "No invitations yet. Create one above and send the link.")); return; }
     mount(list, h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "For"), h("th", {}, "Role"), h("th", { class: "hide-sm" }, "Uses"), h("th", {}, "Expires"), h("th", {}, ""))),
       h("tbody", {}, rows.map((i) => h("tr", {}, h("td", {}, i.email || "anyone with the link"), h("td", {}, i.role || "–", i.make_admin ? " (admin)" : ""), h("td", { class: "hide-sm" }, `${i.uses}/${i.max_uses}`), h("td", {}, i.revoked ? "revoked" : fmt(i.expires_at)),
         h("td", {}, i.revoked ? null : h("button", { type: "button", class: "danger", onclick: action(box, async () => { await api(`/invitations/${i.id}`, { method: "DELETE" }); load(); }) }, "Revoke"))))))));
@@ -98,7 +100,7 @@ async function invitations(body, box) {
   apps.length ? h("div", {}, h("label", { for: "inv-app" }, "For app (optional)"), h("select", { id: "inv-app" }, h("option", { value: "" }, "Not for one app"), apps.map((x) => h("option", { value: x.client_id }, x.name))),
     h("p", { class: "hint" }, "An invitation for an app is emailed through that app's own email choice.")) : null,
   h("p", {}, h("label", {}, h("input", { type: "checkbox", id: "inv-mail" }), " Send it by email to the address above")),
-  field("inv-uses", "Number of uses", { type: "number", value: "1", min: "1" }), field("inv-days", "Valid for (days)", { type: "number", value: "7", min: "1", max: "365" }),
+  h("div", { class: "grid-2" }, field("inv-uses", "Number of uses", { type: "number", value: "1", min: "1" }), field("inv-days", "Valid for (days)", { type: "number", value: "7", min: "1", max: "365" })),
   h("p", {}, h("button", { class: "primary", type: "submit" }, "Create invitation"))), list);
   await load();
 }
@@ -110,7 +112,7 @@ async function audit(body, box) {
   async function load(before) {
     const page = await api(`/admin/audit?limit=100${filters}${before ? `&before_id=${before}` : ""}`);
     if (!before) table.replaceChildren();
-    page.items.forEach((r) => table.append(h("tr", {}, h("td", {}, fmt(r.occurred_at)), h("td", {}, r.event, r.outcome === "failure" ? " (failed)" : ""),
+    page.items.forEach((r) => table.append(h("tr", {}, h("td", {}, fmt(r.occurred_at)), h("td", {}, eventName(r.event), r.outcome === "failure" ? [" ", h("span", { class: "badge off" }, "failed")] : null, h("br", {}), h("span", { class: "hint mono" }, r.event)),
       h("td", { class: "hide-sm" }, r.actor_email || r.actor_type), h("td", { class: "hide-sm" }, r.ip))));
     mount(more, page.next_before_id ? h("button", { type: "button", onclick: () => load(page.next_before_id) }, "Show older") : null);
   }

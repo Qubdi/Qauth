@@ -35,7 +35,27 @@ export function announce(text) {
   live ??= document.body.appendChild(h("div", { class: "skip", "aria-live": "polite" }));
   live.textContent = text;
 }
-export function fmt(iso) { return iso ? new Date(iso).toLocaleString() : "never"; }
+export function fmt(iso) { return iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "never"; }
+
+const EVENT_NAMES = {
+  "auth.sign_in": "Signed in", "auth.sign_in_failed": "Failed sign-in", "auth.lockout": "Locked out", "auth.logout": "Signed out",
+  "auth.step_up": "Confirmed password again", "auth.sso_failed": "Single sign-on failed", "auth.sso_linked": "Single sign-on linked",
+  "user.registered": "Registered", "user.created_by_admin": "Account created by an administrator", "user.disabled": "Account disabled",
+  "user.enabled": "Account enabled", "user.deleted": "Account deleted", "user.bootstrap": "First administrator created",
+  "user.admin_changed": "Administrator rights changed", "user.updated": "Account updated",
+  "invitation.created": "Invitation created", "invitation.redeemed": "Invitation used", "invitation.revoked": "Invitation revoked", "invitation.rejected": "Invitation refused",
+  "mfa.enrolled": "Two-step turned on", "mfa.disabled": "Two-step turned off", "mfa.reset": "Two-step reset", "mfa.failed": "Wrong two-step code",
+  "mfa.recovery_code_used": "Recovery code used", "mfa.security_key_added": "Security key added", "mfa.security_key_removed": "Security key removed",
+  "password.changed": "Password changed", "password.reset_requested": "Password reset requested", "password.reset_by_admin": "Password reset by an administrator",
+  "oidc.token_issued": "App sign-in", "oidc.token_failed": "App sign-in failed", "oidc.client_changed": "App changed", "session.revoked": "Device signed out",
+  "role.assigned": "Role given", "role.removed": "Role removed", "role.defined": "Role created", "role.deleted": "Role deleted",
+  "project.policy_changed": "App settings changed", "signup.settings_changed": "Registration settings changed", "sso.provider_changed": "Single sign-on provider changed",
+  "email.settings_changed": "Email settings changed", "email.verified": "Email verified", "email.changed": "Email address changed",
+  "api_token.created": "API token created", "api_token.revoked": "API token revoked", "key.rotated": "Signing key rotated",
+  "impersonation.started": "Support sign-in started", "impersonation.ended": "Support sign-in ended",
+};
+/** A readable name for an audit event; unknown ones are made readable from their code. */
+export function eventName(code) { return EVENT_NAMES[code] || code.replace(/[._]/g, " ").replace(/^./, (c) => c.toUpperCase()); }
 
 /** A round badge with the person's initials. Decorative: the name is always written next to it. */
 export function avatar(name, size = "") {

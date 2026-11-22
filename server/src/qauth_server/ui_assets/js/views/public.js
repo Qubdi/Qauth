@@ -66,7 +66,7 @@ export async function loginView({ query }) {
   }
 
   passwordStep();
-  return { title: "Sign in", narrow: true, nodes: [box, body] };
+  return { title: "Sign in", lead: "Welcome back. Sign in to manage your account.", narrow: true, nodes: [box, body] };
 }
 
 export async function registerView({ query }) {
@@ -87,7 +87,7 @@ export async function registerView({ query }) {
     field("password", "Password", { type: "password", autocomplete: "new-password", required: true }, "At least 10 characters."),
     field("again", "Repeat the password", { type: "password", autocomplete: "new-password", required: true }),
     h("p", {}, h("button", { class: "primary", type: "submit" }, "Create account")));
-  return { title: "Create your account", narrow: true, nodes: [box, form] };
+  return { title: "Create your account", lead: invite ? "You were invited. Choose how you will sign in." : "It takes a minute.", narrow: true, nodes: [box, form] };
 }
 
 export async function forgotView() {
