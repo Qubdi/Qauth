@@ -1,0 +1,169 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Command line tools for operators: recover access and run maintenance without the web UI.
+
+Settings come from the environment:
+  QAUTH_DATABASE_URL   SQLAlchemy async URL, for example postgresql+asyncpg://...
+  QAUTH_SECRET_KEY     the same secret the application uses
+  QAUTH_REDIS_URL      optional
+  QAUTH_PRODUCT        name recorded in audit rows (default "cli")
+
+Passwords are read from standard input or a prompt, never from an argument, so they do not end up
+in shell history or the process list.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import getpass
+import os
+import sys
+from collections.abc import Sequence
+
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from . import Qauth, QauthConfig
+from .audit import Actor, Events
+from .errors import AuthError
+from .migrations import migrate
+from .models import RefreshToken
+from .stores.db import DbEphemeralStore
+
+CLI_ACTOR = Actor("system", "cli", "")
+
+
+def _env(name: str, default: str | None = None) -> str:
+    value = os.environ.get(name, default)
+    if not value:
+        raise SystemExit(f"error: set {name}")
+    return value
+
+
+def _read_password(from_stdin: bool, confirm: bool = True) -> str:
+    if from_stdin:
+        password = sys.stdin.readline().rstrip("\r\n")
+    else:
+        password = getpass.getpass("Password: ")
+        if confirm and getpass.getpass("Repeat password: ") != password:
+            raise SystemExit("error: the passwords do not match")
+    return password
+
+
+async def _run(args: argparse.Namespace) -> int:
+    engine = create_async_engine(_env("QAUTH_DATABASE_URL"))
+    try:
+        if args.command == "migrate":
+            await migrate(engine)
+            print("schema is up to date")
+            return 0
+        q = Qauth(
+            QauthConfig(
+                secret_key=_env("QAUTH_SECRET_KEY"),
+                product=os.environ.get("QAUTH_PRODUCT", "cli"),
+                redis_url=os.environ.get("QAUTH_REDIS_URL") or None,
+            )
+        )
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        async with factory() as session:
+            return await _command(q, session, args)
+    finally:
+        await engine.dispose()
+
+
+async def _find(q: Qauth, session: AsyncSession, email: str):  # type: ignore[no-untyped-def]
+    user = await q.accounts.get_by_email(session, email)
+    if user is None:
+        raise AuthError("user_not_found", status=404)
+    return user
+
+
+async def _command(q: Qauth, session: AsyncSession, args: argparse.Namespace) -> int:
+    if args.command == "create-admin":
+        password = _read_password(args.password_stdin)
+        user = await q.accounts.create_user(
+            session,
+            email=args.email,
+            password=password,
+            display_name=args.name or "",
+            is_admin=True,
+            must_change_password=False,
+            actor=CLI_ACTOR,
+        )
+        print(f"created instance admin {user.email}")
+    elif args.command == "reset-password":
+        user = await _find(q, session, args.email)
+        temp = await q.credentials.admin_reset_password(session, user.id, actor=CLI_ACTOR)
+        print(f"temporary password for {user.email} (shown once; it must be changed at sign-in):")
+        print(temp)
+    elif args.command == "mfa-reset":
+        user = await _find(q, session, args.email)
+        await q.mfa.admin_reset(session, user.id, actor=CLI_ACTOR)
+        print(f"MFA removed for {user.email}; all their sessions ended")
+    elif args.command == "rotate-keys":
+        kid = await q.keys.rotate(session)
+        retired: list[str] = []
+        if args.retire_old:
+            ring = await q.keys.ring(session)
+            for old in [k for k in ring.keys if k != kid]:
+                await q.keys.retire(session, old)
+                retired.append(old)
+        q.audit.write(
+            session, Events.KEY_ROTATED, actor=CLI_ACTOR, details={"kid": kid, "retired": retired}
+        )
+        await session.commit()
+        print(
+            f"new signing key {kid}" + (f"; retired {len(retired)} old key(s)" if retired else "")
+        )
+    elif args.command == "purge-audit":
+        days = args.days if args.days is not None else q.config.audit_retention_days
+        removed = await q.audit.purge(session, days)
+        print(f"removed {removed} audit row(s) older than {days} days")
+    elif args.command == "maintenance":
+        days = q.config.audit_retention_days
+        audit = await q.audit.purge(session, days)
+        ephemeral = await DbEphemeralStore().purge(session, q.clock())
+        tokens = await session.execute(
+            delete(RefreshToken).where(RefreshToken.expires_at <= q.clock())
+        )
+        await session.commit()
+        print(
+            f"removed {audit} audit row(s), {ephemeral} expired mark(s), "
+            f"{tokens.rowcount} expired refresh token(s)"  # type: ignore[attr-defined]
+        )
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="qauth", description="qauth operator tools")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("migrate", help="create or upgrade the qauth tables")
+    p = sub.add_parser("create-admin", help="create an instance administrator")
+    p.add_argument("--email", required=True)
+    p.add_argument("--name")
+    p.add_argument("--password-stdin", action="store_true", help="read the password from stdin")
+    p = sub.add_parser("reset-password", help="set a temporary password and end all sessions")
+    p.add_argument("--email", required=True)
+    p = sub.add_parser(
+        "mfa-reset", help="remove someone's MFA (lost device) and end their sessions"
+    )
+    p.add_argument("--email", required=True)
+    p = sub.add_parser("rotate-keys", help="create a new signing key")
+    p.add_argument("--retire-old", action="store_true", help="also remove the previous keys")
+    p = sub.add_parser("purge-audit", help="delete audit rows past retention")
+    p.add_argument("--days", type=int)
+    sub.add_parser("maintenance", help="purge old audit rows, expired marks and refresh tokens")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return asyncio.run(_run(args))
+    except AuthError as exc:
+        print(f"error: {exc.code}" + (f" {exc.extra}" if exc.extra else ""), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
