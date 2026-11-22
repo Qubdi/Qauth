@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .audit import NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError, Forbidden, InvalidCredentials, InvalidToken
+from .impersonation import forbid_impersonated
 from .models import AuthSession, User
 from .principal import Principal
 
@@ -53,6 +54,7 @@ class StepUp:
         ctx: RequestContext = NO_CONTEXT,
     ) -> datetime:
         """Check the password (and an MFA code when enabled) and start the step-up window."""
+        forbid_impersonated(principal)
         q, cfg = self.q, self.q.config
         if principal.kind != "user" or principal.session_id is None:
             raise Forbidden("step_up_not_available_for_tokens")

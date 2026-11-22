@@ -74,6 +74,9 @@ class QauthConfig:
     password_history: int = 0  # refuse reusing the last N passwords (0 = only the current one)
     password_max_age_days: int | None = None  # force a change after this long (None = never)
 
+    impersonation_enabled: bool = False  # admins signing in as a user, for support
+    impersonation_ttl: int = 1800  # hard limit in seconds; no refresh
+
     audit_retention_days: int = 365
     allow_private_webhooks: bool = False  # let the audit webhook reach private network addresses
     clock: Callable[[], datetime] = field(default=utcnow, repr=False)

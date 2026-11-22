@@ -40,6 +40,8 @@ class Events:
     CREATED_BY_ADMIN = "user.created_by_admin"
     DISABLED = "user.disabled"
     USER_DELETED = "user.deleted"
+    IMPERSONATION_STARTED = "impersonation.started"
+    IMPERSONATION_ENDED = "impersonation.ended"
     ENABLED = "user.enabled"
     INVITATION_CREATED = "invitation.created"
     INVITATION_REVOKED = "invitation.revoked"

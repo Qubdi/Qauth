@@ -108,6 +108,7 @@ class MeOut(BaseModel):
     restricted: bool
     roles: list[dict[str, str]]
     step_up_fresh: bool
+    impersonator_id: uuid.UUID | None = None
 
 
 class EnrollOut(BaseModel):
@@ -352,3 +353,14 @@ class WebhookOut(BaseModel):
 class DeleteAccountIn(Body):
     password: str = Field(max_length=2048)
     mfa_code: str | None = Field(default=None, max_length=64)
+
+
+class ImpersonateIn(Body):
+    reason: str = Field(max_length=300)
+
+
+class ImpersonationOut(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int
+    session_id: uuid.UUID
