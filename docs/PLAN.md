@@ -5,6 +5,23 @@ Already on disk (scaffold only, can be changed or thrown away): `pyproject.toml`
 
 ---
 
+## 0. Tooling baseline (always the newest stable releases)
+
+Checked November 2026 and re-checked at each phase. The oldest supported Python is 3.12 and the library is tested on 3.12 and the newest.
+
+| Part | Version in use |
+|---|---|
+| Python | 3.15 (tests also on 3.12) |
+| PostgreSQL | 19 |
+| Redis | 8 |
+| FastAPI / Pydantic | 0.165 / 2.14 |
+| SQLAlchemy / Alembic / asyncpg | 2.1 / 1.20 / 0.32 |
+| redis-py | 8.1 |
+| PyJWT / cryptography / argon2-cffi | 2.15 / 50 / 25.1 |
+| pytest / pytest-asyncio / ruff | 9.2 / 1.5 / 0.17 |
+
+---
+
 ## 1. What qauth is
 
 `qauth` is an **embedded Python library** (Apache 2.0) that gives a product a complete identity layer: invite-only registration, login, sessions, MFA, step-up, RBAC, audit and API tokens.
@@ -127,7 +144,7 @@ Events a product can subscribe to: `session.revoked`, `user.disabled`, `role.cha
 
 ## 3. Build tasks, step by step
 
-Each step ends with tests passing and a short commit. A step is not done until its **acceptance** line is true. Tests use SQLite (aiosqlite) for speed, and a Postgres run (docker `postgres:14`) in step 15 for locks and constraints.
+Each step ends with tests passing and a short commit. A step is not done until its **acceptance** line is true. Tests use SQLite (aiosqlite) for speed, and a Postgres run (docker `postgres:19`) in step 15 for locks and constraints.
 
 ### Phase 0: Foundations
 
@@ -139,9 +156,9 @@ Each step ends with tests passing and a short commit. A step is not done until i
 
 - [x] **S3. Passwords.** argon2id hash, verify, `needs_rehash`, dummy-hash verification, rule checker returning rule IDs (`min_length`, `too_long`, `contains_email_name`, `too_common`, `all_same_char`; replaced with QBase's list once verified). *Acceptance:* tests per rule, timing test that unknown email costs a hash.
 - [x] **S4. Tokens and key ring.** Opaque tokens and hashing. `KeyStore`: generate, store encrypted (Fernet from `secret_key`), rotate, retire, verify by `kid`, EdDSA only. *Acceptance:* tests that `alg=none`, HS256 with the public key, unknown `kid` and expired tokens are rejected, and that rotation keeps old tokens valid.
-- [ ] **S5. Audit writer.** Event names, outcome, actor and target, same-transaction write, keyed hash for failed-login identifiers, redaction rules. *Acceptance:* test that secrets never appear in `details`, and that rollback removes the row.
+- [x] **S5. Audit writer.** Event names, outcome, actor and target, same-transaction write, keyed hash for failed-login identifiers, redaction rules. *Acceptance:* test that secrets never appear in `details`, and that rollback removes the row.
 - [ ] **S6. Store interfaces and Postgres stores.** `ThrottleStore`, `RevocationCache` and `EphemeralStore` interfaces, with DB and in-memory implementations, fixed-window lock, known-address table. *Acceptance:* tests for the three tiers, the known-address exemption and the per-minute limit.
-- [ ] **S6b. Redis stores (optional extra).** Redis implementations of the three interfaces (`pip install qauth[redis]`), a `Qauth` factory that picks stores from `redis_url`, automatic fallback to Postgres when Redis is down, and fail-closed behavior for revocation. *Acceptance:* the same store test suite passes against both backends (run against a `redis:7` container), killing Redis mid-test does not break login, and a revocation made with Redis on is honored after Redis is turned off.
+- [ ] **S6b. Redis stores (optional extra).** Redis implementations of the three interfaces (`pip install qauth[redis]`), a `Qauth` factory that picks stores from `redis_url`, automatic fallback to Postgres when Redis is down, and fail-closed behavior for revocation. *Acceptance:* the same store test suite passes against both backends (run against a `redis:8` container), killing Redis mid-test does not break login, and a revocation made with Redis on is honored after Redis is turned off.
 - [ ] **S7. Events and RBAC registry.** `EventBus`, `PermissionRegistry`, role definitions, wildcard matching. *Acceptance:* handler errors never break the caller, and wildcard tests pass.
 
 ### Phase 2: Accounts and sessions
@@ -160,7 +177,7 @@ Each step ends with tests passing and a short commit. A step is not done until i
 ### Phase 4: Delivery layer
 
 - [ ] **S15. FastAPI layer.** Routers (endpoints in section 5), dependencies (`current_principal`, `require_permission`, `require_step_up`), cookies and CSRF, client-IP and trusted-proxy handling, error mapping, `Retry-After`. *Acceptance:* end-to-end tests with httpx for every endpoint, including CSRF failure and cookie flags.
-- [ ] **S16. Postgres and Redis runs.** The whole suite on `postgres:14` alone, and again on `postgres:14` + `redis:7`, including advisory lock bootstrap and row-lock redemption. *Acceptance:* green in both setups.
+- [ ] **S16. Postgres and Redis runs.** The whole suite on `postgres:19` alone, and again on `postgres:19` + `redis:8`, including advisory lock bootstrap and row-lock redemption. *Acceptance:* green in both setups.
 - [ ] **S17. CLI (N5).** `create-admin`, `mfa-reset`, `rotate-keys`, `purge-audit`, `enable-password-login`. *Acceptance:* each command tested against a temp database.
 - [ ] **S18. Admin and audit APIs (N4, N6).** User management, audit query and export, sign-in history. *Acceptance:* per-scope visibility rules tested.
 

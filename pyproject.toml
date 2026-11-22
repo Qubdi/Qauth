@@ -5,28 +5,28 @@ description = "Embedded identity module for Qbase, QDoc and QPlan: registration,
 requires-python = ">=3.12"
 license = { text = "Apache-2.0" }
 dependencies = [
-    "sqlalchemy[asyncio]>=2.0.32",
-    "argon2-cffi>=23.1",
-    "pyjwt[crypto]>=2.9",
-    "cryptography>=43",
+    "sqlalchemy[asyncio]>=2.1",
+    "argon2-cffi>=25.1",
+    "pyjwt[crypto]>=2.12",
+    "cryptography>=46",
     "pyotp>=2.9",
-    "alembic>=1.13",
+    "alembic>=1.18",
 ]
 
 [project.optional-dependencies]
-fastapi = ["fastapi>=0.115", "pydantic>=2.8", "email-validator>=2.2"]
-postgres = ["asyncpg>=0.29"]
-redis = ["redis>=5.0"]
+fastapi = ["fastapi>=0.130", "pydantic>=2.12", "email-validator>=2.3"]
+postgres = ["asyncpg>=0.31"]
+redis = ["redis>=7.0"]
 dev = [
-    "pytest>=8.3",
-    "pytest-asyncio>=0.24",
-    "aiosqlite>=0.20",
-    "asyncpg>=0.29",
-    "redis>=5.0",
-    "httpx>=0.27",
-    "fastapi>=0.115",
-    "email-validator>=2.2",
-    "ruff>=0.6",
+    "pytest>=9.0",
+    "pytest-asyncio>=1.3",
+    "aiosqlite>=0.22",
+    "asyncpg>=0.31",
+    "redis>=7.0",
+    "httpx>=0.28",
+    "fastapi>=0.130",
+    "email-validator>=2.3",
+    "ruff>=0.15",
 ]
 
 [build-system]
