@@ -36,3 +36,21 @@ export function announce(text) {
   live.textContent = text;
 }
 export function fmt(iso) { return iso ? new Date(iso).toLocaleString() : "never"; }
+
+/** A round badge with the person's initials. Decorative: the name is always written next to it. */
+export function avatar(name, size = "") {
+  const text = String(name || "?").trim();
+  const parts = text.split(/[\s@.]+/).filter(Boolean);
+  const initials = ((parts[0]?.[0] || "?") + (parts.length > 1 ? parts[1][0] : "")).toUpperCase();
+  let hue = 0;
+  for (const ch of text) hue = (hue * 31 + ch.charCodeAt(0)) % 360;
+  const el = h("span", { class: `avatar ${size}`.trim(), "aria-hidden": "true" }, initials);
+  el.style.setProperty("--hue", String(hue));
+  return el;
+}
+/** A coloured status pill. kind: ok | warn | off | "" */
+export function pill(text, kind = "") { return h("span", { class: `badge ${kind}`.trim() }, text); }
+/** A number with a caption, for the summary strips. */
+export function stat(label, value, note) {
+  return h("div", { class: "stat" }, h("div", { class: "stat-value" }, String(value)), h("div", { class: "stat-label" }, label), note ? h("div", { class: "hint" }, note) : null);
+}
