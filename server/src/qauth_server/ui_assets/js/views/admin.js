@@ -4,9 +4,9 @@ import { api, token } from "../api.js";
 import { action, navigate, state, withStepUp } from "../shell.js";
 import { userDetail } from "./admin_user.js";
 import { rolesView } from "./admin_roles.js";
-import { settingsView } from "./admin_settings.js";
+import { settingsView, settingsTitle } from "./admin_settings.js";
 
-const TABS = [["", "Users"], ["invitations", "Invitations"], ["roles", "Roles"], ["audit", "Security log"], ["settings", "Settings"]];
+const TITLES = { "": ["Users", "Everyone who has an account here."], invitations: ["Invitations", "Invite people to create an account."], roles: ["Roles", "What each role may do, and custom roles of your own."], audit: ["Security log", "Every sign-in and change, in order."], settings: ["Settings", ""], users: ["Users", ""] };
 const v = (id) => document.getElementById(id)?.value ?? ""; // null-safe: the first load runs before the page is on screen
 
 export async function adminView({ match }) {
@@ -16,14 +16,14 @@ export async function adminView({ match }) {
   const sub = (match[2] || "").replace(/^\//, "");
   const box = h("div", {});
   const body = h("div", {});
-  const nav = h("ul", { class: "tabs", role: "list", "aria-label": "Administration" }, TABS.map(([slug, label]) =>
-    h("li", {}, h("a", { href: `/admin${slug ? "/" + slug : ""}`, "data-link": true, "aria-current": slug === tab || (slug === "" && tab === "users") ? "page" : null }, label))));
   const run = (fn) => fn().catch((err) => mount(box, message("error", String(err.message || err))));
   if (tab === "users" && sub) run(() => userDetail(body, box, sub));
   else if (tab === "roles") run(() => rolesView(body, box));
   else if (tab === "settings") run(() => settingsView(body, box, sub));
   else ({ "": users, invitations, audit }[tab] || users)(body, box);
-  return { title: "Administration", nodes: [nav, box, body] };
+  const [title, lead] = TITLES[tab] || TITLES[""];
+  const detail = tab === "users" && sub;
+  return { title: tab === "settings" ? settingsTitle(sub) : detail ? "Account details" : title, lead: tab === "settings" ? "" : detail ? "" : lead, nodes: [box, body] };
 }
 
 async function users(body, box) {

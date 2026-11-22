@@ -4,24 +4,29 @@ import { api } from "../api.js";
 import { action, loadMe, navigate, state, withStepUp } from "../shell.js";
 import * as webauthn from "../webauthn.js";
 
-const TABS = [["", "Overview"], ["security", "Security"], ["sessions", "Devices"], ["tokens", "API tokens"], ["history", "Activity"], ["data", "Your data"]];
 const v = (id) => document.getElementById(id).value;
 
-function tabs(current) {
-  return h("ul", { class: "tabs", role: "list" }, TABS.map(([slug, label]) =>
-    h("li", {}, h("a", { href: `/account${slug ? "/" + slug : ""}`, "data-link": true, "aria-current": slug === current ? "page" : null }, label))));
-}
+const PAGES = {
+  "": ["Your account", "Your profile and how well your account is protected."],
+  security: ["Security", "Your password and email address."],
+  "two-step": ["Two-step verification (2FA)", "A second step at sign-in, so a stolen password is not enough."],
+  sessions: ["Devices", "Where you are signed in. End any you do not recognise."],
+  tokens: ["API tokens", "Keys that let scripts act as you, with only the access you choose."],
+  history: ["Activity", "Recent security events on your account."],
+  data: ["Your data", "Download everything we hold about you, or delete your account."],
+};
 
 export async function accountView({ match, query }) {
   if (!state.me) return navigate(`/login?next=${encodeURIComponent(location.pathname)}`, { replace: true });
   const tab = (match[1] || "").replace(/^\//, "");
   const box = h("div", {});
   const body = h("div", {});
-  const panels = { "": overview, security, sessions, tokens, history, data };
+  const panels = { "": overview, security, "two-step": twoStep, sessions, tokens, history, data };
   if (query.get("notice") === "password") mount(box, message("error", "Choose a new password before you do anything else."));
   if (query.get("notice") === "mfa") mount(box, message("error", "Two-step verification is required. Set it up below."));
   (panels[tab] || overview)(body, box);
-  return { title: "Your account", nodes: [tabs(tab), box, body] };
+  const [title, lead] = PAGES[tab] || PAGES[""];
+  return { title, lead, nodes: [box, body] };
 }
 
 function overview(body) {
@@ -45,17 +50,21 @@ function overview(body) {
     h("div", { class: "card" }, h("h2", {}, "Account security"),
       h("p", { class: "hint" }, "Two-step verification: ", u.mfa_enabled ? "on" : "off"),
       h("ul", { class: "checklist", role: "list" },
-        step(u.mfa_enabled, "Two-step verification", u.mfa_enabled ? "A second step protects your sign-in." : "Add a second step so a stolen password is not enough.", "/account/security"),
+        step(u.mfa_enabled, "Two-step verification", u.mfa_enabled ? "A second step protects your sign-in." : "Add a second step so a stolen password is not enough.", "/account/two-step"),
         step(!u.must_change_password, "Your own password", u.must_change_password ? "You are using a temporary password. Choose your own." : "You chose your own password.", "/account/security"),
         step(u.email_verified || !state.config?.email, "Verified email", u.email_verified ? "Your address is confirmed." : "Confirm your address so you can recover your account.", "/account"))),
+    u.is_admin ? h("div", { class: "card" }, h("h2", {}, "Set up this instance"),
+      h("p", { class: "hint" }, "Optional steps that make sign-in easier and safer for everyone."),
+      h("ul", { class: "checklist", role: "list" },
+        step(!!state.config?.email, "Email", "Needed for password resets, verification and security alerts.", "/admin/settings/email"),
+        step((state.config?.sso_providers || []).length > 0, "Single sign-on", "Let people sign in with Google, Microsoft, Okta or another OpenID Connect provider.", "/admin/settings/sso"),
+        step(!!state.config?.oidc_provider, "Login for other apps", "Use this as the one login for your other products.", "/admin/settings/shared-login"))) : null,
     state.me.roles.length ? h("div", { class: "card" }, h("h2", {}, "Your roles"), h("ul", { class: "plain" }, state.me.roles.map((r) => h("li", {}, h("span", { class: "badge" }, r.role), r.scope_id ? ` in ${r.scope_type} ${r.scope_id}` : "")))) : null);
 }
 
 function security(body, box) {
   const u = state.me.user;
   const pwBox = h("div", {});
-  const mfaBox = h("div", {});
-  const keyBox = h("div", {});
   mount(body,
     h("div", { class: "card" }, h("h2", {}, "Password"), pwBox,
       h("form", { onsubmit: action(pwBox, async () => {
@@ -70,8 +79,15 @@ function security(body, box) {
         u.mfa_enabled ? field("pwcode", "Authenticator or recovery code", { autocomplete: "one-time-code" }) : null,
         h("p", {}, h("button", { class: "primary", type: "submit" }, "Change password")))),
     state.config?.email ? h("div", { class: "card" }, h("h2", {}, "Email address"), emailBox(u, pwBox)) : null,
-    h("div", { class: "card" }, h("h2", {}, "Two-step verification"), mfaBox),
-    h("div", { class: "card" }, h("h2", {}, "Security keys"), keyBox));
+    null);
+}
+
+function twoStep(body) {
+  const mfaBox = h("div", {});
+  const keyBox = h("div", {});
+  mount(body,
+    h("div", { class: "card" }, h("h2", {}, "Authenticator app"), h("p", { class: "hint" }, "A 6-digit code from an app such as Google Authenticator, 1Password or Authy."), mfaBox),
+    h("div", { class: "card" }, h("h2", {}, "Security keys"), h("p", { class: "hint" }, "A hardware key or your device's passkey (fingerprint, face or PIN)."), keyBox));
   drawMfa(mfaBox); drawKeys(keyBox);
 }
 

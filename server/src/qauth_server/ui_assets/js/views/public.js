@@ -11,7 +11,7 @@ async function signedIn(result, next) {
   setToken(result.access_token);
   await loadMe();
   if (result.must_change_password) return navigate("/account/security?notice=password", { replace: true });
-  if (result.mfa_enrollment_required) return navigate("/account/security?notice=mfa", { replace: true });
+  if (result.mfa_enrollment_required) return navigate("/account/two-step?notice=mfa", { replace: true });
   const dest = safeNext(next);
   // an address served by the API (the OpenID Connect authorize step) needs a real page load
   if (dest.startsWith("/auth/")) { location.assign(dest); return null; }
