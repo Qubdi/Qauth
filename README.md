@@ -7,7 +7,7 @@ An embedded identity module for Python products (Apache 2.0). It gives a FastAPI
 - **Postgres only.** Redis is optional and runs on top of Postgres; Postgres stays the source of truth.
 - **Small surface.** A product mounts one router, registers its permissions, and uses two dependencies.
 
-> **Status: pre-release (0.1.0, not yet published). The library, FastAPI layer and CLI are built and tested (steps S0 to S20 and the extras N1 to N18 of the [plan](docs/PLAN.md)). The Docker server, web UI and TypeScript client are not built yet.** The schema's first migration may still change until the first tag. See [docs/UPGRADING.md](docs/UPGRADING.md). It has not had an external security review ([docs/THREAT-MODEL.md](docs/THREAT-MODEL.md)).
+> **Status: pre-release (0.1.0, not yet published). The library, FastAPI layer and CLI are built and tested (steps S0 to S20 and the extras N1 to N18 of the [plan](docs/PLAN.md)). The Docker server, web UI, TypeScript client and the optional one-login-for-several-products mode are built too.** The schema's first migration may still change until the first tag. See [docs/UPGRADING.md](docs/UPGRADING.md). It has not had an external security review ([docs/THREAT-MODEL.md](docs/THREAT-MODEL.md)).
 
 ## Quickstart
 
@@ -79,6 +79,9 @@ A runnable version lives in [`examples/app.py`](examples/app.py).
 | [docs/ERRORS.md](docs/ERRORS.md) | Error codes, statuses and what to do |
 | [docs/UPGRADING.md](docs/UPGRADING.md) | Versioning and migration policy |
 | [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) | What it defends against, with the test for each control |
+| [docs/SERVER.md](docs/SERVER.md) | Run it as a container with a web UI |
+| [docs/FEDERATION.md](docs/FEDERATION.md) | One login for several products (optional) |
+| [docs/TOKEN-CONTRACT.md](docs/TOKEN-CONTRACT.md) | How products in any language verify tokens |
 | [docs/QPLAN-INTEGRATION.md](docs/QPLAN-INTEGRATION.md) | How QPlan can adopt it, and what must exist first |
 | [docs/DESIGN.md](docs/DESIGN.md) | The full design |
 | [docs/PLAN.md](docs/PLAN.md) | Build plan and progress |

@@ -336,6 +336,66 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         await q.sinks.remove_webhook(session, actor=actor_of(admin), ctx=ctx)
         return Response(status_code=204)
 
+    # --- products allowed to sign in through this instance (OIDC provider mode) ---
+
+    def client_out(c: Any, secret: str | None = None) -> sc.OidcClientOut:
+        return sc.OidcClientOut(
+            client_id=c.client_id,
+            name=c.name,
+            redirect_uris=c.redirect_uris,
+            scopes=c.scopes,
+            public=c.secret_hash is None,
+            enabled=c.enabled,
+            backchannel_logout_uri=c.backchannel_logout_uri,
+            client_secret=secret,
+        )
+
+    @router.get("/oidc-clients")
+    async def list_oidc_clients(_: SettingsReader, session: SessionDep) -> list[sc.OidcClientOut]:
+        return [client_out(c) for c in await q.oidc.list_clients(session)]
+
+    @router.post("/oidc-clients", status_code=201)
+    async def create_oidc_client(
+        body: sc.OidcClientIn, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+    ) -> sc.OidcClientOut:
+        client, secret = await q.oidc.create_client(
+            session,
+            name=body.name,
+            redirect_uris=body.redirect_uris,
+            scopes=body.scopes,
+            public=body.public,
+            backchannel_logout_uri=body.backchannel_logout_uri,
+            actor=actor_of(admin),
+            ctx=ctx,
+        )
+        return client_out(client, secret)
+
+    @router.patch("/oidc-clients/{client_id}")
+    async def update_oidc_client(
+        client_id: str,
+        body: sc.OidcClientPatchIn,
+        admin: SettingsWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> sc.OidcClientOut:
+        client, secret = await q.oidc.update_client(
+            session,
+            client_id,
+            redirect_uris=body.redirect_uris,
+            enabled=body.enabled,
+            rotate_secret=body.rotate_secret,
+            actor=actor_of(admin),
+            ctx=ctx,
+        )
+        return client_out(client, secret)
+
+    @router.delete("/oidc-clients/{client_id}", status_code=204)
+    async def delete_oidc_client(
+        client_id: str, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+    ) -> Response:
+        await q.oidc.delete_client(session, client_id, actor=actor_of(admin), ctx=ctx)
+        return Response(status_code=204)
+
     # --- single sign-on providers (settings permission, step-up for changes) ---
 
     def provider_out(p: Any) -> sc.SsoProviderOut:

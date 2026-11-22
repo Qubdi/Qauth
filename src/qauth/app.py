@@ -25,6 +25,7 @@ from .impersonation import Impersonation
 from .introspection import Introspection
 from .keys import KeyStore
 from .mfa import Mfa
+from .oidc_provider import OidcProvider
 from .ops import Ops
 from .passkeys import Passkeys
 from .passwords import PasswordHasher, PasswordPolicy
@@ -82,6 +83,11 @@ class Qauth:
         self.breach_checker = breach_checker or (
             HibpChecker() if config.breached_password_check else None
         )
+        # set by the HTTP layer: where this instance lives as an OIDC issuer, how to open a session
+        # outside a request (for logout notices), and (tests) how to reach clients
+        self.oidc_issuer = (config.public_url or "").rstrip("/") + "/auth/oidc"
+        self.session_factory: Any = None
+        self.oidc_http: Any = None
         self.mailer = mailer  # injected mailer (tests, custom providers); else SMTP settings
         self.clock = config.clock
         self.stores = stores or build_stores(
@@ -115,6 +121,7 @@ class Qauth:
         self.sso = SsoService(self)
         self.introspection = Introspection(self)
         self.passkeys = Passkeys(self)
+        self.oidc = OidcProvider(self)
         for service in (
             self.accounts,
             self.invitations,

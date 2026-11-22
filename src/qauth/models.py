@@ -348,3 +348,33 @@ class AuthIdentity(Base):
         UniqueConstraint("provider_id", "subject", name="uq_qauth_identity_subject"),
         Index("ix_qauth_identity_user", "user_id"),
     )
+
+
+class OidcClient(Base):
+    """A product allowed to sign people in through this instance (provider mode)."""
+
+    __tablename__ = "qauth_oidc_clients"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
+    client_id: Mapped[str] = mapped_column(String(64), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+    secret_hash: Mapped[str | None] = mapped_column(
+        String(64), default=None
+    )  # None: a public client
+    redirect_uris: Mapped[list[str]] = mapped_column(JSON, default=list)
+    scopes: Mapped[list[str]] = mapped_column(JSON, default=list)
+    backchannel_logout_uri: Mapped[str | None] = mapped_column(String(500), default=None)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+class OidcGrant(Base):
+    """Which sessions signed in to which client, so a logout here can tell that client."""
+
+    __tablename__ = "qauth_oidc_grants"
+
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("qauth_sessions.id", ondelete="CASCADE"), primary_key=True
+    )
+    client_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)

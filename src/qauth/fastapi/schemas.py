@@ -440,3 +440,28 @@ class WebAuthnKeyOut(BaseModel):
 
 class IntrospectIn(Body):
     token: str = Field(max_length=4096)
+
+
+class OidcClientIn(Body):
+    name: str = Field(max_length=120)
+    redirect_uris: list[str] = Field(min_length=1, max_length=10)
+    scopes: list[str] = Field(default_factory=lambda: ["openid", "profile", "email"], max_length=8)
+    public: bool = False
+    backchannel_logout_uri: str | None = Field(default=None, max_length=500)
+
+
+class OidcClientPatchIn(Body):
+    redirect_uris: list[str] | None = Field(default=None, max_length=10)
+    enabled: bool | None = None
+    rotate_secret: bool = False
+
+
+class OidcClientOut(BaseModel):
+    client_id: str
+    name: str
+    redirect_uris: list[str]
+    scopes: list[str]
+    public: bool
+    enabled: bool
+    backchannel_logout_uri: str | None
+    client_secret: str | None = None  # shown once, when created or rotated

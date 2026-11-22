@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# The TypeScript client, and the contract it implements.
+name: ci-client
+on:
+  push:
+    paths: ["clients/typescript/**", "docs/TOKEN-CONTRACT.md", "scripts/gen_ts_fixtures.py", ".github/workflows/ci-client.yml"]
+  pull_request:
+    paths: ["clients/typescript/**", "docs/TOKEN-CONTRACT.md", "scripts/gen_ts_fixtures.py", ".github/workflows/ci-client.yml"]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: clients/typescript } }
+    strategy:
+      matrix: { node: ["20", "22"] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ matrix.node }}", cache: npm, cache-dependency-path: clients/typescript/package-lock.json }
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npm pack --dry-run

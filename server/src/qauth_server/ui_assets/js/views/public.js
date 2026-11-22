@@ -12,7 +12,10 @@ async function signedIn(result, next) {
   await loadMe();
   if (result.must_change_password) return navigate("/account/security?notice=password", { replace: true });
   if (result.mfa_enrollment_required) return navigate("/account/security?notice=mfa", { replace: true });
-  return navigate(safeNext(next), { replace: true });
+  const dest = safeNext(next);
+  // an address served by the API (the OpenID Connect authorize step) needs a real page load
+  if (dest.startsWith("/auth/")) { location.assign(dest); return null; }
+  return navigate(dest, { replace: true });
 }
 
 export async function loginView({ query }) {
