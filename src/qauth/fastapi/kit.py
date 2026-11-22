@@ -471,6 +471,28 @@ class AuthKit:
             )
             return sc.StatusOut()
 
+        @router.get("/me/export")
+        async def export_me(principal: UserSession, session: SessionDep) -> dict[str, Any]:
+            """Everything qauth holds about the caller, as JSON."""
+            return await q.privacy.export_user(session, principal.user_id)
+
+        @router.delete("/me", status_code=204)
+        async def delete_me(
+            body: sc.DeleteAccountIn,
+            request: Request,
+            principal: UserSession,
+            session: SessionDep,
+            ctx: CtxDep,
+        ) -> Response:
+            """Erase my own account (password, and an MFA code if enabled)."""
+            q.stepup.require(principal)  # a fresh step-up, on top of the password
+            await q.privacy.delete_self(
+                session, principal, password=body.password, mfa_code=body.mfa_code, ctx=ctx
+            )
+            reply = Response(status_code=204)
+            kit._clear_cookies(request, reply)
+            return reply
+
         @router.post("/step-up")
         async def step_up(
             body: sc.StepUpIn, principal: UserSession, session: SessionDep, ctx: CtxDep

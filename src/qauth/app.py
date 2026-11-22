@@ -25,6 +25,7 @@ from .keys import KeyStore
 from .mfa import Mfa
 from .passwords import PasswordHasher, PasswordPolicy
 from .principal import Principal
+from .privacy import Privacy
 from .rbac import PermissionRegistry
 from .recovery import Recovery
 from .sessions import Sessions
@@ -103,6 +104,7 @@ class Qauth:
         self.api_tokens = ApiTokens(self)
         self.recovery = Recovery(self)
         self.sinks = AuditSinks(self)
+        self.privacy = Privacy(self)
         for service in (
             self.accounts,
             self.invitations,
