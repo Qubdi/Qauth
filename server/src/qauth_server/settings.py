@@ -28,6 +28,8 @@ SERVER_ONLY = {
     "LOG_LEVEL",
     "UI",
     "PREFIX",
+    "UI_NAME",
+    "UI_THEME",
 }
 SKIP = {"clock"}
 TRUE, FALSE = {"1", "true", "yes", "on"}, {"0", "false", "no", "off"}
@@ -95,6 +97,8 @@ class Settings:
     log_level: str = "info"
     ui: bool = True
     prefix: str = "/auth"
+    ui_name: str = "Account"  # shown in the page title and header
+    ui_theme: str | None = None  # extra CSS (theme variables) served at /_ui/custom.css
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -135,6 +139,8 @@ class Settings:
             ("log_level", str),
             ("ui", bool),
             ("prefix", str),
+            ("ui_name", str),
+            ("ui_theme", str),
         ):
             raw = _read(env, attr.upper())
             if raw is not None:

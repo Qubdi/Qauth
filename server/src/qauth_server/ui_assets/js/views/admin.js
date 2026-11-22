@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: Apache-2.0
+import { h, mount, field, message, fmt } from "../dom.js";
+import { api, token } from "../api.js";
+import { action, navigate, state, withStepUp } from "../shell.js";
+
+const TABS = [["", "Users"], ["invitations", "Invitations"], ["audit", "Security log"]];
+const v = (id) => document.getElementById(id).value;
+
+export async function adminView({ match }) {
+  if (!state.me) return navigate(`/login?next=${encodeURIComponent(location.pathname)}`, { replace: true });
+  if (!state.me.user.is_admin) return { title: "Administration", nodes: [message("error", "Only administrators can open this area.")] };
+  const tab = (match[1] || "").replace(/^\//, "");
+  const box = h("div", {});
+  const body = h("div", {});
+  const nav = h("ul", { class: "tabs", role: "list" }, TABS.map(([slug, label]) =>
+    h("li", {}, h("a", { href: `/admin${slug ? "/" + slug : ""}`, "data-link": true, "aria-current": slug === tab ? "page" : null }, label))));
+  ({ "": users, invitations, audit }[tab] || users)(body, box);
+  return { title: "Administration", nodes: [nav, box, body] };
+}
+
+async function users(body, box) {
+  const list = h("div", {});
+  const out = h("div", {});
+  async function load() {
+    const params = new URLSearchParams({ limit: "50" });
+    if (v("q")) params.set("search", v("q"));
+    if (v("status")) params.set("status", v("status"));
+    const page = await api(`/admin/users?${params}`);
+    mount(list, h("p", { class: "hint" }, `${page.total} account(s)`),
+      h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Account"), h("th", { class: "hide-sm" }, "Last sign-in"), h("th", {}, "Actions"))),
+        h("tbody", {}, page.items.map((u) => h("tr", {},
+          h("td", {}, h("strong", {}, u.display_name || u.email), h("br", {}), u.email, " ", u.is_admin ? h("span", { class: "badge" }, "admin") : null, " ", u.status === "disabled" ? h("span", { class: "badge" }, "disabled") : null, " ", u.mfa_enabled ? h("span", { class: "badge" }, "MFA") : null),
+          h("td", { class: "hide-sm" }, fmt(u.last_login_at)),
+          h("td", {}, h("div", { class: "row" },
+            u.status === "active"
+              ? h("button", { type: "button", onclick: action(box, async () => { await api(`/admin/users/${u.id}/disable`, { method: "POST" }); load(); }) }, "Disable")
+              : h("button", { type: "button", onclick: action(box, async () => { await api(`/admin/users/${u.id}/enable`, { method: "POST" }); load(); }) }, "Enable"),
+            h("button", { type: "button", onclick: action(box, async () => { await api(`/admin/users/${u.id}/force-signout`, { method: "POST" }); mount(box, message("ok", "Signed out everywhere.")); }) }, "Sign out"),
+            h("button", { type: "button", onclick: action(box, async () => {
+              const r = await withStepUp(() => api(`/admin/users/${u.id}/temporary-password`, { method: "POST" }));
+              mount(box, h("div", { class: "msg ok" }, h("p", {}, `Temporary password for ${u.email} (shown once; they must change it):`), h("p", { class: "secret mono" }, r.temporary_password)));
+            }) }, "Reset password"),
+            u.mfa_enabled ? h("button", { type: "button", onclick: action(box, async () => { await withStepUp(() => api(`/admin/users/${u.id}/reset-mfa`, { method: "POST" })); mount(box, message("ok", "Two-step verification removed.")); load(); }) }, "Reset MFA") : null))))))));
+  }
+  mount(body, out,
+    h("form", { class: "card", onsubmit: (e) => { e.preventDefault(); action(box, load)(e); } },
+      h("div", { class: "row end" }, h("div", {}, h("label", { for: "q" }, "Search"), h("input", { id: "q", type: "search" })),
+        h("div", {}, h("label", { for: "status" }, "Status"), h("select", { id: "status" }, h("option", { value: "" }, "All"), h("option", { value: "active" }, "Active"), h("option", { value: "disabled" }, "Disabled"))),
+        h("div", {}, h("button", { id: "go", class: "primary", type: "submit" }, "Search")))),
+    list,
+    h("form", { class: "card", onsubmit: action(box, async () => {
+      await api("/admin/users", { method: "POST", body: { email: v("new-email"), display_name: v("new-name"), password: v("new-pw") || null } });
+      mount(box, message("ok", "Account created.")); load();
+    }) }, h("h2", {}, "Create an account"),
+    field("new-email", "Email", { type: "email", required: true }), field("new-name", "Name"),
+    field("new-pw", "Temporary password (optional)", { type: "password", autocomplete: "new-password" }, "They must change it at first sign-in."),
+    h("p", {}, h("button", { type: "submit" }, "Create"))));
+  await load();
+}
+
+async function invitations(body, box) {
+  const out = h("div", {});
+  const list = h("div", {});
+  let roles = [];
+  try { roles = (await api("/admin/roles")).map((r) => r.name); } catch { roles = []; }
+  async function load() {
+    const rows = await api("/invitations");
+    mount(list, h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "For"), h("th", {}, "Role"), h("th", { class: "hide-sm" }, "Uses"), h("th", {}, "Expires"), h("th", {}, ""))),
+      h("tbody", {}, rows.map((i) => h("tr", {}, h("td", {}, i.email || "anyone with the link"), h("td", {}, i.role || "–", i.make_admin ? " (admin)" : ""), h("td", { class: "hide-sm" }, `${i.uses}/${i.max_uses}`), h("td", {}, i.revoked ? "revoked" : fmt(i.expires_at)),
+        h("td", {}, i.revoked ? null : h("button", { type: "button", class: "danger", onclick: action(box, async () => { await api(`/invitations/${i.id}`, { method: "DELETE" }); load(); }) }, "Revoke"))))))));
+  }
+  mount(body, out, h("form", { class: "card", onsubmit: action(out, async () => {
+    const r = await api("/invitations", { method: "POST", body: { email: v("inv-email") || null, role: v("inv-role") || null, max_uses: Number(v("inv-uses")) || 1, ttl_days: Number(v("inv-days")) || 7 } });
+    const link = `${location.origin}/register?invite=${r.token}`;
+    mount(out, h("div", { class: "msg ok" }, h("p", {}, h("strong", {}, "Send this link. It is shown only once:")), h("p", { class: "secret mono" }, link),
+      h("button", { type: "button", onclick: () => navigator.clipboard?.writeText(link) }, "Copy link")));
+    load();
+  }) }, h("h2", {}, "Invite someone"),
+  field("inv-email", "Email (optional)", { type: "email" }, "If set, only this address can use the link."),
+  h("div", {}, h("label", { for: "inv-role" }, "Role"), roles.length ? h("select", { id: "inv-role" }, h("option", { value: "" }, "No role"), roles.map((r) => h("option", { value: r }, r))) : h("input", { id: "inv-role", placeholder: "member" })),
+  field("inv-uses", "Number of uses", { type: "number", value: "1", min: "1" }), field("inv-days", "Valid for (days)", { type: "number", value: "7", min: "1", max: "365" }),
+  h("p", {}, h("button", { class: "primary", type: "submit" }, "Create invitation"))), list);
+  await load();
+}
+
+async function audit(body, box) {
+  const table = h("tbody", {});
+  const more = h("p", {});
+  let filters = "";
+  async function load(before) {
+    const page = await api(`/admin/audit?limit=100${filters}${before ? `&before_id=${before}` : ""}`);
+    if (!before) table.replaceChildren();
+    page.items.forEach((r) => table.append(h("tr", {}, h("td", {}, fmt(r.occurred_at)), h("td", {}, r.event, r.outcome === "failure" ? " (failed)" : ""),
+      h("td", { class: "hide-sm" }, r.actor_email || r.actor_type), h("td", { class: "hide-sm" }, r.ip))));
+    mount(more, page.next_before_id ? h("button", { type: "button", onclick: () => load(page.next_before_id) }, "Show older") : null);
+  }
+  mount(body, h("form", { class: "card", onsubmit: (e) => { e.preventDefault(); filters = `${v("ev") ? `&event=${encodeURIComponent(v("ev"))}` : ""}${v("oc") ? `&outcome=${v("oc")}` : ""}`; action(box, () => load())(e); } },
+    h("div", { class: "row end" }, h("div", {}, h("label", { for: "ev" }, "Event"), h("input", { id: "ev", placeholder: "auth.sign_in_failed" })),
+      h("div", {}, h("label", { for: "oc" }, "Outcome"), h("select", { id: "oc" }, h("option", { value: "" }, "Any"), h("option", { value: "success" }, "Success"), h("option", { value: "failure" }, "Failure"))),
+      h("div", {}, h("button", { id: "f", class: "primary", type: "submit" }, "Filter")),
+      h("div", {}, h("button", { id: "x", type: "button", onclick: action(box, async () => {
+        const r = await withStepUp(() => fetch(`${document.querySelector('meta[name="qauth-prefix"]').content}/admin/audit/export?format=csv`, { headers: { Authorization: `Bearer ${token()}` } }));
+        if (!r.ok) throw new Error("Could not export.");
+        const a = h("a", { href: URL.createObjectURL(await r.blob()), download: "audit.csv" }); document.body.append(a); a.click(); a.remove();
+      }) }, "Export CSV")))),
+    h("div", { class: "card" }, h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "What"), h("th", { class: "hide-sm" }, "Who"), h("th", { class: "hide-sm" }, "Address"))), table)), more));
+  await load();
+}

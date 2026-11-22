@@ -1,0 +1,11 @@
+.git
+.github
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+clients/*/node_modules
+clients/*/dist
+clients/*/build-test
+docs
+tests

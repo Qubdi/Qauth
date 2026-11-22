@@ -1,5 +1,5 @@
 {
-  "name": "@qauth/client",
+  "name": "@qubdi/qauth-client",
   "version": "0.1.0",
   "description": "Verify qauth access tokens (EdDSA JWT) and call qauth introspection from Node.js.",
   "license": "Apache-2.0",
