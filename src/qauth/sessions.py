@@ -405,20 +405,17 @@ class Sessions:
 
     # ---- revoking ----
 
-    async def _revoke(
+    async def _mark_revoked(
         self,
         session: AsyncSession,
         sids: list[uuid.UUID],
-        user_id: uuid.UUID,
         reason: str,
         ctx: RequestContext,
-        actor: Actor = NO_ACTOR,
+        actor: Actor,
     ) -> list[uuid.UUID]:
-        """Mark sessions revoked (only those still active), tell the cache, commit, emit."""
-        q, cfg = self.q, self.q.config
+        """Mark the sessions that are still active as revoked and write audit rows. No commit."""
         if not sids:
             return []
-        now = q.clock()
         live = (
             (
                 await session.execute(
@@ -434,10 +431,10 @@ class Sessions:
             await session.execute(
                 update(AuthSession)
                 .where(AuthSession.id.in_(live))
-                .values(revoked_at=now, revoke_reason=reason)
+                .values(revoked_at=self.q.clock(), revoke_reason=reason)
             )
             for sid in live:
-                q.audit.write(
+                self.q.audit.write(
                     session,
                     Events.SESSION_REVOKED,
                     actor=actor,
@@ -446,13 +443,30 @@ class Sessions:
                     target_id=str(sid),
                     details={"reason": reason},
                 )
-        await session.commit()
-        if live:
-            await q.stores.revocation.revoke(list(live), cfg.access_ttl + 60)
-            await q.events.emit(
-                events.SESSION_REVOKED, session_ids=list(live), user_id=user_id, reason=reason
-            )
         return list(live)
+
+    async def notify_revoked(self, sids: list[uuid.UUID], user_id: uuid.UUID, reason: str) -> None:
+        """After the commit: tell the cache and the product. Call it once the revocation is saved."""
+        if not sids:
+            return
+        await self.q.stores.revocation.revoke(sids, self.q.config.access_ttl + 60)
+        await self.q.events.emit(
+            events.SESSION_REVOKED, session_ids=sids, user_id=user_id, reason=reason
+        )
+
+    async def _revoke(
+        self,
+        session: AsyncSession,
+        sids: list[uuid.UUID],
+        user_id: uuid.UUID,
+        reason: str,
+        ctx: RequestContext,
+        actor: Actor = NO_ACTOR,
+    ) -> list[uuid.UUID]:
+        live = await self._mark_revoked(session, sids, reason, ctx, actor)
+        await session.commit()
+        await self.notify_revoked(live, user_id, reason)
+        return live
 
     async def revoke_user_sessions(
         self,
@@ -463,9 +477,12 @@ class Sessions:
         keep: uuid.UUID | None = None,
         ctx: RequestContext = NO_CONTEXT,
         actor: Actor = NO_ACTOR,
+        commit: bool = True,
     ) -> list[uuid.UUID]:
         """Revoke all of a user's sessions (except `keep`). Without `keep` the user's session
-        version is also raised, so even a token whose row is somehow missed stops working."""
+        version is also raised, so even a token whose row is somehow missed stops working.
+        With `commit=False` the caller commits in its own transaction and then calls
+        `notify_revoked` with the returned ids."""
         user = await session.get(User, user_id, with_for_update=True)
         if user is None:
             raise NotFound("user_not_found")
@@ -484,6 +501,8 @@ class Sessions:
             .scalars()
             .all()
         )
+        if not commit:
+            return await self._mark_revoked(session, list(ids), reason, ctx, actor)
         return await self._revoke(session, list(ids), user_id, reason, ctx, actor)
 
     async def logout(
