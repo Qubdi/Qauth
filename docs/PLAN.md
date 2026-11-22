@@ -185,7 +185,7 @@ Each step ends with tests passing and a short commit. A step is not done until i
 
 - [x] **S19. Threat model and security tests.** Written threat model, tests for enumeration, timing, CSRF, token confusion, replay, privilege escalation. *Acceptance:* every threat has a test or a documented mitigation.
 - [x] **S20. Docs and example app.** Integration guide, configuration reference, error catalog, upgrade policy, and a runnable example FastAPI app. *Acceptance:* a new developer can integrate in under an hour using only the docs.
-- [ ] **S21. First integration: QPlan. BLOCKED, see [QPLAN-INTEGRATION.md](QPLAN-INTEGRATION.md).** Assessment done (nothing changed in QPlan). It needs, first: email verification and reset (N1, N2), a `signup_mode="open"`, API-token format compatibility, and a QPlan-side compatibility router for `/api/v1/auth/*`. Then Phase A (identity only) on a branch. *Acceptance:* QPlan's full test and e2e suites pass unchanged.
+- [ ] **S21. First integration: QPlan. DEFERRED by decision (not needed now); see [QPLAN-INTEGRATION.md](QPLAN-INTEGRATION.md) if it is picked up later.** Assessment done (nothing changed in QPlan). It needs, first: email verification and reset (N1, N2), a `signup_mode="open"`, API-token format compatibility, and a QPlan-side compatibility router for `/api/v1/auth/*`. Then Phase A (identity only) on a branch. *Acceptance:* QPlan's full test and e2e suites pass unchanged.
 - [ ] **S22. External security review (needs a person, cannot be automated)** before any customer data is protected.
 
 ### Phase 6: Server, UI and TypeScript client (after library v1)
@@ -201,7 +201,7 @@ Each step ends with tests passing and a short commit. A step is not done until i
 
 ### Later phases (only after v1 is approved and used)
 
-- **v1.1 (next, unblocks S21):** N1, N2 (email verification and reset, mailer, outbox), `signup_mode="open"`, API-token format compatibility; then N7, N8 (alerts, breached passwords).
+- **v1.1 (optional, only if S21 is picked up):** N1, N2 (email verification and reset, mailer, outbox), `signup_mode="open"`, API-token format compatibility; then N7, N8 (alerts, breached passwords).
 - **v1.2:** N3, N10, N14 (OIDC client, audit sinks, metrics; Redis audit stream as an extra).
 - **v1.3:** N9, N11, N18 (custom roles, deletion and export, back-channel logout).
 - **v2:** N12, N16, N17 (passkeys, password policy extras, impersonation).
