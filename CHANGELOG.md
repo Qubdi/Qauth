@@ -21,6 +21,7 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 - Fix: the QR code for authenticator apps was drawn without its SVG namespace, so browsers showed a broken picture.
 - Administrator reports: people, sign-ins, assurance, registration, apps, roles and events, with CSV downloads (`GET /auth/admin/reports`).
 - Optional Redis on top of Postgres, with fallback; Alembic migrations shipped with the package; operator CLI.
+- Hardening from the low-severity audit findings (SEC-020 to SEC-050): webhooks need https, connect to the address they checked, and add `X-Qauth-Timestamp` and `X-Qauth-Signature-Timed` for replay protection; sessions have an absolute lifetime (`session_max_age`, 90 days); addresses are trusted only after two-step verification; SMTP login needs encryption; outbox bodies are blanked once sent and expire after two days; user-info tokens end with their session or project membership; passwords are NFKC-normalised; admin resets notify the person and refuse SSO-only accounts; recovery-code regeneration has its own audit event.
 
 ### Server 0.1.0
 - Docker image (non-root, health check), compose file with Postgres 19 and optional Redis, background workers.
