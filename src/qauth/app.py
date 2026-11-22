@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .accounts import Accounts, Invitations
 from .audit import AuditWriter
+from .authz import Rbac
 from .config import QauthConfig
 from .credentials import Credentials
 from .crypto import KeyedHasher, SecretBox
@@ -84,6 +85,7 @@ class Qauth:
         self.credentials = Credentials(self)
         self.mfa = Mfa(self)
         self.stepup = StepUp(self)
+        self.rbac = Rbac(self)
         for service in (
             self.accounts,
             self.invitations,
