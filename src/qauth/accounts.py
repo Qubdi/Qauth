@@ -12,7 +12,7 @@ import uuid
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -339,6 +339,8 @@ class Accounts:
         if user is None:
             raise NotFound("user_not_found")
         if user.status != "disabled":
+            if user.is_admin:
+                await self._require_another_admin(session, user)
             user.status = "disabled"
             self.q.audit.write(
                 session,
@@ -377,6 +379,113 @@ class Accounts:
             )
         await session.commit()
         await self.q.events.emit(events.USER_ENABLED, user_id=user_id)
+
+    async def _require_another_admin(self, session: AsyncSession, user: User) -> None:
+        """Never leave the instance without an active administrator."""
+        others = (
+            await session.execute(
+                select(func.count())
+                .select_from(User)
+                .where(User.is_admin.is_(True), User.status == "active", User.id != user.id)
+            )
+        ).scalar_one()
+        if others == 0:
+            await (
+                session.commit()
+            )  # nothing changed yet; releases the row lock without expiring objects
+            raise Conflict("last_admin")
+
+    async def set_admin(
+        self,
+        session: AsyncSession,
+        user_id: uuid.UUID,
+        is_admin: bool,
+        *,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> None:
+        """Make someone an instance admin, or take it away (never from the last active admin)."""
+        user = await session.get(User, user_id, with_for_update=True)
+        if user is None:
+            raise NotFound("user_not_found")
+        if user.is_admin != is_admin:
+            if not is_admin:
+                await self._require_another_admin(session, user)
+            user.is_admin = is_admin
+            if is_admin:
+                self.start_mfa_grace(user)
+            self.q.audit.write(
+                session,
+                Events.ADMIN_CHANGED,
+                actor=actor,
+                ctx=ctx,
+                target_type="user",
+                target_id=str(user.id),
+                details={"is_admin": is_admin},
+            )
+        await session.commit()
+
+    async def update_profile(
+        self,
+        session: AsyncSession,
+        user_id: uuid.UUID,
+        *,
+        display_name: str,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> User:
+        user = await session.get(User, user_id, with_for_update=True)
+        if user is None:
+            raise NotFound("user_not_found")
+        user.display_name = display_name.strip()[:200]
+        self.q.audit.write(
+            session,
+            Events.USER_UPDATED,
+            actor=actor,
+            ctx=ctx,
+            target_type="user",
+            target_id=str(user.id),
+        )
+        await session.commit()
+        return user
+
+    async def list_users(
+        self,
+        session: AsyncSession,
+        *,
+        search: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[User], int]:
+        """Users newest first, with the total number matching (for paging)."""
+        where = []
+        if search:
+            where.append(
+                or_(
+                    User.email.icontains(search.strip(), autoescape=True),
+                    User.display_name.icontains(search.strip(), autoescape=True),
+                )
+            )
+        if status:
+            where.append(User.status == status)
+        total = (
+            await session.execute(select(func.count()).select_from(User).where(*where))
+        ).scalar_one()
+        rows = (
+            (
+                await session.execute(
+                    select(User)
+                    .where(*where)
+                    .order_by(User.created_at.desc(), User.id)
+                    .limit(max(1, min(limit, 200)))
+                    .offset(max(0, offset))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return list(rows), total
 
     async def get_by_email(self, session: AsyncSession, email: str) -> User | None:
         return (
