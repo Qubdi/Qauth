@@ -65,7 +65,7 @@ class AuthSession(Base):
     last_seen_at: Mapped[datetime] = mapped_column(UTCDateTime)
     revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
     revoke_reason: Mapped[str | None] = mapped_column(String(64), default=None)
-    step_up_until: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+    step_up_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
     user_agent: Mapped[str] = mapped_column(String(400), default="")
     ip: Mapped[str] = mapped_column(String(64), default="")
 

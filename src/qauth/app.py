@@ -21,6 +21,7 @@ from .mfa import Mfa
 from .passwords import PasswordHasher, PasswordPolicy
 from .rbac import PermissionRegistry
 from .sessions import Sessions
+from .stepup import StepUp
 from .stores.factory import Stores, build_stores
 
 
@@ -82,6 +83,7 @@ class Qauth:
         self.sessions = Sessions(self)
         self.credentials = Credentials(self)
         self.mfa = Mfa(self)
+        self.stepup = StepUp(self)
         for service in (
             self.accounts,
             self.invitations,
