@@ -9,7 +9,7 @@ from pydantic import AfterValidator
 
 from ..audit import Actor, audit_to_csv
 from ..authz import Scope
-from ..errors import Conflict, Forbidden
+from ..errors import Conflict, Forbidden, NotFound
 from ..models import AuditLog, User
 from ..principal import Principal
 from . import schemas as sc
@@ -302,6 +302,86 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     @router.delete("/email", status_code=204)
     async def disable_email(admin: SettingsWriter, session: SessionDep, ctx: CtxDep) -> Response:
         await q.email.disable(session, actor=actor_of(admin), ctx=ctx)
+        return Response(status_code=204)
+
+    # --- per-project choices (settings permission, step-up for changes) ---
+
+    @router.get("/app-defaults")
+    async def get_app_defaults(_: SettingsReader, session: SessionDep) -> sc.AppDefaultsIO:
+        return sc.AppDefaultsIO(**await q.projects.defaults(session))
+
+    @router.put("/app-defaults")
+    async def put_app_defaults(
+        body: sc.AppDefaultsIO, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+    ) -> sc.AppDefaultsIO:
+        return sc.AppDefaultsIO(
+            **await q.projects.set_defaults(session, mfa=body.mfa, actor=actor_of(admin), ctx=ctx)
+        )
+
+    @router.get("/projects/{client_id}")
+    async def get_project(client_id: str, _: SettingsReader, session: SessionDep) -> dict[str, Any]:
+        return await q.projects.view(session, client_id)
+
+    @router.patch("/projects/{client_id}")
+    async def patch_project(
+        client_id: str,
+        body: sc.ProjectPolicyIn,
+        admin: SettingsWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> dict[str, Any]:
+        return await q.projects.update(
+            session,
+            client_id,
+            mfa=body.mfa,
+            sso_mode=body.sso.mode if body.sso else None,
+            sso_providers=body.sso.providers if body.sso else None,
+            email=body.email,
+            actor=actor_of(admin),
+            ctx=ctx,
+        )
+
+    @router.put("/projects/{client_id}/email", status_code=204)
+    async def put_project_email(
+        client_id: str,
+        body: sc.SmtpSettingsIn,
+        admin: SettingsWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> Response:
+        from ..email import project_key
+
+        if not await q.projects.exists(session, client_id):
+            raise NotFound("not_found")
+        await q.email.configure(
+            session,
+            host=body.host,
+            port=body.port,
+            sender=body.sender,
+            username=body.username,
+            password=body.password,
+            security=body.security,
+            key=project_key(client_id),
+            actor=actor_of(admin),
+            ctx=ctx,
+        )
+        return Response(status_code=204)
+
+    @router.post("/projects/{client_id}/email/test", status_code=204)
+    async def test_project_email(
+        client_id: str,
+        body: sc.SmtpTestIn,
+        admin: SettingsWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> Response:
+        from ..email import project_key
+
+        if not await q.projects.exists(session, client_id):
+            raise NotFound("not_found")
+        await q.email.send_test(
+            session, body.to, key=project_key(client_id), actor=actor_of(admin), ctx=ctx
+        )
         return Response(status_code=204)
 
     # --- audit webhook (settings permission, step-up for changes) ---

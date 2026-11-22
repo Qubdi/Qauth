@@ -14,7 +14,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any
 from urllib.parse import parse_qs, quote, unquote
 
-from fastapi import APIRouter, Depends, FastAPI, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, Query, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
@@ -303,10 +303,21 @@ class AuthKit:
         # --- public ---
 
         @router.get("/config")
-        async def get_config(session: SessionDep) -> sc.ConfigOut:
+        async def get_config(
+            session: SessionDep, client_id: Annotated[str | None, Query(max_length=64)] = None
+        ) -> sc.ConfigOut:
+            """Public settings for the sign-in page. With `client_id` (an app that sent the person
+            here) the single sign-on buttons and email are the ones that app has chosen."""
             cfg = q.config
-            email = await q.email.enabled(session)
             providers = await q.sso.public_providers(session)
+            project_name = None
+            project = await q.oidc._client(session, client_id) if client_id else None
+            if project is not None and project.enabled:
+                project_name = project.name
+                allowed = await q.projects.allowed_providers(session, project)
+                if allowed is not None:
+                    providers = [p for p in providers if p["slug"] in allowed]
+            email = await q.email.enabled(session, project=project.client_id if project else None)
             return sc.ConfigOut(
                 signup_mode=cfg.signup_mode,
                 password_login=await q.sso.password_login_enabled(session),
@@ -315,6 +326,7 @@ class AuthKit:
                 password_reset=email,
                 impersonation=cfg.impersonation_enabled,
                 oidc_provider=cfg.oidc_provider_enabled,
+                project=project_name,
                 sso=[p["slug"] for p in providers],
                 sso_providers=providers,
             )
@@ -564,10 +576,12 @@ class AuthKit:
             if result.kind == "error":
                 assert result.error is not None
                 return oidc_error(result.error)
-            if result.kind == "login":
+            if result.kind in ("login", "enroll"):
                 here = request.url.path + ("?" + request.url.query if request.url.query else "")
+                target = "/login" if result.kind == "login" else "/account/two-step?notice=app_mfa"
+                sep = "&" if "?" in target else "?"
                 return RedirectResponse(
-                    site(f"/login?next={quote(here, safe='')}"), status_code=302
+                    site(f"{target}{sep}next={quote(here, safe='')}"), status_code=302
                 )
             return RedirectResponse(
                 result.url, status_code=302, headers={"Cache-Control": "no-store"}
@@ -849,6 +863,7 @@ class AuthKit:
                 scope_type=inv.scope_type,
                 scope_id=inv.scope_id,
                 make_admin=inv.make_admin,
+                project=inv.project,
                 email=inv.email,
                 expires_at=inv.expires_at,
                 max_uses=inv.max_uses,
@@ -884,6 +899,8 @@ class AuthKit:
                 email=body.email,
                 ttl_days=body.ttl_days,
                 max_uses=body.max_uses,
+                project=body.project,
+                send_email=body.send_email,
                 actor=Actor("user", str(principal.user_id), principal.email),
                 ctx=ctx,
             )

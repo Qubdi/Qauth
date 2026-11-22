@@ -80,6 +80,7 @@ A runnable version lives in [`examples/app.py`](examples/app.py).
 | [docs/UPGRADING.md](docs/UPGRADING.md) | Versioning and migration policy |
 | [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) | What it defends against, with the test for each control |
 | [docs/SERVER.md](docs/SERVER.md) | Run it as a container with a web UI |
+| [docs/PROJECTS.md](docs/PROJECTS.md) | Per-app choices for two-step verification, single sign-on and email |
 | [docs/FEDERATION.md](docs/FEDERATION.md) | One login for several products (optional) |
 | [docs/TOKEN-CONTRACT.md](docs/TOKEN-CONTRACT.md) | How products in any language verify tokens |
 | [docs/QPLAN-INTEGRATION.md](docs/QPLAN-INTEGRATION.md) | How QPlan can adopt it, and what must exist first |

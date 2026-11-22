@@ -39,6 +39,7 @@ class ConfigOut(BaseModel):
     password_reset: bool
     impersonation: bool = False
     oidc_provider: bool = False
+    project: str | None = None  # the app named by ?client_id=, if any
     sso: list[str]
     sso_providers: list[dict[str, str]] = Field(default_factory=list)
 
@@ -161,10 +162,13 @@ class InvitationIn(Body):
     email: str | None = Field(default=None, max_length=320)
     ttl_days: int | None = Field(default=None, ge=1, le=365)
     max_uses: int = Field(default=1, ge=1, le=10000)
+    project: str | None = Field(default=None, max_length=64)  # an app (client_id) it is for
+    send_email: bool = False
 
 
 class InvitationOut(BaseModel):
     id: uuid.UUID
+    project: str | None = None
     role: str | None
     scope_type: str
     scope_id: str
@@ -468,3 +472,18 @@ class OidcClientOut(BaseModel):
     enabled: bool
     backchannel_logout_uri: str | None
     client_secret: str | None = None  # shown once, when created or rotated
+
+
+class SsoChoiceIn(Body):
+    mode: str = Field(pattern="^(inherit|selected|none)$")
+    providers: list[str] = Field(default_factory=list, max_length=50)
+
+
+class ProjectPolicyIn(Body):
+    mfa: str | None = Field(default=None, pattern="^(inherit|required|off)$")
+    sso: SsoChoiceIn | None = None
+    email: str | None = Field(default=None, pattern="^(inherit|own|off)$")
+
+
+class AppDefaultsIO(Body):
+    mfa: str = Field(pattern="^(required|off)$")

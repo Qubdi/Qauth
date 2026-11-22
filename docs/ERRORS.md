@@ -73,6 +73,9 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `weak_password` | 422 | `rules` lists the broken rules: `min_length`, `too_long`, `contains_email_name`, `too_common`, `all_same_char`, `breached`, `recently_used` |
 | `invalid_email`, `invalid_code`, `invalid_name`, `invalid_scope`, `invalid_expiry`, `invalid_ttl`, `invalid_max_uses`, `invalid_role_name`, `invalid_permission`, `invalid_provider`, `invalid_issuer`, `invalid_client_settings`, `invalid_redirect_uri`, `invalid_logout_uri`, `invalid_smtp_settings`, `invalid_security_key`, `unknown_role`, `password_unchanged`, `reason_required`, `webhook_url_not_allowed`, `webhook_secret_required` | 422 | The value is not acceptable |
 | `smtp_test_failed`, `sso_test_failed`, `webhook_test_failed` | 502 | The test connection failed (`reason` is shown to the admin) |
+| `invalid_project_policy` | 422 | A per-app choice is not one of the allowed values, or "only these providers" lists none |
+| `unknown_project` | 422 | An invitation names an app that is not registered |
+| `smtp_not_tested` | 409 | An app cannot use its own mail server until a real test message has been delivered with it |
 | `webauthn_not_configured`, `public_url_required` | 404 / 500 | Security keys or SSO need `public_url` (or explicit WebAuthn settings) |
 | (validation errors) | 422 | FastAPI's standard body for malformed requests, including NUL characters |
 | `rate_limited` | 429 | Too many attempts from this address. Honor `Retry-After` |

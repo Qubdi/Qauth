@@ -13,6 +13,7 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 - Email flows (verification, forgotten password, change of address, security alerts) with an outbox; breached-password check; password history and expiry.
 - Single sign-on with OpenID Connect (code flow, PKCE) and back-channel logout; optional provider mode ("one login for several products").
 - Audit log with signed webhook and syslog sinks, CSV and JSON export; account export and deletion; health and Prometheus metrics; support impersonation (off by default).
+- Per-app choices: two-step verification, single sign-on providers and email each follow the instance or are decided for one app ([docs/PROJECTS.md](docs/PROJECTS.md)).
 - Optional Redis on top of Postgres, with fallback; Alembic migrations shipped with the package; operator CLI.
 
 ### Server 0.1.0

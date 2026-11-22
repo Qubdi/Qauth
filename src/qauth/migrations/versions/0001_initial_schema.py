@@ -74,6 +74,7 @@ def upgrade() -> None:
         sa.Column("scope_type", sa.String(length=64), nullable=False),
         sa.Column("scope_id", sa.String(length=128), nullable=False),
         sa.Column("make_admin", sa.Boolean(), nullable=False),
+        sa.Column("project", sa.String(length=64), nullable=True),
         sa.Column("emailed", sa.Boolean(), nullable=False),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("max_uses", sa.Integer(), nullable=False),
@@ -95,6 +96,7 @@ def upgrade() -> None:
         sa.Column("backchannel_logout_uri", sa.String(length=500), nullable=True),
         sa.Column("enabled", sa.Boolean(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("policy", sa.JSON(), nullable=False),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("client_id"),
     )
@@ -110,6 +112,7 @@ def upgrade() -> None:
         sa.Column("last_error", sa.String(length=500), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("sent_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("project", sa.String(length=64), nullable=True),
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index(
@@ -303,6 +306,7 @@ def upgrade() -> None:
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("impersonator_id", sa.Uuid(), nullable=True),
         sa.Column("idp_sid", sa.String(length=255), nullable=True),
+        sa.Column("auth_method", sa.String(length=64), nullable=False),
         sa.ForeignKeyConstraint(["user_id"], ["qauth_users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
     )
