@@ -131,7 +131,7 @@ Webhook URL and secret are saved by an admin (`PUT /auth/admin/audit-webhook`); 
 | `revocation_cache_ttl` | `60` s | Cap on how long an "active" cache entry lives |
 | `redis_cooldown` | `5.0` s | After a Redis failure, skip Redis for this long and use Postgres |
 
-Install with `pip install qauth[redis]`.
+Install with `pip install "qubdi-qauth[redis]"`.
 
 ## Network
 

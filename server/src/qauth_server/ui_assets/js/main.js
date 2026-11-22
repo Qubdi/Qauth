@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+import { refresh } from "./api.js";
+import { loadConfig, loadMe, navigate, render, route, state } from "./shell.js";
+import { confirmChangeView, forgotView, loginView, registerView, resetView, verifyEmailView } from "./views/public.js";
+import { accountView } from "./views/account.js";
+import { adminView } from "./views/admin.js";
+
+route("/", async () => { await navigate(state.me ? "/account" : "/login", { replace: true }); return null; });
+route("/login", loginView);
+route("/register", registerView);
+route("/forgot-password", forgotView);
+route("/reset-password", resetView);
+route("/verify-email", verifyEmailView);
+route("/confirm-email-change", confirmChangeView);
+route(/^\/account(\/[a-z]+)?$/, accountView);
+route(/^\/admin(\/[a-z]+)?$/, adminView);
+
+// A page load: if the refresh cookie is still good, we are signed in already.
+await loadConfig();
+if (await refresh()) await loadMe();
+await render();

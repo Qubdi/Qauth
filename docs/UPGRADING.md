@@ -53,3 +53,15 @@ This lets a product roll back one version without a database restore, and lets s
 ## Compatibility promises
 
 Stable from 1.0: the names in `qauth`, `qauth.fastapi`, `qauth.migrations`; the HTTP paths, request fields and error codes documented in [ERRORS.md](ERRORS.md); the CLI commands; the `QauthConfig` fields. Internal modules (`qauth.models`, `qauth.stores.*`, everything with a leading underscore) may change in a minor release, so read tables through the documented services, not directly.
+
+## Package names
+
+The names on the public package indexes are not the import names:
+
+| What | Install name | Import / command |
+|---|---|---|
+| Library | `qubdi-qauth` (`pip install "qubdi-qauth[fastapi,postgres]"`) | `import qauth` |
+| Server | `qauth-server` | `qauth-server` command, Docker image `qauth-server` |
+| TypeScript client | `@qubdi/qauth-client` (you need to own the `@qubdi` npm scope to publish it) | `import … from "@qubdi/qauth-client"` |
+
+A different, unrelated package called `qauth` already exists on PyPI, which is why the library is published as `qubdi-qauth`. Never `pip install qauth`. The server's Dockerfile installs this repository's own wheel by path before anything else, so a lookalike on the public index can never be picked up.

@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: Apache-2.0
+// Talks to the JSON API. The access token lives in memory only; the refresh token is an HttpOnly cookie.
+const prefix = document.querySelector('meta[name="qauth-prefix"]')?.content || "/auth";
+let access = null;
+let refreshing = null;
+
+export class ApiError extends Error {
+  constructor(status, body) {
+    const code = body?.error?.code || "error";
+    super(code);
+    this.status = status; this.code = code; this.extra = body?.error || {}; this.retryAfter = body?.retryAfter;
+  }
+}
+export const token = () => access;
+export const setToken = (value) => { access = value; };
+
+function csrf() {
+  const match = document.cookie.split("; ").find((c) => c.startsWith("qauth_csrf=") || c.startsWith("__Host-qauth_csrf="));
+  return match ? decodeURIComponent(match.split("=")[1]) : "";
+}
+
+export async function refresh() {
+  refreshing ??= (async () => {
+    try {
+      const r = await fetch(`${prefix}/refresh`, { method: "POST", credentials: "same-origin", headers: { "X-CSRF-Token": csrf() } });
+      if (!r.ok) { access = null; return false; }
+      access = (await r.json()).access_token;
+      return true;
+    } catch { access = null; return false; } finally { setTimeout(() => { refreshing = null; }, 0); }
+  })();
+  return refreshing;
+}
+
+async function send(path, method, body, auth, extra) {
+  const headers = { Accept: "application/json", ...(extra || {}) };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (auth && access) headers.Authorization = `Bearer ${access}`;
+  // endpoints that act on the refresh cookie (logout, refresh) demand this header, so a page on
+  // another site cannot trigger them; sending it everywhere is harmless
+  if (method !== "GET") headers["X-CSRF-Token"] = csrf();
+  return fetch(path.startsWith("/_ui") ? path : prefix + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: "same-origin" });
+}
+
+export async function api(path, { method = "GET", body, auth = true, raw = false, headers } = {}) {
+  let r = await send(path, method, body, auth, headers);
+  if (r.status === 401 && auth && !path.startsWith("/refresh")) {
+    const code = (await r.clone().json().catch(() => ({})))?.error?.code;
+    if ((code === "invalid_token" || code === "token_expired") && (await refresh())) r = await send(path, method, body, auth, headers);
+  }
+  if (raw && r.ok) return r;
+  let data = null;
+  if (r.status !== 204) data = await r.json().catch(() => null);
+  if (!r.ok) {
+    const err = new ApiError(r.status, data);
+    err.retryAfter = r.headers.get("Retry-After");
+    throw err;
+  }
+  return data;
+}

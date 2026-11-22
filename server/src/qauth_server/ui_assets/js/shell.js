@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: Apache-2.0
+import { h, mount, $, announce, field, message } from "./dom.js";
+import { api, ApiError, setToken } from "./api.js";
+import { explain } from "./strings.js";
+import * as webauthn from "./webauthn.js";
+
+export const state = { me: null, config: null, routes: [] };
+let firstScreen = true;
+const app = $("#app");
+const brand = document.querySelector('meta[name="qauth-name"]')?.content || "Account";
+
+export function route(pattern, handler) { state.routes.push({ pattern, handler }); }
+
+export async function loadConfig() {
+  try { state.config = await api("/config", { auth: false }); } catch { state.config = { sso_providers: [] }; }
+  return state.config;
+}
+export async function loadMe() {
+  try { state.me = await api("/me"); } catch { state.me = null; }
+  return state.me;
+}
+
+export function navigate(path, { replace = false } = {}) {
+  if (replace) history.replaceState({}, "", path); else history.pushState({}, "", path);
+  return render();
+}
+
+async function signOut() {
+  try { await api("/logout", { method: "POST", auth: false }); }
+  catch (err) {
+    // never pretend to be signed out when the server did not agree
+    mount($("#main"), h("h1", {}, "Could not sign out"), message("error", err instanceof ApiError ? explain(err) : "The network did not answer. Try again."));
+    return;
+  }
+  setToken(null); state.me = null;
+  navigate("/login");
+}
+
+function layout(view) {
+  const signedIn = !!state.me;
+  const nav = h("nav", { "aria-label": "Main" },
+    h("div", { class: "row" },
+      signedIn ? h("a", { href: "/account", "data-link": true }, "Account") : null,
+      signedIn && state.me.user.is_admin ? h("a", { href: "/admin", "data-link": true }, "Administration") : null,
+      signedIn ? h("button", { type: "button", onclick: signOut }, "Sign out") : h("a", { href: "/login", "data-link": true }, "Sign in")));
+  document.title = view.title ? `${view.title} · ${brand}` : brand;
+  mount(app,
+    h("a", { class: "skip", href: "#main" }, "Skip to content"),
+    h("header", { class: "bar" }, h("span", { class: "brand" }, brand), nav),
+    h("main", { id: "main", tabindex: "-1", class: view.narrow ? "narrow" : "" }, h("h1", {}, view.title), view.nodes));
+  // Move focus to the new screen after in-app navigation (so screen-reader and keyboard users land
+  // on it), but not on the very first load: there the first Tab must reach the "Skip to content" link.
+  if (!firstScreen) $("#main").focus({ preventScroll: true });
+  firstScreen = false;
+  announce(view.title);
+}
+
+export async function render() {
+  const path = location.pathname.replace(/\/+$/, "") || "/";
+  const query = new URLSearchParams(location.search);
+  for (const { pattern, handler } of state.routes) {
+    const match = typeof pattern === "string" ? (pattern === path ? [] : null) : path.match(pattern);
+    if (match) {
+      const view = await handler({ path, query, match });
+      if (view) layout(view);
+      return;
+    }
+  }
+  layout({ title: "Not found", narrow: true, nodes: [h("p", {}, "There is nothing here."), h("a", { href: "/", "data-link": true }, "Go to the start page")] });
+}
+
+document.addEventListener("click", (e) => {
+  const a = e.target.closest?.("a[data-link]");
+  if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  e.preventDefault();
+  navigate(a.getAttribute("href"));
+});
+window.addEventListener("popstate", render);
+
+// ---- helpers shared by the screens ----
+
+/** Run `fn`; if the server asks for a fresh step-up, ask for it in a dialog and try once more. */
+export async function withStepUp(fn) {
+  try { return await fn(); } catch (err) {
+    if (!(err instanceof ApiError) || err.code !== "step_up_required") throw err;
+    if (!(await stepUpDialog())) throw err;
+    return fn();
+  }
+}
+
+function stepUpDialog() {
+  return new Promise((resolve) => {
+    const status = h("div", {});
+    const sso = (state.config?.sso_providers || [])[0];
+    const dialog = h("dialog", { "aria-labelledby": "su-title" });
+    const finish = (ok) => { dialog.close(); dialog.remove(); resolve(ok); };
+    async function submit(e, useKey) {
+      e.preventDefault();
+      const body = { password: $("#su-password", dialog).value };
+      const code = $("#su-code", dialog).value.trim();
+      if (code) body.mfa_code = code;
+      try {
+        if (useKey) {
+          const { options, state: st } = await api("/webauthn/assertion-options", { method: "POST" });
+          body.webauthn_state = st; body.webauthn = await webauthn.get(options);
+        }
+        await api("/step-up", { method: "POST", body });
+        finish(true);
+      } catch (err) { mount(status, message("error", err instanceof ApiError ? explain(err) : "That did not work.")); }
+    }
+    mount(dialog, h("form", { onsubmit: (e) => submit(e, false) },
+      h("h2", { id: "su-title" }, "Confirm it is you"),
+      h("p", { class: "hint" }, "This action needs a recent confirmation."),
+      status,
+      field("su-password", "Password", { type: "password", autocomplete: "current-password" }),
+      field("su-code", "Authenticator or recovery code (if you use one)", { autocomplete: "one-time-code", inputmode: "text" }),
+      h("div", { class: "row" },
+        h("button", { class: "primary", type: "submit" }, "Confirm"),
+        webauthn.supported() ? h("button", { type: "button", onclick: (e) => submit(e, true) }, "Use a security key") : null,
+        sso ? h("button", { type: "button", onclick: async () => {
+          const r = await api(`/sso/${sso.slug}/step-up?next=${encodeURIComponent(location.pathname)}`, { method: "POST" });
+          location.href = r.url;
+        } }, `Use ${sso.label}`) : null,
+        h("button", { type: "button", onclick: () => finish(false) }, "Cancel"))));
+    dialog.addEventListener("cancel", () => resolve(false));
+    document.body.append(dialog); dialog.showModal(); $("#su-password", dialog).focus();
+  });
+}
+
+/** Wrap an async action for a button: shows errors in `box`, disables the button while it runs. */
+export function action(box, fn, { ok } = {}) {
+  return async (event) => {
+    const button = event.currentTarget?.querySelector?.("button[type=submit]") || event.submitter || event.currentTarget;
+    event.preventDefault();
+    if (button) button.disabled = true;
+    try { const result = await fn(event); if (ok) mount(box, message("ok", ok)); return result; }
+    catch (err) { mount(box, message("error", err instanceof ApiError ? explain(err) : String(err.message || err))); }
+    finally { if (button) button.disabled = false; }
+  };
+}

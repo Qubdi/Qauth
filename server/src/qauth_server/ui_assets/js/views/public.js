@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: Apache-2.0
+import { h, mount, field, message } from "../dom.js";
+import { api, ApiError, setToken } from "../api.js";
+import { explain } from "../strings.js";
+import { action, loadConfig, loadMe, navigate, state } from "../shell.js";
+import * as webauthn from "../webauthn.js";
+
+const safeNext = (value) => (value && value.startsWith("/") && !value.startsWith("//") && !value.includes("\\") ? value : "/account");
+
+async function signedIn(result, next) {
+  setToken(result.access_token);
+  await loadMe();
+  if (result.must_change_password) return navigate("/account/security?notice=password", { replace: true });
+  if (result.mfa_enrollment_required) return navigate("/account/security?notice=mfa", { replace: true });
+  return navigate(safeNext(next), { replace: true });
+}
+
+export async function loginView({ query }) {
+  await loadConfig();
+  if (state.me) return navigate("/account", { replace: true });
+  const box = h("div", {});
+  const body = h("div", {});
+  const sso = state.config.sso_providers || [];
+  if (query.get("error")) mount(box, message("error", explain({ code: query.get("error"), extra: {} })));
+  if (query.get("notice") === "registered") mount(box, message("ok", "Your account is ready. Sign in."));
+  if (query.get("notice") === "reset") mount(box, message("ok", "Your password was changed. Sign in with it."));
+  const next = query.get("next");
+
+  function passwordStep() {
+    mount(body,
+      state.config.password_login === false ? null : h("form", { onsubmit: action(box, async () => {
+        const r = await api("/login", { method: "POST", auth: false, body: { email: $v("email"), password: $v("password") } });
+        if (r.status === "mfa_required") return mfaStep(r);
+        return signedIn(r, next);
+      }) },
+        field("email", "Email", { type: "email", autocomplete: "username", required: true }),
+        field("password", "Password", { type: "password", autocomplete: "current-password", required: true }),
+        h("p", {}, h("button", { class: "primary", type: "submit" }, "Sign in"))),
+      sso.map((p) => h("p", {}, h("a", { class: "button", href: `/auth/sso/${p.slug}/login?next=${encodeURIComponent(safeNext(next))}` }, `Sign in with ${p.label}`))),
+      state.config.password_reset ? h("p", {}, h("a", { href: "/forgot-password", "data-link": true }, "Forgot your password?")) : null);
+  }
+  function $v(id) { return document.getElementById(id).value; }
+
+  function mfaStep(r) {
+    const methods = r.methods || [];
+    mount(body,
+      h("form", { onsubmit: action(box, async () => {
+        const done = await api("/mfa/verify", { method: "POST", auth: false, body: { ticket: r.mfa_ticket, code: $v("code").trim() } });
+        return signedIn(done, next);
+      }) },
+        h("p", {}, methods.includes("totp") ? "Enter the 6-digit code from your authenticator app, or a recovery code." : "Enter one of your recovery codes."),
+        field("code", "Code", { autocomplete: "one-time-code", inputmode: "text", required: true }),
+        h("p", { class: "row" },
+          h("button", { class: "primary", type: "submit" }, "Verify"),
+          methods.includes("webauthn") && webauthn.supported() ? h("button", { type: "button", onclick: action(box, async () => {
+            const cred = await webauthn.get(r.webauthn_options);
+            const done = await api("/mfa/verify", { method: "POST", auth: false, body: { ticket: r.mfa_ticket, webauthn: cred } });
+            return signedIn(done, next);
+          }) }, "Use a security key") : null)));
+    document.getElementById("code").focus();
+  }
+
+  passwordStep();
+  return { title: "Sign in", narrow: true, nodes: [box, body] };
+}
+
+export async function registerView({ query }) {
+  await loadConfig();
+  const invite = query.get("invite") || "";
+  const box = h("div", {});
+  if (!invite) return { title: "Create your account", narrow: true, nodes: [h("p", {}, "You need an invitation link to create an account. Ask the person who runs this service.")] };
+  const form = h("form", { onsubmit: action(box, async () => {
+    const v = (id) => document.getElementById(id).value;
+    if (v("password") !== v("again")) throw new Error("The two passwords are not the same.");
+    await api("/register", { method: "POST", auth: false, body: { token: invite, email: v("email"), password: v("password"), display_name: v("name") } });
+    return navigate("/login?notice=registered", { replace: true });
+  }) },
+    field("email", "Email", { type: "email", autocomplete: "username", required: true }),
+    field("name", "Your name", { autocomplete: "name" }),
+    field("password", "Password", { type: "password", autocomplete: "new-password", required: true }, "At least 10 characters."),
+    field("again", "Repeat the password", { type: "password", autocomplete: "new-password", required: true }),
+    h("p", {}, h("button", { class: "primary", type: "submit" }, "Create account")));
+  return { title: "Create your account", narrow: true, nodes: [box, form] };
+}
+
+export async function forgotView() {
+  await loadConfig();
+  const box = h("div", {});
+  if (state.config.password_reset === false) return { title: "Forgot password", narrow: true, nodes: [h("p", {}, "Email is not set up here. Ask an administrator to reset your password.")] };
+  const form = h("form", { onsubmit: action(box, async () => {
+    await api("/forgot-password", { method: "POST", auth: false, body: { email: document.getElementById("email").value } });
+    mount(box, message("ok", "If there is an account for that address, a link to choose a new password is on its way."));
+  }) }, field("email", "Email", { type: "email", autocomplete: "username", required: true }),
+  h("p", {}, h("button", { class: "primary", type: "submit" }, "Send the link")));
+  return { title: "Forgot password", narrow: true, nodes: [box, form] };
+}
+
+export async function resetView({ query }) {
+  const token = query.get("token") || "";
+  const box = h("div", {});
+  const form = h("form", { onsubmit: action(box, async () => {
+    const v = (id) => document.getElementById(id).value;
+    if (v("password") !== v("again")) throw new Error("The two passwords are not the same.");
+    await api("/reset-password", { method: "POST", auth: false, body: { token, new_password: v("password") } });
+    return navigate("/login?notice=reset", { replace: true });
+  }) },
+  field("password", "New password", { type: "password", autocomplete: "new-password", required: true }, "At least 10 characters."),
+  field("again", "Repeat the password", { type: "password", autocomplete: "new-password", required: true }),
+  h("p", {}, h("button", { class: "primary", type: "submit" }, "Change password")));
+  return { title: "Choose a new password", narrow: true, nodes: [box, token ? form : h("p", {}, "This link is incomplete. Request a new one.")] };
+}
+
+async function confirmLink(path, query, title, okText) {
+  const box = h("div", {}, h("p", {}, "Checking the link…"));
+  const token = query.get("token");
+  (async () => {
+    try { await api(path, { method: "POST", auth: false, body: { token } }); mount(box, message("ok", okText)); }
+    catch (err) { mount(box, message("error", err instanceof ApiError ? explain(err) : "That did not work.")); }
+  })();
+  return { title, narrow: true, nodes: [box, h("p", {}, h("a", { href: "/login", "data-link": true }, "Go to sign in"))] };
+}
+export const verifyEmailView = ({ query }) => confirmLink("/verify-email", query, "Verify your email", "Your email address is verified.");
+export const confirmChangeView = ({ query }) => confirmLink("/confirm-email-change", query, "Confirm your new email", "Your email address was changed.");
