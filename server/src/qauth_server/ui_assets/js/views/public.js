@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, mount, field, message } from "../dom.js";
+import { h, mount, field, message, icon } from "../dom.js";
 import { api, ApiError, setToken } from "../api.js";
 import { explain } from "../strings.js";
 import { action, loadConfig, loadMe, navigate, state } from "../shell.js";
@@ -52,8 +52,8 @@ export async function loginView({ query }) {
       input.type = show ? "text" : "password";
       toggle.setAttribute("aria-pressed", String(show));
       toggle.setAttribute("aria-label", show ? "Hide what you typed" : "Show what you typed");
-      toggle.textContent = show ? "Hide" : "Show";
-    } }, "Show");
+      toggle.replaceChildren(icon(show ? "eye-off" : "eye"));
+    } }, icon("eye"));
     return h("div", {}, h("label", { for: "password" }, "Password"), h("div", { class: "pw" }, input, toggle));
   }
   function $v(id) { return document.getElementById(id).value; }
