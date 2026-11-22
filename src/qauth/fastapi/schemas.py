@@ -31,6 +31,7 @@ class ConfigOut(BaseModel):
     password_login: bool
     mfa_required_for_admins: bool
     email: bool
+    password_reset: bool
     sso: list[str]
 
 
@@ -265,3 +266,54 @@ class RoleAssignmentOut(BaseModel):
     role: str
     scope_type: str
     scope_id: str
+
+
+class TokenIn(Body):
+    token: str = Field(max_length=512)
+
+
+class ForgotIn(Body):
+    email: str = Field(max_length=320)
+
+
+class ResetIn(Body):
+    token: str = Field(max_length=512)
+    new_password: str = Field(max_length=2048)
+
+
+class EmailChangeIn(Body):
+    new_email: str = Field(max_length=320)
+    password: str = Field(max_length=2048)
+    mfa_code: str | None = Field(default=None, max_length=64)
+
+
+class SmtpSettingsIn(Body):
+    host: str = Field(max_length=255)
+    port: int = Field(ge=1, le=65535)
+    sender: str = Field(max_length=320)
+    username: str = Field(default="", max_length=255)
+    password: str | None = Field(default=None, max_length=1024)  # omit to keep the saved one
+    security: str = Field(default="starttls", pattern="^(starttls|ssl|none)$")
+
+
+class SmtpTestIn(Body):
+    to: str = Field(max_length=320)
+
+
+class LinkOut(BaseModel):
+    link: str  # shown once
+
+
+class SmtpSettingsOut(BaseModel):
+    host: str | None = None
+    port: int | None = None
+    sender: str | None = None
+    username: str | None = None
+    security: str | None = None
+    enabled: bool = False
+    tested_at: str | None = None
+    password_set: bool = False
+
+
+class StatusOut(BaseModel):
+    status: str = "ok"

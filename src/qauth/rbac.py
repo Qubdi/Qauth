@@ -37,6 +37,7 @@ QAUTH_PERMISSIONS: dict[str, str] = {
     "qauth.audit.read": "Read the audit log",
     "qauth.session.manage": "See and revoke other people's sessions",
     "qauth.apitoken.manage": "Manage API tokens of other users",
+    "qauth.settings.manage": "Change instance settings (email, SSO, audit sinks)",
 }
 
 

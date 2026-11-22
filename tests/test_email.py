@@ -1,0 +1,614 @@
+# SPDX-License-Identifier: Apache-2.0
+import asyncio
+import re
+from datetime import timedelta
+from typing import Self
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from qauth import RequestContext
+from qauth.email import Mail, MemoryMailer, SmtpMailer
+from qauth.errors import AuthError, Conflict, InvalidCredentials, WeakPassword
+from qauth.models import AuditLog, InstanceSetting, OutboxMessage, User
+from qauth.recovery import LinkInvalid
+
+PW = "correct horse battery"
+NEW = "a different long passphrase"
+HOME = RequestContext(ip="198.51.100.1")
+Factory = async_sessionmaker[AsyncSession]
+
+
+@pytest.fixture
+def mailer() -> MemoryMailer:
+    return MemoryMailer()
+
+
+@pytest.fixture
+def qm(make_qauth, mailer):  # type: ignore[no-untyped-def]
+    """A Qauth with email switched on (a test mailer stands in for SMTP)."""
+    return make_qauth(mailer=mailer, public_url="https://app.example.com")
+
+
+async def outbox(s: AsyncSession) -> list[OutboxMessage]:
+    rows = await s.execute(
+        select(OutboxMessage).order_by(OutboxMessage.created_at, OutboxMessage.id)
+    )
+    return list(rows.scalars())
+
+
+def token_in(message: OutboxMessage) -> str:
+    match = re.search(r"[?&](?:token|invite)=([\w-]+)", message.body)
+    assert match, message.body
+    return match.group(1)
+
+
+async def person(q, s, email="ann@example.com", **kw):  # type: ignore[no-untyped-def]
+    kw.setdefault("must_change_password", False)
+    return await q.accounts.create_user(s, email=email, password=PW, **kw)
+
+
+# ---- the SMTP server, settings and the outbox ----
+
+
+class TinySmtp:
+    """Just enough SMTP to receive messages in a test."""
+
+    def __init__(self) -> None:
+        self.messages: list[str] = []
+        self.server: asyncio.Server | None = None
+
+    async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        writer.write(b"220 tiny ready\r\n")
+        data_mode, buffer = False, []
+        while line := await reader.readline():
+            if data_mode:
+                if line == b".\r\n":
+                    self.messages.append("".join(buffer))
+                    data_mode, buffer = False, []
+                    writer.write(b"250 queued\r\n")
+                else:
+                    buffer.append(line.decode())
+                continue
+            command = line.decode().strip().upper()
+            if command.startswith(("EHLO", "HELO")):
+                writer.write(b"250 tiny\r\n")
+            elif command.startswith("DATA"):
+                data_mode = True
+                writer.write(b"354 go\r\n")
+            elif command.startswith("QUIT"):
+                writer.write(b"221 bye\r\n")
+                break
+            else:
+                writer.write(b"250 ok\r\n")
+            await writer.drain()
+        writer.close()
+
+    async def __aenter__(self) -> Self:
+        self.server = await asyncio.start_server(self.handle, "127.0.0.1", 0)
+        return self
+
+    @property
+    def port(self) -> int:
+        assert self.server and self.server.sockets
+        return int(self.server.sockets[0].getsockname()[1])
+
+    async def __aexit__(self, *exc: object) -> None:
+        assert self.server
+        self.server.close()
+        await self.server.wait_closed()
+
+
+async def test_the_smtp_mailer_really_delivers() -> None:
+    async with TinySmtp() as smtp:
+        mailer = SmtpMailer("127.0.0.1", smtp.port, "noreply@example.com", security="none")
+        await mailer.send(Mail("ann@example.com", "Hello", "Body text"))
+    assert "Subject: Hello" in smtp.messages[0] and "Body text" in smtp.messages[0]
+    assert "To: ann@example.com" in smtp.messages[0]
+
+
+async def test_header_injection_is_impossible() -> None:
+    async with TinySmtp() as smtp:
+        mailer = SmtpMailer("127.0.0.1", smtp.port, "noreply@example.com", security="none")
+        with pytest.raises(ValueError):
+            await mailer.send(Mail("ann@example.com", "Hi\r\nBcc: evil@example.com", "x"))
+    assert smtp.messages == []
+
+
+async def test_email_stays_off_until_a_real_test_succeeds(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s, TinySmtp() as smtp:
+        assert not await q.email.enabled(s)
+        await q.email.configure(
+            s,
+            host="127.0.0.1",
+            port=smtp.port,
+            sender="noreply@example.com",
+            password="s3cret",
+            security="none",
+            username="",
+        )
+        saved = await s.get(InstanceSetting, "smtp")
+        assert saved.value["enabled"] is False and "s3cret" not in str(
+            saved.value
+        )  # encrypted at rest
+        assert not await q.email.enabled(s)
+        await q.email.send_test(s, "admin@example.com")
+        assert await q.email.enabled(s)
+        assert len(smtp.messages) == 1
+        public = await q.email.public_settings(s)
+        assert (
+            public["password_set"] is True
+            and "password_enc" not in public
+            and "password" not in public
+        )
+        await q.email.disable(s)
+        assert not await q.email.enabled(s)
+
+
+async def test_a_failed_test_keeps_email_off(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        await q.email.configure(
+            s, host="127.0.0.1", port=1, sender="noreply@example.com", security="none"
+        )
+        with pytest.raises(AuthError) as err:
+            await q.email.send_test(s, "admin@example.com")
+        assert err.value.code == "smtp_test_failed" and err.value.status == 502
+        assert not await q.email.enabled(s)
+
+
+async def test_settings_are_validated(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        for kwargs in (
+            {"host": "", "port": 25, "sender": "a@b.co"},
+            {"host": "h", "port": 0, "sender": "a@b.co"},
+            {"host": "h", "port": 25, "sender": "no-at-sign"},
+            {"host": "h", "port": 25, "sender": "a@b.co\nBcc: x@y.z"},
+            {"host": "h", "port": 25, "sender": "a@b.co", "security": "carrier-pigeon"},
+        ):
+            with pytest.raises(AuthError) as err:
+                await q.email.configure(s, **kwargs)
+            assert err.value.code == "invalid_smtp_settings"
+
+
+async def test_the_outbox_sends_and_retries_without_ever_blocking_a_request(  # type: ignore[no-untyped-def]
+    make_qauth, session_factory: Factory, mailer, clock
+) -> None:
+    q = make_qauth(mailer=mailer, outbox_max_attempts=3)
+    async with session_factory() as s:
+        q.email.queue(s, "a@example.com", "One", "first")
+        await s.commit()
+        mailer.fail = True
+        assert await q.email.process(s) == (0, 1)  # the outage did not raise
+        (msg,) = await outbox(s)
+        assert msg.status == "pending" and msg.attempts == 1 and "outage" in msg.last_error
+        assert await q.email.process(s) == (0, 0)  # backing off: not due yet
+        mailer.fail = False
+        clock.advance(minutes=3)
+        assert await q.email.process(s) == (1, 0)
+        assert (await outbox(s))[0].status == "sent" and mailer.sent[0].subject == "One"
+
+        q.email.queue(s, "b@example.com", "Two", "second")
+        await s.commit()
+        mailer.fail = True
+        for _ in range(3):
+            clock.advance(hours=2)
+            await q.email.process(s)
+        assert (await outbox(s))[1].status == "failed"  # gave up after max attempts
+        assert await q.email.stats(s) == {"sent": 1, "failed": 1}
+
+
+async def test_unconfigured_email_leaves_messages_queued(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        q.email.queue(s, "a@example.com", "Waiting", "x")
+        await s.commit()
+        assert await q.email.process(s) == (0, 0)
+        assert (await outbox(s))[0].status == "pending"
+
+
+async def test_old_sent_mail_is_purged(qm, session_factory: Factory, clock, mailer) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        qm.email.queue(s, "a@example.com", "Old", "x")
+        await s.commit()
+        await qm.email.process(s)
+        clock.advance(days=31)
+        assert await qm.email.purge(s) == 1
+
+
+# ---- verification ----
+
+
+async def test_verification_email_flow(qm, session_factory: Factory, mailer, clock) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        user = await person(qm, s)
+        (msg,) = await outbox(s)
+        assert (
+            msg.to_address == "ann@example.com"
+            and "https://app.example.com/verify-email?token=" in msg.body
+        )
+        assert user.email_verified is False
+        await qm.recovery.verify_email(s, token_in(msg), ctx=HOME)
+        assert (await s.get(User, user.id)).email_verified is True
+        with pytest.raises(LinkInvalid):  # single use
+            await qm.recovery.verify_email(s, token_in(msg))
+        stored = (await s.execute(select(OutboxMessage))).scalars().first()
+        assert stored is not None
+        row = (
+            await s.execute(select(AuditLog).where(AuditLog.event == "email.verified"))
+        ).scalar_one()
+        assert row.actor_email == "ann@example.com"
+
+
+async def test_verification_links_expire_and_resending_kills_older_ones(  # type: ignore[no-untyped-def]
+    qm, session_factory: Factory, clock
+) -> None:
+    async with session_factory() as s:
+        user = await person(qm, s)
+        first = token_in((await outbox(s))[0])
+        assert await qm.recovery.send_verification(s, user)
+        second = token_in((await outbox(s))[1])
+        with pytest.raises(LinkInvalid):
+            await qm.recovery.verify_email(s, first)  # replaced by the newer link
+        clock.advance(hours=25)
+        with pytest.raises(LinkInvalid):
+            await qm.recovery.verify_email(s, second)  # expired
+        with pytest.raises(LinkInvalid):
+            await qm.recovery.verify_email(s, "not-a-token")
+
+
+async def test_no_verification_mail_when_email_is_off_or_already_verified(  # type: ignore[no-untyped-def]
+    q, qm, session_factory: Factory
+) -> None:
+    async with session_factory() as s:
+        await person(q, s)  # no email set up
+        assert await outbox(s) == []
+        user = await person(qm, s, "bob@example.com")
+        await qm.recovery.admin_mark_verified(s, user.id)
+        assert await qm.recovery.send_verification(s, user) is False
+
+
+async def test_login_can_require_a_verified_email(
+    make_qauth, session_factory: Factory, mailer
+) -> None:  # type: ignore[no-untyped-def]
+    qm = make_qauth(mailer=mailer, require_verified_email=True)
+    off = make_qauth(
+        require_verified_email=True
+    )  # email not set up: the gate must not lock anyone out
+    async with session_factory() as s:
+        await person(qm, s)
+        await qm.accounts.create_user(
+            s,
+            email="x@example.com",
+            password=PW,
+            send_verification=False,
+            must_change_password=False,
+        )
+        with pytest.raises(AuthError) as err:
+            await qm.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
+        assert (err.value.code, err.value.status) == ("email_not_verified", 403)
+        with pytest.raises(InvalidCredentials):  # a wrong password never learns about verification
+            await qm.sessions.login(
+                s, email="ann@example.com", password="wrong wrong wrong", ctx=HOME
+            )
+        await qm.recovery.verify_email(s, token_in((await outbox(s))[0]))
+        assert (
+            await qm.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
+        ).status == "ok"
+        assert (
+            await off.sessions.login(s, email="x@example.com", password=PW, ctx=HOME)
+        ).status == "ok"
+
+
+# ---- forgotten password ----
+
+
+async def test_forgot_password_sends_only_to_eligible_accounts(
+    qm, session_factory: Factory, mailer
+) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        ann = await person(qm, s)
+        off = await person(qm, s, "off@example.com")
+        await qm.accounts.create_user(s, email="sso@example.com", password=None)
+        await qm.accounts.disable_user(s, off.id)
+        before = len(await outbox(s))
+        for email in (
+            "ann@example.com",
+            "nobody@example.com",
+            "off@example.com",
+            "sso@example.com",
+            "ANN@example.com ",
+        ):
+            assert (
+                await qm.recovery.forgot_password(s, email, ctx=HOME) is None
+            )  # same outcome for all
+        mails = (await outbox(s))[before:]
+        assert [m.to_address for m in mails] == [
+            "ann@example.com"
+        ] * 2  # ann asked twice (within the limit)
+        assert "reset-password?token=" in mails[0].body and ann.id
+        rows = (
+            (await s.execute(select(AuditLog).where(AuditLog.event == "password.reset_requested")))
+            .scalars()
+            .all()
+        )
+        assert len(rows) == 5 and "ann@example" not in str(
+            [r.details for r in rows]
+        )  # hashed identifier only
+
+
+async def test_forgot_password_is_unavailable_without_email_and_is_rate_limited(  # type: ignore[no-untyped-def]
+    q, make_qauth, session_factory: Factory, mailer
+) -> None:
+    async with session_factory() as s:
+        with pytest.raises(AuthError) as err:
+            await q.recovery.forgot_password(s, "ann@example.com")
+        assert (err.value.code, err.value.status) == ("not_available", 404)
+    qm = make_qauth(mailer=mailer, login_attempts=3)
+    async with session_factory() as s:
+        for i in range(3):
+            await qm.recovery.forgot_password(s, f"u{i}@example.com", ctx=HOME)
+        with pytest.raises(AuthError) as err:
+            await qm.recovery.forgot_password(s, "u9@example.com", ctx=HOME)
+        assert err.value.status == 429
+        await qm.recovery.forgot_password(s, "u9@example.com", ctx=RequestContext(ip="192.0.2.9"))
+
+
+async def test_account_is_limited_to_three_reset_emails_an_hour(
+    qm, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        await person(qm, s)
+        before = len(await outbox(s))
+        for i in range(6):
+            await qm.recovery.forgot_password(
+                s, "ann@example.com", ctx=RequestContext(ip=f"203.0.113.{i}")
+            )
+        assert len(await outbox(s)) - before == 3  # nobody can flood an inbox
+
+
+async def test_reset_password_finishes_the_job(qm, session_factory: Factory, mailer) -> None:  # type: ignore[no-untyped-def]
+    events = []
+    qm.events.on("session.revoked", lambda **kw: events.append(kw["reason"]))
+    async with session_factory() as s:
+        user = await person(qm, s)
+        login = await qm.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
+        principal = await qm.sessions.authenticate(s, login.tokens.access_token)
+        api, secret = await qm.api_tokens.create(
+            s, principal, name="ci", scopes=["qauth.audit.read"]
+        )
+        await qm.recovery.forgot_password(s, "ann@example.com", ctx=HOME)
+        link = token_in((await outbox(s))[-1])
+        await qm.recovery.reset_password(s, link, NEW, ctx=HOME)
+
+        with pytest.raises(Exception):  # noqa: B017
+            await qm.sessions.authenticate(s, login.tokens.access_token)  # every session ended
+        with pytest.raises(Exception):  # noqa: B017
+            await qm.api_tokens.authenticate(s, secret, ctx=HOME)  # and every API token
+        assert (
+            await qm.sessions.login(s, email="ann@example.com", password=NEW, ctx=HOME)
+        ).status == "ok"
+        with pytest.raises(InvalidCredentials):
+            await qm.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
+        with pytest.raises(LinkInvalid):  # one use only
+            await qm.recovery.reset_password(s, link, "yet another long passphrase")
+        assert "Your password was reset" in (await outbox(s))[-1].subject
+        assert api.id and user.id and events == ["password_reset"]
+
+
+async def test_a_weak_password_does_not_burn_the_reset_link(qm, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        await person(qm, s)
+        await qm.recovery.forgot_password(s, "ann@example.com", ctx=HOME)
+        link = token_in((await outbox(s))[-1])
+        with pytest.raises(WeakPassword):
+            await qm.recovery.reset_password(s, link, "short")
+        with pytest.raises(AuthError) as err:
+            await qm.recovery.reset_password(s, link, PW)  # the same password again
+        assert err.value.code == "password_unchanged"
+        await qm.recovery.reset_password(s, link, NEW)  # still valid
+
+
+async def test_resetting_a_password_does_not_bypass_mfa(
+    qm, session_factory: Factory, clock
+) -> None:  # type: ignore[no-untyped-def]
+    import pyotp
+
+    async with session_factory() as s:
+        await person(qm, s)
+        login = await qm.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
+        principal = await qm.sessions.authenticate(s, login.tokens.access_token)
+        start = await qm.mfa.begin_enrollment(s, principal)
+        await qm.mfa.confirm_enrollment(
+            s, principal, pyotp.TOTP(start.secret).at(int(clock().timestamp()))
+        )
+        await qm.recovery.forgot_password(s, "ann@example.com", ctx=HOME)
+        await qm.recovery.reset_password(s, token_in((await outbox(s))[-1]), NEW, ctx=HOME)
+        again = await qm.sessions.login(s, email="ann@example.com", password=NEW, ctx=HOME)
+        assert again.status == "mfa_required" and again.tokens is None
+
+
+async def test_reset_links_expire_and_older_ones_die(qm, session_factory: Factory, clock) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        await person(qm, s)
+        await qm.recovery.forgot_password(s, "ann@example.com", ctx=RequestContext(ip="1.1.1.1"))
+        old = token_in((await outbox(s))[-1])
+        await qm.recovery.forgot_password(s, "ann@example.com", ctx=RequestContext(ip="2.2.2.2"))
+        new = token_in((await outbox(s))[-1])
+        with pytest.raises(LinkInvalid):
+            await qm.recovery.reset_password(s, old, NEW)
+        clock.advance(minutes=61)
+        with pytest.raises(LinkInvalid):
+            await qm.recovery.reset_password(s, new, NEW)
+
+
+async def test_admin_reset_link_works_without_email(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        user = await person(q, s)
+        link = await q.recovery.admin_reset_link(s, user.id)
+        assert link.startswith("?token=") or "reset-password?token=" in link
+        await q.recovery.reset_password(s, link.split("token=")[1], NEW)
+        assert (
+            await q.sessions.login(s, email="ann@example.com", password=NEW, ctx=HOME)
+        ).status == "ok"
+        events = [r.event for r in (await s.execute(select(AuditLog))).scalars()]
+        assert "password.reset_link_issued" in events
+
+
+# ---- changing the address ----
+
+
+async def test_email_change_needs_the_new_address_to_confirm(qm, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        user = await person(qm, s)
+        await qm.recovery.admin_mark_verified(s, user.id)
+        login = await qm.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
+        principal = await qm.sessions.authenticate(s, login.tokens.access_token)
+        with pytest.raises(InvalidCredentials):
+            await qm.recovery.request_email_change(
+                s, principal, new_email="new@example.com", password="wrong wrong wrong"
+            )
+        await qm.recovery.request_email_change(
+            s, principal, new_email="New@Example.com", password=PW
+        )
+        mails = await outbox(s)
+        to_new = next(m for m in mails if m.to_address == "new@example.com")
+        assert any(
+            m.to_address == "ann@example.com" and "email change" in m.subject for m in mails
+        )  # old address told
+        assert (await s.get(User, user.id)).email == "ann@example.com"  # nothing changed yet
+        await qm.recovery.confirm_email_change(s, token_in(to_new), ctx=HOME)
+        changed = await s.get(User, user.id)
+        assert changed.email == "new@example.com" and changed.email_verified
+        assert any(
+            m.to_address == "ann@example.com" and "was changed" in m.subject
+            for m in await outbox(s)
+        )
+        assert (
+            await qm.sessions.login(s, email="new@example.com", password=PW, ctx=HOME)
+        ).status == "ok"
+        with pytest.raises(LinkInvalid):
+            await qm.recovery.confirm_email_change(s, token_in(to_new))
+
+
+async def test_email_change_rejects_taken_addresses_and_needs_email(
+    q, qm, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        await person(qm, s)
+        await person(qm, s, "bob@example.com")
+        login = await qm.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
+        principal = await qm.sessions.authenticate(s, login.tokens.access_token)
+        with pytest.raises(Conflict):
+            await qm.recovery.request_email_change(
+                s, principal, new_email="bob@example.com", password=PW
+            )
+        with pytest.raises(AuthError) as err:
+            await q.recovery.request_email_change(
+                s, principal, new_email="x@example.com", password=PW
+            )
+        assert err.value.code == "not_available"
+
+
+# ---- invitations by email ----
+
+
+async def test_an_emailed_invitation_counts_as_verified(qm, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        _, token = await qm.invitations.create(
+            s, email="new@example.com", role="member", send_email=True
+        )
+        (msg,) = await outbox(s)
+        assert msg.to_address == "new@example.com" and f"invite={token}" in msg.body
+        user = await qm.accounts.register(s, token=token, email="new@example.com", password=PW)
+        assert user.email_verified is True
+        assert len(await outbox(s)) == 1  # no verification mail: the address already proved itself
+
+
+async def test_a_copied_invitation_link_does_not_verify_the_address(
+    qm, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        _, token = await qm.invitations.create(
+            s, email="new@example.com"
+        )  # not emailed by the system
+        user = await qm.accounts.register(s, token=token, email="new@example.com", password=PW)
+        assert user.email_verified is False
+        assert any("Verify your email" in m.subject for m in await outbox(s))
+
+
+# ---- alerts ----
+
+
+async def test_security_alerts(qm, make_qauth, session_factory: Factory, mailer) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+
+        async def subjects() -> list[str]:
+            return [m.subject for m in await outbox(s)]
+
+        user = await person(qm, s)
+        await qm.recovery.admin_mark_verified(s, user.id)
+        await qm.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
+        assert not any(
+            "New sign-in" in x for x in await subjects()
+        )  # the first address is not news
+        other = RequestContext(ip="203.0.113.77")
+        login = await qm.sessions.login(s, email="ann@example.com", password=PW, ctx=other)
+        assert any("New sign-in" in x for x in await subjects())
+        principal = await qm.sessions.authenticate(s, login.tokens.access_token)
+        await qm.credentials.change_password(s, principal, current_password=PW, new_password=NEW)
+        assert any("password was changed" in x for x in await subjects())
+
+    quiet = make_qauth(mailer=mailer, send_alerts=False)
+    async with session_factory() as s:
+        before = len(await outbox(s))
+        await quiet.accounts.create_user(
+            s,
+            email="q@example.com",
+            password=PW,
+            must_change_password=False,
+            send_verification=False,
+        )
+        login = await quiet.sessions.login(s, email="q@example.com", password=PW, ctx=HOME)
+        principal = await quiet.sessions.authenticate(s, login.tokens.access_token)
+        await quiet.credentials.change_password(s, principal, current_password=PW, new_password=NEW)
+        assert len(await outbox(s)) == before  # alerts switched off: nothing queued
+
+
+# ---- password history and expiry (N16) ----
+
+
+async def test_password_history_blocks_reuse(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    q = make_qauth(password_history=2)
+    async with session_factory() as s:
+        await person(q, s)
+        login = await q.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
+        principal = await q.sessions.authenticate(s, login.tokens.access_token)
+        p2, p3, p4 = "second long passphrase", "third long passphrase", "fourth long passphrase"
+        await q.credentials.change_password(s, principal, current_password=PW, new_password=p2)
+        await q.credentials.change_password(s, principal, current_password=p2, new_password=p3)
+        with pytest.raises(WeakPassword) as err:
+            await q.credentials.change_password(s, principal, current_password=p3, new_password=PW)
+        assert err.value.rules == ["recently_used"]
+        await q.credentials.change_password(s, principal, current_password=p3, new_password=p4)
+        await q.credentials.change_password(
+            s, principal, current_password=p4, new_password=PW
+        )  # PW aged out of the last 2
+
+
+async def test_passwords_can_expire(make_qauth, session_factory: Factory, clock) -> None:  # type: ignore[no-untyped-def]
+    q = make_qauth(password_max_age_days=90)
+    async with session_factory() as s:
+        await person(q, s)
+        assert not (
+            await q.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
+        ).must_change_password
+        clock.advance(days=91)
+        late = await q.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
+        assert late.must_change_password  # the same session is restricted until it is changed
+        principal = await q.sessions.authenticate(s, late.tokens.access_token)
+        assert principal.must_change_password
+        await q.credentials.change_password(s, principal, current_password=PW, new_password=NEW)
+        assert not (
+            await q.sessions.login(s, email="ann@example.com", password=NEW, ctx=HOME)
+        ).must_change_password
+        assert timedelta(days=90).days == 90

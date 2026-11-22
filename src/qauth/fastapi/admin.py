@@ -207,6 +207,69 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         )
         return sc.TempPasswordOut(temporary_password=password)
 
+    @router.post("/users/{user_id}/reset-link")
+    async def reset_link(
+        user_id: uuid.UUID, manager: ManagerStepUp, session: SessionDep, ctx: CtxDep
+    ) -> sc.LinkOut:
+        """A one-time password reset link to hand over (the reset path when no SMTP is set up)."""
+        user = await target_of(session, manager, user_id)
+        link = await q.recovery.admin_reset_link(session, user.id, actor=actor_of(manager), ctx=ctx)
+        return sc.LinkOut(link=link)
+
+    @router.post("/users/{user_id}/verify-email", status_code=204)
+    async def mark_verified(
+        user_id: uuid.UUID, manager: Manager, session: SessionDep, ctx: CtxDep
+    ) -> Response:
+        user = await target_of(session, manager, user_id)
+        await q.recovery.admin_mark_verified(session, user.id, actor=actor_of(manager), ctx=ctx)
+        return Response(status_code=204)
+
+    # --- email settings (permission qauth.settings.manage, step-up for changes) ---
+
+    manage_settings = kit.require("qauth.settings.manage")
+
+    async def settings_with_step_up(
+        principal: Annotated[Principal, Depends(manage_settings)],
+    ) -> Principal:
+        q.stepup.require(principal)
+        return principal
+
+    SettingsReader = Annotated[Principal, Depends(manage_settings)]
+    SettingsWriter = Annotated[Principal, Depends(settings_with_step_up)]
+
+    @router.get("/email")
+    async def get_email_settings(_: SettingsReader, session: SessionDep) -> sc.SmtpSettingsOut:
+        return sc.SmtpSettingsOut(**await q.email.public_settings(session))
+
+    @router.put("/email", status_code=204)
+    async def put_email_settings(
+        body: sc.SmtpSettingsIn, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+    ) -> Response:
+        await q.email.configure(
+            session,
+            host=body.host,
+            port=body.port,
+            sender=body.sender,
+            username=body.username,
+            password=body.password,
+            security=body.security,
+            actor=actor_of(admin),
+            ctx=ctx,
+        )
+        return Response(status_code=204)
+
+    @router.post("/email/test", status_code=204)
+    async def test_email_settings(
+        body: sc.SmtpTestIn, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+    ) -> Response:
+        await q.email.send_test(session, body.to, actor=actor_of(admin), ctx=ctx)
+        return Response(status_code=204)
+
+    @router.delete("/email", status_code=204)
+    async def disable_email(admin: SettingsWriter, session: SessionDep, ctx: CtxDep) -> Response:
+        await q.email.disable(session, actor=actor_of(admin), ctx=ctx)
+        return Response(status_code=204)
+
     # --- role assignments ---
 
     @router.get("/roles/assignments")

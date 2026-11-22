@@ -53,6 +53,7 @@ class User(Base):
     mfa_grace_until: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
     last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+    password_changed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
 
 
 class AuthSession(Base):
@@ -68,6 +69,9 @@ class AuthSession(Base):
     step_up_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
     user_agent: Mapped[str] = mapped_column(String(400), default="")
     ip: Mapped[str] = mapped_column(String(64), default="")
+    expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)  # hard limit
+    impersonator_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, default=None)
+    idp_sid: Mapped[str | None] = mapped_column(String(255), default=None)  # SSO session id
 
     __table_args__ = (Index("ix_qauth_sessions_user", "user_id"),)
 
@@ -100,6 +104,7 @@ class Invitation(Base):
     scope_type: Mapped[str] = mapped_column(String(64), default="instance")
     scope_id: Mapped[str] = mapped_column(String(128), default="")
     make_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    emailed: Mapped[bool] = mapped_column(Boolean, default=False)  # sent by the system to `email`
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
     max_uses: Mapped[int] = mapped_column(Integer, default=1)
     uses: Mapped[int] = mapped_column(Integer, default=0)
@@ -227,3 +232,119 @@ class InstanceSetting(Base):
 
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     value: Mapped[Any] = mapped_column(JSON)
+
+
+class EmailToken(Base):
+    """Single-use tokens sent by email: verification, password reset, email change."""
+
+    __tablename__ = "qauth_email_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("qauth_users.id", ondelete="CASCADE"))
+    purpose: Mapped[str] = mapped_column(String(32))  # verify_email | reset_password | change_email
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    new_email: Mapped[str | None] = mapped_column(String(320), default=None)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+    __table_args__ = (Index("ix_qauth_email_tokens_user", "user_id", "purpose"),)
+
+
+class OutboxMessage(Base):
+    """Email waiting to be sent. Written in the same transaction as the action that caused it."""
+
+    __tablename__ = "qauth_outbox"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
+    to_address: Mapped[str] = mapped_column(String(320))
+    subject: Mapped[str] = mapped_column(String(300))
+    body: Mapped[str] = mapped_column(String(20000))
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|sent|failed
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_attempt_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    last_error: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+
+    __table_args__ = (Index("ix_qauth_outbox_due", "status", "next_attempt_at"),)
+
+
+class PasswordHistory(Base):
+    __tablename__ = "qauth_password_history"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("qauth_users.id", ondelete="CASCADE"))
+    password_hash: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+    __table_args__ = (Index("ix_qauth_pwhistory_user", "user_id", "created_at"),)
+
+
+class CustomRole(Base):
+    __tablename__ = "qauth_custom_roles"
+
+    name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    description: Mapped[str] = mapped_column(String(300), default="")
+    permissions: Mapped[list[str]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+class SinkState(Base):
+    """How far each audit sink has delivered (at-least-once, in order)."""
+
+    __tablename__ = "qauth_sink_state"
+
+    name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    last_id: Mapped[int] = mapped_column(BigInteger, default=0)
+    last_error: Mapped[str] = mapped_column(String(500), default="")
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+class WebAuthnCredential(Base):
+    __tablename__ = "qauth_webauthn_credentials"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("qauth_users.id", ondelete="CASCADE"))
+    credential_id: Mapped[str] = mapped_column(String(512), unique=True)  # base64url
+    public_key: Mapped[str] = mapped_column(String(2048))  # base64url COSE key
+    sign_count: Mapped[int] = mapped_column(BigInteger, default=0)
+    name: Mapped[str] = mapped_column(String(120), default="")
+    transports: Mapped[list[str]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+
+    __table_args__ = (Index("ix_qauth_webauthn_user", "user_id"),)
+
+
+class SsoProvider(Base):
+    __tablename__ = "qauth_sso_providers"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
+    slug: Mapped[str] = mapped_column(String(48), unique=True)
+    label: Mapped[str] = mapped_column(String(100))
+    issuer: Mapped[str] = mapped_column(String(500))
+    client_id: Mapped[str] = mapped_column(String(255))
+    client_secret_enc: Mapped[str] = mapped_column(String(1024))
+    scopes: Mapped[str] = mapped_column(String(300), default="openid email profile")
+    allowed_domains: Mapped[list[str]] = mapped_column(JSON, default=list)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+class AuthIdentity(Base):
+    __tablename__ = "qauth_auth_identities"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("qauth_users.id", ondelete="CASCADE"))
+    provider_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("qauth_sso_providers.id", ondelete="CASCADE")
+    )
+    subject: Mapped[str] = mapped_column(String(255))
+    email: Mapped[str] = mapped_column(String(320), default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+    __table_args__ = (
+        UniqueConstraint("provider_id", "subject", name="uq_qauth_identity_subject"),
+        Index("ix_qauth_identity_user", "user_id"),
+    )

@@ -17,12 +17,14 @@ from .authz import Rbac
 from .config import QauthConfig, RequestContext
 from .credentials import Credentials
 from .crypto import KeyedHasher, SecretBox
+from .email import EmailService, Mailer
 from .events import EventBus
 from .keys import KeyStore
 from .mfa import Mfa
 from .passwords import PasswordHasher, PasswordPolicy
 from .principal import Principal
 from .rbac import PermissionRegistry
+from .recovery import Recovery
 from .sessions import Sessions
 from .stepup import StepUp
 from .stores.factory import Stores, build_stores
@@ -64,8 +66,10 @@ class Qauth:
         events: EventBus | None = None,
         registry: PermissionRegistry | None = None,
         hasher: PasswordHasher | None = None,
+        mailer: Mailer | None = None,
     ) -> None:
         self.config = config
+        self.mailer = mailer  # injected mailer (tests, custom providers); else SMTP settings
         self.clock = config.clock
         self.stores = stores or build_stores(
             config.redis_url,
@@ -81,6 +85,7 @@ class Qauth:
         self.keyed = KeyedHasher(config.secret_key)
         self.keys = KeyStore(self.box, config.issuer, self.clock)
         self.audit = AuditWriter(config.product, self.keyed, self.clock)
+        self.email = EmailService(self)
         self.accounts = Accounts(self)
         self.invitations = Invitations(self)
         self.sessions = Sessions(self)
@@ -89,6 +94,7 @@ class Qauth:
         self.stepup = StepUp(self)
         self.rbac = Rbac(self)
         self.api_tokens = ApiTokens(self)
+        self.recovery = Recovery(self)
         for service in (
             self.accounts,
             self.invitations,
