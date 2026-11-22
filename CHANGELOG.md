@@ -16,6 +16,8 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 - Per-app choices: two-step verification, single sign-on providers and email each follow the instance or are decided for one app ([docs/PROJECTS.md](docs/PROJECTS.md)).
 - Registration mode chosen at runtime by an administrator: invitation only, open to anyone (optional default role, email-domain list, verified-email rule) or closed ([docs/REGISTRATION.md](docs/REGISTRATION.md)).
 - Assurance levels: sessions are aal1 or aal2, `kit.require_aal(2)`, `acr`/`amr` in ID tokens, step-up with a second factor raises a session; per-app required two-step now needs aal2 ([docs/ASSURANCE.md](docs/ASSURANCE.md)).
+- Independent projects: a person opens only the projects they were added to (or invited to), roles are per project and only that project's roles reach its tokens, and each project has its own authenticator and QR code ([docs/PROJECTS.md](docs/PROJECTS.md)).
+- Fix: the QR code for authenticator apps was drawn without its SVG namespace, so browsers showed a broken picture.
 - Administrator reports: people, sign-ins, assurance, registration, apps, roles and events, with CSV downloads (`GET /auth/admin/reports`).
 - Optional Redis on top of Postgres, with fallback; Alembic migrations shipped with the package; operator CLI.
 

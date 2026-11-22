@@ -8,7 +8,7 @@ import { settingsView, settingsTitle } from "./admin_settings.js";
 import { projectView } from "./admin_project.js";
 import { reportsView } from "./admin_reports.js";
 
-const TITLES = { "": ["Users", "Everyone who has an account here."], invitations: ["Invitations", "Invite people to create an account."], roles: ["Roles", "What each role may do, and custom roles of your own."], audit: ["Security log", "Every sign-in and change, in order."], reports: ["Reports", "Who is here, how they sign in, and how strong that sign-in is."], settings: ["Settings", ""], projects: ["App settings", "Two-step verification, single sign-on and email for one app."], users: ["Users", ""] };
+const TITLES = { "": ["Users", "Everyone who has an account here."], invitations: ["Invitations", "Invite people to create an account."], roles: ["Roles", "What each role may do, and custom roles of your own."], audit: ["Security log", "Every sign-in and change, in order."], reports: ["Reports", "Who is here, how they sign in, and how strong that sign-in is."], settings: ["Settings", ""], projects: ["App settings", "Who can open this app, and its own two-step verification, single sign-on and email."], users: ["Users", ""] };
 const v = (id) => document.getElementById(id)?.value ?? ""; // null-safe: the first load runs before the page is on screen
 
 export async function adminView({ match }) {

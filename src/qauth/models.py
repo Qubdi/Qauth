@@ -77,6 +77,9 @@ class AuthSession(Base):
         String(64), default="password"
     )  # password, sso:<slug>, ...
     aal: Mapped[int] = mapped_column(Integer, default=1)  # assurance level, see assurance.py
+    proofs: Mapped[list[str]] = mapped_column(
+        JSON, default=list
+    )  # projects whose 2FA this session passed
 
     __table_args__ = (Index("ix_qauth_sessions_user", "user_id"),)
 
@@ -386,4 +389,36 @@ class OidcGrant(Base):
         ForeignKey("qauth_sessions.id", ondelete="CASCADE"), primary_key=True
     )
     client_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+class ProjectMember(Base):
+    """A person's access to one project (an OIDC client). Without a row they cannot open it,
+    unless the project is set to let everyone on the instance in."""
+
+    __tablename__ = "qauth_project_members"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("qauth_users.id", ondelete="CASCADE"), primary_key=True
+    )
+    client_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    added_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, default=None)
+
+
+class ProjectMfa(Base):
+    """A person's own authenticator app for one project: its own secret and recovery codes, so
+    the QR code is different for every project."""
+
+    __tablename__ = "qauth_project_mfa"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("qauth_users.id", ondelete="CASCADE"), primary_key=True
+    )
+    client_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    secret_enc: Mapped[str | None] = mapped_column(String(512), default=None)
+    pending_enc: Mapped[str | None] = mapped_column(String(512), default=None)
+    last_step: Mapped[int] = mapped_column(BigInteger, default=0)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    recovery: Mapped[list[str]] = mapped_column(JSON, default=list)  # hashes of unused codes
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)

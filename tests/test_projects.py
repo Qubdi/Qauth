@@ -8,9 +8,10 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from http_helpers import PW, Factory, bearer, bootstrap, build, signed_in
+from http_helpers import PW, Factory, bearer, bootstrap, build, csrf, signed_in
 from qauth.errors import AuthError
 from qauth.models import AuditLog, AuthSession, InstanceSetting, OutboxMessage, SsoProvider, User
+from test_mfa import code_at
 from test_oidc_provider import ISSUER_HOST, authorize_params, location, register, sign_in_here
 
 
@@ -66,25 +67,49 @@ async def test_projects_follow_the_instance_default_until_they_choose(idp) -> No
 
 async def test_a_project_can_demand_two_step_when_the_instance_does_not(idp) -> None:  # type: ignore[no-untyped-def]
     client, _ = await register(idp)
-    user = await sign_in_here(idp)
+    await sign_in_here(idp)
     await update(idp, client, mfa="required")
-    assert (await authorize(idp, client))[0].endswith("/account/two-step")
-    # prompt=none cannot send them anywhere: the project is told no
-    _, query = await authorize(idp, client, prompt="none")
-    assert query["error"] == "access_denied" and query["error_description"] == "two_step_required"
-    async with idp.factory() as s:
-        (await s.get(User, user.id)).mfa_enabled = True
-        await s.commit()
-    # having it set up is not enough: this session only proved one factor, so it must step up
     url, query = await authorize(idp, client)
-    assert url.endswith("/account/two-step") and query["notice"] == "app_aal"
+    assert url.endswith("/account/two-step") and query["notice"] == "app_mfa"
+    assert query["project"] == client.client_id
+    # prompt=none cannot send them anywhere: the project is told no
     _, denied = await authorize(idp, client, prompt="none")
-    assert denied["error_description"] == "aal2_required"
-    async with idp.factory() as s:
-        for sess in (await s.execute(select(AuthSession))).scalars():
-            sess.aal = 2
-        await s.commit()
+    assert denied["error"] == "access_denied" and denied["error_description"] == "two_step_required"
+    # they set up an authenticator for this project; that session has now passed its second step
+    access = await token_for(idp)
+    secret = await enroll_project(idp, access, client.client_id)
     assert (await authorize(idp, client))[0].endswith("/callback")
+    # a new sign-in has not passed it yet, even though the account has an authenticator
+    idp.cookies.clear()
+    await idp.post("/auth/login", json={"email": "ann@example.com", "password": PW})
+    url, query = await authorize(idp, client)
+    assert query["notice"] == "app_aal"
+    idp.q.clock.advance(seconds=60)
+    access = await token_for(idp)
+    r = await idp.post(
+        f"/auth/projects/{client.client_id}/mfa/verify",
+        headers=bearer(access),
+        json={"code": code_at(secret, idp.q.clock)},
+    )
+    assert r.status_code == 204
+    assert (await authorize(idp, client))[0].endswith("/callback")
+
+
+async def token_for(idp):  # type: ignore[no-untyped-def]
+    return (await idp.post("/auth/refresh", headers=csrf(idp))).json()["access_token"]
+
+
+async def enroll_project(idp, access, client_id):  # type: ignore[no-untyped-def]
+    r = await idp.post(f"/auth/projects/{client_id}/mfa/enroll", headers=bearer(access))
+    assert r.status_code == 200, r.text
+    secret = r.json()["secret"]
+    r = await idp.post(
+        f"/auth/projects/{client_id}/mfa/confirm",
+        headers=bearer(access),
+        json={"code": code_at(secret, idp.q.clock)},
+    )
+    assert r.status_code == 200 and len(r.json()["recovery_codes"]) == 8, r.text
+    return secret
 
 
 # ---- single sign-on ----

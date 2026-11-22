@@ -375,6 +375,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         return await q.projects.update(
             session,
             client_id,
+            access=body.access,
             mfa=body.mfa,
             sso_mode=body.sso.mode if body.sso else None,
             sso_providers=body.sso.providers if body.sso else None,
@@ -382,6 +383,63 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             actor=actor_of(admin),
             ctx=ctx,
         )
+
+    # --- who belongs to a project (settings permission; changes need a fresh step-up) ---
+
+    @router.get("/projects/{client_id}/members")
+    async def project_members(
+        client_id: str, _: SettingsReader, session: SessionDep
+    ) -> list[dict[str, Any]]:
+        return await q.projects.members(session, client_id)
+
+    @router.post("/projects/{client_id}/members", status_code=201)
+    async def add_project_member(
+        client_id: str,
+        body: sc.MemberIn,
+        admin: SettingsWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> list[dict[str, Any]]:
+        user = await q.accounts.get_by_email(session, body.email)
+        if user is None:
+            raise NotFound("user_not_found")
+        await q.projects.add_member(
+            session,
+            client_id,
+            user.id,
+            role=body.role or None,
+            actor=actor_of(admin),
+            ctx=ctx,
+        )
+        return await q.projects.members(session, client_id)
+
+    @router.delete("/projects/{client_id}/members/{user_id}", status_code=204)
+    async def remove_project_member(
+        client_id: str,
+        user_id: uuid.UUID,
+        admin: SettingsWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> Response:
+        await q.projects.remove_member(session, client_id, user_id, actor=actor_of(admin), ctx=ctx)
+        return Response(status_code=204)
+
+    @router.delete("/projects/{client_id}/members/{user_id}/mfa", status_code=204)
+    async def reset_project_member_mfa(
+        client_id: str,
+        user_id: uuid.UUID,
+        admin: SettingsWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> Response:
+        await q.project_mfa.reset(session, client_id, user_id, actor=actor_of(admin), ctx=ctx)
+        return Response(status_code=204)
+
+    @router.get("/users/{user_id}/projects")
+    async def user_projects(
+        user_id: uuid.UUID, _: Manager, session: SessionDep
+    ) -> list[dict[str, Any]]:
+        return await q.projects.projects_of(session, user_id)
 
     @router.put("/projects/{client_id}/email", status_code=204)
     async def put_project_email(

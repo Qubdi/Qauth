@@ -280,6 +280,28 @@ def upgrade() -> None:
     )
     op.create_index("ix_qauth_recovery_user", "qauth_recovery_codes", ["user_id"], unique=False)
     op.create_table(
+        "qauth_project_members",
+        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column("client_id", sa.String(length=64), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("added_by", sa.Uuid(), nullable=True),
+        sa.ForeignKeyConstraint(["user_id"], ["qauth_users.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("user_id", "client_id"),
+    )
+    op.create_table(
+        "qauth_project_mfa",
+        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column("client_id", sa.String(length=64), nullable=False),
+        sa.Column("secret_enc", sa.String(length=512), nullable=True),
+        sa.Column("pending_enc", sa.String(length=512), nullable=True),
+        sa.Column("last_step", sa.BigInteger(), nullable=False),
+        sa.Column("enabled", sa.Boolean(), nullable=False),
+        sa.Column("recovery", sa.JSON(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.ForeignKeyConstraint(["user_id"], ["qauth_users.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("user_id", "client_id"),
+    )
+    op.create_table(
         "qauth_role_assignments",
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("user_id", sa.Uuid(), nullable=False),
@@ -309,6 +331,7 @@ def upgrade() -> None:
         sa.Column("idp_sid", sa.String(length=255), nullable=True),
         sa.Column("auth_method", sa.String(length=64), nullable=False),
         sa.Column("aal", sa.Integer(), nullable=False),
+        sa.Column("proofs", sa.JSON(), nullable=False),
         sa.ForeignKeyConstraint(["user_id"], ["qauth_users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
     )
@@ -369,6 +392,8 @@ def downgrade() -> None:
     op.drop_index("ix_qauth_sessions_user", table_name="qauth_sessions")
     op.drop_table("qauth_sessions")
     op.drop_table("qauth_role_assignments")
+    op.drop_table("qauth_project_mfa")
+    op.drop_table("qauth_project_members")
     op.drop_index("ix_qauth_recovery_user", table_name="qauth_recovery_codes")
     op.drop_table("qauth_recovery_codes")
     op.drop_index("ix_qauth_pwhistory_user", table_name="qauth_password_history")

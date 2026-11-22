@@ -31,10 +31,11 @@ export async function projectView(body, box, clientId, notice) {
   const defaultWord = p.mfa_default === "required" ? "required" : "not required";
   const mfa = choices("mfa", p.mfa, [
     ["inherit", "Follow the instance setting", `Currently ${defaultWord} for apps that have not chosen.`],
-    ["required", "Required for this app", "People must have two-step verification set up before they can open it."],
+    ["required", "Required for this app", "People set up an authenticator for this app and enter its code when they sign in to it."],
     ["off", "Not required for this app", "People can open it without two-step verification."]]);
   const mfaCard = h("div", { class: "card" },
     h("h2", {}, "Two-step verification (2FA)"),
+    h("p", { class: "hint" }, "Each person sets up an authenticator for this project only, with its own QR code."),
     h("p", { class: "hint" }, "Now: ", pill(p.mfa_required ? "required" : "not required", p.mfa_required ? "ok" : ""), " for this app."),
     mfa.box,
     h("p", {}, h("button", { type: "button", class: "primary", onclick: action(out, async () => {
@@ -96,12 +97,49 @@ export async function projectView(body, box, clientId, notice) {
       await redraw("Email choice saved.");
     }) }, "Save email choice")));
 
+  // ---- who can open it ----
+  const access = choices("access", p.access, [
+    ["members", "Only people I add", "Nobody can open this project unless they were added to it (or invited to it). Belonging to another project gives no access here."],
+    ["everyone", "Everyone on this instance", "Any signed-in person can open it. Roles and two-step still apply."]]);
+  const peopleBox = h("div", {});
+  const drawPeople = async () => {
+    const rows = await api(`/admin/projects/${clientId}/members`);
+    const roles = (await api("/admin/roles").catch(() => [])).map((r) => r.name);
+    mount(peopleBox,
+      rows.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Person", "Role here", "Two-step", ""].map((t) => h("th", {}, t)))),
+        h("tbody", {}, rows.map((m) => h("tr", {},
+          h("td", {}, h("strong", {}, m.display_name || m.email), h("br", {}), m.email),
+          h("td", {}, m.roles.length ? m.roles.map((r) => h("span", { class: "badge" }, r)) : h("span", { class: "hint" }, "none")),
+          h("td", {}, m.two_step ? h("span", { class: "badge ok" }, "on") : h("span", { class: "badge off" }, "off")),
+          h("td", {}, h("div", { class: "row" },
+            m.two_step ? h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api(`/admin/projects/${clientId}/members/${m.user_id}/mfa`, { method: "DELETE" })); mount(out, message("ok", "Their authenticator for this project was cleared. They can set up a new one.")); drawPeople(); }) }, "Reset two-step") : null,
+            h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api(`/admin/projects/${clientId}/members/${m.user_id}`, { method: "DELETE" })); drawPeople(); }) }, "Remove")))))))) : h("p", { class: "empty" }, "Nobody belongs to this project yet."),
+      h("form", { class: "subform", onsubmit: action(out, async () => {
+        await withStepUp(() => api(`/admin/projects/${clientId}/members`, { method: "POST", body: { email: v("mem-email").trim(), role: v("mem-role") || null } }));
+        mount(out, message("ok", "Added."));
+        drawPeople();
+      }) }, h("h3", {}, "Add a person"),
+      h("div", { class: "grid-2" }, field("mem-email", "Their email (they need an account here)", { type: "email", required: true }),
+        h("div", {}, h("label", { for: "mem-role" }, "Role in this project"), h("select", { id: "mem-role" }, h("option", { value: "" }, "No role"), roles.map((r) => h("option", { value: r }, r))))),
+      h("p", { class: "hint" }, "The role applies in this project only. The same person can be an administrator here and an ordinary member of another project."),
+      h("p", {}, h("button", { type: "submit" }, "Add to this project"))));
+  };
+  const peopleCard = h("div", { class: "card" }, h("h2", {}, "People"),
+    h("p", { class: "hint" }, "Who may open this project."),
+    access.box,
+    h("p", {}, h("button", { type: "button", class: "primary", onclick: action(out, async () => {
+      await withStepUp(() => api(`/admin/projects/${clientId}`, { method: "PATCH", body: { access: access.value() } }));
+      await redraw("Access saved.");
+    }) }, "Save access")),
+    peopleBox);
+  drawPeople().catch(() => {});
+
   if (notice) mount(out, message("ok", notice));
   mount(body, out,
     h("p", { class: "back" }, h("a", { href: "/admin/settings/shared-login", "data-link": true }, "← All apps")),
     h("div", { class: "card tone" }, h("p", {}, h("strong", {}, p.name), " ", h("span", { class: "hint mono" }, p.client_id)),
       h("p", { class: "hint" }, "Nothing here is global unless you leave it on “Follow the instance”. A choice made here applies to this app only.")),
-    mfaCard, ssoCard, emailCard);
+    peopleCard, mfaCard, ssoCard, emailCard);
 }
 
 /** The instance-wide default that apps follow until they choose. */

@@ -51,6 +51,8 @@ class Events:
     SSO_PROVIDER = "sso.provider_changed"
     PROJECT_POLICY = "project.policy_changed"
     SIGNUP_SETTINGS = "signup.settings_changed"
+    PROJECT_MEMBER = "project.member_changed"
+    PROJECT_MFA = "project.mfa_changed"
     PASSWORD_LOGIN = "auth.password_login_changed"
     IMPERSONATION_STARTED = "impersonation.started"
     IMPERSONATION_ENDED = "impersonation.ended"

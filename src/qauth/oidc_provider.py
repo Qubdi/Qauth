@@ -27,9 +27,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .assurance import acr_for, amr_for
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
+from .authz import Scope
 from .config import RequestContext
 from .errors import AuthError, Conflict, InvalidToken, NotFound
-from .models import AuthSession, InstanceSetting, OidcClient, OidcGrant, User
+from .models import (
+    AuthSession,
+    InstanceSetting,
+    OidcClient,
+    OidcGrant,
+    ProjectMember,
+    ProjectMfa,
+    RoleAssignment,
+    User,
+)
 from .sinks import ensure_public_host
 from .tokens import hash_token, new_opaque_token
 
@@ -197,6 +207,13 @@ class OidcProvider:
         if client is None:
             raise NotFound("client_not_found")
         await session.execute(delete(OidcGrant).where(OidcGrant.client_id == client_id))
+        await session.execute(delete(ProjectMember).where(ProjectMember.client_id == client_id))
+        await session.execute(delete(ProjectMfa).where(ProjectMfa.client_id == client_id))
+        await session.execute(
+            delete(RoleAssignment).where(
+                RoleAssignment.scope_type == "project", RoleAssignment.scope_id == client_id
+            )
+        )
         await session.delete(client)
         await session.execute(
             delete(InstanceSetting).where(InstanceSetting.key == f"email:{client_id}")
@@ -297,7 +314,7 @@ class OidcProvider:
         user, sess = who
         # The project's own choices (two-step verification, which single sign-on providers it takes)
         problem = await self.q.projects.check_sign_in(
-            session, client, user, sess.auth_method, sess.aal
+            session, client, user, sess.auth_method, sess.proofs
         )
         if problem == "two_step_required" and params.get("prompt") != "none":
             return AuthorizeResult("enroll")
@@ -319,8 +336,9 @@ class OidcProvider:
                 "cc": challenge,
                 "sid": str(sess.id),
                 "at": int(sess.created_at.timestamp()),
-                "aal": sess.aal,
+                "aal": 2 if client.client_id in (sess.proofs or []) else sess.aal,
                 "am": sess.auth_method,
+                "pf": client.client_id in (sess.proofs or []),
             },
         )
         query = {"code": code}
@@ -428,6 +446,8 @@ class OidcProvider:
             "acr": acr_for(int(claims.get("aal", 1))),
             "amr": amr_for(str(claims.get("am", "password")), int(claims.get("aal", 1))),
         }
+        if claims.get("pf") and "otp" not in id_claims["amr"]:
+            id_claims["amr"] = [*id_claims["amr"], "otp"]  # this project's own authenticator
         if claims.get("nonce"):
             id_claims["nonce"] = claims["nonce"]
         if "email" in scope:
@@ -435,10 +455,7 @@ class OidcProvider:
         if "profile" in scope and user.display_name:
             id_claims["name"] = user.display_name
         if "roles" in scope:
-            id_claims["roles"] = [
-                {"role": a.role, "scope_type": a.scope_type, "scope_id": a.scope_id}
-                for a in await q.rbac.list_assignments(session, user_id=user.id)
-            ]
+            id_claims["roles"] = await self._roles_in(session, user.id, client.client_id)
         ring = await q.keys.ring(session)
         id_token = self._sign(ring, id_claims)
         access_token = q.keys.issue(
@@ -473,6 +490,18 @@ class OidcProvider:
             "scope": " ".join(scope),
         }
 
+    async def _roles_in(
+        self, session: AsyncSession, user_id: uuid.UUID, client_id: str
+    ) -> list[dict[str, str]]:
+        """Only the roles the person holds in this project. What they hold elsewhere is not the
+        project's business, so it is never put in its tokens."""
+        return [
+            {"role": a.role, "scope_type": a.scope_type, "scope_id": a.scope_id}
+            for a in await self.q.rbac.list_assignments(
+                session, user_id=user_id, scope=Scope("project", client_id)
+            )
+        ]
+
     def _sign(self, ring: Any, claims: dict[str, Any]) -> str:
         import jwt
 
@@ -495,10 +524,7 @@ class OidcProvider:
         if "profile" in scope and user.display_name:
             out["name"] = user.display_name
         if "roles" in scope:
-            out["roles"] = [
-                {"role": a.role, "scope_type": a.scope_type, "scope_id": a.scope_id}
-                for a in await self.q.rbac.list_assignments(session, user_id=user.id)
-            ]
+            out["roles"] = await self._roles_in(session, user.id, str(claims.get("aud", "")))
         return out
 
     # ---- telling clients about a logout here ----
