@@ -208,6 +208,23 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         )
         return sc.TempPasswordOut(temporary_password=password)
 
+    @router.post("/users/{user_id}/impersonate")
+    async def impersonate(
+        user_id: uuid.UUID,
+        body: sc.ImpersonateIn,
+        manager: ManagerStepUp,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> sc.ImpersonationOut:
+        """Sign in as a user for support. Needs the setting turned on, an instance admin, a fresh
+        step-up and a written reason. No refresh token; ends at its time limit."""
+        result = await q.impersonation.start(session, manager, user_id, reason=body.reason, ctx=ctx)
+        return sc.ImpersonationOut(
+            access_token=result.access_token,
+            expires_in=result.expires_in,
+            session_id=result.session_id,
+        )
+
     @router.get("/users/{user_id}/export")
     async def export_user(
         user_id: uuid.UUID, manager: ManagerStepUp, session: SessionDep

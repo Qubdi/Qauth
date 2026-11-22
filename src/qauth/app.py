@@ -21,6 +21,7 @@ from .crypto import KeyedHasher, SecretBox
 from .email import EmailService, Mailer
 from .errors import WeakPassword
 from .events import EventBus
+from .impersonation import Impersonation
 from .keys import KeyStore
 from .mfa import Mfa
 from .ops import Ops
@@ -107,6 +108,7 @@ class Qauth:
         self.sinks = AuditSinks(self)
         self.privacy = Privacy(self)
         self.ops = Ops(self)
+        self.impersonation = Impersonation(self)
         for service in (
             self.accounts,
             self.invitations,

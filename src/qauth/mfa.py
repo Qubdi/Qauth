@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError, Conflict, InvalidCredentials, InvalidToken, NotFound
+from .impersonation import forbid_impersonated
 from .models import RecoveryCode, User
 from .principal import Principal
 from .sessions import LoginResult
@@ -62,6 +63,7 @@ class Mfa:
         self, session: AsyncSession, principal: Principal
     ) -> EnrollmentStart:
         """Start setting up an authenticator app. MFA stays off until a code is confirmed."""
+        forbid_impersonated(principal)
         user = await self._user(session, principal.user_id)
         if user.mfa_enabled:
             raise Conflict("mfa_already_enabled")
@@ -83,6 +85,7 @@ class Mfa:
     ) -> list[str]:
         """Prove the app works by entering a code. Turns MFA on and returns the recovery codes,
         which are shown only now."""
+        forbid_impersonated(principal)
         user = await self._user(session, principal.user_id, lock=True)
         if user.mfa_enabled:
             raise Conflict("mfa_already_enabled")
@@ -287,6 +290,7 @@ class Mfa:
         code: str,
         ctx: RequestContext = NO_CONTEXT,
     ) -> list[str]:
+        forbid_impersonated(principal)
         user = await self._user(session, principal.user_id, lock=True)
         if not user.mfa_enabled:
             raise AuthError("mfa_not_enabled", status=409)
@@ -314,6 +318,7 @@ class Mfa:
         ctx: RequestContext = NO_CONTEXT,
     ) -> None:
         """Turn MFA off. Needs the password and a current code; other sessions end."""
+        forbid_impersonated(principal)
         q = self.q
         user = await self._user(session, principal.user_id, lock=True)
         if not user.mfa_enabled:

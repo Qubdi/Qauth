@@ -15,6 +15,7 @@ from .accounts import normalize_email
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError, Conflict, InvalidCredentials, NotFound
+from .impersonation import forbid_impersonated
 from .models import EmailToken, User
 from .principal import Principal
 from .tokens import hash_token, new_opaque_token
@@ -304,6 +305,7 @@ class Recovery:
     ) -> None:
         """Ask to change address. The new address must confirm before anything changes, and the
         old address is told."""
+        forbid_impersonated(principal)
         q = self.q
         if not await q.email.enabled(session):
             raise AuthError("not_available", status=404)

@@ -15,6 +15,7 @@ from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .authz import Scope
 from .config import RequestContext
 from .errors import AuthError, Forbidden, InvalidToken, NotFound
+from .impersonation import forbid_impersonated
 from .models import ApiToken, User
 from .principal import Principal
 from .rbac import is_pattern
@@ -72,6 +73,7 @@ class ApiTokens:
         """Create a token for the caller. Returns the row and the secret, which is shown once.
         A token can only ever do what its owner can do (checked on every use), and it can be
         limited to a few scopes and to one workspace or project."""
+        forbid_impersonated(principal)
         q, cfg = self.q, self.q.config
         if principal.kind != "user":
             raise Forbidden("tokens_cannot_create_tokens")
