@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, mount, field, message, fmt } from "../dom.js";
+import { h, mount, field, message, fmt, avatar, stat } from "../dom.js";
 import { api, token } from "../api.js";
 import { action, navigate, state, withStepUp } from "../shell.js";
 import { userDetail } from "./admin_user.js";
@@ -7,7 +7,7 @@ import { rolesView } from "./admin_roles.js";
 import { settingsView } from "./admin_settings.js";
 
 const TABS = [["", "Users"], ["invitations", "Invitations"], ["roles", "Roles"], ["audit", "Security log"], ["settings", "Settings"]];
-const v = (id) => document.getElementById(id).value;
+const v = (id) => document.getElementById(id)?.value ?? ""; // null-safe: the first load runs before the page is on screen
 
 export async function adminView({ match }) {
   if (!state.me) return navigate(`/login?next=${encodeURIComponent(location.pathname)}`, { replace: true });
@@ -27,6 +27,7 @@ export async function adminView({ match }) {
 }
 
 async function users(body, box) {
+  const stats = h("div", { class: "stats" });
   const list = h("div", {});
   const out = h("div", {});
   async function load() {
@@ -34,10 +35,12 @@ async function users(body, box) {
     if (v("q")) params.set("search", v("q"));
     if (v("status")) params.set("status", v("status"));
     const page = await api(`/admin/users?${params}`);
+    const [active, disabled] = await Promise.all(["active", "disabled"].map((s) => api(`/admin/users?limit=1&status=${s}`)));
+    mount(stats, stat("Accounts", active.total + disabled.total), stat("Active", active.total), stat("Disabled", disabled.total));
     mount(list, h("p", { class: "hint" }, `${page.total} account(s)`),
       h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Account"), h("th", { class: "hide-sm" }, "Last sign-in"), h("th", {}, "Actions"))),
         h("tbody", {}, page.items.map((u) => h("tr", {},
-          h("td", {}, h("a", { href: `/admin/users/${u.id}`, "data-link": true }, h("strong", {}, u.display_name || u.email)), h("br", {}), u.email, " ", u.is_admin ? h("span", { class: "badge" }, "admin") : null, " ", u.status === "disabled" ? h("span", { class: "badge" }, "disabled") : null, " ", u.mfa_enabled ? h("span", { class: "badge" }, "MFA") : null),
+          h("td", {}, avatar(u.display_name || u.email), h("a", { href: `/admin/users/${u.id}`, "data-link": true }, h("strong", {}, u.display_name || u.email)), h("br", {}), u.email, " ", u.is_admin ? h("span", { class: "badge" }, "admin") : null, " ", u.status === "disabled" ? h("span", { class: "badge off" }, "disabled") : null, " ", u.mfa_enabled ? h("span", { class: "badge ok" }, "MFA") : null),
           h("td", { class: "hide-sm" }, fmt(u.last_login_at)),
           h("td", {}, h("div", { class: "row" },
             u.status === "active"
@@ -50,7 +53,7 @@ async function users(body, box) {
             }) }, "Reset password"),
             u.mfa_enabled ? h("button", { type: "button", onclick: action(box, async () => { await withStepUp(() => api(`/admin/users/${u.id}/reset-mfa`, { method: "POST" })); mount(box, message("ok", "Two-step verification removed.")); load(); }) }, "Reset MFA") : null))))))));
   }
-  mount(body, out,
+  mount(body, out, stats,
     h("form", { class: "card", onsubmit: (e) => { e.preventDefault(); action(box, load)(e); } },
       h("div", { class: "row end" }, h("div", {}, h("label", { for: "q" }, "Search"), h("input", { id: "q", type: "search" })),
         h("div", {}, h("label", { for: "status" }, "Status"), h("select", { id: "status" }, h("option", { value: "" }, "All"), h("option", { value: "active" }, "Active"), h("option", { value: "disabled" }, "Disabled"))),
