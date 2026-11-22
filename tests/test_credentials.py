@@ -5,8 +5,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from qauth.audit import Actor
 from qauth.config import RequestContext
-from qauth.errors import AuthError, InvalidCredentials, InvalidToken, NotFound, WeakPassword
-from qauth.models import AuditLog
+from qauth.errors import (
+    AuthError,
+    Conflict,
+    InvalidCredentials,
+    InvalidToken,
+    NotFound,
+    WeakPassword,
+)
+from qauth.models import AuditLog, OutboxMessage, User
 
 PW = "correct horse battery"
 NEW = "a different long passphrase"
@@ -128,6 +135,28 @@ async def test_admin_reset_sets_a_temporary_password_and_ends_all_sessions(  # t
         )
         assert [r.actor_email for r in rows] == ["admin@example.com"]
         assert temp not in str(rows[0].details)
+
+
+async def test_admin_reset_notifies_the_person_and_refuses_sso_only_accounts(  # type: ignore[no-untyped-def]
+    q, session_factory: Factory
+) -> None:
+    async with session_factory() as s:
+        uid = (await setup_user(q, s)).id
+        await q.credentials.admin_reset_password(s, uid)
+        link = await q.recovery.admin_reset_link(s, uid)
+        assert link
+        subjects = [m.subject for m in (await s.execute(select(OutboxMessage))).scalars()]
+        assert any("reset by an administrator" in t for t in subjects)
+        assert any("reset link was issued" in t for t in subjects)
+        row = await s.get(User, uid)
+        row.password_hash = None  # signs in only through single sign-on
+        await s.commit()
+        with pytest.raises(Conflict) as err:
+            await q.credentials.admin_reset_password(s, uid)
+        assert err.value.code == "no_password_account"
+        with pytest.raises(Conflict):
+            await q.recovery.admin_reset_link(s, uid)
+        assert (await s.get(User, uid)).password_hash is None
 
 
 async def test_admin_reset_with_a_chosen_password_is_validated(  # type: ignore[no-untyped-def]

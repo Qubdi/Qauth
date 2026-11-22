@@ -52,6 +52,7 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | Code | Meaning |
 |---|---|
 | `email_taken` | An account with that email exists |
+| `no_password_account` | An administrator tried to reset the password of an account that signs in only through single sign-on (it has no password) |
 | `mfa_already_enabled`, `mfa_not_started`, `mfa_not_enabled` | MFA is in a different state than the call needs |
 | `last_admin` | The last active instance admin cannot be disabled or demoted |
 | `cannot_modify_self` | Use the account pages, not the admin endpoints, on yourself |

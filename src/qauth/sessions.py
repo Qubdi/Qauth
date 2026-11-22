@@ -174,7 +174,9 @@ class Sessions:
             mfa_enrollment_required=await q.accounts.mfa_enrollment_required(session, user),
         )
 
-    async def sign_in_succeeded(self, session: AsyncSession, user: User, ctx: RequestContext) -> None:
+    async def sign_in_succeeded(
+        self, session: AsyncSession, user: User, ctx: RequestContext
+    ) -> None:
         """Called once every step of a sign-in has passed (after two-step verification when it is
         on): only now is the address trusted and the address-and-account failure count cleared. A
         password alone must not lift a lockout or mark an address as the owner's."""

@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
-from .errors import AuthError, InvalidCredentials, NotFound, WeakPassword
+from .errors import AuthError, Conflict, InvalidCredentials, NotFound, WeakPassword
 from .impersonation import forbid_impersonated
 from .models import PasswordHistory, User
 from .principal import Principal
@@ -153,6 +153,9 @@ class Credentials:
         user = await session.get(User, user_id, with_for_update=True)
         if user is None:
             raise NotFound("user_not_found")
+        if user.password_hash is None:  # an SSO-only account must not quietly gain password login
+            await session.rollback()
+            raise Conflict("no_password_account")
         password = new_password or secrets.token_urlsafe(max(12, q.config.password_min_length))
         await self.apply_password(session, user, password, temporary=True)
         revoked = await q.sessions.revoke_user_sessions(
@@ -170,6 +173,12 @@ class Credentials:
             target_type="user",
             target_id=str(user.id),
             details={"sessions_revoked": len(revoked)},
+        )
+        q.recovery.alert(
+            session,
+            user,
+            "Your password was reset by an administrator",
+            "An administrator set a temporary password on your account and ended your sessions.",
         )
         await session.commit()
         await q.sessions.notify_revoked(revoked, user.id, "password_reset")

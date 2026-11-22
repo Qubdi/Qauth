@@ -220,6 +220,9 @@ class Recovery:
         user = await session.get(User, user_id, with_for_update=True)
         if user is None:
             raise NotFound("user_not_found")
+        if user.password_hash is None:  # an SSO-only account must not quietly gain password login
+            await session.rollback()
+            raise Conflict("no_password_account")
         token = await self._new_token(
             session, user, RESET, timedelta(minutes=self.q.config.reset_token_minutes)
         )
@@ -230,6 +233,12 @@ class Recovery:
             ctx=ctx,
             target_type="user",
             target_id=str(user.id),
+        )
+        self.alert(
+            session,
+            user,
+            "A password reset link was issued for your account",
+            "An administrator created a password reset link for your account.",
         )
         await session.commit()
         return self.link("/reset-password", token)

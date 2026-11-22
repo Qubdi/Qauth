@@ -238,14 +238,19 @@ async def test_smtp_login_is_refused_without_encryption(  # type: ignore[no-unty
     q, session_factory: Factory
 ) -> None:
     with pytest.raises(ValueError):
-        SmtpMailer("127.0.0.1", 25, "a@example.com", username="u", password="p", security="none")._send_blocking(
-            Mail("x@example.com", "s", "b")
-        )
+        SmtpMailer(
+            "127.0.0.1", 25, "a@example.com", username="u", password="p", security="none"
+        )._send_blocking(Mail("x@example.com", "s", "b"))
     async with session_factory() as s:
         with pytest.raises(AuthError) as err:
             await q.email.configure(
-                s, host="smtp.example.com", port=25, sender="a@example.com",
-                username="u", password="p", security="none",
+                s,
+                host="smtp.example.com",
+                port=25,
+                sender="a@example.com",
+                username="u",
+                password="p",
+                security="none",
             )
         assert err.value.code == "invalid_smtp_settings"
 
@@ -513,7 +518,11 @@ async def test_email_change_needs_the_new_address_to_confirm(qm, session_factory
         assert (await s.get(User, user.id)).email == "ann@example.com"  # nothing changed yet
         await qm.recovery.forgot_password(s, "ann@example.com", ctx=HOME)
         old_reset = token_in(
-            [m for m in await outbox(s) if "eset" in m.subject and m.to_address == "ann@example.com"][-1]
+            [
+                m
+                for m in await outbox(s)
+                if "eset" in m.subject and m.to_address == "ann@example.com"
+            ][-1]
         )
         await qm.recovery.confirm_email_change(s, token_in(to_new), ctx=HOME)
         with pytest.raises(LinkInvalid):  # a reset link sent to the old address is retired too
