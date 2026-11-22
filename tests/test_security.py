@@ -60,6 +60,7 @@ PUBLIC = {
     ("GET", "/auth/config"),
     ("GET", "/auth/jwks"),
     ("GET", "/auth/health"),
+    ("POST", "/auth/introspect"),
     ("GET", "/auth/sso/{slug}/login"),
     ("GET", "/auth/sso/{slug}/callback"),
     ("POST", "/auth/sso/{slug}/backchannel-logout"),

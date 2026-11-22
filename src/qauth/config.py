@@ -85,6 +85,10 @@ class QauthConfig:
     webauthn_rp_id: str | None = None  # defaults to the host of `public_url`
     webauthn_origin: str | None = None  # defaults to the origin of `public_url`
 
+    # Products in other languages ask "is this token still good?" with this shared secret
+    # (`POST /auth/introspect`). Unset = the endpoint does not exist.
+    introspection_secret: str | None = None
+
     audit_retention_days: int = 365
     allow_private_webhooks: bool = False  # let the audit webhook reach private network addresses
     clock: Callable[[], datetime] = field(default=utcnow, repr=False)

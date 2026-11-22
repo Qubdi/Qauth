@@ -436,3 +436,7 @@ class WebAuthnKeyOut(BaseModel):
     name: str
     created_at: datetime
     last_used_at: datetime | None
+
+
+class IntrospectIn(Body):
+    token: str = Field(max_length=4096)
