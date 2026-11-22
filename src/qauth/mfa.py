@@ -326,12 +326,11 @@ class Mfa:
         codes = await self._new_recovery_codes(session, user.id)
         self.q.audit.write(
             session,
-            Events.MFA_ENROLLED,
+            Events.RECOVERY_CODES_REGENERATED,
             actor=_user_actor(user),
             ctx=ctx,
             target_type="user",
             target_id=str(user.id),
-            details={"action": "recovery_codes_regenerated"},
         )
         await session.commit()
         return codes

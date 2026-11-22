@@ -286,6 +286,8 @@ async def test_regenerating_recovery_codes_kills_the_old_ones(  # type: ignore[n
         assert err.value.code == "mfa_required"
         new = await q.mfa.regenerate_recovery_codes(s, principal, code=code_at(secret, clock))
         assert len(new) == 10 and not set(new) & set(old)
+        names = set((await s.execute(select(AuditLog.event))).scalars())
+        assert "mfa.recovery_codes_regenerated" in names
         ticket = (await q.sessions.login(s, email=EMAIL, password=PW, ctx=HOME)).mfa_ticket
         with pytest.raises(InvalidCredentials):
             await q.mfa.complete_login(s, ticket=ticket, code=old[0], ctx=HOME)

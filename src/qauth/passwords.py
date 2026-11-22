@@ -8,6 +8,7 @@ against QBase's `checkPassword`. The shape (a list of broken rule IDs) is final.
 from __future__ import annotations
 
 import secrets
+import unicodedata
 from dataclasses import dataclass, field
 
 from argon2 import PasswordHasher as _Argon2
@@ -79,6 +80,12 @@ _COMMON = frozenset(
 )
 
 
+def normalize_password(password: str) -> str:
+    """NFKC, so the same password typed on another keyboard or device (composed or decomposed
+    accents, full-width letters) is the same password."""
+    return unicodedata.normalize("NFKC", password)
+
+
 @dataclass(frozen=True)
 class PasswordPolicy:
     min_length: int = 10
@@ -88,6 +95,8 @@ class PasswordPolicy:
     def check(self, password: str, email: str = "") -> list[str]:
         """Return the IDs of every rule the password breaks (empty list means acceptable)."""
         broken: list[str] = []
+        if len(password) <= self.max_length * 4:  # normalising a huge input would be wasted work
+            password = normalize_password(password)
         if len(password) < self.min_length:
             broken.append(RULE_MIN_LENGTH)
         if len(password) > self.max_length:
@@ -133,15 +142,20 @@ class PasswordHasher:
     def hash(self, password: str) -> str:
         if len(password) > MAX_PASSWORD_LENGTH:
             raise WeakPassword([RULE_TOO_LONG])
-        return self._hasher.hash(password)
+        return self._hasher.hash(normalize_password(password))
 
     def verify(self, hashed: str, password: str) -> bool:
         if len(password) > MAX_PASSWORD_LENGTH:
             return False
-        try:
-            return self._hasher.verify(hashed, password)
-        except (VerificationError, InvalidHashError):
-            return False
+        normalized = normalize_password(password)
+        # hashes made before normalisation were over the raw text: still accept those
+        for candidate in (normalized, password) if normalized != password else (password,):
+            try:
+                if self._hasher.verify(hashed, candidate):
+                    return True
+            except (VerificationError, InvalidHashError):
+                continue
+        return False
 
     def needs_rehash(self, hashed: str) -> bool:
         return self._hasher.check_needs_rehash(hashed)
