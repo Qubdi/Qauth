@@ -20,6 +20,7 @@ export const S = {
     forbidden: "You are not allowed to do that.",
     rate_limited: "Too many attempts. Wait a little and try again.",
     email_taken: "An account with that email already exists.",
+    no_password_account: "This person signs in through their company login and has no password to reset.",
     invalid_email: "That does not look like an email address.",
     last_admin: "You cannot remove the last administrator.",
     aal2_required: "This needs both steps. Confirm with your authenticator code or security key.",
