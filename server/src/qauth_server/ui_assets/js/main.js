@@ -4,6 +4,7 @@ import { loadConfig, loadMe, navigate, render, route, state } from "./shell.js";
 import { confirmChangeView, forgotView, loginView, registerView, resetView, verifyEmailView } from "./views/public.js";
 import { accountView } from "./views/account.js";
 import { adminView } from "./views/admin.js";
+import { projectArea } from "./views/project.js";
 
 route("/", async () => { await navigate(state.me ? "/account" : "/login", { replace: true }); return null; });
 route("/login", loginView);
@@ -14,6 +15,7 @@ route("/verify-email", verifyEmailView);
 route("/confirm-email-change", confirmChangeView);
 route(/^\/account(\/[a-z-]+)?$/, accountView);
 route(/^\/admin(\/[a-z]+)?(\/[A-Za-z0-9_-]+)?$/, adminView);
+route(/^\/p\/([A-Za-z0-9_-]+)(\/[a-z-]+)?$/, projectArea);
 
 // A page load: if the refresh cookie is still good, we are signed in already.
 await loadConfig();

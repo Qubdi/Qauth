@@ -271,6 +271,31 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     SettingsReader = Annotated[Principal, Depends(manage_settings)]
     SettingsWriter = Annotated[Principal, Depends(settings_with_step_up)]
 
+    # Inside one project: the same permissions, held *in that project*. An administrator of the
+    # project passes for it and for no other; instance administrators pass for every project.
+    def project_scope(request: Request) -> Scope:
+        return Scope("project", request.path_params["client_id"])
+
+    def in_project(permission: str, step_up: bool = False) -> Any:
+        check = kit.require(permission, scope=project_scope)
+
+        async def reader(principal: Annotated[Principal, Depends(check)]) -> Principal:
+            return principal
+
+        async def writer(principal: Annotated[Principal, Depends(check)]) -> Principal:
+            q.stepup.require(principal)
+            return principal
+
+        return Depends(writer if step_up else reader)
+
+    ProjectSettingsReader = Annotated[Principal, in_project("qauth.settings.manage")]
+    ProjectSettingsWriter = Annotated[Principal, in_project("qauth.settings.manage", True)]
+    ProjectUserReader = Annotated[Principal, in_project("qauth.user.manage")]
+    ProjectUserWriter = Annotated[Principal, in_project("qauth.user.manage", True)]
+    ProjectInviter = Annotated[Principal, in_project("qauth.invitation.manage")]
+    ProjectInviterWriter = Annotated[Principal, in_project("qauth.invitation.manage", True)]
+    ProjectAuditor = Annotated[Principal, in_project("qauth.audit.read")]
+
     @router.get("/email")
     async def get_email_settings(_: SettingsReader, session: SessionDep) -> sc.SmtpSettingsOut:
         return sc.SmtpSettingsOut(**await q.email.public_settings(session))
@@ -361,14 +386,16 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         )
 
     @router.get("/projects/{client_id}")
-    async def get_project(client_id: str, _: SettingsReader, session: SessionDep) -> dict[str, Any]:
+    async def get_project(
+        client_id: str, _: ProjectSettingsReader, session: SessionDep
+    ) -> dict[str, Any]:
         return await q.projects.view(session, client_id)
 
     @router.patch("/projects/{client_id}")
     async def patch_project(
         client_id: str,
         body: sc.ProjectPolicyIn,
-        admin: SettingsWriter,
+        admin: ProjectSettingsWriter,
         session: SessionDep,
         ctx: CtxDep,
     ) -> dict[str, Any]:
@@ -388,7 +415,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.get("/projects/{client_id}/members")
     async def project_members(
-        client_id: str, _: SettingsReader, session: SessionDep
+        client_id: str, _: ProjectUserReader, session: SessionDep
     ) -> list[dict[str, Any]]:
         return await q.projects.members(session, client_id)
 
@@ -396,7 +423,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     async def add_project_member(
         client_id: str,
         body: sc.MemberIn,
-        admin: SettingsWriter,
+        admin: ProjectUserWriter,
         session: SessionDep,
         ctx: CtxDep,
     ) -> list[dict[str, Any]]:
@@ -408,6 +435,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             client_id,
             user.id,
             role=body.role or None,
+            granter=admin,
             actor=actor_of(admin),
             ctx=ctx,
         )
@@ -417,7 +445,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     async def remove_project_member(
         client_id: str,
         user_id: uuid.UUID,
-        admin: SettingsWriter,
+        admin: ProjectUserWriter,
         session: SessionDep,
         ctx: CtxDep,
     ) -> Response:
@@ -428,7 +456,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     async def reset_project_member_mfa(
         client_id: str,
         user_id: uuid.UUID,
-        admin: SettingsWriter,
+        admin: ProjectUserWriter,
         session: SessionDep,
         ctx: CtxDep,
     ) -> Response:
@@ -445,7 +473,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     async def put_project_email(
         client_id: str,
         body: sc.SmtpSettingsIn,
-        admin: SettingsWriter,
+        admin: ProjectSettingsWriter,
         session: SessionDep,
         ctx: CtxDep,
     ) -> Response:
@@ -471,7 +499,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     async def test_project_email(
         client_id: str,
         body: sc.SmtpTestIn,
-        admin: SettingsWriter,
+        admin: ProjectSettingsWriter,
         session: SessionDep,
         ctx: CtxDep,
     ) -> Response:
@@ -483,6 +511,103 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             session, body.to, key=project_key(client_id), actor=actor_of(admin), ctx=ctx
         )
         return Response(status_code=204)
+
+    # --- one project's invitations, activity and reports (permissions held in that project) ---
+
+    @router.get("/projects/{client_id}/invitations")
+    async def project_invitations(
+        client_id: str, _: ProjectInviter, session: SessionDep
+    ) -> list[sc.InvitationOut]:
+        rows = [
+            i
+            for i in await q.invitations.list(session, active_only=False)
+            if i.project == client_id
+        ]
+        return [
+            sc.InvitationOut(
+                id=i.id,
+                email=i.email,
+                role=i.role,
+                scope_type=i.scope_type,
+                scope_id=i.scope_id,
+                make_admin=i.make_admin,
+                project=i.project,
+                expires_at=i.expires_at,
+                max_uses=i.max_uses,
+                uses=i.uses,
+                revoked=i.revoked_at is not None,
+            )
+            for i in rows
+        ]
+
+    @router.post("/projects/{client_id}/invitations", status_code=201)
+    async def create_project_invitation(
+        client_id: str,
+        body: sc.ProjectInvitationIn,
+        principal: ProjectInviterWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> dict[str, Any]:
+        if not await q.projects.exists(session, client_id):
+            raise NotFound("not_found")
+        scope = Scope("project", client_id)
+        if body.role and not await q.rbac.may_grant(session, principal, body.role, scope):
+            raise Forbidden("cannot_grant_more_than_you_hold")
+        inv, token = await q.invitations.create(
+            session,
+            role=body.role,
+            scope_type="project",
+            scope_id=client_id,
+            email=body.email,
+            ttl_days=body.ttl_days,
+            max_uses=body.max_uses,
+            project=client_id,
+            send_email=body.send_email,
+            actor=actor_of(principal),
+            ctx=ctx,
+        )
+        return {"id": str(inv.id), "token": token, "email": inv.email, "role": inv.role}
+
+    @router.delete("/projects/{client_id}/invitations/{invitation_id}", status_code=204)
+    async def revoke_project_invitation(
+        client_id: str,
+        invitation_id: uuid.UUID,
+        principal: ProjectInviterWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> Response:
+        mine = {
+            i.id
+            for i in await q.invitations.list(session, active_only=False)
+            if i.project == client_id
+        }
+        if invitation_id not in mine:
+            raise NotFound("not_found")
+        await q.invitations.revoke(session, invitation_id, actor=actor_of(principal), ctx=ctx)
+        return Response(status_code=204)
+
+    @router.get("/projects/{client_id}/reports")
+    async def project_reports(
+        client_id: str,
+        _: ProjectAuditor,
+        session: SessionDep,
+        days: Annotated[int, Query()] = 30,
+    ) -> dict[str, Any]:
+        return await q.reports.project(session, client_id, days)
+
+    @router.get("/projects/{client_id}/audit")
+    async def project_audit(
+        client_id: str,
+        _: ProjectAuditor,
+        session: SessionDep,
+        before_id: Annotated[int | None, Query(ge=1)] = None,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    ) -> sc.AuditPage:
+        rows = await fetch_audit(session, target_id=client_id, before_id=before_id, limit=limit)
+        return sc.AuditPage(
+            items=[_audit_out(r) for r in rows],
+            next_before_id=rows[-1].id if len(rows) == limit else None,
+        )
 
     # --- audit webhook (settings permission, step-up for changes) ---
 

@@ -275,3 +275,95 @@ async def test_deleting_a_project_removes_its_members_and_authenticators(idp) ->
         assert (await s.execute(select(ProjectMember))).first() is None
         assert (await s.execute(select(ProjectMfa))).first() is None
         assert (await s.execute(select(RoleAssignment))).first() is None
+
+
+# ---- inside one project: its own administrators ----
+
+
+async def project_admin(idp, *clients):  # type: ignore[no-untyped-def]
+    """Dana: an administrator of the given projects only. Not an instance administrator."""
+    dana = await make_user(idp, "dana@example.com", must_change_password=False)
+    async with idp.factory() as s:
+        for c in clients:
+            await idp.q.projects.add_member(s, c.client_id, dana.id)
+            await idp.q.rbac.assign(s, dana.id, "admin", Scope("project", c.client_id))
+    return dana, await signed_in(idp, "dana@example.com")
+
+
+async def test_a_project_administrator_manages_that_project_and_no_other(idp) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(idp)
+    (shop, _), (docs, _) = await project(idp, "Shop"), await project(idp, "Docs")
+    await make_user(idp, "ann@example.com", must_change_password=False)
+    _, dana = await project_admin(idp, shop)
+    await idp.post("/auth/step-up", headers=bearer(dana), json={"password": PW})
+    mine, theirs = (
+        f"/auth/admin/projects/{shop.client_id}",
+        f"/auth/admin/projects/{docs.client_id}",
+    )
+    # everything on their own project works
+    assert (await idp.get(mine, headers=bearer(dana))).status_code == 200
+    assert (
+        await idp.patch(mine, headers=bearer(dana), json={"mfa": "required"})
+    ).status_code == 200
+    added = await idp.post(
+        f"{mine}/members", headers=bearer(dana), json={"email": "ann@example.com", "role": "viewer"}
+    )
+    assert added.status_code == 201 and {m["email"] for m in added.json()} == {
+        "ann@example.com",
+        "dana@example.com",
+    }
+    inv = await idp.post(f"{mine}/invitations", headers=bearer(dana), json={"role": "viewer"})
+    assert inv.status_code == 201 and inv.json()["token"]
+    assert len((await idp.get(f"{mine}/invitations", headers=bearer(dana))).json()) == 1
+    assert (await idp.get(f"{mine}/reports?days=7", headers=bearer(dana))).json()["members"] == 2
+    assert (await idp.get(f"{mine}/audit", headers=bearer(dana))).status_code == 200
+    # nothing on another project, nor on the instance
+    for method, path in (
+        ("get", theirs),
+        ("get", f"{theirs}/members"),
+        ("get", f"{theirs}/reports"),
+        ("get", f"{theirs}/audit"),
+        ("get", f"{theirs}/invitations"),
+    ):
+        assert (await getattr(idp, method)(path, headers=bearer(dana))).status_code == 403, path
+    assert (await idp.patch(theirs, headers=bearer(dana), json={"mfa": "off"})).status_code == 403
+    assert (
+        await idp.post(f"{theirs}/members", headers=bearer(dana), json={"email": "ann@example.com"})
+    ).status_code == 403
+    for path in (
+        "/auth/admin/users",
+        "/auth/admin/signup",
+        "/auth/admin/reports",
+        "/auth/admin/oidc-clients",
+        "/auth/admin/audit",
+    ):
+        assert (await idp.get(path, headers=bearer(dana))).status_code == 403, path
+
+
+async def test_a_project_administrator_cannot_give_more_than_they_hold(idp) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(idp)
+    shop, _ = await project(idp, "Shop")
+    await make_user(idp, "ann@example.com", must_change_password=False)
+    _, dana = await project_admin(idp, shop)
+    await idp.post("/auth/step-up", headers=bearer(dana), json={"password": PW})
+    base = f"/auth/admin/projects/{shop.client_id}"
+    r = await idp.post(
+        f"{base}/members", headers=bearer(dana), json={"email": "ann@example.com", "role": "owner"}
+    )
+    assert r.status_code == 403 and r.json()["error"]["code"] == "cannot_grant_more_than_you_hold"
+    inv = await idp.post(f"{base}/invitations", headers=bearer(dana), json={"role": "owner"})
+    assert inv.status_code == 403
+
+
+async def test_the_project_list_says_what_a_person_can_do_in_each(idp) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(idp)
+    shop, _ = await project(idp, "Shop")
+    await project(idp, "Docs")
+    _, dana = await project_admin(idp, shop)
+    mine = (await idp.get("/auth/projects", headers=bearer(dana))).json()
+    assert [(p["name"], p["can_manage"], p["roles"]) for p in mine] == [("Shop", True, ["admin"])]
+    root = await signed_in(idp)  # an instance administrator sees every project
+    everything = (await idp.get("/auth/projects", headers=bearer(root))).json()
+    assert {p["name"] for p in everything} == {"Shop", "Docs"} and all(
+        p["can_manage"] for p in everything
+    )
