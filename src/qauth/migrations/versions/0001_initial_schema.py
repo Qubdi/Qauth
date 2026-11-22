@@ -85,6 +85,20 @@ def upgrade() -> None:
         sa.UniqueConstraint("token_hash"),
     )
     op.create_table(
+        "qauth_oidc_clients",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("client_id", sa.String(length=64), nullable=False),
+        sa.Column("name", sa.String(length=120), nullable=False),
+        sa.Column("secret_hash", sa.String(length=64), nullable=True),
+        sa.Column("redirect_uris", sa.JSON(), nullable=False),
+        sa.Column("scopes", sa.JSON(), nullable=False),
+        sa.Column("backchannel_logout_uri", sa.String(length=500), nullable=True),
+        sa.Column("enabled", sa.Boolean(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("client_id"),
+    )
+    op.create_table(
         "qauth_outbox",
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("to_address", sa.String(length=320), nullable=False),
@@ -312,6 +326,14 @@ def upgrade() -> None:
         "ix_qauth_webauthn_user", "qauth_webauthn_credentials", ["user_id"], unique=False
     )
     op.create_table(
+        "qauth_oidc_grants",
+        sa.Column("session_id", sa.Uuid(), nullable=False),
+        sa.Column("client_id", sa.String(length=64), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.ForeignKeyConstraint(["session_id"], ["qauth_sessions.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("session_id", "client_id"),
+    )
+    op.create_table(
         "qauth_refresh_tokens",
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("session_id", sa.Uuid(), nullable=False),
@@ -335,6 +357,7 @@ def downgrade() -> None:
     op.drop_index("ix_qauth_refresh_session", table_name="qauth_refresh_tokens")
     op.drop_index("ix_qauth_refresh_expires", table_name="qauth_refresh_tokens")
     op.drop_table("qauth_refresh_tokens")
+    op.drop_table("qauth_oidc_grants")
     op.drop_index("ix_qauth_webauthn_user", table_name="qauth_webauthn_credentials")
     op.drop_table("qauth_webauthn_credentials")
     op.drop_index("ix_qauth_sessions_user", table_name="qauth_sessions")
@@ -360,6 +383,7 @@ def downgrade() -> None:
     op.drop_table("qauth_signing_keys")
     op.drop_index("ix_qauth_outbox_due", table_name="qauth_outbox")
     op.drop_table("qauth_outbox")
+    op.drop_table("qauth_oidc_clients")
     op.drop_table("qauth_invitations")
     op.drop_table("qauth_instance_settings")
     op.drop_index(op.f("ix_qauth_ephemeral_keys_expires_at"), table_name="qauth_ephemeral_keys")

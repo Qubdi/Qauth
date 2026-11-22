@@ -587,6 +587,26 @@ class Sessions:
                 Actor("user", str(principal.user_id), principal.email),
             )
 
+    async def peek_refresh(
+        self, session: AsyncSession, refresh_token: str
+    ) -> tuple[User, AuthSession] | None:
+        """Who is signed in behind this refresh token, without using it up (nothing rotates or is
+        written). None unless the session is alive: not revoked, not expired, not idle, user active."""
+        rt = (
+            await session.execute(
+                select(RefreshToken).where(RefreshToken.token_hash == hash_token(refresh_token))
+            )
+        ).scalar_one_or_none()
+        if rt is None or rt.expires_at <= self.q.clock():
+            return None
+        sess = await session.get(AuthSession, rt.session_id)
+        user = await session.get(User, sess.user_id) if sess else None
+        if sess is None or user is None or sess.revoked_at is not None:
+            return None
+        if self._session_problem(sess, user, self.q.clock()) is not None:
+            return None
+        return user, sess
+
     async def logout_by_refresh_token(
         self, session: AsyncSession, refresh_token: str, *, ctx: RequestContext = NO_CONTEXT
     ) -> bool:

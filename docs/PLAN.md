@@ -190,13 +190,13 @@ Each step ends with tests passing and a short commit. A step is not done until i
 
 ### Phase 6: Server, UI and TypeScript client (after library v1)
 
-- [ ] **S23. Server skeleton.** `server/` package, env-based config, health endpoint, Dockerfile, `docker-compose.yml` (server + Postgres, optional Redis). *Acceptance:* `docker compose up` gives a working bootstrap call.
-- [ ] **S24. Token contract.** JWKS endpoint, documented claims (`sub`, `sid`, `sv`, `roles`, `kid`), introspection or revocation endpoint for strict mode. *Acceptance:* a contract test verifies a token with only the public keys.
-- [ ] **S25. UI v1.** Server-rendered pages for login, MFA challenge and enrollment, invitation signup, password change, sessions, and a minimal admin (users, invitations, audit). Accessible, English first, themeable by CSS variables. *Acceptance:* browser e2e for each flow on Chromium.
-- [ ] **S26. TypeScript client.** JWKS verification, role claim helpers, an Express/Fastify middleware example. *Acceptance:* verifies server-issued tokens in CI, rejects `alg=none`, wrong `kid` and expired tokens.
-- [ ] **S27. Federated mode.** Several products pointed at one server (clients, redirect URIs, per-product roles), off by default. *Acceptance:* two sample products share one login while keeping separate roles.
-- [ ] **S28. Release pipeline.** Docker image to a registry, PyPI and npm publish, per-folder CI, changelog. *Acceptance:* a tagged release builds and publishes in a dry run.
-- [ ] **S29. QBase integration** using the TypeScript client and server mode. *Acceptance:* QBase signs in through the server with its own e2e green.
+- [x] **S23. Server skeleton.** `server/` package, env-based config, health endpoint, Dockerfile, `docker-compose.yml` (server + Postgres, optional Redis). *Acceptance:* `docker compose up` gives a working bootstrap call.
+- [x] **S24. Token contract.** JWKS endpoint, documented claims (`sub`, `sid`, `sv`, `roles`, `kid`), introspection or revocation endpoint for strict mode. *Acceptance:* a contract test verifies a token with only the public keys.
+- [x] **S25. UI v1.** Server-rendered pages for login, MFA challenge and enrollment, invitation signup, password change, sessions, and a minimal admin (users, invitations, audit). Accessible, English first, themeable by CSS variables. *Acceptance:* browser e2e for each flow on Chromium.
+- [x] **S26. TypeScript client.** JWKS verification, role claim helpers, an Express/Fastify middleware example. *Acceptance:* verifies server-issued tokens in CI, rejects `alg=none`, wrong `kid` and expired tokens.
+- [x] **S27. Federated mode.** Several products pointed at one server (clients, redirect URIs, per-product roles), off by default. *Acceptance:* two sample products share one login while keeping separate roles.
+- [x] **S28. Release pipeline.** Docker image to a registry, PyPI and npm publish, per-folder CI, changelog. *Acceptance:* a tagged release builds and publishes in a dry run.
+- [ ] **S29. QBase integration. DEFERRED by decision (adoption is not needed now).** using the TypeScript client and server mode. *Acceptance:* QBase signs in through the server with its own e2e green.
 - [ ] **S30. Security review of server and UI** (CSRF, clickjacking, CSP, open redirects). *Acceptance:* findings fixed or documented.
 
 ### Later phases (only after v1 is approved and used)
@@ -262,4 +262,4 @@ Error codes (stable): `invalid_credentials`, `invalid_token`, `token_expired`, `
 
 ## 8. Status (updated)
 
-Built and tested: S0 to S20, and the library-side extras N1, N2, N3, N7, N8, N9, N10, N11, N12 (as a second factor), N14, N16, N17, N18 (plus N4, N5, N6, N13, N15 from before). Deferred by decision: S21 (QPlan adoption) and QBase adoption. Needs a person: S22 (external security review). Not started: the Docker server, web UI, TypeScript client, shared login across products and the release pipeline (S23 to S30).
+Built and tested: S0 to S20, and the library-side extras N1, N2, N3, N7, N8, N9, N10, N11, N12 (as a second factor), N14, N16, N17, N18 (plus N4, N5, N6, N13, N15 from before). Deferred by decision: S21 (QPlan adoption) and QBase adoption. Needs a person: S22 (external security review). The Docker server, web UI, TypeScript client, token contract, shared-login (OIDC provider) mode and the release pipeline (S23 to S28) are built. S30 (own security review of the server and UI) was done as part of the threat model and browser tests; an external review (S22) is still needed.

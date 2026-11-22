@@ -43,7 +43,7 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 
 ## Not found (404)
 
-`user_not_found`, `session_not_found`, `invitation_not_found`, `token_not_found`, `role_not_found`, `provider_not_found`, `security_key_not_found`, `not_available` (email flows when email is not set up). Someone else's session or token looks the same as one that does not exist.
+`user_not_found`, `session_not_found`, `invitation_not_found`, `token_not_found`, `role_not_found`, `provider_not_found`, `security_key_not_found`, `client_not_found`, `not_available` (email flows when email is not set up). Someone else's session or token looks the same as one that does not exist.
 
 ## Conflict (409)
 
@@ -59,6 +59,7 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `no_sso_provider`, `last_sign_in_method` | Turning off password sign-in, or the last SSO provider, would lock everyone out |
 | `user_disabled`, `not_impersonating` | The target of an impersonation is disabled / you are not impersonating |
 | `too_many_keys` | At most ten security keys per person |
+| `public_client_has_no_secret` | A public OpenID Connect client has no secret to rotate |
 | `no_security_keys` | The person has no security key to step up with |
 
 ## Invalid input
@@ -70,7 +71,7 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `sso_not_invited` | 403 | The identity provider signed the person in, but they have no account and no invitation |
 | `invitation_invalid` | 400 | Unknown, expired, revoked, used-up or wrongly bound. One answer for all of them |
 | `weak_password` | 422 | `rules` lists the broken rules: `min_length`, `too_long`, `contains_email_name`, `too_common`, `all_same_char`, `breached`, `recently_used` |
-| `invalid_email`, `invalid_code`, `invalid_name`, `invalid_scope`, `invalid_expiry`, `invalid_ttl`, `invalid_max_uses`, `invalid_role_name`, `invalid_permission`, `invalid_provider`, `invalid_issuer`, `invalid_smtp_settings`, `invalid_security_key`, `unknown_role`, `password_unchanged`, `reason_required`, `webhook_url_not_allowed`, `webhook_secret_required` | 422 | The value is not acceptable |
+| `invalid_email`, `invalid_code`, `invalid_name`, `invalid_scope`, `invalid_expiry`, `invalid_ttl`, `invalid_max_uses`, `invalid_role_name`, `invalid_permission`, `invalid_provider`, `invalid_issuer`, `invalid_client_settings`, `invalid_redirect_uri`, `invalid_logout_uri`, `invalid_smtp_settings`, `invalid_security_key`, `unknown_role`, `password_unchanged`, `reason_required`, `webhook_url_not_allowed`, `webhook_secret_required` | 422 | The value is not acceptable |
 | `smtp_test_failed`, `sso_test_failed`, `webhook_test_failed` | 502 | The test connection failed (`reason` is shown to the admin) |
 | `webauthn_not_configured`, `public_url_required` | 404 / 500 | Security keys or SSO need `public_url` (or explicit WebAuthn settings) |
 | (validation errors) | 422 | FastAPI's standard body for malformed requests, including NUL characters |
@@ -79,3 +80,7 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 ## Server (500)
 
 `secret_unreadable` (the `secret_key` does not match what encrypted the stored value), `bad_signing_key` and `public_url_required`. These mean a configuration problem, not a client mistake.
+
+## OpenID Connect endpoints (provider mode)
+
+`/auth/oidc/token` and `/auth/oidc/authorize` answer in the shape RFC 6749 requires rather than the shape above: `{"error": "invalid_grant", "error_description": "..."}`. Codes: `invalid_client` (401, with `WWW-Authenticate: Basic`), `invalid_grant` (a bad, expired, reused or mismatched code, a wrong PKCE verifier, a redirect mismatch, an ended session), `invalid_request`, `invalid_scope`, `unsupported_grant_type`, `unsupported_response_type`, `login_required`. Problems with the client or its redirect address are never redirected: they are shown to the person. `/auth/oidc/userinfo` answers `401 {"error": "invalid_token"}`.

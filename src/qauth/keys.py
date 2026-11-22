@@ -172,6 +172,9 @@ class KeyStore:
                     "require": ["exp", "sub", "iss", "typ"],
                     "verify_exp": False,
                     "verify_iat": False,
+                    # tokens are told apart by `typ`; an `aud` (OpenID Connect tokens carry one) is
+                    # for the product that receives it, not something this verifier checks
+                    "verify_aud": False,
                 },
             )
         except jwt.PyJWTError as exc:
