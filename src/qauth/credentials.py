@@ -36,7 +36,7 @@ class Credentials:
         """Set a new password: rules, history, timestamp. No commit. Used by every path that
         sets a password (change, reset, admin reset) so they all obey the same policy."""
         q, cfg = self.q, self.q.config
-        q.policy.assert_ok(new_password, user.email)
+        await q.check_password(new_password, user.email)
         if user.password_hash and q.hasher.verify(user.password_hash, new_password):
             raise AuthError("password_unchanged", status=422)
         if cfg.password_history > 0:

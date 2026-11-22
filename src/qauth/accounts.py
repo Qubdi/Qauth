@@ -88,7 +88,7 @@ class Accounts:
             await session.commit()
             raise Forbidden("setup_token_invalid")
         email = normalize_email(email)
-        self.q.policy.assert_ok(password, email)
+        await self.q.check_password(password, email)
         if (await session.execute(select(func.count()).select_from(User))).scalar_one() > 0:
             raise Forbidden("signup_disabled")
         try:
@@ -129,7 +129,7 @@ class Accounts:
         person must choose their own at first sign-in. Without a password only SSO can sign in."""
         email = normalize_email(email)
         if password is not None:
-            self.q.policy.assert_ok(password, email)
+            await self.q.check_password(password, email)
         user = self._new_user(
             email,
             password,
@@ -177,7 +177,7 @@ class Accounts:
         now = self.q.clock()
         await self._rate_limit_redemptions(session, ctx)
         email = normalize_email(email)
-        self.q.policy.assert_ok(password, email)  # a weak password never burns an invitation
+        await self.q.check_password(password, email)  # a weak password never burns an invitation
 
         inv = (
             await session.execute(

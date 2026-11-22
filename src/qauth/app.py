@@ -14,10 +14,12 @@ from .accounts import Accounts, Invitations
 from .apitokens import ApiTokens
 from .audit import NO_CONTEXT, AuditWriter
 from .authz import Rbac
+from .breach import BreachChecker, HibpChecker
 from .config import QauthConfig, RequestContext
 from .credentials import Credentials
 from .crypto import KeyedHasher, SecretBox
 from .email import EmailService, Mailer
+from .errors import WeakPassword
 from .events import EventBus
 from .keys import KeyStore
 from .mfa import Mfa
@@ -67,8 +69,12 @@ class Qauth:
         registry: PermissionRegistry | None = None,
         hasher: PasswordHasher | None = None,
         mailer: Mailer | None = None,
+        breach_checker: BreachChecker | None = None,
     ) -> None:
         self.config = config
+        self.breach_checker = breach_checker or (
+            HibpChecker() if config.breached_password_check else None
+        )
         self.mailer = mailer  # injected mailer (tests, custom providers); else SMTP settings
         self.clock = config.clock
         self.stores = stores or build_stores(
@@ -112,3 +118,12 @@ class Qauth:
         if self.api_tokens.looks_like_token(bearer):
             return await self.api_tokens.authenticate(session, bearer, ctx=ctx)
         return await self.sessions.authenticate(session, bearer)
+
+    async def check_password(self, password: str, email: str = "") -> None:
+        """The rules, then (when switched on) the breached-password check. Raises WeakPassword
+        with the broken rule ids, `breached` among them."""
+        broken = self.policy.check(password, email)
+        if not broken and self.breach_checker and await self.breach_checker.is_breached(password):
+            broken = ["breached"]
+        if broken:
+            raise WeakPassword(broken)
