@@ -254,13 +254,15 @@ class AuthKit:
         # --- public ---
 
         @router.get("/config")
-        async def get_config() -> sc.ConfigOut:
+        async def get_config(session: SessionDep) -> sc.ConfigOut:
             cfg = q.config
+            email = await q.email.enabled(session)
             return sc.ConfigOut(
                 signup_mode=cfg.signup_mode,
                 password_login=True,
                 mfa_required_for_admins=cfg.mfa_admins_required,
-                email=False,
+                email=email,
+                password_reset=email,
                 sso=[],
             )
 
@@ -365,6 +367,32 @@ class AuthKit:
             kit._clear_cookies(request, reply)
             return reply
 
+        # --- email flows (404 `not_available` unless email is set up) ---
+
+        @router.post("/verify-email", status_code=204)
+        async def verify_email(body: sc.TokenIn, session: SessionDep, ctx: CtxDep) -> Response:
+            await q.recovery.verify_email(session, body.token, ctx=ctx)
+            return Response(status_code=204)
+
+        @router.post("/forgot-password", status_code=202)
+        async def forgot_password(
+            body: sc.ForgotIn, session: SessionDep, ctx: CtxDep
+        ) -> sc.StatusOut:
+            await q.recovery.forgot_password(session, body.email, ctx=ctx)
+            return sc.StatusOut()  # the same answer whether or not the account exists
+
+        @router.post("/reset-password", status_code=204)
+        async def reset_password(body: sc.ResetIn, session: SessionDep, ctx: CtxDep) -> Response:
+            await q.recovery.reset_password(session, body.token, body.new_password, ctx=ctx)
+            return Response(status_code=204)
+
+        @router.post("/confirm-email-change", status_code=204)
+        async def confirm_email_change(
+            body: sc.TokenIn, session: SessionDep, ctx: CtxDep
+        ) -> Response:
+            await q.recovery.confirm_email_change(session, body.token, ctx=ctx)
+            return Response(status_code=204)
+
         # --- the signed-in person ---
 
         @router.get("/me")
@@ -422,6 +450,26 @@ class AuthKit:
                 ctx=ctx,
             )
             return Response(status_code=204)
+
+        @router.post("/resend-verification", status_code=202)
+        async def resend_verification(principal: UserSession, session: SessionDep) -> sc.StatusOut:
+            user = await q.accounts.get(session, principal.user_id)
+            await q.recovery.send_verification(session, user)
+            return sc.StatusOut()
+
+        @router.post("/email-change", status_code=202)
+        async def email_change(
+            body: sc.EmailChangeIn, principal: UserSession, session: SessionDep, ctx: CtxDep
+        ) -> sc.StatusOut:
+            await q.recovery.request_email_change(
+                session,
+                principal,
+                new_email=body.new_email,
+                password=body.password,
+                mfa_code=body.mfa_code,
+                ctx=ctx,
+            )
+            return sc.StatusOut()
 
         @router.post("/step-up")
         async def step_up(

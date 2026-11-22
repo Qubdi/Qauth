@@ -65,6 +65,10 @@ PUBLIC = {
     ("POST", "/auth/mfa/verify"),
     ("POST", "/auth/refresh"),
     ("POST", "/auth/logout"),
+    ("POST", "/auth/verify-email"),
+    ("POST", "/auth/forgot-password"),
+    ("POST", "/auth/reset-password"),
+    ("POST", "/auth/confirm-email-change"),
 }
 
 

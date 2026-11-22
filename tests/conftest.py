@@ -78,12 +78,16 @@ def make_qauth(clock: FakeClock):  # type: ignore[no-untyped-def]
     from qauth.stores.factory import Stores
 
     def build(**overrides):  # type: ignore[no-untyped-def]
+        mailer = overrides.pop("mailer", None)
         stores = overrides.pop("stores", None) or Stores(
             MemoryThrottleStore(), MemoryEphemeralStore(), NullRevocationCache(), "memory"
         )
         config = QauthConfig(secret_key="k" * 32, product="test", clock=clock, **overrides)
         return Qauth(
-            config, stores=stores, hasher=PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
+            config,
+            stores=stores,
+            hasher=PasswordHasher(time_cost=1, memory_cost=8, parallelism=1),
+            mailer=mailer,
         )
 
     return build

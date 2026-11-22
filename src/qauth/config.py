@@ -62,6 +62,17 @@ class QauthConfig:
     # the socket address is used, so a client cannot choose its own "address".
     trusted_proxies: tuple[str, ...] = ()
 
+    # Email (all optional; without SMTP the email flows are simply unavailable)
+    public_url: str | None = None  # base of links in emails, e.g. https://app.example.com
+    require_verified_email: bool = False  # off by default so enabling SMTP later locks nobody out
+    send_alerts: bool = True  # "password changed", "MFA removed", "new sign-in address"
+    verify_token_hours: int = 24
+    reset_token_minutes: int = 60
+    outbox_max_attempts: int = 6
+
+    password_history: int = 0  # refuse reusing the last N passwords (0 = only the current one)
+    password_max_age_days: int | None = None  # force a change after this long (None = never)
+
     audit_retention_days: int = 365
     clock: Callable[[], datetime] = field(default=utcnow, repr=False)
 

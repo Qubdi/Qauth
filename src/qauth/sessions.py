@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from . import events
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
-from .errors import InvalidCredentials, InvalidToken, NotFound
+from .errors import AuthError, InvalidCredentials, InvalidToken, NotFound
 from .models import AuthSession, KnownAddress, RefreshToken, User
 from .principal import Principal
 from .stores.base import CachedSession
@@ -113,7 +113,28 @@ class Sessions:
                 session, email_norm, user, ctx, "disabled", None, count=True, keys=(k_pair, k_acct)
             )
 
+        if (
+            cfg.require_verified_email
+            and not user.email_verified
+            and await q.email.enabled(session)
+        ):
+            await session.commit()
+            raise AuthError("email_not_verified", status=403)  # only revealed after the password
+        if cfg.password_max_age_days is not None and stored is not None:
+            changed = user.password_changed_at or user.created_at
+            if now - changed > timedelta(days=cfg.password_max_age_days):
+                user.must_change_password = True
         await throttle.reset(session, k_pair)
+        new_address = not await self._is_known(session, user, ip_hash) and await self._has_history(
+            session, user
+        )
+        if new_address:
+            q.recovery.alert(
+                session,
+                user,
+                "New sign-in to your account",
+                f"Your account was just signed in to from a new address ({ctx.ip or 'unknown'}).",
+            )
         if stored is not None and q.hasher.needs_rehash(stored):
             user.password_hash = q.hasher.hash(password)
         user.last_login_at = now
@@ -193,6 +214,14 @@ class Sessions:
         if row is None:
             return False
         return row.last_success > self.q.clock() - timedelta(days=self.q.config.known_address_days)
+
+    async def _has_history(self, session: AsyncSession, user: User) -> bool:
+        """True if this person has signed in from at least one address before (so a new address
+        is worth an alert, and the very first sign-in is not)."""
+        rows = await session.execute(
+            select(KnownAddress.ip_hash).where(KnownAddress.user_id == user.id).limit(1)
+        )
+        return rows.first() is not None
 
     async def _remember(self, session: AsyncSession, user: User, ip_hash: str) -> None:
         now = self.q.clock()

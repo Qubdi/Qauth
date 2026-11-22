@@ -106,6 +106,12 @@ class Mfa:
             target_type="user",
             target_id=str(user.id),
         )
+        self.q.recovery.alert(
+            session,
+            user,
+            "Two-step verification was turned on",
+            "An authenticator app was added to your account.",
+        )
         await session.commit()
         return codes
 
@@ -335,6 +341,12 @@ class Mfa:
             target_type="user",
             target_id=str(user.id),
         )
+        self.q.recovery.alert(
+            session,
+            user,
+            "Two-step verification was turned off",
+            "Two-step verification was removed from your account.",
+        )
         await session.commit()
         await q.sessions.notify_revoked(revoked, user.id, "mfa_disabled")
 
@@ -367,6 +379,12 @@ class Mfa:
             ctx=ctx,
             target_type="user",
             target_id=str(user.id),
+        )
+        self.q.recovery.alert(
+            session,
+            user,
+            "Two-step verification was reset by an administrator",
+            "An administrator removed two-step verification from your account.",
         )
         await session.commit()
         await q.sessions.notify_revoked(revoked, user.id, "mfa_reset")

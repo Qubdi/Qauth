@@ -6,12 +6,13 @@ from __future__ import annotations
 import secrets
 from typing import TYPE_CHECKING
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
-from .errors import AuthError, InvalidCredentials, NotFound
-from .models import User
+from .errors import AuthError, InvalidCredentials, NotFound, WeakPassword
+from .models import PasswordHistory, User
 from .principal import Principal
 
 if TYPE_CHECKING:
@@ -23,6 +24,45 @@ if TYPE_CHECKING:
 class Credentials:
     def __init__(self, q: Qauth) -> None:
         self.q = q
+
+    async def apply_password(
+        self,
+        session: AsyncSession,
+        user: User,
+        new_password: str,
+        *,
+        temporary: bool = False,
+    ) -> None:
+        """Set a new password: rules, history, timestamp. No commit. Used by every path that
+        sets a password (change, reset, admin reset) so they all obey the same policy."""
+        q, cfg = self.q, self.q.config
+        q.policy.assert_ok(new_password, user.email)
+        if user.password_hash and q.hasher.verify(user.password_hash, new_password):
+            raise AuthError("password_unchanged", status=422)
+        if cfg.password_history > 0:
+            recent = (
+                (
+                    await session.execute(
+                        select(PasswordHistory.password_hash)
+                        .where(PasswordHistory.user_id == user.id)
+                        .order_by(PasswordHistory.created_at.desc())
+                        .limit(cfg.password_history)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if any(q.hasher.verify(old, new_password) for old in recent):
+                raise WeakPassword(["recently_used"])
+            if user.password_hash:
+                session.add(
+                    PasswordHistory(
+                        user_id=user.id, password_hash=user.password_hash, created_at=q.clock()
+                    )
+                )
+        user.password_hash = q.hasher.hash(new_password)
+        user.password_changed_at = q.clock()
+        user.must_change_password = temporary
 
     async def change_password(
         self,
@@ -66,12 +106,7 @@ class Credentials:
             await session.commit()
             raise InvalidCredentials()
         await q.mfa.require_code(session, user, mfa_code, ctx)  # no-op without MFA
-        q.policy.assert_ok(new_password, user.email)
-        if q.hasher.verify(stored or "", new_password):
-            raise AuthError("password_unchanged", status=422)
-
-        user.password_hash = q.hasher.hash(new_password)
-        user.must_change_password = False
+        await self.apply_password(session, user, new_password)
         await q.stores.throttle.reset(session, key)
         revoked = await q.sessions.revoke_user_sessions(
             session,
@@ -90,6 +125,12 @@ class Credentials:
             target_type="user",
             target_id=str(user.id),
             details={"sessions_revoked": len(revoked)},
+        )
+        q.recovery.alert(
+            session,
+            user,
+            "Your password was changed",
+            "The password of your account was just changed.",
         )
         await session.commit()
         await q.sessions.notify_revoked(revoked, user.id, "password_changed")
@@ -111,9 +152,7 @@ class Credentials:
         if user is None:
             raise NotFound("user_not_found")
         password = new_password or secrets.token_urlsafe(max(12, q.config.password_min_length))
-        q.policy.assert_ok(password, user.email)
-        user.password_hash = q.hasher.hash(password)
-        user.must_change_password = True
+        await self.apply_password(session, user, password, temporary=True)
         revoked = await q.sessions.revoke_user_sessions(
             session, user.id, "password_reset", ctx=ctx, actor=actor, commit=False
         )
