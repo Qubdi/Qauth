@@ -78,8 +78,7 @@ test("the keyboard can do everything on the sign-in page", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible(); // the screen is drawn
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
-  await page.keyboard.press("Tab");
-  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab"); // the sign-in page has no top bar, so the form comes right after the skip link
   await expect(page.getByLabel("Email")).toBeFocused();
   await page.keyboard.type(ADMIN);
   await page.keyboard.press("Tab");
