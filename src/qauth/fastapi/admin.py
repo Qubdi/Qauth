@@ -1,0 +1,355 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Admin and audit endpoints. Like kit.py, this file must not use postponed annotations."""
+
+import uuid
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, Query, Request, Response
+
+from ..audit import Actor, audit_to_csv
+from ..authz import Scope
+from ..errors import Conflict, Forbidden
+from ..models import AuditLog, User
+from ..principal import Principal
+from . import schemas as sc
+
+MAX_EXPORT_ROWS = 10_000
+
+
+def _admin_out(u: User) -> sc.AdminUserOut:
+    return sc.AdminUserOut(
+        id=u.id,
+        email=u.email,
+        display_name=u.display_name,
+        status=u.status,
+        is_admin=u.is_admin,
+        mfa_enabled=u.mfa_enabled,
+        must_change_password=u.must_change_password,
+        email_verified=u.email_verified,
+        created_at=u.created_at,
+        last_login_at=u.last_login_at,
+    )
+
+
+def _audit_out(r: AuditLog) -> sc.AuditRowOut:
+    return sc.AuditRowOut(
+        id=r.id,
+        occurred_at=r.occurred_at,
+        event=r.event,
+        outcome=r.outcome,
+        product=r.product,
+        scope_type=r.scope_type,
+        scope_id=r.scope_id,
+        actor_type=r.actor_type,
+        actor_id=r.actor_id,
+        actor_email=r.actor_email,
+        target_type=r.target_type,
+        target_id=r.target_id,
+        ip=r.ip,
+        user_agent=r.user_agent,
+        request_id=r.request_id,
+        details=r.details,
+    )
+
+
+def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
+    """Returns the `/admin` router and the `/me` router."""
+    q = kit.q
+    SessionDep, CtxDep, UserSession = kit.SessionDep, kit.CtxDep, kit.UserSession
+
+    router = APIRouter(prefix="/admin", tags=["admin"])
+    Manager = Annotated[Principal, Depends(kit.require("qauth.user.manage"))]
+    manage = kit.require("qauth.user.manage")
+
+    async def manager_with_step_up(principal: Annotated[Principal, Depends(manage)]) -> Principal:
+        """Permission first (so strangers learn nothing), then a fresh step-up."""
+        q.stepup.require(principal)
+        return principal
+
+    ManagerStepUp = Annotated[Principal, Depends(manager_with_step_up)]
+    RoleManager = Annotated[Principal, Depends(kit.require("qauth.role.manage"))]
+
+    def actor_of(p: Principal) -> Actor:
+        return Actor("user", str(p.user_id), p.email)
+
+    async def target_of(session: Any, manager: Principal, user_id: uuid.UUID) -> User:
+        """The user an admin action is about. Only instance admins may act on instance admins,
+        and nobody may use these endpoints on themselves (use the account pages instead)."""
+        user = await q.accounts.get(session, user_id)
+        if user.id == manager.user_id:
+            raise Conflict("cannot_modify_self")
+        if user.is_admin and not manager.is_admin:
+            raise Forbidden("cannot_manage_admin")
+        return user
+
+    # --- users ---
+
+    @router.get("/users")
+    async def list_users(
+        _: Manager,
+        session: SessionDep,
+        search: Annotated[str | None, Query(max_length=100)] = None,
+        status: Annotated[str | None, Query(pattern="^(active|disabled)$")] = None,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        offset: Annotated[int, Query(ge=0)] = 0,
+    ) -> sc.AdminUserPage:
+        rows, total = await q.accounts.list_users(
+            session, search=search, status=status, limit=limit, offset=offset
+        )
+        return sc.AdminUserPage(items=[_admin_out(u) for u in rows], total=total)
+
+    @router.post("/users", status_code=201)
+    async def create_user(
+        body: sc.AdminUserCreateIn, manager: Manager, session: SessionDep, ctx: CtxDep
+    ) -> sc.AdminUserOut:
+        if body.is_admin:
+            q.stepup.require(manager)  # minting an administrator needs a fresh step-up
+            if not manager.is_admin:
+                raise Forbidden("cannot_manage_admin")
+        user = await q.accounts.create_user(
+            session,
+            email=body.email,
+            password=body.password,
+            display_name=body.display_name,
+            is_admin=body.is_admin,
+            actor=actor_of(manager),
+            ctx=ctx,
+        )
+        return _admin_out(user)
+
+    @router.get("/users/{user_id}")
+    async def get_user(user_id: uuid.UUID, _: Manager, session: SessionDep) -> sc.AdminUserOut:
+        return _admin_out(await q.accounts.get(session, user_id))
+
+    @router.patch("/users/{user_id}")
+    async def patch_user(
+        user_id: uuid.UUID,
+        body: sc.AdminUserPatchIn,
+        manager: Manager,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> sc.AdminUserOut:
+        user = await target_of(session, manager, user_id)
+        if body.is_admin is not None and body.is_admin != user.is_admin:
+            if not manager.is_admin:
+                raise Forbidden("cannot_manage_admin")
+            q.stepup.require(manager)
+            await q.accounts.set_admin(
+                session, user.id, body.is_admin, actor=actor_of(manager), ctx=ctx
+            )
+        if body.display_name is not None:
+            await q.accounts.update_profile(
+                session, user.id, display_name=body.display_name, actor=actor_of(manager), ctx=ctx
+            )
+        return _admin_out(await q.accounts.get(session, user_id))
+
+    @router.post("/users/{user_id}/disable", status_code=204)
+    async def disable_user(
+        user_id: uuid.UUID, manager: Manager, session: SessionDep, ctx: CtxDep
+    ) -> Response:
+        user = await target_of(session, manager, user_id)
+        await q.accounts.disable_user(session, user.id, actor=actor_of(manager), ctx=ctx)
+        return Response(status_code=204)
+
+    @router.post("/users/{user_id}/enable", status_code=204)
+    async def enable_user(
+        user_id: uuid.UUID, manager: Manager, session: SessionDep, ctx: CtxDep
+    ) -> Response:
+        user = await target_of(session, manager, user_id)
+        await q.accounts.enable_user(session, user.id, actor=actor_of(manager), ctx=ctx)
+        return Response(status_code=204)
+
+    @router.post("/users/{user_id}/force-signout", status_code=204)
+    async def force_signout(
+        user_id: uuid.UUID, manager: Manager, session: SessionDep, ctx: CtxDep
+    ) -> Response:
+        user = await target_of(session, manager, user_id)
+        await q.sessions.revoke_user_sessions(
+            session, user.id, "forced_by_admin", ctx=ctx, actor=actor_of(manager)
+        )
+        return Response(status_code=204)
+
+    @router.post("/users/{user_id}/reset-mfa", status_code=204)
+    async def reset_mfa(
+        user_id: uuid.UUID, manager: ManagerStepUp, session: SessionDep, ctx: CtxDep
+    ) -> Response:
+        user = await target_of(session, manager, user_id)
+        await q.mfa.admin_reset(session, user.id, actor=actor_of(manager), ctx=ctx)
+        return Response(status_code=204)
+
+    @router.post("/users/{user_id}/temporary-password")
+    async def temporary_password(
+        user_id: uuid.UUID, manager: ManagerStepUp, session: SessionDep, ctx: CtxDep
+    ) -> sc.TempPasswordOut:
+        user = await target_of(session, manager, user_id)
+        password = await q.credentials.admin_reset_password(
+            session, user.id, actor=actor_of(manager), ctx=ctx
+        )
+        return sc.TempPasswordOut(temporary_password=password)
+
+    # --- role assignments ---
+
+    @router.get("/roles/assignments")
+    async def list_assignments(
+        _: RoleManager,
+        session: SessionDep,
+        user_id: uuid.UUID | None = None,
+    ) -> list[sc.RoleAssignmentOut]:
+        rows = await q.rbac.list_assignments(session, user_id=user_id)
+        return [
+            sc.RoleAssignmentOut(
+                user_id=a.user_id, role=a.role, scope_type=a.scope_type, scope_id=a.scope_id
+            )
+            for a in rows
+        ]
+
+    @router.post("/roles/assignments", status_code=201)
+    async def assign_role(
+        body: sc.RoleAssignmentIn, manager: RoleManager, session: SessionDep, ctx: CtxDep
+    ) -> sc.RoleAssignmentOut:
+        await q.rbac.assign(
+            session,
+            body.user_id,
+            body.role,
+            Scope(body.scope_type, body.scope_id),
+            granter=manager,
+            actor=actor_of(manager),
+            ctx=ctx,
+        )
+        return sc.RoleAssignmentOut(**body.model_dump())
+
+    @router.delete("/roles/assignments", status_code=204)
+    async def remove_role(
+        body: sc.RoleAssignmentIn, manager: RoleManager, session: SessionDep, ctx: CtxDep
+    ) -> Response:
+        scope = Scope(body.scope_type, body.scope_id)
+        if not await q.rbac.may_grant(session, manager, body.role, scope):
+            raise Forbidden("cannot_grant_more_than_you_hold")  # nor take away what you lack
+        await q.rbac.remove(
+            session, body.user_id, body.role, scope, actor=actor_of(manager), ctx=ctx
+        )
+        return Response(status_code=204)
+
+    # --- audit ---
+
+    async def audit_scope_guard(
+        request: Request,
+        principal: Annotated[Principal, Depends(kit._current)],
+        session: SessionDep,
+        scope_type: Annotated[str | None, Query(max_length=64)] = None,
+        scope_id: Annotated[str | None, Query(max_length=128)] = None,
+    ) -> Principal:
+        """`qauth.audit.read` at the instance sees everything. At a scope it sees that scope."""
+        where = Scope(scope_type, scope_id or "") if scope_type else Scope()
+        await q.rbac.require(session, principal, "qauth.audit.read", where)
+        return principal
+
+    AuditReader = Annotated[Principal, Depends(audit_scope_guard)]
+
+    async def fetch_audit(session: Any, **filters: Any) -> list[AuditLog]:
+        return await q.audit.query(session, **filters)
+
+    @router.get("/audit")
+    async def read_audit(
+        _: AuditReader,
+        session: SessionDep,
+        event: Annotated[str | None, Query(max_length=64)] = None,
+        outcome: Annotated[str | None, Query(pattern="^(success|failure)$")] = None,
+        actor_id: Annotated[str | None, Query(max_length=64)] = None,
+        target_id: Annotated[str | None, Query(max_length=64)] = None,
+        scope_type: Annotated[str | None, Query(max_length=64)] = None,
+        scope_id: Annotated[str | None, Query(max_length=128)] = None,
+        before_id: Annotated[int | None, Query(ge=1)] = None,
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    ) -> sc.AuditPage:
+        rows = await fetch_audit(
+            session,
+            event=event,
+            outcome=outcome,
+            actor_id=actor_id,
+            target_id=target_id,
+            scope_type=scope_type,
+            scope_id=scope_id if scope_type else None,
+            before_id=before_id,
+            limit=limit,
+        )
+        return sc.AuditPage(
+            items=[_audit_out(r) for r in rows],
+            next_before_id=rows[-1].id if len(rows) == limit else None,
+        )
+
+    @router.get("/audit/export")
+    async def export_audit(
+        _: AuditReader,
+        session: SessionDep,
+        format: Annotated[str, Query(pattern="^(csv|json)$")] = "csv",
+        event: Annotated[str | None, Query(max_length=64)] = None,
+        outcome: Annotated[str | None, Query(pattern="^(success|failure)$")] = None,
+        scope_type: Annotated[str | None, Query(max_length=64)] = None,
+        scope_id: Annotated[str | None, Query(max_length=128)] = None,
+    ) -> Response:
+        rows = await fetch_audit(
+            session,
+            event=event,
+            outcome=outcome,
+            scope_type=scope_type,
+            scope_id=scope_id if scope_type else None,
+            limit=1000,
+        )
+        collected = list(rows)
+        while len(rows) == 1000 and len(collected) < MAX_EXPORT_ROWS:
+            rows = await fetch_audit(
+                session,
+                event=event,
+                outcome=outcome,
+                scope_type=scope_type,
+                scope_id=scope_id if scope_type else None,
+                limit=1000,
+                before_id=rows[-1].id,
+            )
+            collected += rows
+        collected = collected[:MAX_EXPORT_ROWS]
+        if format == "json":
+            body = sc.AuditPage(items=[_audit_out(r) for r in collected], next_before_id=None)
+            return Response(
+                body.model_dump_json(),
+                media_type="application/json",
+                headers={"Content-Disposition": 'attachment; filename="audit.json"'},
+            )
+        return Response(
+            audit_to_csv(collected),
+            media_type="text/csv",
+            headers={"Content-Disposition": 'attachment; filename="audit.csv"'},
+        )
+
+    # --- a person's own history ---
+
+    me_router = APIRouter(prefix="/me", tags=["auth"])
+
+    @me_router.get("/history")
+    async def my_history(
+        principal: UserSession,
+        session: SessionDep,
+        before_id: Annotated[int | None, Query(ge=1)] = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    ) -> sc.HistoryPage:
+        """The caller's own sign-ins and security changes (never anyone else's)."""
+        rows = await q.audit.history_for_user(
+            session, principal.user_id, before_id=before_id, limit=limit
+        )
+        return sc.HistoryPage(
+            items=[
+                sc.HistoryRowOut(
+                    id=r.id,
+                    occurred_at=r.occurred_at,
+                    event=r.event,
+                    outcome=r.outcome,
+                    ip=r.ip,
+                    user_agent=r.user_agent,
+                )
+                for r in rows
+            ],
+            next_before_id=rows[-1].id if len(rows) == limit else None,
+        )
+
+    return router, me_router

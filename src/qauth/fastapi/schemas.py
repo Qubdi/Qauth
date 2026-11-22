@@ -160,3 +160,89 @@ class ApiTokenOut(BaseModel):
     expires_at: datetime | None
     last_used_at: datetime | None
     token: str | None = None  # shown once, at creation
+
+
+class AdminUserOut(BaseModel):
+    id: uuid.UUID
+    email: str
+    display_name: str
+    status: str
+    is_admin: bool
+    mfa_enabled: bool
+    must_change_password: bool
+    email_verified: bool
+    created_at: datetime
+    last_login_at: datetime | None
+
+
+class AdminUserPage(BaseModel):
+    items: list[AdminUserOut]
+    total: int
+
+
+class AdminUserCreateIn(BaseModel):
+    email: str = Field(max_length=320)
+    password: str | None = Field(default=None, max_length=2048)
+    display_name: str = Field(default="", max_length=200)
+    is_admin: bool = False
+
+
+class AdminUserPatchIn(BaseModel):
+    display_name: str | None = Field(default=None, max_length=200)
+    is_admin: bool | None = None
+
+
+class TempPasswordOut(BaseModel):
+    temporary_password: str  # shown once
+
+
+class AuditRowOut(BaseModel):
+    id: int
+    occurred_at: datetime
+    event: str
+    outcome: str
+    product: str
+    scope_type: str
+    scope_id: str
+    actor_type: str
+    actor_id: str
+    actor_email: str
+    target_type: str
+    target_id: str
+    ip: str
+    user_agent: str
+    request_id: str
+    details: dict[str, object]
+
+
+class AuditPage(BaseModel):
+    items: list[AuditRowOut]
+    next_before_id: int | None
+
+
+class HistoryRowOut(BaseModel):
+    id: int
+    occurred_at: datetime
+    event: str
+    outcome: str
+    ip: str
+    user_agent: str
+
+
+class HistoryPage(BaseModel):
+    items: list[HistoryRowOut]
+    next_before_id: int | None
+
+
+class RoleAssignmentIn(BaseModel):
+    user_id: uuid.UUID
+    role: str = Field(max_length=64)
+    scope_type: str = Field(default="instance", max_length=64)
+    scope_id: str = Field(default="", max_length=128)
+
+
+class RoleAssignmentOut(BaseModel):
+    user_id: uuid.UUID
+    role: str
+    scope_type: str
+    scope_id: str

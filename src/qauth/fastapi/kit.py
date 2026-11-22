@@ -569,4 +569,9 @@ class AuthKit:
             await q.api_tokens.revoke(session, principal, token_id, ctx=ctx)
             return Response(status_code=204)
 
+        from .admin import build_admin_router
+
+        admin_router, history_router = build_admin_router(self)
+        router.include_router(admin_router)
+        router.include_router(history_router)
         return router
