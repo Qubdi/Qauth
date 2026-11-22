@@ -76,6 +76,16 @@ class Accounts:
         the `bootstrapped` setting is a unique row, so two parallel calls cannot both win."""
         cfg = self.q.config
         expected = cfg.setup_token
+        if expected is not None:  # the token can be guessed, so tries are limited per address
+            tries = await self.q.stores.throttle.hit(
+                session,
+                "bootstrap:" + self.q.keyed.hash(ctx.ip or "unknown"),
+                window=cfg.login_window,
+                now=self.q.clock(),
+            )
+            if tries > cfg.login_attempts:
+                await session.commit()
+                raise AuthError("rate_limited", status=429, retry_after=cfg.login_window)
         if expected is not None and not (
             setup_token is not None and tokens_equal(setup_token, expected)
         ):

@@ -31,6 +31,8 @@ from .errors import AuthError, InvalidToken
 from .models import SigningKey
 
 REFRESH_INTERVAL = 60.0  # seconds before a process re-reads the key table
+UNKNOWN_KID_RELOAD = 5.0  # an unknown key id forces a re-read at most this often
+IAT_LEEWAY = 30  # seconds a token may be dated in the future (TOKEN-CONTRACT.md)
 
 
 @dataclass
@@ -50,6 +52,7 @@ class KeyStore:
         self._clock = clock
         self._ring: KeyRing | None = None
         self._loaded_at = 0.0
+        self._forced_at = -UNKNOWN_KID_RELOAD - 1.0
 
     # ---- persistence ----
 
@@ -154,7 +157,8 @@ class KeyStore:
             raise InvalidToken()
         kid = header.get("kid", "")
         ring = await self.ring(session)
-        if kid not in ring.keys:
+        if kid not in ring.keys and time.monotonic() - self._forced_at > UNKNOWN_KID_RELOAD:
+            self._forced_at = time.monotonic()  # one forced read per interval, whatever is sent
             ring = await self.reload(session)  # may have been rotated by another process
         key = ring.keys.get(kid)
         if key is None:
@@ -169,7 +173,7 @@ class KeyStore:
                 algorithms=["EdDSA"],
                 issuer=self._issuer,
                 options={
-                    "require": ["exp", "sub", "iss", "typ"],
+                    "require": ["exp", "iat", "sub", "iss", "typ"],
                     "verify_exp": False,
                     "verify_iat": False,
                     # tokens are told apart by `typ`; an `aud` (OpenID Connect tokens carry one) is
@@ -181,7 +185,10 @@ class KeyStore:
             raise InvalidToken() from exc
         if claims.get("typ") != typ:
             raise InvalidToken()
-        if claims["exp"] <= self._clock().timestamp():
+        now = self._clock().timestamp()
+        if not isinstance(claims["iat"], (int, float)) or claims["iat"] > now + IAT_LEEWAY:
+            raise InvalidToken()
+        if claims["exp"] <= now:
             raise InvalidToken("token_expired")
         return claims
 
