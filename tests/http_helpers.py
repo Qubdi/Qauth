@@ -22,6 +22,7 @@ def build(q, factory: Factory, **kit_kwargs):  # type: ignore[no-untyped-def]
 
     q.registry.register("qplan", {"qplan.issue.create": "Create issues", "qplan.issue.delete": "x"})
     q.registry.set_role("member", ["qplan.issue.create"])
+    kit_kwargs.setdefault("cookie_secure", False)  # the tests speak plain http
     kit = AuthKit(q, get_session, **kit_kwargs)
     app = FastAPI()
     kit.install(app)

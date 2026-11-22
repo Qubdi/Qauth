@@ -117,6 +117,10 @@ class Credentials:
         revoked = await q.sessions.revoke_user_sessions(
             session, user.id, "password_reset", ctx=ctx, actor=actor, commit=False
         )
+        # a reset implies the old password may be known to someone else: tokens go too
+        await q.api_tokens.revoke_all_for_user(
+            session, user.id, reason="password_reset", actor=actor, ctx=ctx, commit=False
+        )
         q.audit.write(
             session,
             Events.PASSWORD_RESET_BY_ADMIN,
