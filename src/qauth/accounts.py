@@ -121,6 +121,7 @@ class Accounts:
         display_name: str = "",
         is_admin: bool = False,
         must_change_password: bool = True,
+        send_verification: bool = True,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> User:
@@ -152,6 +153,8 @@ class Accounts:
             details={"is_admin": is_admin},
         )
         await session.commit()
+        if send_verification and password is not None:
+            await self.q.recovery.send_verification(session, user)
         return user
 
     # ---- registration with an invitation ----
@@ -210,6 +213,7 @@ class Accounts:
         assert inv is not None
 
         user = self._new_user(email, password, display_name, is_admin=inv.make_admin)
+        user.email_verified = bool(inv.emailed and inv.email)  # the system sent it to that address
         session.add(user)
         try:
             await session.flush()
@@ -245,6 +249,7 @@ class Accounts:
             target_id=str(inv.id),
         )
         await session.commit()
+        await self.q.recovery.send_verification(session, user)  # no-op if verified or no email
         if assigned:
             await self.q.events.emit(
                 events.ROLE_CHANGED,
@@ -517,6 +522,7 @@ class Invitations:
         email: str | None = None,
         ttl_days: int | None = None,
         max_uses: int = 1,
+        send_email: bool = False,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> tuple[Invitation, str]:
@@ -545,6 +551,15 @@ class Invitations:
             created_at=now,
         )
         session.add(inv)
+        if send_email and inv.email and await self.q.email.enabled(session):
+            link = self.q.recovery.link("/register", token, "invite")
+            self.q.email.queue(
+                session,
+                inv.email,
+                "You have been invited",
+                f"You have been invited. Open this link to create your account:\n\n{link}",
+            )
+            inv.emailed = True
         await session.flush()
         self.q.audit.write(
             session,

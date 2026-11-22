@@ -1,0 +1,367 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Email flows: verification, forgotten password, email change, admin reset link, alerts."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import timedelta
+from typing import TYPE_CHECKING
+
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .accounts import normalize_email
+from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
+from .config import RequestContext
+from .errors import AuthError, Conflict, InvalidCredentials, NotFound
+from .models import EmailToken, User
+from .principal import Principal
+from .tokens import hash_token, new_opaque_token
+
+if TYPE_CHECKING:
+    from .app import Qauth
+
+VERIFY, RESET, CHANGE = "verify_email", "reset_password", "change_email"
+
+
+class LinkInvalid(AuthError):
+    """A verification, reset or confirmation link that is unknown, used or expired."""
+
+    code = "link_invalid"
+    status = 400
+
+
+class Recovery:
+    def __init__(self, q: Qauth) -> None:
+        self.q = q
+
+    # ---- helpers ----
+
+    def link(self, path: str, token: str, param: str = "token") -> str:
+        base = (self.q.config.public_url or "").rstrip("/")
+        return f"{base}{path}?{param}={token}"
+
+    def alert(self, session: AsyncSession, user: User, subject: str, text: str) -> None:
+        """Queue a security notice (no commit). Quietly does nothing when alerts are off or the
+        email feature is not set up, because the outbox is simply never sent in that case."""
+        if self.q.config.send_alerts and user.email:
+            self.q.email.queue(
+                session,
+                user.email,
+                subject,
+                f"{text}\n\nIf this was not you, contact your administrator and change your password.",
+            )
+
+    async def _new_token(
+        self,
+        session: AsyncSession,
+        user: User,
+        purpose: str,
+        ttl: timedelta,
+        new_email: str | None = None,
+    ) -> str:
+        """Create a token and retire the person's earlier unused ones of the same purpose."""
+        now = self.q.clock()
+        await session.execute(
+            update(EmailToken)
+            .where(
+                EmailToken.user_id == user.id,
+                EmailToken.purpose == purpose,
+                EmailToken.used_at.is_(None),
+            )
+            .values(used_at=now)
+        )
+        token = new_opaque_token()
+        session.add(
+            EmailToken(
+                user_id=user.id,
+                purpose=purpose,
+                token_hash=hash_token(token),
+                new_email=new_email,
+                expires_at=now + ttl,
+                created_at=now,
+            )
+        )
+        return token
+
+    async def _consume(self, session: AsyncSession, token: str, purpose: str) -> EmailToken:
+        row = (
+            await session.execute(
+                select(EmailToken)
+                .where(EmailToken.token_hash == hash_token(token), EmailToken.purpose == purpose)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if row is None or row.used_at is not None or row.expires_at <= self.q.clock():
+            await session.commit()
+            raise LinkInvalid()
+        row.used_at = self.q.clock()
+        return row
+
+    # ---- verification ----
+
+    async def send_verification(self, session: AsyncSession, user: User) -> bool:
+        """Email a verification link. False when email is not set up or the address is verified."""
+        if user.email_verified or not await self.q.email.enabled(session):
+            return False
+        token = await self._new_token(
+            session, user, VERIFY, timedelta(hours=self.q.config.verify_token_hours)
+        )
+        self.q.email.queue(
+            session,
+            user.email,
+            "Verify your email address",
+            f"Open this link to verify your email address:\n\n{self.link('/verify-email', token)}",
+        )
+        await session.commit()
+        return True
+
+    async def verify_email(
+        self, session: AsyncSession, token: str, *, ctx: RequestContext = NO_CONTEXT
+    ) -> None:
+        row = await self._consume(session, token, VERIFY)
+        user = await session.get(User, row.user_id)
+        if user is None:
+            await session.commit()
+            raise LinkInvalid()
+        user.email_verified = True
+        self.q.audit.write(
+            session,
+            Events.EMAIL_VERIFIED,
+            ctx=ctx,
+            target_type="user",
+            target_id=str(user.id),
+            actor=Actor("user", str(user.id), user.email),
+        )
+        await session.commit()
+
+    async def admin_mark_verified(
+        self,
+        session: AsyncSession,
+        user_id: uuid.UUID,
+        *,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> None:
+        user = await session.get(User, user_id, with_for_update=True)
+        if user is None:
+            raise NotFound("user_not_found")
+        user.email_verified = True
+        self.q.audit.write(
+            session,
+            Events.EMAIL_VERIFIED,
+            actor=actor,
+            ctx=ctx,
+            target_type="user",
+            target_id=str(user.id),
+            details={"by": "admin"},
+        )
+        await session.commit()
+
+    # ---- forgotten password ----
+
+    async def forgot_password(
+        self, session: AsyncSession, email: str, *, ctx: RequestContext = NO_CONTEXT
+    ) -> None:
+        """Always the same outcome for the caller. A reset link is sent only to an active account
+        that has a password. Raises `not_available` (404) when email is not set up, because then
+        an admin must reset passwords instead."""
+        q, cfg = self.q, self.q.config
+        if not await q.email.enabled(session):
+            raise AuthError("not_available", status=404)
+        now = q.clock()
+        ip_key = "forgot:" + q.keyed.hash(ctx.ip or "unknown")
+        if (
+            await q.stores.throttle.hit(session, ip_key, window=cfg.login_window, now=now)
+            > cfg.login_attempts
+        ):
+            await session.commit()
+            raise AuthError("rate_limited", status=429, retry_after=cfg.login_window)
+        email_norm = email.strip().lower()
+        acct_key = "forgot-a:" + q.keyed.hash(email_norm)
+        too_many = await q.stores.throttle.hit(session, acct_key, window=3600, now=now) > 3
+        user = await q.accounts.get_by_email(session, email_norm)
+        token = new_opaque_token()  # generated either way, so both paths do the same work
+        eligible = (
+            user is not None and user.status == "active" and user.password_hash and not too_many
+        )
+        if eligible and user is not None:
+            token = await self._new_token(
+                session, user, RESET, timedelta(minutes=cfg.reset_token_minutes)
+            )
+            q.email.queue(
+                session,
+                user.email,
+                "Reset your password",
+                f"Open this link to choose a new password (it works once and expires in "
+                f"{cfg.reset_token_minutes} minutes):\n\n{self.link('/reset-password', token)}\n\n"
+                "If you did not ask for this, ignore this message.",
+            )
+        q.audit.write(
+            session,
+            Events.RESET_REQUESTED,
+            ctx=ctx,
+            identifier=email_norm,
+            details={"sent": bool(eligible)},
+        )
+        await session.commit()
+
+    async def admin_reset_link(
+        self,
+        session: AsyncSession,
+        user_id: uuid.UUID,
+        *,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> str:
+        """A one-time reset link for an admin to hand over (the way to reset without SMTP)."""
+        user = await session.get(User, user_id, with_for_update=True)
+        if user is None:
+            raise NotFound("user_not_found")
+        token = await self._new_token(
+            session, user, RESET, timedelta(minutes=self.q.config.reset_token_minutes)
+        )
+        self.q.audit.write(
+            session,
+            Events.RESET_LINK_ISSUED,
+            actor=actor,
+            ctx=ctx,
+            target_type="user",
+            target_id=str(user.id),
+        )
+        await session.commit()
+        return self.link("/reset-password", token)
+
+    async def reset_password(
+        self,
+        session: AsyncSession,
+        token: str,
+        new_password: str,
+        *,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> None:
+        """Finish a reset. The rules apply, every session and API token ends, other reset links
+        die, and the person is notified. Two-step verification is NOT bypassed: the next sign-in
+        still asks for a code."""
+        q = self.q
+        row = await self._consume(session, token, RESET)
+        user = await session.get(User, row.user_id, with_for_update=True)
+        if user is None or user.status != "active":
+            await session.commit()
+            raise LinkInvalid()
+        try:
+            await q.credentials.apply_password(session, user, new_password)
+        except AuthError:
+            await session.rollback()  # the link stays usable after a weak or reused password
+            raise
+        await session.execute(
+            update(EmailToken)
+            .where(
+                EmailToken.user_id == user.id,
+                EmailToken.purpose == RESET,
+                EmailToken.used_at.is_(None),
+            )
+            .values(used_at=q.clock())
+        )
+        actor = Actor("user", str(user.id), user.email)
+        revoked = await q.sessions.revoke_user_sessions(
+            session, user.id, "password_reset", ctx=ctx, actor=actor, commit=False
+        )
+        await q.api_tokens.revoke_all_for_user(
+            session, user.id, reason="password_reset", actor=actor, ctx=ctx, commit=False
+        )
+        await q.stores.throttle.reset(session, f"pwchange:{user.id.hex}")
+        q.audit.write(
+            session,
+            Events.PASSWORD_CHANGED,
+            actor=actor,
+            ctx=ctx,
+            target_type="user",
+            target_id=str(user.id),
+            details={"method": "reset_link", "sessions_revoked": len(revoked)},
+        )
+        self.alert(
+            session,
+            user,
+            "Your password was reset",
+            "The password of your account was reset with an email link.",
+        )
+        await session.commit()
+        await q.sessions.notify_revoked(revoked, user.id, "password_reset")
+
+    # ---- changing the email address ----
+
+    async def request_email_change(
+        self,
+        session: AsyncSession,
+        principal: Principal,
+        *,
+        new_email: str,
+        password: str,
+        mfa_code: str | None = None,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> None:
+        """Ask to change address. The new address must confirm before anything changes, and the
+        old address is told."""
+        q = self.q
+        if not await q.email.enabled(session):
+            raise AuthError("not_available", status=404)
+        new_email = normalize_email(new_email)
+        user = await session.get(User, principal.user_id, with_for_update=True)
+        if user is None:
+            raise NotFound("user_not_found")
+        if not q.hasher.verify_or_dummy(user.password_hash, password):
+            raise InvalidCredentials()
+        await q.mfa.require_code(session, user, mfa_code, ctx)
+        if await q.accounts.get_by_email(session, new_email) is not None:
+            raise Conflict("email_taken")
+        token = await self._new_token(
+            session, user, CHANGE, timedelta(hours=q.config.verify_token_hours), new_email
+        )
+        q.email.queue(
+            session,
+            new_email,
+            "Confirm your new email address",
+            f"Open this link to confirm this address for your account:\n\n"
+            f"{self.link('/confirm-email-change', token)}",
+        )
+        self.alert(
+            session,
+            user,
+            "An email change was requested",
+            "Someone asked to move your account to a different email address.",
+        )
+        await session.commit()
+
+    async def confirm_email_change(
+        self, session: AsyncSession, token: str, *, ctx: RequestContext = NO_CONTEXT
+    ) -> None:
+        q = self.q
+        row = await self._consume(session, token, CHANGE)
+        user = await session.get(User, row.user_id, with_for_update=True)
+        if user is None or not row.new_email:
+            await session.commit()
+            raise LinkInvalid()
+        old = user.email
+        user.email, user.email_verified = row.new_email, True
+        try:
+            await session.flush()
+        except IntegrityError:
+            await session.rollback()
+            raise Conflict("email_taken") from None
+        q.audit.write(
+            session,
+            Events.EMAIL_CHANGED,
+            actor=Actor("user", str(user.id), row.new_email),
+            ctx=ctx,
+            target_type="user",
+            target_id=str(user.id),
+        )
+        q.email.queue(
+            session,
+            old,
+            "Your email address was changed",
+            f"The email address of your account was changed to {row.new_email}.",
+        )
+        await session.commit()

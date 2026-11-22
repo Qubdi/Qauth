@@ -50,6 +50,11 @@ class Events:
     ROLE_REMOVED = "role.removed"
     KEY_ROTATED = "key.rotated"
     ADMIN_CHANGED = "user.admin_changed"
+    EMAIL_VERIFIED = "email.verified"
+    EMAIL_CHANGED = "email.changed"
+    EMAIL_SETTINGS = "email.settings_changed"
+    RESET_REQUESTED = "password.reset_requested"
+    RESET_LINK_ISSUED = "password.reset_link_issued"
     USER_UPDATED = "user.updated"
 
 

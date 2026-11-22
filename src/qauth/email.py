@@ -1,0 +1,294 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Email: mailers, SMTP settings stored in the database, and the outbox.
+
+Mail is never sent inside a request. An action writes a row to the outbox in its own transaction,
+and `process()` (a cron job, `qauth send-outbox`, or a loop) sends it with retries, so a mail outage
+never blocks or fails a request.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import smtplib
+import ssl
+from dataclasses import dataclass
+from datetime import timedelta
+from email.message import EmailMessage
+from typing import TYPE_CHECKING, Any, Protocol
+
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
+from .config import RequestContext
+from .errors import AuthError
+from .models import InstanceSetting, OutboxMessage
+
+if TYPE_CHECKING:
+    from .app import Qauth
+
+SETTING = "smtp"
+SECURITY_MODES = ("starttls", "ssl", "none")
+
+
+@dataclass(frozen=True)
+class Mail:
+    to: str
+    subject: str
+    body: str
+
+
+class Mailer(Protocol):
+    async def send(self, mail: Mail) -> None:
+        """Deliver one message or raise."""
+
+
+class SmtpMailer:
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        sender: str,
+        *,
+        username: str = "",
+        password: str = "",
+        security: str = "starttls",
+        timeout: float = 10.0,
+    ) -> None:
+        self.host, self.port, self.sender = host, port, sender
+        self.username, self.password = username, password
+        self.security, self.timeout = security, timeout
+
+    def _send_blocking(self, mail: Mail) -> None:
+        message = EmailMessage()  # the stdlib class rejects header injection (newlines)
+        message["From"], message["To"], message["Subject"] = self.sender, mail.to, mail.subject
+        message.set_content(mail.body)
+        context = ssl.create_default_context()
+        if self.security == "ssl":
+            client: smtplib.SMTP = smtplib.SMTP_SSL(
+                self.host, self.port, timeout=self.timeout, context=context
+            )
+        else:
+            client = smtplib.SMTP(self.host, self.port, timeout=self.timeout)
+        with client:
+            if self.security == "starttls":
+                client.starttls(context=context)
+            if self.username:
+                client.login(self.username, self.password)
+            client.send_message(message)
+
+    async def send(self, mail: Mail) -> None:
+        await asyncio.to_thread(self._send_blocking, mail)
+
+
+class MemoryMailer:
+    """For tests and local development: keeps messages instead of sending them."""
+
+    def __init__(self) -> None:
+        self.sent: list[Mail] = []
+        self.fail = False
+
+    async def send(self, mail: Mail) -> None:
+        if self.fail:
+            raise RuntimeError("simulated mail outage")
+        self.sent.append(mail)
+
+
+class EmailService:
+    def __init__(self, q: Qauth) -> None:
+        self.q = q
+
+    # ---- settings ----
+
+    async def settings(self, session: AsyncSession) -> dict[str, Any] | None:
+        row = await session.get(InstanceSetting, SETTING)
+        return None if row is None else dict(row.value)
+
+    async def public_settings(self, session: AsyncSession) -> dict[str, Any]:
+        """The settings without the password, for the admin screen."""
+        data = await self.settings(session) or {}
+        data.pop("password_enc", None)
+        data["password_set"] = bool((await self.settings(session) or {}).get("password_enc"))
+        return data
+
+    async def enabled(self, session: AsyncSession) -> bool:
+        """Email works when a mailer was injected, or SMTP was configured and its test succeeded."""
+        if self.q.mailer is not None:
+            return True
+        data = await self.settings(session)
+        return bool(data and data.get("enabled"))
+
+    async def configure(
+        self,
+        session: AsyncSession,
+        *,
+        host: str,
+        port: int,
+        sender: str,
+        username: str = "",
+        password: str | None = None,
+        security: str = "starttls",
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> None:
+        """Save SMTP settings. Email stays OFF until `send_test` succeeds with them."""
+        if security not in SECURITY_MODES or not host.strip() or not 0 < port < 65536:
+            raise AuthError("invalid_smtp_settings", status=422)
+        if "@" not in sender or "\n" in sender or "\r" in sender:
+            raise AuthError("invalid_smtp_settings", status=422)
+        previous = await self.settings(session) or {}
+        password_enc = (
+            self.q.box.encrypt(password)
+            if password is not None
+            else previous.get("password_enc", "")
+        )
+        value = {
+            "host": host.strip(),
+            "port": port,
+            "sender": sender.strip(),
+            "username": username,
+            "password_enc": password_enc,
+            "security": security,
+            "enabled": False,
+            "tested_at": None,
+        }
+        row = await session.get(InstanceSetting, SETTING)
+        if row is None:
+            session.add(InstanceSetting(key=SETTING, value=value))
+        else:
+            row.value = value
+        self.q.audit.write(
+            session,
+            Events.EMAIL_SETTINGS,
+            actor=actor,
+            ctx=ctx,
+            details={"host": host, "port": port, "security": security, "enabled": False},
+        )
+        await session.commit()
+
+    async def disable(
+        self, session: AsyncSession, *, actor: Actor = NO_ACTOR, ctx: RequestContext = NO_CONTEXT
+    ) -> None:
+        row = await session.get(InstanceSetting, SETTING)
+        if row is not None and row.value.get("enabled"):
+            row.value = {**row.value, "enabled": False}
+            self.q.audit.write(
+                session, Events.EMAIL_SETTINGS, actor=actor, ctx=ctx, details={"enabled": False}
+            )
+        await session.commit()
+
+    def _mailer(self, data: dict[str, Any] | None) -> Mailer:
+        if self.q.mailer is not None:
+            return self.q.mailer
+        if not data:
+            raise AuthError("not_available", status=404)
+        password = self.q.box.decrypt(data["password_enc"]) if data.get("password_enc") else ""
+        return SmtpMailer(
+            data["host"],
+            data["port"],
+            data["sender"],
+            username=data.get("username", ""),
+            password=password,
+            security=data.get("security", "starttls"),
+        )
+
+    async def send_test(
+        self,
+        session: AsyncSession,
+        to: str,
+        *,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> None:
+        """Send a real message with the saved settings. Only a success turns email on."""
+        from .accounts import normalize_email
+
+        to = normalize_email(to)
+        data = await self.settings(session)
+        mailer = self._mailer(data)
+        try:
+            await mailer.send(Mail(to, "qauth test message", "Email delivery is working."))
+        except Exception as exc:
+            raise AuthError("smtp_test_failed", status=502, reason=str(exc)[:200]) from exc
+        row = await session.get(InstanceSetting, SETTING)
+        if row is not None:
+            row.value = {**row.value, "enabled": True, "tested_at": self.q.clock().isoformat()}
+        self.q.audit.write(
+            session, Events.EMAIL_SETTINGS, actor=actor, ctx=ctx, details={"enabled": True}
+        )
+        await session.commit()
+
+    # ---- outbox ----
+
+    def queue(self, session: AsyncSession, to: str, subject: str, body: str) -> None:
+        """Add a message to the outbox in the caller's transaction (no commit, no sending)."""
+        now = self.q.clock()
+        session.add(
+            OutboxMessage(
+                to_address=to,
+                subject=subject[:300],
+                body=body[:20000],
+                next_attempt_at=now,
+                created_at=now,
+            )
+        )
+
+    async def process(self, session: AsyncSession, limit: int = 20) -> tuple[int, int]:
+        """Send due messages. Returns (sent, failed this pass). Failures back off and retry."""
+        cfg, now = self.q.config, self.q.clock()
+        rows = (
+            (
+                await session.execute(
+                    select(OutboxMessage)
+                    .where(OutboxMessage.status == "pending", OutboxMessage.next_attempt_at <= now)
+                    .order_by(OutboxMessage.created_at)
+                    .limit(limit)
+                    .with_for_update(skip_locked=True)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if not rows:
+            await session.commit()
+            return 0, 0
+        sent = failed = 0
+        try:
+            mailer = self._mailer(await self.settings(session))
+        except AuthError:
+            await session.commit()
+            return 0, 0  # email is not configured: leave the messages queued
+        for row in rows:
+            try:
+                await mailer.send(Mail(row.to_address, row.subject, row.body))
+                row.status, row.sent_at = "sent", self.q.clock()
+                sent += 1
+            except Exception as exc:  # noqa: BLE001  (any mailer failure means "retry later")
+                row.attempts += 1
+                row.last_error = str(exc)[:500]
+                failed += 1
+                if row.attempts >= cfg.outbox_max_attempts:
+                    row.status = "failed"
+                else:
+                    wait = min(60 * 2**row.attempts, 3600)
+                    row.next_attempt_at = self.q.clock() + timedelta(seconds=wait)
+        await session.commit()
+        return sent, failed
+
+    async def purge(self, session: AsyncSession, keep_days: int = 30) -> int:
+        cutoff = self.q.clock() - timedelta(days=keep_days)
+        result = await session.execute(
+            delete(OutboxMessage).where(
+                OutboxMessage.status.in_(("sent", "failed")), OutboxMessage.created_at < cutoff
+            )
+        )
+        await session.commit()
+        return int(result.rowcount or 0)  # type: ignore[attr-defined]
+
+    async def stats(self, session: AsyncSession) -> dict[str, int]:
+        from sqlalchemy import func
+
+        rows = await session.execute(
+            select(OutboxMessage.status, func.count()).group_by(OutboxMessage.status)
+        )
+        return {status: count for status, count in rows.all()}

@@ -116,6 +116,9 @@ async def _command(q: Qauth, session: AsyncSession, args: argparse.Namespace) ->
         print(
             f"new signing key {kid}" + (f"; retired {len(retired)} old key(s)" if retired else "")
         )
+    elif args.command == "send-outbox":
+        sent, failed = await q.email.process(session, limit=args.limit)
+        print(f"sent {sent} message(s), {failed} failed this pass")
     elif args.command == "retire-keys":
         ring = await q.keys.ring(session)
         old = [k for k in ring.keys if k != ring.active]
@@ -147,9 +150,10 @@ async def _command(q: Qauth, session: AsyncSession, args: argparse.Namespace) ->
                 KnownAddress.last_success < q.clock() - timedelta(days=q.config.known_address_days)
             )
         )
+        outbox = await q.email.purge(session)
         await session.commit()
         print(
-            f"removed {audit} audit row(s), {ephemeral} expired mark(s), "
+            f"removed {outbox} sent message(s), {audit} audit row(s), {ephemeral} expired mark(s), "
             f"{tokens.rowcount} expired refresh token(s), "  # type: ignore[attr-defined]
             f"{counters} idle throttle counter(s), "
             f"{known.rowcount} stale known address(es)"  # type: ignore[attr-defined]
@@ -173,6 +177,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--email", required=True)
     p = sub.add_parser("rotate-keys", help="create a new signing key")
     p.add_argument("--retire-old", action="store_true", help="also remove the previous keys")
+    p = sub.add_parser("send-outbox", help="send queued email (run it every minute or so)")
+    p.add_argument("--limit", type=int, default=50)
     sub.add_parser(
         "retire-keys", help="remove the inactive signing keys once their tokens have expired"
     )

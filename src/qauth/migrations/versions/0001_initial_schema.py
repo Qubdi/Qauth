@@ -40,6 +40,14 @@ def upgrade() -> None:
         op.f("ix_qauth_audit_log_occurred_at"), "qauth_audit_log", ["occurred_at"], unique=False
     )
     op.create_table(
+        "qauth_custom_roles",
+        sa.Column("name", sa.String(length=64), nullable=False),
+        sa.Column("description", sa.String(length=300), nullable=False),
+        sa.Column("permissions", sa.JSON(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.PrimaryKeyConstraint("name"),
+    )
+    op.create_table(
         "qauth_ephemeral_keys",
         sa.Column("key", sa.String(length=200), nullable=False),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
@@ -66,6 +74,7 @@ def upgrade() -> None:
         sa.Column("scope_type", sa.String(length=64), nullable=False),
         sa.Column("scope_id", sa.String(length=128), nullable=False),
         sa.Column("make_admin", sa.Boolean(), nullable=False),
+        sa.Column("emailed", sa.Boolean(), nullable=False),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("max_uses", sa.Integer(), nullable=False),
         sa.Column("uses", sa.Integer(), nullable=False),
@@ -76,6 +85,23 @@ def upgrade() -> None:
         sa.UniqueConstraint("token_hash"),
     )
     op.create_table(
+        "qauth_outbox",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("to_address", sa.String(length=320), nullable=False),
+        sa.Column("subject", sa.String(length=300), nullable=False),
+        sa.Column("body", sa.String(length=20000), nullable=False),
+        sa.Column("status", sa.String(length=16), nullable=False),
+        sa.Column("attempts", sa.Integer(), nullable=False),
+        sa.Column("next_attempt_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("last_error", sa.String(length=500), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("sent_at", sa.DateTime(timezone=True), nullable=True),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    op.create_index(
+        "ix_qauth_outbox_due", "qauth_outbox", ["status", "next_attempt_at"], unique=False
+    )
+    op.create_table(
         "qauth_signing_keys",
         sa.Column("kid", sa.String(length=32), nullable=False),
         sa.Column("private_enc", sa.String(length=1024), nullable=False),
@@ -83,6 +109,29 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("retired_at", sa.DateTime(timezone=True), nullable=True),
         sa.PrimaryKeyConstraint("kid"),
+    )
+    op.create_table(
+        "qauth_sink_state",
+        sa.Column("name", sa.String(length=64), nullable=False),
+        sa.Column("last_id", sa.BigInteger(), nullable=False),
+        sa.Column("last_error", sa.String(length=500), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+        sa.PrimaryKeyConstraint("name"),
+    )
+    op.create_table(
+        "qauth_sso_providers",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("slug", sa.String(length=48), nullable=False),
+        sa.Column("label", sa.String(length=100), nullable=False),
+        sa.Column("issuer", sa.String(length=500), nullable=False),
+        sa.Column("client_id", sa.String(length=255), nullable=False),
+        sa.Column("client_secret_enc", sa.String(length=1024), nullable=False),
+        sa.Column("scopes", sa.String(length=300), nullable=False),
+        sa.Column("allowed_domains", sa.JSON(), nullable=False),
+        sa.Column("enabled", sa.Boolean(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("slug"),
     )
     op.create_table(
         "qauth_throttle_counters",
@@ -110,6 +159,7 @@ def upgrade() -> None:
         sa.Column("mfa_grace_until", sa.DateTime(timezone=True), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("last_login_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("password_changed_at", sa.DateTime(timezone=True), nullable=True),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("email"),
     )
@@ -132,6 +182,37 @@ def upgrade() -> None:
         sa.UniqueConstraint("prefix"),
     )
     op.create_index("ix_qauth_api_tokens_user", "qauth_api_tokens", ["user_id"], unique=False)
+    op.create_table(
+        "qauth_auth_identities",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column("provider_id", sa.Uuid(), nullable=False),
+        sa.Column("subject", sa.String(length=255), nullable=False),
+        sa.Column("email", sa.String(length=320), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.ForeignKeyConstraint(["provider_id"], ["qauth_sso_providers.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["user_id"], ["qauth_users.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("provider_id", "subject", name="uq_qauth_identity_subject"),
+    )
+    op.create_index("ix_qauth_identity_user", "qauth_auth_identities", ["user_id"], unique=False)
+    op.create_table(
+        "qauth_email_tokens",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column("purpose", sa.String(length=32), nullable=False),
+        sa.Column("token_hash", sa.String(length=64), nullable=False),
+        sa.Column("new_email", sa.String(length=320), nullable=True),
+        sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("used_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.ForeignKeyConstraint(["user_id"], ["qauth_users.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("token_hash"),
+    )
+    op.create_index(
+        "ix_qauth_email_tokens_user", "qauth_email_tokens", ["user_id", "purpose"], unique=False
+    )
     op.create_table(
         "qauth_invitation_redemptions",
         sa.Column("id", sa.Uuid(), nullable=False),
@@ -157,6 +238,18 @@ def upgrade() -> None:
         sa.Column("last_success", sa.DateTime(timezone=True), nullable=False),
         sa.ForeignKeyConstraint(["user_id"], ["qauth_users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("user_id", "ip_hash"),
+    )
+    op.create_table(
+        "qauth_password_history",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column("password_hash", sa.String(length=255), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.ForeignKeyConstraint(["user_id"], ["qauth_users.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    op.create_index(
+        "ix_qauth_pwhistory_user", "qauth_password_history", ["user_id", "created_at"], unique=False
     )
     op.create_table(
         "qauth_recovery_codes",
@@ -193,10 +286,31 @@ def upgrade() -> None:
         sa.Column("step_up_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("user_agent", sa.String(length=400), nullable=False),
         sa.Column("ip", sa.String(length=64), nullable=False),
+        sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("impersonator_id", sa.Uuid(), nullable=True),
+        sa.Column("idp_sid", sa.String(length=255), nullable=True),
         sa.ForeignKeyConstraint(["user_id"], ["qauth_users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index("ix_qauth_sessions_user", "qauth_sessions", ["user_id"], unique=False)
+    op.create_table(
+        "qauth_webauthn_credentials",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column("credential_id", sa.String(length=512), nullable=False),
+        sa.Column("public_key", sa.String(length=2048), nullable=False),
+        sa.Column("sign_count", sa.BigInteger(), nullable=False),
+        sa.Column("name", sa.String(length=120), nullable=False),
+        sa.Column("transports", sa.JSON(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("last_used_at", sa.DateTime(timezone=True), nullable=True),
+        sa.ForeignKeyConstraint(["user_id"], ["qauth_users.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("credential_id"),
+    )
+    op.create_index(
+        "ix_qauth_webauthn_user", "qauth_webauthn_credentials", ["user_id"], unique=False
+    )
     op.create_table(
         "qauth_refresh_tokens",
         sa.Column("id", sa.Uuid(), nullable=False),
@@ -221,23 +335,36 @@ def downgrade() -> None:
     op.drop_index("ix_qauth_refresh_session", table_name="qauth_refresh_tokens")
     op.drop_index("ix_qauth_refresh_expires", table_name="qauth_refresh_tokens")
     op.drop_table("qauth_refresh_tokens")
+    op.drop_index("ix_qauth_webauthn_user", table_name="qauth_webauthn_credentials")
+    op.drop_table("qauth_webauthn_credentials")
     op.drop_index("ix_qauth_sessions_user", table_name="qauth_sessions")
     op.drop_table("qauth_sessions")
     op.drop_table("qauth_role_assignments")
     op.drop_index("ix_qauth_recovery_user", table_name="qauth_recovery_codes")
     op.drop_table("qauth_recovery_codes")
+    op.drop_index("ix_qauth_pwhistory_user", table_name="qauth_password_history")
+    op.drop_table("qauth_password_history")
     op.drop_table("qauth_known_addresses")
     op.drop_index("ix_qauth_redemptions_invitation", table_name="qauth_invitation_redemptions")
     op.drop_table("qauth_invitation_redemptions")
+    op.drop_index("ix_qauth_email_tokens_user", table_name="qauth_email_tokens")
+    op.drop_table("qauth_email_tokens")
+    op.drop_index("ix_qauth_identity_user", table_name="qauth_auth_identities")
+    op.drop_table("qauth_auth_identities")
     op.drop_index("ix_qauth_api_tokens_user", table_name="qauth_api_tokens")
     op.drop_table("qauth_api_tokens")
     op.drop_table("qauth_users")
     op.drop_table("qauth_throttle_counters")
+    op.drop_table("qauth_sso_providers")
+    op.drop_table("qauth_sink_state")
     op.drop_table("qauth_signing_keys")
+    op.drop_index("ix_qauth_outbox_due", table_name="qauth_outbox")
+    op.drop_table("qauth_outbox")
     op.drop_table("qauth_invitations")
     op.drop_table("qauth_instance_settings")
     op.drop_index(op.f("ix_qauth_ephemeral_keys_expires_at"), table_name="qauth_ephemeral_keys")
     op.drop_table("qauth_ephemeral_keys")
+    op.drop_table("qauth_custom_roles")
     op.drop_index(op.f("ix_qauth_audit_log_occurred_at"), table_name="qauth_audit_log")
     op.drop_index(op.f("ix_qauth_audit_log_event"), table_name="qauth_audit_log")
     op.drop_table("qauth_audit_log")
