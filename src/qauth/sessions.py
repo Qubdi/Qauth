@@ -100,6 +100,8 @@ class Sessions:
 
         stored = user.password_hash if user is not None else None
         valid = q.hasher.verify_or_dummy(stored, password)  # always exactly one verification
+        if not await q.sso.password_login_enabled(session):
+            return await self._fail(session, email_norm, user, ctx, "password_login_disabled", None)
         if retry_at is not None:
             return await self._fail(session, email_norm, user, ctx, "locked", retry_at)
         if user is None:
@@ -245,7 +247,13 @@ class Sessions:
     # ---- creating sessions ----
 
     async def start_session(
-        self, session: AsyncSession, user: User, ctx: RequestContext, *, method: str
+        self,
+        session: AsyncSession,
+        user: User,
+        ctx: RequestContext,
+        *,
+        method: str,
+        idp_sid: str | None = None,
     ) -> TokenPair:
         """Create a session and its first tokens. Called after the password (and MFA) succeeded.
         The caller commits."""
@@ -275,6 +283,7 @@ class Sessions:
             last_seen_at=now,
             user_agent=ctx.user_agent[:400],
             ip=ctx.ip[:64],
+            idp_sid=idp_sid,
         )
         session.add(sess)
         await session.flush()

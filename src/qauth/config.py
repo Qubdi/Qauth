@@ -77,6 +77,10 @@ class QauthConfig:
     impersonation_enabled: bool = False  # admins signing in as a user, for support
     impersonation_ttl: int = 1800  # hard limit in seconds; no refresh
 
+    sso_link_by_email: bool = True  # link an IdP login to an existing account by verified email
+    allow_private_idp: bool = False  # let an identity provider live on a private address
+    sso_clock_leeway: int = 60  # seconds of clock difference tolerated on identity tokens
+
     audit_retention_days: int = 365
     allow_private_webhooks: bool = False  # let the audit webhook reach private network addresses
     clock: Callable[[], datetime] = field(default=utcnow, repr=False)

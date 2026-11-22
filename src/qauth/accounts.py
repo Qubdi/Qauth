@@ -21,6 +21,7 @@ from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError, Conflict, Forbidden, NotFound
 from .models import (
+    AuthIdentity,
     InstanceSetting,
     Invitation,
     InvitationRedemption,
@@ -165,11 +166,14 @@ class Accounts:
         *,
         token: str,
         email: str,
-        password: str,
+        password: str | None,
         display_name: str = "",
         ctx: RequestContext = NO_CONTEXT,
+        identity: tuple[uuid.UUID, str] | None = None,
+        email_verified: bool | None = None,
     ) -> User:
-        """Redeem an invitation. The use count, the new user and its role are written in one
+        """Redeem an invitation. `password=None` with an `identity` (provider id, subject) is the
+        single sign-on path: the account has no password and the IdP vouches for the email. The use count, the new user and its role are written in one
         transaction under a row lock, so a one-use invitation has exactly one winner."""
         cfg = self.q.config
         if cfg.signup_mode == "closed":
@@ -177,7 +181,10 @@ class Accounts:
         now = self.q.clock()
         await self._rate_limit_redemptions(session, ctx)
         email = normalize_email(email)
-        await self.q.check_password(password, email)  # a weak password never burns an invitation
+        if password is not None:
+            await self.q.check_password(
+                password, email
+            )  # a weak password never burns an invitation
 
         inv = (
             await session.execute(
@@ -213,13 +220,25 @@ class Accounts:
         assert inv is not None
 
         user = self._new_user(email, password, display_name, is_admin=inv.make_admin)
-        user.email_verified = bool(inv.emailed and inv.email)  # the system sent it to that address
+        user.email_verified = (
+            email_verified if email_verified is not None else bool(inv.emailed and inv.email)
+        )
         session.add(user)
         try:
             await session.flush()
         except IntegrityError:
             await session.rollback()  # nothing consumed
             raise Conflict("email_taken") from None
+        if identity is not None:
+            session.add(
+                AuthIdentity(
+                    user_id=user.id,
+                    provider_id=identity[0],
+                    subject=identity[1],
+                    email=email,
+                    created_at=now,
+                )
+            )
         inv.uses += 1
         session.add(InvitationRedemption(invitation_id=inv.id, user_id=user.id, redeemed_at=now))
         assigned = False
@@ -300,8 +319,8 @@ class Accounts:
         """True when this person must have MFA, has none, and the grace period is over. MFA is
         required for instance admins and for holders of the roles in `mfa_required_roles`."""
         cfg = self.q.config
-        if not cfg.mfa_admins_required or user.mfa_enabled:
-            return False
+        if not cfg.mfa_admins_required or user.mfa_enabled or user.password_hash is None:
+            return False  # no password means sign-in is by SSO, and the IdP owns the second factor
         grace = user.mfa_grace_until
         if grace is not None and grace > self.q.clock():
             return False  # still inside the grace period

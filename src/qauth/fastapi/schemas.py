@@ -33,6 +33,7 @@ class ConfigOut(BaseModel):
     email: bool
     password_reset: bool
     sso: list[str]
+    sso_providers: list[dict[str, str]] = Field(default_factory=list)
 
 
 class BootstrapIn(Body):
@@ -364,3 +365,41 @@ class ImpersonationOut(BaseModel):
     token_type: str = "bearer"
     expires_in: int
     session_id: uuid.UUID
+
+
+class SsoProviderIn(Body):
+    slug: str = Field(max_length=48)
+    label: str = Field(max_length=100)
+    issuer: str = Field(max_length=500)
+    client_id: str = Field(max_length=255)
+    client_secret: str = Field(max_length=1024)
+    scopes: str = Field(default="openid email profile", max_length=300)
+    allowed_domains: list[str] = Field(default_factory=list, max_length=100)
+    enabled: bool = True
+
+
+class SsoProviderPatchIn(Body):
+    label: str | None = Field(default=None, max_length=100)
+    client_secret: str | None = Field(default=None, max_length=1024)
+    scopes: str | None = Field(default=None, max_length=300)
+    allowed_domains: list[str] | None = Field(default=None, max_length=100)
+    enabled: bool | None = None
+
+
+class SsoProviderOut(BaseModel):
+    slug: str
+    label: str
+    issuer: str
+    client_id: str
+    scopes: str
+    allowed_domains: list[str]
+    enabled: bool
+    secret_set: bool = True
+
+
+class PasswordLoginIn(Body):
+    enabled: bool
+
+
+class UrlOut(BaseModel):
+    url: str
