@@ -7,6 +7,8 @@ very next request: no sign-out, no cache to wait for.
 
 from __future__ import annotations
 
+import re
+import time
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -19,8 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from . import events
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
-from .errors import AuthError, Forbidden, NotFound
-from .models import RoleAssignment, User
+from .errors import AuthError, Conflict, Forbidden, NotFound
+from .models import CustomRole, RoleAssignment, User
 from .principal import Principal
 from .rbac import RegistryError, matches
 
@@ -47,9 +49,186 @@ def _pairs(scope: Scope, parents: Iterable[Scope]) -> set[tuple[str, str]]:
     }
 
 
+CUSTOM_ROLE_REFRESH = 30.0  # seconds before a process re-reads admin-defined roles
+_ROLE_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
+
+
 class Rbac:
     def __init__(self, q: Qauth) -> None:
         self.q = q
+        self._custom_loaded = float("-inf")
+
+    # ---- custom roles (created by admins, stored in the database) ----
+
+    async def load_custom_roles(self, session: AsyncSession) -> None:
+        rows = (await session.execute(select(CustomRole))).scalars().all()
+        self.q.registry.replace_custom({r.name: r.permissions for r in rows})
+        self._custom_loaded = time.monotonic()
+
+    async def sync_roles(self, session: AsyncSession) -> None:
+        """Pick up roles created or changed by another process (at most every 30 s); changes made
+        by this process apply at once."""
+        if time.monotonic() - self._custom_loaded > CUSTOM_ROLE_REFRESH:
+            await self.load_custom_roles(session)
+
+    async def list_roles(self, session: AsyncSession) -> list[dict[str, object]]:
+        await self.load_custom_roles(session)
+        descriptions = {
+            r.name: r.description for r in (await session.execute(select(CustomRole))).scalars()
+        }
+        reg = self.q.registry
+        return [
+            {
+                "name": name,
+                "builtin": reg.is_builtin(name),
+                "description": descriptions.get(name, ""),
+                "permissions": sorted(reg.role_patterns(name)),
+            }
+            for name in reg.roles()
+        ]
+
+    async def _check_may_hold(
+        self, session: AsyncSession, granter: Principal | None, permissions: Iterable[str]
+    ) -> None:
+        if granter is None or granter.is_admin:
+            return
+        held = await self.effective_patterns(session, granter)
+        if not all(matches(held, p) for p in permissions):
+            raise Forbidden("cannot_grant_more_than_you_hold")
+
+    async def create_role(
+        self,
+        session: AsyncSession,
+        name: str,
+        permissions: Iterable[str],
+        *,
+        description: str = "",
+        granter: Principal | None = None,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> None:
+        """Define a new role from registered permissions. A non-admin may only put permissions
+        they hold themselves into it."""
+        q = self.q
+        await self.sync_roles(session)
+        if not _ROLE_NAME.fullmatch(name):
+            raise AuthError("invalid_role_name", status=422)
+        if q.registry.has_role(name):
+            raise Conflict("role_exists")
+        try:
+            perms = q.registry.validate_permissions(permissions)
+        except RegistryError as exc:
+            raise AuthError("invalid_permission", status=422, scope=str(exc)[:100]) from exc
+        await self._check_may_hold(session, granter, perms)
+        session.add(
+            CustomRole(
+                name=name,
+                description=description.strip()[:300],
+                permissions=perms,
+                created_at=q.clock(),
+            )
+        )
+        q.audit.write(
+            session,
+            Events.ROLE_DEFINED,
+            actor=actor,
+            ctx=ctx,
+            target_type="role",
+            target_id=name,
+            details={"permissions": perms, "action": "created"},
+        )
+        await session.commit()
+        await self.load_custom_roles(session)
+
+    async def update_role(
+        self,
+        session: AsyncSession,
+        name: str,
+        *,
+        permissions: Iterable[str] | None = None,
+        description: str | None = None,
+        granter: Principal | None = None,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> None:
+        q = self.q
+        await self.sync_roles(session)
+        if q.registry.is_builtin(name):
+            raise Forbidden("builtin_role")
+        row = await session.get(CustomRole, name, with_for_update=True)
+        if row is None:
+            raise NotFound("role_not_found")
+        if permissions is not None:
+            try:
+                perms = q.registry.validate_permissions(permissions)
+            except RegistryError as exc:
+                raise AuthError("invalid_permission", status=422, scope=str(exc)[:100]) from exc
+            await self._check_may_hold(session, granter, set(perms) - set(row.permissions))
+            row.permissions = perms
+        if description is not None:
+            row.description = description.strip()[:300]
+        q.audit.write(
+            session,
+            Events.ROLE_DEFINED,
+            actor=actor,
+            ctx=ctx,
+            target_type="role",
+            target_id=name,
+            details={"permissions": row.permissions, "action": "updated"},
+        )
+        await session.commit()
+        await self.load_custom_roles(session)  # holders are affected on their next request
+
+    async def delete_role(
+        self,
+        session: AsyncSession,
+        name: str,
+        *,
+        force: bool = False,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> int:
+        """Delete a custom role. With people still holding it this needs `force`, which also removes
+        those assignments. Returns how many assignments were removed."""
+        q = self.q
+        await self.sync_roles(session)
+        if q.registry.is_builtin(name):
+            raise Forbidden("builtin_role")
+        row = await session.get(CustomRole, name, with_for_update=True)
+        if row is None:
+            raise NotFound("role_not_found")
+        holders = (
+            (await session.execute(select(RoleAssignment).where(RoleAssignment.role == name)))
+            .scalars()
+            .all()
+        )
+        if holders and not force:
+            await session.commit()
+            raise Conflict("role_in_use", holders=len(holders))
+        affected = [(h.user_id, h.scope_type, h.scope_id) for h in holders]
+        await session.execute(delete(RoleAssignment).where(RoleAssignment.role == name))
+        await session.delete(row)
+        q.audit.write(
+            session,
+            Events.ROLE_DELETED,
+            actor=actor,
+            ctx=ctx,
+            target_type="role",
+            target_id=name,
+            details={"assignments_removed": len(affected)},
+        )
+        await session.commit()
+        await self.load_custom_roles(session)
+        for user_id, scope_type, scope_id in affected:
+            await q.events.emit(
+                events.ROLE_CHANGED,
+                user_id=user_id,
+                role=name,
+                scope_type=scope_type,
+                scope_id=scope_id,
+                action="removed",
+            )
+        return len(affected)
 
     # ---- reading ----
 
@@ -61,6 +240,7 @@ class Rbac:
         parents: Sequence[Scope] = (),
     ) -> set[str]:
         """The roles a user holds that apply at `scope` (their own, a parent's, or instance-wide)."""
+        await self.sync_roles(session)
         wanted = _pairs(scope, parents)
         rows = await session.execute(
             select(RoleAssignment.role, RoleAssignment.scope_type, RoleAssignment.scope_id).where(
@@ -190,6 +370,7 @@ class Rbac:
         """Give someone a role at a scope. Returns False if they already had it. Pass `granter`
         (the caller) to enforce that nobody grants more than they hold."""
         q = self.q
+        await self.sync_roles(session)
         if not q.registry.has_role(role):
             raise AuthError("unknown_role", status=422)
         user = await session.get(User, user_id, with_for_update=True)
