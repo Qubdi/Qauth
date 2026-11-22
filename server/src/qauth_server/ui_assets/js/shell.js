@@ -77,6 +77,23 @@ function layout(view) {
     ? h("div", { class: "msg error", role: "status" }, `You are signed in as ${state.me.user.email} for support. `,
         h("button", { type: "button", onclick: stopImpersonating }, "Stop and go back to your own account"))
     : null;
+  if (view.hero) {  // the sign-in page: a brand panel beside the form
+    const panel = h("aside", { class: "hero-panel" },
+      h("span", { class: "brand" }, h("span", { class: "mark", "aria-hidden": "true" }), brand),
+      h("div", { class: "hero-copy" },
+        h("p", { class: "hero-title" }, "Sign in once. Stay in control."),
+        h("ul", { role: "list" }, ["Two-step verification and security keys", "Single sign-on with your company account", "Every sign-in is recorded and reviewable"].map((t) =>
+          h("li", {}, icon("check"), h("span", {}, t))))));
+    const form = h("main", { id: "main", tabindex: "-1", class: "hero-main" },
+      h("div", { class: "hero-box" }, h("header", { class: "page-head" }, h("h1", {}, view.title), view.lead ? h("p", { class: "lead" }, view.lead) : null),
+        h("div", { class: "auth-card" }, view.nodes)));
+    document.title = `${view.title} \u00b7 ${brand}`;
+    mount(app, h("a", { class: "skip", href: "#main" }, "Skip to content"), h("div", { class: "hero" }, panel, form));
+    if (!firstScreen) $("#main").focus({ preventScroll: true });
+    firstScreen = false;
+    announce(view.title);
+    return;
+  }
   const shell = signedIn && !view.narrow;
   const head = h("header", { class: "page-head" }, h("h1", {}, view.title), view.lead ? h("p", { class: "lead" }, view.lead) : null);
   const main = h("main", { id: "main", tabindex: "-1", class: view.narrow ? "narrow" : "" }, head, view.narrow ? h("div", { class: "auth-card" }, view.nodes) : view.nodes);
