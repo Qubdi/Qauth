@@ -147,6 +147,16 @@ async def test_the_qr_code_is_drawn_locally_and_needs_sign_in(client) -> None:
     ).status_code == 422
 
 
+async def test_the_qr_route_is_rate_limited_per_person(client) -> None:
+    uri = "otpauth://totp/Acme:ann@example.com?secret=JBSWY3DPEHPK3PXP&issuer=Acme"
+    headers = {"Authorization": f"Bearer {await signed_in(client)}"}
+    codes = [
+        (await client.post("/_ui/qr", json={"uri": uri}, headers=headers)).status_code
+        for _ in range(25)
+    ]
+    assert codes[:20] == [200] * 20 and codes[20:] == [429] * 5
+
+
 async def test_a_custom_stylesheet_can_theme_the_ui(tmp_path) -> None:  # type: ignore[no-untyped-def]
     css = tmp_path / "theme.css"
     css.write_text(":root { --accent: #c2410c; }\n")
