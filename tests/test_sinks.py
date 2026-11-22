@@ -9,8 +9,15 @@ from sqlalchemy import select
 
 from http_helpers import PW, Factory, bearer, bootstrap, build, signed_in
 from qauth.errors import AuthError
-from qauth.models import SinkState
-from qauth.sinks import MemorySink, SyslogSink, WebhookSink, ensure_public_host
+from qauth.models import AuditLog, SinkState
+from qauth.sinks import (
+    MemorySink,
+    SyslogSink,
+    WebhookSink,
+    ensure_public_host,
+    failure_text,
+    pin_address,
+)
 
 
 async def seed(q, s, n=5) -> None:  # type: ignore[no-untyped-def]
@@ -88,6 +95,13 @@ async def test_the_webhook_is_signed_and_does_not_follow_redirects(
     assert request.headers["x-qauth-signature"] == WebhookSink.sign("shared-secret", body)
     assert request.headers["x-qauth-signature"] != WebhookSink.sign("another-secret", body)
     assert request.headers["x-qauth-delivery"]
+    stamp, delivery = request.headers["x-qauth-timestamp"], request.headers["x-qauth-delivery"]
+    assert request.headers["x-qauth-signature-timed"] == WebhookSink.sign_timed(
+        "shared-secret", body, stamp, delivery
+    )
+    assert request.headers["x-qauth-signature-timed"] != WebhookSink.sign_timed(
+        "shared-secret", body, str(int(stamp) - 1), delivery
+    )
 
     def redirect(request: httpx.Request) -> httpx.Response:
         return httpx.Response(302, headers={"location": "http://169.254.169.254/latest/meta-data"})
@@ -129,9 +143,35 @@ async def test_public_addresses_and_url_rules() -> None:
         "https://user:pw@example.com/x",
         "not a url",
         "file:///etc/passwd",
+        "http://example.com/x",  # plain http only where private addresses are allowed
     ):
         with pytest.raises(AuthError):
             WebhookSink(url, "s")
+    WebhookSink("http://10.0.0.5/x", "s", allow_private=True)
+
+
+def test_pinning_keeps_the_name_for_host_and_tls() -> None:
+    url, headers, extensions = pin_address("https://hooks.example.com:8443/a?b=1", ["93.184.216.34"])
+    assert url == "https://93.184.216.34:8443/a?b=1"
+    assert headers == {"Host": "hooks.example.com:8443"}
+    assert extensions == {"sni_hostname": "hooks.example.com"}
+    assert pin_address("https://x.example.com/", []) == ("https://x.example.com/", {}, {})
+
+
+async def test_a_failed_delivery_does_not_keep_the_url() -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500)
+
+    sink = WebhookSink(
+        "https://8.8.8.8/hook?token=SECRET",
+        "s",
+        client=httpx.AsyncClient(transport=httpx.MockTransport(refuse)),
+    )
+    with pytest.raises(httpx.HTTPStatusError) as err:
+        await sink.send([{"id": 1}])
+    text = failure_text(err.value)
+    assert "SECRET" not in text and "500" in text
+    assert failure_text(httpx.ConnectError("boom https://x/?token=SECRET")) == "ConnectError"
 
 
 def test_syslog_lines_follow_rfc5424() -> None:
@@ -231,7 +271,13 @@ async def test_the_configured_webhook_is_used_by_deliver(
 
     monkeypatch.setattr("qauth.sinks.httpx.AsyncClient", patched)
     async with session_factory() as s:
-        await q.sinks.configure_webhook(s, url="https://8.8.8.8/audit", secret="s3cret-value")
+        await q.sinks.configure_webhook(
+            s, url="https://8.8.8.8/audit?token=SECRET", secret="s3cret-value"
+        )
+        changed = (
+            await s.execute(select(AuditLog).where(AuditLog.event == "audit.sink_settings_changed"))
+        ).scalar_one()
+        assert changed.details["host"] == "8.8.8.8" and "SECRET" not in str(changed.details)
         await seed(q, s, 2)
         result = await q.sinks.deliver(s)
         assert result["webhook"].delivered >= 2
