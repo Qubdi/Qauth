@@ -251,7 +251,9 @@ class Mfa:
         await q.stores.throttle.reset(session, self._key(user))
         pair = await q.sessions.start_session(session, user, ctx, method=f"password+{method}")
         await session.commit()
-        return LoginResult("ok", tokens=pair, must_change_password=user.must_change_password)
+        return LoginResult(
+            "ok", tokens=pair, must_change_password=user.must_change_password
+        )  # MFA is on, so no enrollment is pending
 
     # ---- managing MFA ----
 

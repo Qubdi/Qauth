@@ -19,7 +19,7 @@ class Principal:
     token_id: uuid.UUID | None = None
     scopes: frozenset[str] | None = None  # API tokens: the permissions the token may use
     bound_scope: tuple[str, str] | None = None  # API tokens: limited to one scope
-    step_up_until: datetime | None = None
+    step_up_at: datetime | None = None  # when this session last re-entered its credentials
     mfa_enabled: bool = False
     must_change_password: bool = False
     restricted: bool = False  # signed in, but must enroll MFA before anything else
