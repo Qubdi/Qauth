@@ -358,14 +358,40 @@ class SsoService:
             raise AuthError("public_url_required", status=500)
         return f"{base.rstrip('/')}/auth/sso/{slug}/callback"
 
-    async def test_provider(self, session: AsyncSession, slug: str) -> dict[str, Any]:
+    async def test_provider(
+        self,
+        session: AsyncSession,
+        slug: str,
+        *,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> dict[str, Any]:
         """Fetch the discovery document and key set, to show an admin that the setup is right."""
         provider = await self._provider(session, slug, require_enabled=False)
         try:
             doc = await self.discovery(provider)
             jwks = await self._get_json(doc["jwks_uri"])
         except Exception as exc:
+            self.q.audit.write(
+                session,
+                Events.SSO_TESTED,
+                outcome="failure",
+                actor=actor,
+                ctx=ctx,
+                target_type="sso_provider",
+                target_id=slug,
+            )
+            await session.commit()
             raise AuthError("sso_test_failed", status=502, reason=str(exc)[:200]) from exc
+        self.q.audit.write(
+            session,
+            Events.SSO_TESTED,
+            actor=actor,
+            ctx=ctx,
+            target_type="sso_provider",
+            target_id=slug,
+        )
+        await session.commit()
         return {
             "issuer": doc["issuer"],
             "keys": len(jwks.get("keys", [])),

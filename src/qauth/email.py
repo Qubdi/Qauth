@@ -16,7 +16,7 @@ from datetime import timedelta
 from email.message import EmailMessage
 from typing import TYPE_CHECKING, Any, Protocol
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 
 SETTING = "smtp"
 SECURITY_MODES = ("starttls", "ssl", "none")
+PENDING_TTL = timedelta(days=2)  # an unsent message (a reset link, say) is dropped after this
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,8 @@ class SmtpMailer:
         message = EmailMessage()  # the stdlib class rejects header injection (newlines)
         message["From"], message["To"], message["Subject"] = self.sender, mail.to, mail.subject
         message.set_content(mail.body)
+        if self.username and self.security == "none":
+            raise ValueError("refusing to send an SMTP password without encryption")
         context = ssl.create_default_context()
         if self.security == "ssl":
             client: smtplib.SMTP = smtplib.SMTP_SSL(
@@ -153,6 +156,8 @@ class EmailService:
         if security not in SECURITY_MODES or not host.strip() or not 0 < port < 65536:
             raise AuthError("invalid_smtp_settings", status=422)
         if "@" not in sender or "\n" in sender or "\r" in sender:
+            raise AuthError("invalid_smtp_settings", status=422)
+        if security == "none" and username:  # the login would cross the network in clear text
             raise AuthError("invalid_smtp_settings", status=422)
         previous = await self.settings(session, key) or {}
         password_enc = (
@@ -303,6 +308,7 @@ class EmailService:
         for row in rows:
             if row.project and await self.q.projects.email_mode(session, row.project) == "off":
                 row.status, row.last_error = "failed", "email is off for this project"
+                row.body = ""
                 failed += 1
                 continue
             mailer = await mailer_for(row.project)
@@ -311,13 +317,14 @@ class EmailService:
             try:
                 await mailer.send(Mail(row.to_address, row.subject, row.body))
                 row.status, row.sent_at = "sent", self.q.clock()
+                row.body = ""  # the message may hold a reset link: keep it only until it is sent
                 sent += 1
             except Exception as exc:  # noqa: BLE001  (any mailer failure means "retry later")
                 row.attempts += 1
                 row.last_error = str(exc)[:500]
                 failed += 1
                 if row.attempts >= cfg.outbox_max_attempts:
-                    row.status = "failed"
+                    row.status, row.body = "failed", ""
                 else:
                     wait = min(60 * 2**row.attempts, 3600)
                     row.next_attempt_at = self.q.clock() + timedelta(seconds=wait)
@@ -325,7 +332,17 @@ class EmailService:
         return sent, failed
 
     async def purge(self, session: AsyncSession, keep_days: int = 30) -> int:
-        cutoff = self.q.clock() - timedelta(days=keep_days)
+        now = self.q.clock()
+        # a message that could not be sent for days is dropped, so its links do not linger
+        await session.execute(
+            update(OutboxMessage)
+            .where(
+                OutboxMessage.status == "pending",
+                OutboxMessage.created_at < now - PENDING_TTL,
+            )
+            .values(status="failed", body="", last_error="expired before it could be sent")
+        )
+        cutoff = now - timedelta(days=keep_days)
         result = await session.execute(
             delete(OutboxMessage).where(
                 OutboxMessage.status.in_(("sent", "failed")), OutboxMessage.created_at < cutoff

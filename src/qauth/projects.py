@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from . import events
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .authz import Scope
 from .config import RequestContext
@@ -321,6 +322,19 @@ class ProjectService:
         """Take the person out of the project: their access, their roles in it and their
         authenticator for it all go. Their account and other projects are untouched."""
         member = await session.get(ProjectMember, (user_id, client_id))
+        roles = list(
+            (
+                await session.execute(
+                    select(RoleAssignment.role).where(
+                        RoleAssignment.user_id == user_id,
+                        RoleAssignment.scope_type == "project",
+                        RoleAssignment.scope_id == client_id,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
         await session.execute(
             delete(RoleAssignment).where(
                 RoleAssignment.user_id == user_id,
@@ -328,15 +342,16 @@ class ProjectService:
                 RoleAssignment.scope_id == client_id,
             )
         )
-        await session.execute(
+        mfa = await session.execute(
             delete(ProjectMfa).where(
                 ProjectMfa.user_id == user_id, ProjectMfa.client_id == client_id
             )
         )
-        if member is None:
+        if member is None and not roles and not mfa.rowcount:  # type: ignore[attr-defined]
             await session.commit()
             return False
-        await session.delete(member)
+        if member is not None:
+            await session.delete(member)
         self.q.audit.write(
             session,
             Events.PROJECT_MEMBER,
@@ -344,10 +359,36 @@ class ProjectService:
             ctx=ctx,
             target_type="oidc_client",
             target_id=client_id,
-            details={"action": "removed", "user_id": str(user_id)},
+            details={
+                "action": "removed",
+                "user_id": str(user_id),
+                "roles": roles,
+                "mfa_removed": bool(mfa.rowcount),  # type: ignore[attr-defined]
+            },
         )
+        for role in roles:  # each role that went with the membership is its own audit row
+            self.q.audit.write(
+                session,
+                Events.ROLE_REMOVED,
+                actor=actor,
+                ctx=ctx,
+                target_type="user",
+                target_id=str(user_id),
+                scope_type="project",
+                scope_id=client_id,
+                details={"role": role, "via": "member_removed"},
+            )
         await session.commit()
-        return True
+        for role in roles:
+            await self.q.events.emit(
+                events.ROLE_CHANGED,
+                user_id=user_id,
+                role=role,
+                scope_type="project",
+                scope_id=client_id,
+                action="removed",
+            )
+        return member is not None
 
     async def members(self, session: AsyncSession, client_id: str) -> list[dict[str, Any]]:
         await self._client(session, client_id)

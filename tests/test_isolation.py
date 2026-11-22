@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from http_helpers import PW, Factory, bearer, bootstrap, build, csrf, make_user, signed_in
 from qauth import Scope
-from qauth.models import ProjectMember, ProjectMfa, RoleAssignment
+from qauth.models import AuditLog, ProjectMember, ProjectMfa, RoleAssignment
 from test_mfa import code_at
 from test_oidc_provider import (
     ISSUER_HOST,
@@ -189,9 +189,20 @@ async def test_leaving_a_project_removes_its_roles_and_its_authenticator(idp) ->
     tok = await access(idp)
     await enroll(idp, tok, shop.client_id)
     await enroll(idp, tok, docs.client_id)
+    changes: list[dict] = []  # type: ignore[type-arg]
+    idp.q.events.on("role.changed", lambda **kw: changes.append(kw))
     async with idp.factory() as s:
         await idp.q.projects.remove_member(s, shop.client_id, user.id)
+    assert [(c["role"], c["scope_id"], c["action"]) for c in changes] == [
+        ("viewer", shop.client_id, "removed")
+    ]
     async with idp.factory() as s:
+        rows = (
+            (await s.execute(select(AuditLog).where(AuditLog.event == "role.removed")))
+            .scalars()
+            .all()
+        )
+        assert [(r.scope_id, r.details["role"]) for r in rows] == [(shop.client_id, "viewer")]
         assert await s.get(ProjectMfa, (user.id, shop.client_id)) is None
         assert await s.get(ProjectMfa, (user.id, docs.client_id)) is not None  # untouched
         kept = (await s.execute(select(RoleAssignment.scope_id))).scalars().all()

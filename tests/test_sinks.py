@@ -278,6 +278,11 @@ async def test_the_configured_webhook_is_used_by_deliver(
             await s.execute(select(AuditLog).where(AuditLog.event == "audit.sink_settings_changed"))
         ).scalar_one()
         assert changed.details["host"] == "8.8.8.8" and "SECRET" not in str(changed.details)
+        await q.sinks.test_webhook(s)  # answered with 200 by the patched client
+        tested = (
+            await s.execute(select(AuditLog).where(AuditLog.event == "audit.sink_tested"))
+        ).scalar_one()
+        assert tested.outcome == "success"
         await seed(q, s, 2)
         result = await q.sinks.deliver(s)
         assert result["webhook"].delivered >= 2
