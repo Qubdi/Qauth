@@ -25,6 +25,7 @@ def main() -> int:
         proxy_headers=False,
         server_header=False,
         log_level=settings.log_level,
+        access_log=False,  # request lines carry reset and SSO tokens in the query string
     )
     return 0
 

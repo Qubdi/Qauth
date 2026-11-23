@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,10 +20,24 @@ from .base import (
     locked_until,
 )
 
+_SWEEP_EVERY = 1000  # writes between sweeps of keys nobody will read again
+_STALE_AFTER = timedelta(days=1)  # longer than any window qauth counts in
+
 
 class MemoryThrottleStore:
     def __init__(self) -> None:
         self._state: dict[str, ThrottleState] = {}
+        self._writes = 0
+
+    def _sweep(self, now: datetime) -> None:
+        self._writes += 1
+        if self._writes < _SWEEP_EVERY:
+            return
+        self._writes = 0
+        for key, st in list(self._state.items()):
+            ended = st.locked_until if st.locked_until is not None else st.window_start + _STALE_AFTER
+            if ended <= now:
+                del self._state[key]
 
     async def check(self, session: AsyncSession, key: str, now: datetime) -> datetime | None:
         return locked_until(self._state.get(key), now)
@@ -40,11 +54,13 @@ class MemoryThrottleStore:
     ) -> FailResult:
         new = apply_fail(self._state.get(key), limit=limit, window=window, lockout=lockout, now=now)
         self._state[key] = new
+        self._sweep(now)
         return FailResult(new.count, new.locked_until)
 
     async def hit(self, session: AsyncSession, key: str, *, window: int, now: datetime) -> int:
         new = apply_hit(self._state.get(key), window=window, now=now)
         self._state[key] = new
+        self._sweep(now)
         return new.count
 
     async def reset(self, session: AsyncSession, key: str) -> None:
@@ -54,12 +70,17 @@ class MemoryThrottleStore:
 class MemoryEphemeralStore:
     def __init__(self) -> None:
         self._until: dict[str, datetime] = {}
+        self._writes = 0
 
     async def claim(self, session: AsyncSession, key: str, *, ttl: int, now: datetime) -> bool:
         new = claim_until(self._until.get(key), ttl=ttl, now=now)
         if new is None:
             return False
         self._until[key] = new
+        self._writes += 1
+        if self._writes >= _SWEEP_EVERY:
+            self._writes = 0
+            self._until = {k: v for k, v in self._until.items() if v > now}
         return True
 
 
@@ -84,6 +105,9 @@ class LocalRevocationCache:
     async def put(self, sid: uuid.UUID, value: CachedSession, ttl: int) -> None:
         ttl = min(ttl, self._max_ttl)
         if ttl > 0:
+            if len(self._items) >= _SWEEP_EVERY:
+                cutoff = time.monotonic()
+                self._items = {k: v for k, v in self._items.items() if v[0] > cutoff}
             self._items[sid] = (time.monotonic() + ttl, value)
 
     async def revoke(self, sids: list[uuid.UUID], ttl: int) -> None:

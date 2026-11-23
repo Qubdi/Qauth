@@ -7,6 +7,7 @@ function is defined, and these functions are built inside a class from per-insta
 
 import base64
 import hmac
+import logging
 import secrets
 import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -14,13 +15,14 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any
 from urllib.parse import parse_qs, quote, unquote
 
-from fastapi import APIRouter, Depends, FastAPI, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from ..app import Qauth
-from ..audit import Actor
+from ..audit import Actor, Events
 from ..authz import INSTANCE, Scope
 from ..config import RequestContext
 from ..errors import AuthError, Forbidden, InvalidToken
@@ -30,7 +32,9 @@ from ..principal import Principal
 from ..sessions import LoginResult
 from ..sso import SsoFailed
 from . import schemas as sc
-from .net import parse_networks, request_context
+from .net import BodyLimit, parse_networks, read_capped, request_context
+
+log = logging.getLogger(__name__)
 
 CSRF_HEADER = "x-csrf-token"
 # retry_after is deliberately not here: a locked account must look like a wrong password in the
@@ -62,7 +66,18 @@ def add_error_handlers(app: FastAPI) -> None:
             headers["Retry-After"] = str(int(retry))
         error: dict[str, Any] = {"code": exc.code}
         error.update({k: v for k, v in exc.extra.items() if k in _SAFE_EXTRAS and v is not None})
+        headers["Cache-Control"] = "no-store"
         return JSONResponse({"error": error}, status_code=exc.status, headers=headers)
+
+    @app.exception_handler(RequestValidationError)
+    async def handle_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        # the default answer echoes the submitted input, which can be a password
+        fields = [".".join(str(p) for p in e["loc"] if p != "body") for e in exc.errors()]
+        return JSONResponse(
+            {"error": {"code": "invalid_request", "fields": fields}},
+            status_code=422,
+            headers={"Cache-Control": "no-store"},
+        )
 
 
 def _user_out(user: Any) -> sc.UserOut:
@@ -111,12 +126,15 @@ class AuthKit:
                 await generator.aclose()
 
         q.session_factory = open_session
+        q.auth_prefix = prefix
         if q.config.public_url:
             q.oidc_issuer = f"{q.config.public_url.rstrip('/')}{prefix}/oidc"
         self.SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
         def get_ctx(request: Request) -> RequestContext:
-            return request_context(request, self._trusted)
+            return request_context(
+                request, self._trusted, allow_unknown=q.config.allow_unknown_client_address
+            )
 
         self.CtxDep = Annotated[RequestContext, Depends(get_ctx)]
         bearer = HTTPBearer(auto_error=False)
@@ -215,23 +233,24 @@ class AuthKit:
 
     def install(self, app: FastAPI) -> None:
         add_error_handlers(app)
+        app.add_middleware(BodyLimit, limit=self.q.config.max_body_bytes, prefix=self.prefix)
         app.include_router(self.router)
 
     # ---- cookies ----
 
-    def _is_secure(self, request: Request) -> bool:
+    def _is_secure(self) -> bool:
         # Explicit on purpose: behind a TLS-terminating proxy the app sees "http", so guessing
         # from the request scheme would silently drop the Secure flag in production.
         return self._secure
 
     def _names(self, request: Request) -> tuple[str, str]:
-        if self._is_secure(request):  # __Host- pins the cookie to this host, over https, at "/"
+        if self._is_secure():  # __Host- pins the cookie to this host, over https, at "/"
             return "__Host-qauth_refresh", "__Host-qauth_csrf"
         return "qauth_refresh", "qauth_csrf"
 
     def _set_cookies(self, request: Request, response: Response, refresh_token: str) -> None:
         refresh_name, csrf_name = self._names(request)
-        secure = self._is_secure(request)
+        secure = self._is_secure()
         response.set_cookie(
             refresh_name,
             refresh_token,
@@ -252,7 +271,7 @@ class AuthKit:
         )
 
     def _sso_cookie_name(self, request: Request) -> str:
-        return "__Host-qauth_sso" if self._is_secure(request) else "qauth_sso"
+        return "__Host-qauth_sso" if self._is_secure() else "qauth_sso"
 
     def _set_sso_cookie(self, request: Request, response: Response, value: str) -> None:
         response.set_cookie(
@@ -260,7 +279,7 @@ class AuthKit:
             value,
             max_age=600,
             httponly=True,
-            secure=self._is_secure(request),
+            secure=self._is_secure(),
             samesite="lax",
             path="/",
         )
@@ -269,7 +288,7 @@ class AuthKit:
         response.delete_cookie(
             self._sso_cookie_name(request),
             path="/",
-            secure=self._is_secure(request),
+            secure=self._is_secure(),
             samesite="lax",
         )
 
@@ -277,7 +296,7 @@ class AuthKit:
         """Sign-out: the refresh and CSRF cookies, and any half-finished SSO attempt."""
         self._clear_sso_cookie(request, response)
         for name in self._names(request):
-            response.delete_cookie(name, path="/", secure=self._is_secure(request), samesite="lax")
+            response.delete_cookie(name, path="/", secure=self._is_secure(), samesite="lax")
 
     def _csrf_ok(self, request: Request) -> bool:
         _, csrf_name = self._names(request)
@@ -342,6 +361,7 @@ class AuthKit:
                 mfa_required_for_admins=cfg.mfa_admins_required,
                 email=email,
                 password_reset=email,
+                password_min_length=cfg.password_min_length,
                 impersonation=cfg.impersonation_enabled,
                 oidc_provider=cfg.oidc_provider_enabled,
                 project=project_name,
@@ -351,11 +371,11 @@ class AuthKit:
 
         @router.get("/health")
         async def health(session: SessionDep, response: Response) -> sc.StatusOut:
-            """For load balancers: ok, degraded (Redis down, still serving) or down (503)."""
-            status = await q.ops.status(session)
-            if status == "down":
+            """For load balancers: ok or down (503); Redis trouble is shown to admins only."""
+            if await q.ops.status(session) == "down":
                 response.status_code = 503
-            return sc.StatusOut(status=status)
+                return sc.StatusOut(status="down")
+            return sc.StatusOut()  # degraded detail is for admins (/admin/health)
 
         @router.post("/introspect")
         async def introspect(
@@ -364,9 +384,20 @@ class AuthKit:
             """For other products: is this token valid right now, and whose is it? The caller
             sends the shared introspection secret as a bearer token."""
             header = request.headers.get("authorization", "")
-            presented = header[7:] if header.lower().startswith("bearer ") else ""
-            await q.introspection.check_caller(session, presented, ctx)
-            return await q.introspection.introspect(session, body.token, ctx)
+            presented, client_id = "", None
+            if header.lower().startswith("bearer "):
+                presented = header[7:]
+            elif header.lower().startswith("basic "):
+                # a project's own credentials (its client id and secret): sees that project only
+                try:
+                    user, _, secret = base64.b64decode(header[6:]).decode().partition(":")
+                    client_id, presented = unquote(user), unquote(secret)
+                except ValueError:
+                    client_id = ""
+            project = await q.introspection.check_caller(
+                session, presented, ctx, client_id=client_id
+            )
+            return await q.introspection.introspect(session, body.token, ctx, project=project)
 
         @router.get("/jwks")
         async def get_jwks(session: SessionDep) -> dict[str, Any]:
@@ -384,26 +415,37 @@ class AuthKit:
             )
             return _user_out(user)
 
-        @router.post("/register", status_code=201)
-        async def register(body: sc.RegisterIn, session: SessionDep, ctx: CtxDep) -> sc.UserOut:
-            if body.token is None:  # no invitation: only when an administrator opened sign-up
-                user = await q.signup.register(
-                    session,
-                    email=body.email,
-                    password=body.password,
-                    display_name=body.display_name,
-                    ctx=ctx,
-                )
-                return _user_out(user)
-            user = await q.accounts.register(
+        async def register_open(
+            body: sc.RegisterIn, session: AsyncSession, ctx: RequestContext
+        ) -> sc.UserOut:
+            """Sign-up without an invitation: only when an administrator opened it."""
+            user = await q.signup.register(
                 session,
-                token=body.token,
                 email=body.email,
                 password=body.password,
                 display_name=body.display_name,
                 ctx=ctx,
             )
             return _user_out(user)
+
+        async def register_invited(
+            body: sc.RegisterIn, token: str, session: AsyncSession, ctx: RequestContext
+        ) -> sc.UserOut:
+            user = await q.accounts.register(
+                session,
+                token=token,
+                email=body.email,
+                password=body.password,
+                display_name=body.display_name,
+                ctx=ctx,
+            )
+            return _user_out(user)
+
+        @router.post("/register", status_code=201)
+        async def register(body: sc.RegisterIn, session: SessionDep, ctx: CtxDep) -> sc.UserOut:
+            if body.token is None:
+                return await register_open(body, session, ctx)
+            return await register_invited(body, body.token, session, ctx)
 
         @router.post("/login")
         async def login(
@@ -445,7 +487,7 @@ class AuthKit:
                 failed = JSONResponse(
                     {"error": {"code": exc.code}},
                     status_code=401,
-                    headers={"WWW-Authenticate": "Bearer"},
+                    headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"},
                 )
                 kit._clear_cookies(request, failed)
                 return failed
@@ -454,7 +496,7 @@ class AuthKit:
                 expires_in=pair.expires_in,
                 refresh_token=pair.refresh_token if kit._body else None,
             )
-            reply = JSONResponse(out.model_dump(mode="json"))
+            reply = JSONResponse(out.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
             kit._set_cookies(request, reply, pair.refresh_token)
             return reply
 
@@ -534,7 +576,7 @@ class AuthKit:
         ) -> Response:
             """The identity provider calls this when someone signs out there (form field
             `logout_token`). No browser, no cookies, no CSRF: the signed token is the proof."""
-            fields = parse_qs((await request.body()).decode(errors="replace"))
+            fields = parse_qs((await read_capped(request, q.config.max_body_bytes)).decode(errors="replace"))
             token = (fields.get("logout_token") or [""])[0]
             try:
                 await q.sso.backchannel_logout(session, slug, token, ctx=ctx)
@@ -624,7 +666,7 @@ class AuthKit:
         async def oidc_token(request: Request, session: SessionDep, ctx: CtxDep) -> Response:
             form = {
                 k: v[0]
-                for k, v in parse_qs((await request.body()).decode(errors="replace")).items()
+                for k, v in parse_qs((await read_capped(request, q.config.max_body_bytes)).decode(errors="replace")).items()
             }
             basic = None
             header = request.headers.get("authorization", "")
@@ -640,6 +682,9 @@ class AuthKit:
                 )
             except OidcError as exc:
                 return oidc_error(exc)
+            except AuthError as exc:  # any other refusal still answers in the OAuth shape
+                kind = "server_error" if exc.status >= 500 else "invalid_request"
+                return oidc_error(OidcError(kind, exc.code, status=exc.status))
             return JSONResponse(tokens, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
 
         @router.api_route("/oidc/userinfo", methods=["GET", "POST"])
@@ -666,10 +711,19 @@ class AuthKit:
 
         @router.post("/forgot-password", status_code=202)
         async def forgot_password(
-            body: sc.ForgotIn, session: SessionDep, ctx: CtxDep
+            body: sc.ForgotIn, session: SessionDep, ctx: CtxDep, background: BackgroundTasks
         ) -> sc.StatusOut:
-            await q.recovery.forgot_password(session, body.email, ctx=ctx)
-            return sc.StatusOut()  # the same answer whether or not the account exists
+            job = await q.recovery.forgot_password_check(session, body.email, ctx=ctx)
+
+            async def finish() -> None:  # the account lookup and mail run after the answer
+                try:
+                    async with q.session_factory() as later:
+                        await q.recovery.forgot_password_send(later, job)
+                except Exception:
+                    log.exception("forgot-password work failed")
+
+            background.add_task(finish)
+            return sc.StatusOut()  # the same answer, in the same time, whether or not it exists
 
         @router.post("/reset-password", status_code=204)
         async def reset_password(body: sc.ResetIn, session: SessionDep, ctx: CtxDep) -> Response:
@@ -765,10 +819,24 @@ class AuthKit:
             return sc.StatusOut()
 
         @router.get("/me/export")
-        async def export_me(principal: UserSession, session: SessionDep) -> dict[str, Any]:
+        async def export_me(
+            principal: UserSession, session: SessionDep, ctx: CtxDep
+        ) -> sc.UserExportOut:
             """Everything qauth holds about the caller, as JSON."""
             forbid_impersonated(principal)
-            return await q.privacy.export_user(session, principal.user_id)
+            q.stepup.require(principal)  # the export holds everything about the person
+            data = await q.privacy.export_user(session, principal.user_id)
+            q.audit.write(
+                session,
+                Events.DATA_EXPORTED,
+                actor=Actor("user", str(principal.user_id), principal.email),
+                ctx=ctx,
+                target_type="user",
+                target_id=str(principal.user_id),
+                details={"kind": "user_data", "self": True},
+            )
+            await session.commit()
+            return sc.UserExportOut(**data)
 
         @router.delete("/me", status_code=204)
         async def delete_me(
@@ -814,6 +882,8 @@ class AuthKit:
 
         @router.post("/mfa/enroll")
         async def mfa_enroll(principal: UserSession, session: SessionDep) -> sc.EnrollOut:
+            forbid_impersonated(principal)
+            q.stepup.require(principal)  # a stolen session must not plant its own authenticator
             start = await q.mfa.begin_enrollment(session, principal)
             return sc.EnrollOut(secret=start.secret, uri=start.uri)
 
@@ -821,6 +891,8 @@ class AuthKit:
         async def mfa_confirm(
             body: sc.CodeIn, principal: UserSession, session: SessionDep, ctx: CtxDep
         ) -> sc.RecoveryCodesOut:
+            forbid_impersonated(principal)
+            q.stepup.require(principal)
             codes = await q.mfa.confirm_enrollment(session, principal, body.code, ctx=ctx)
             return sc.RecoveryCodesOut(recovery_codes=codes)
 
@@ -843,28 +915,32 @@ class AuthKit:
         # --- the projects a person belongs to, and their authenticator for each ---
 
         @router.get("/projects")
-        async def my_projects(principal: UserSession, session: SessionDep) -> list[dict[str, Any]]:
+        async def my_projects(principal: UserSession, session: SessionDep) -> list[sc.ProjectOut]:
             items = await q.projects.projects_of(
                 session, principal.user_id, include_all=principal.is_admin
             )
-            for item in items:
-                scope = Scope("project", item["client_id"])
-                item["can_manage"] = await q.rbac.can(
-                    session, principal, "qauth.settings.manage", scope
+            scopes = [Scope("project", item["client_id"]) for item in items]
+            can_manage = await q.rbac.can_many(session, principal, "qauth.settings.manage", scopes)
+            mine: dict[str, list[str]] = {}
+            for a in await q.rbac.list_assignments(session, user_id=principal.user_id):
+                if a.scope_type == "project":
+                    mine.setdefault(a.scope_id, []).append(a.role)
+            return [
+                sc.ProjectOut(
+                    **item,
+                    can_manage=can_manage[scope],
+                    roles=mine.get(item["client_id"], []),
                 )
-                item["roles"] = [
-                    a.role
-                    for a in await q.rbac.list_assignments(
-                        session, user_id=principal.user_id, scope=scope
-                    )
-                ]
-            return items
+                for item, scope in zip(items, scopes, strict=True)
+            ]
 
         @router.get("/projects/{client_id}/mfa")
         async def project_mfa_status(
             client_id: str, principal: UserSession, session: SessionDep
-        ) -> dict[str, Any]:
-            return await q.project_mfa.status(session, principal, client_id)
+        ) -> sc.ProjectMfaStatusOut:
+            return sc.ProjectMfaStatusOut(
+                **await q.project_mfa.status(session, principal, client_id)
+            )
 
         @router.post("/projects/{client_id}/mfa/enroll")
         async def project_mfa_enroll(
@@ -1008,7 +1084,8 @@ class AuthKit:
                 actor=Actor("user", str(principal.user_id), principal.email),
                 ctx=ctx,
             )
-            return invitation_out(inv, token)
+            # an emailed invitation reaches only its mailbox: the creator never sees the link
+            return invitation_out(inv, None if inv.emailed else token)
 
         @router.delete("/invitations/{invitation_id}", status_code=204)
         async def revoke_invitation(
@@ -1047,6 +1124,7 @@ class AuthKit:
         async def create_api_token(
             body: sc.ApiTokenIn, principal: UserSession, session: SessionDep, ctx: CtxDep
         ) -> sc.ApiTokenOut:
+            q.stepup.require(principal)  # a stolen session must not mint a long-lived credential
             bound = (
                 Scope(body.bound_scope_type, body.bound_scope_id or "")
                 if body.bound_scope_type

@@ -11,6 +11,7 @@ from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..batching import delete_batched
 from ..models import EphemeralKey, ThrottleCounter
 from .base import (
     CachedSession,
@@ -106,13 +107,13 @@ class DbThrottleStore:
     async def purge(self, session: AsyncSession, now: datetime, idle_seconds: int) -> int:
         """Housekeeping: drop counters that are neither locked nor touched for `idle_seconds`.
         Without this, random emails or addresses would grow the table without bound."""
-        result = await session.execute(
-            delete(ThrottleCounter).where(
-                ThrottleCounter.window_start < now - timedelta(seconds=idle_seconds),
-                or_(ThrottleCounter.locked_until.is_(None), ThrottleCounter.locked_until <= now),
-            )
+        return await delete_batched(
+            session,
+            ThrottleCounter,
+            ThrottleCounter.key,
+            ThrottleCounter.window_start < now - timedelta(seconds=idle_seconds),
+            or_(ThrottleCounter.locked_until.is_(None), ThrottleCounter.locked_until <= now),
         )
-        return int(result.rowcount or 0)  # type: ignore[attr-defined]
 
 
 class _Retry(Exception):
@@ -144,8 +145,9 @@ class DbEphemeralStore:
 
     async def purge(self, session: AsyncSession, now: datetime) -> int:
         """Housekeeping: drop expired claims (called from the maintenance job)."""
-        result = await session.execute(delete(EphemeralKey).where(EphemeralKey.expires_at <= now))
-        return int(result.rowcount or 0)  # type: ignore[attr-defined]
+        return await delete_batched(
+            session, EphemeralKey, EphemeralKey.key, EphemeralKey.expires_at <= now
+        )
 
 
 class NullRevocationCache:

@@ -6,6 +6,13 @@ __pycache__/
 dist/
 .venv/
 .env
+.env.*
+!.env.example
 e2e/node_modules/
 e2e/test-results/
+e2e/playwright-report/
+scripts/load/results/
+clients/*/dist/
+clients/*/build-test/
 node_modules/
+.coverage

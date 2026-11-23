@@ -13,12 +13,12 @@ Who may create an account is an administrator's choice, made in the web UI (**Pe
 
 - **Role** given to new people. Only roles that cannot administer are accepted (nothing matching `*` or `qauth.*`), and the first administrator is always created locally. No role means they can sign in but nothing more.
 - **Email domains** (optional). When listed, only those domains may sign up (`403 email_domain_not_allowed`).
-- **Require a verified email.** People who signed themselves up cannot sign in until they open the link (`403 email_not_verified`). It needs email to be set up first (`409 email_not_set_up`); invited people and accounts made by an administrator are not held back.
+- **Require a verified email.** People who signed themselves up cannot sign in until they open the link (`403 email_not_verified`). It needs email to be set up first (`409 email_not_set_up`); invited people and accounts made by an administrator are not held back. Turning email off is refused while this rule is on (`409 verified_email_required`), and if email breaks anyway the rule stays on for self-registered people; instance administrators are still let in.
 
 `GET /auth/config` reports the effective `signup_mode`, so the sign-in page shows or hides "Create an account".
 
 ## Things to know
 
 - Open sign-up is rate limited per address with the same limit as invitation redemption (`redeem_attempts`), and a weak or breached password is refused.
-- An address that already exists answers `409 email_taken`, so open sign-up lets a visitor learn whether an address has an account. Turn on "require a verified email" and limit the domains if that matters.
+- When email is set up, sign-up for an address that already has an account answers exactly like a new one (`201`, "check your email"), nothing is stored, and the owner of the address gets an "someone tried to register" notice. When email is not set up, an existing address answers `409 email_taken` (there is no other way to tell the person), so open sign-up then lets a visitor learn whether an address has an account. Limit the domains if that matters.
 - Every change is in the audit log as `signup.settings_changed`. People who joined this way are marked `self_registered` and counted in the reports.

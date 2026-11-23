@@ -41,6 +41,32 @@ async def staff(web, email, role):  # type: ignore[no-untyped-def]
 # ---- library: last-admin protection, search, profile ----
 
 
+async def test_two_admins_removing_each_other_at_once_leave_one(
+    q, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
+    import asyncio
+
+    from sqlalchemy import func, select
+
+    from qauth.models import User
+
+    async with session_factory() as probe:
+        if probe.bind.dialect.name == "sqlite":  # type: ignore[union-attr]
+            pytest.skip("needs real Postgres: the SQLite test engine shares one connection")
+        a = await q.accounts.create_user(probe, email="a@example.com", password=PW, is_admin=True)
+        b = await q.accounts.create_user(probe, email="b@example.com", password=PW, is_admin=True)
+
+    async def demote(target):  # type: ignore[no-untyped-def]
+        async with session_factory() as s:
+            await q.accounts.set_admin(s, target.id, False)
+
+    results = await asyncio.gather(demote(a), demote(b), return_exceptions=True)
+    assert sum(isinstance(r, Conflict) for r in results) == 1
+    async with session_factory() as s:
+        left = select(func.count()).select_from(User).where(User.is_admin.is_(True))
+        assert (await s.execute(left)).scalar_one() == 1
+
+
 async def test_the_last_active_admin_cannot_be_disabled_or_demoted(
     q, session_factory: Factory
 ) -> None:  # type: ignore[no-untyped-def]
@@ -205,7 +231,7 @@ async def test_dangerous_actions_need_a_fresh_step_up(web) -> None:  # type: ign
     await bootstrap(web)
     user, _ = await _plain(web)
     admin = await signed_in(web)
-    for path in ("reset-mfa", "temporary-password"):
+    for path in ("reset-mfa", "temporary-password", "verify-email"):
         r = await web.post(f"/auth/admin/users/{user.id}/{path}", headers=bearer(admin))
         assert r.status_code == 403 and r.json()["error"]["code"] == "step_up_required"
     await step_up(web, admin)
@@ -419,3 +445,17 @@ async def test_the_role_editor_can_list_every_registered_permission(web) -> None
     plain = await signed_in(web, "plain@example.com")
     assert (await web.get("/auth/admin/permissions", headers=bearer(plain))).status_code == 403
     assert (await web.get("/auth/admin/permissions")).status_code == 401
+
+
+async def test_force_deleting_a_role_needs_step_up_and_holding_what_it_gives(web, q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(web)
+    admin = await signed_in(web)
+    user, _ = await _plain(web)
+    async with session_factory() as s:
+        await q.rbac.create_role(s, "triager", ["qplan.issue.create"])
+        await q.rbac.assign(s, user.id, "triager", Scope("workspace", "w1"))
+    r = await web.delete("/auth/admin/roles/triager?force=true", headers=bearer(admin))
+    assert r.status_code == 403 and r.json()["error"]["code"] == "step_up_required"
+    await step_up(web, admin)
+    r = await web.delete("/auth/admin/roles/triager?force=true", headers=bearer(admin))
+    assert r.status_code == 204

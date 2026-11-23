@@ -19,7 +19,7 @@ function append(el, children) {
     el.append(child instanceof Node ? child : document.createTextNode(String(child)));
   }
 }
-export function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
+function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
 export function mount(el, ...children) { clear(el); append(el, children); }
 export const $ = (selector, root = document) => root.querySelector(selector);
 
@@ -29,7 +29,23 @@ export function message(kind, text) {
   return h("p", { class: `msg ${kind}`, role: kind === "error" ? "alert" : "status" }, text);
 }
 export function field(id, label, attrs = {}, hint) {
-  return h("div", {}, h("label", { for: id }, label), h("input", { id, name: id, ...attrs }), hint ? h("p", { class: "hint" }, hint) : null);
+  // no spellchecking of emails, codes or user names; the hint is tied to the input for screen readers
+  const plain = attrs.type === "email" || /^(username|one-time-code)/.test(attrs.autocomplete || "");
+  const extra = { ...(plain ? { spellcheck: "false", autocapitalize: "none" } : {}), ...(hint ? { "aria-describedby": `${id}-hint` } : {}) };
+  return h("div", {}, h("label", { for: id }, label), h("input", { id, name: id, ...extra, ...attrs }), hint ? h("p", { class: "hint", id: `${id}-hint` }, hint) : null);
+}
+// Validation bridge: a field the browser refuses is marked aria-invalid until the person edits it.
+document.addEventListener("invalid", (e) => { if (e.target instanceof HTMLElement) e.target.setAttribute("aria-invalid", "true"); }, true);
+document.addEventListener("input", (e) => { if (e.target instanceof HTMLElement) e.target.removeAttribute("aria-invalid"); });
+/** A table heading for a column of buttons: empty to the eye, "Actions" to a screen reader. */
+export function actionsHead() { return h("th", {}, h("span", { class: "vh" }, "Actions")); }
+/** A copy button. `name` says what is copied (for screen readers); it defaults to the text itself. */
+export function copyButton(text, name) {
+  return h("button", { type: "button", class: "copy", "aria-label": `Copy ${name || text}`, onclick: async (e) => {
+    const b = e.currentTarget;
+    try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; } catch { b.textContent = "Select and copy"; }
+    setTimeout(() => { b.textContent = "Copy"; }, 1600);
+  } }, "Copy");
 }
 export function announce(text) {
   live ??= document.body.appendChild(h("div", { class: "skip", "aria-live": "polite" }));
@@ -42,10 +58,10 @@ const EVENT_NAMES = {
   "auth.step_up": "Confirmed password again", "auth.sso_failed": "Single sign-on failed", "auth.sso_linked": "Single sign-on linked",
   "user.registered": "Registered", "user.created_by_admin": "Account created by an administrator", "user.disabled": "Account disabled",
   "user.enabled": "Account enabled", "user.deleted": "Account deleted", "user.bootstrap": "First administrator created",
-  "user.admin_changed": "Administrator rights changed", "user.updated": "Account updated",
+  "user.admin_changed": "Administrator rights changed", "user.updated": "Account updated", "data.exported": "Data exported",
   "invitation.created": "Invitation created", "invitation.redeemed": "Invitation used", "invitation.revoked": "Invitation revoked", "invitation.rejected": "Invitation refused",
   "mfa.enrolled": "Two-step turned on", "mfa.disabled": "Two-step turned off", "mfa.reset": "Two-step reset", "mfa.failed": "Wrong two-step code",
-  "mfa.recovery_code_used": "Recovery code used", "mfa.security_key_added": "Security key added", "mfa.security_key_removed": "Security key removed",
+  "mfa.recovery_code_used": "Recovery code used", "mfa.recovery_codes_regenerated": "Recovery codes replaced", "mfa.security_key_added": "Security key added", "mfa.security_key_removed": "Security key removed",
   "password.changed": "Password changed", "password.reset_requested": "Password reset requested", "password.reset_by_admin": "Password reset by an administrator",
   "oidc.token_issued": "App sign-in", "oidc.token_failed": "App sign-in failed", "oidc.client_changed": "App changed", "session.revoked": "Device signed out",
   "role.assigned": "Role given", "role.removed": "Role removed", "role.defined": "Role created", "role.deleted": "Role deleted",

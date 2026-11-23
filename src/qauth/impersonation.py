@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .audit import NO_CONTEXT, Actor, Events
+from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError, Conflict, Forbidden, NotFound
 from .models import AuthSession, User
@@ -119,8 +119,8 @@ class Impersonation:
         if principal.impersonator_id is None or principal.session_id is None:
             raise Conflict("not_impersonating")
         admin = await session.get(User, principal.impersonator_id)
-        await self.q.sessions._revoke(
-            session, [principal.session_id], principal.user_id, "impersonation_ended", ctx
+        live = await self.q.sessions._mark_revoked(
+            session, [principal.session_id], "impersonation_ended", ctx, NO_ACTOR
         )
         self.q.audit.write(
             session,
@@ -130,4 +130,5 @@ class Impersonation:
             target_type="user",
             target_id=str(principal.user_id),
         )
-        await session.commit()
+        await session.commit()  # the revoke and its audit row land together
+        await self.q.sessions.notify_revoked(live, principal.user_id, "impersonation_ended")

@@ -3,14 +3,73 @@
 
 from __future__ import annotations
 
+import ipaddress
+import logging
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
+
+log = logging.getLogger("qauth.config")
 
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+def _check_public_url(url: str) -> None:
+    """Links in emails and the SSO callback are built from this: an https origin (plain http
+    only for a machine's own loopback address, for development)."""
+    parts = urlsplit(url)
+    try:
+        host = parts.hostname
+    except ValueError:
+        host = None
+    if parts.scheme not in {"http", "https"} or not host or parts.username or parts.password:
+        raise ValueError("public_url must be an origin such as https://app.example.com")
+    if parts.query or parts.fragment:
+        raise ValueError("public_url must not carry a query or a fragment")
+    if parts.scheme == "http" and host not in {"localhost", "127.0.0.1", "::1"}:
+        raise ValueError("public_url must use https (http is allowed only for localhost)")
+
+
+# numbers that make no sense at zero or below (a zero lifetime or limit locks everyone out)
+_POSITIVE = (
+    "max_body_bytes",
+    "access_ttl",
+    "refresh_ttl",
+    "idle_timeout",
+    "login_attempts",
+    "login_window",
+    "account_ceiling_multiplier",
+    "lockout_seconds",
+    "known_address_days",
+    "rate_limit_per_minute",
+    "mfa_attempts",
+    "redeem_attempts",
+    "mfa_ticket_ttl",
+    "step_up_ttl",
+    "invite_ttl_days",
+    "password_min_length",
+    "verify_token_hours",
+    "reset_token_minutes",
+    "outbox_max_attempts",
+    "impersonation_ttl",
+    "oidc_code_ttl",
+    "oidc_id_token_ttl",
+    "audit_retention_days",
+)
+_NOT_NEGATIVE = (
+    "refresh_grace",
+    "refresh_grace_max_replays",
+    "last_seen_interval",
+    "mfa_grace_days",
+    "revocation_cache_ttl",
+    "redis_cooldown",
+    "password_history",
+    "sso_clock_leeway",
+)
 
 
 @dataclass
@@ -23,10 +82,14 @@ class QauthConfig:
 
     signup_mode: str = "invite_only"  # "invite_only" | "open" | "closed"
     setup_token: str | None = None  # required for the bootstrap call when set
+    # without a setup_token the first caller to reach `POST /auth/bootstrap` would become the
+    # admin, so that call is refused unless this is switched on (create the admin with the CLI)
+    allow_open_bootstrap: bool = False
 
     access_ttl: int = 600  # seconds
     refresh_ttl: int = 30 * 86400
     idle_timeout: int = 14 * 86400
+    session_max_age: int | None = 90 * 86400  # absolute: a session ends this long after sign-in
     refresh_grace: int = 10  # seconds a just-rotated refresh token may be replayed
     refresh_grace_max_replays: int = 3
     last_seen_interval: int = 300
@@ -52,6 +115,8 @@ class QauthConfig:
     step_up_ttl: int = 300
     invite_ttl_days: int = 7
     api_token_prefix: str = "q"
+    max_body_bytes: int = 1_048_576  # largest request body the auth routes read (413 above it)
+    api_token_max_days: int | None = 365  # longest life of a new API token (None = up to 10 years)
 
     redis_url: str | None = None  # optional; Postgres stays the source of truth
     redis_prefix: str = "qauth:"
@@ -61,6 +126,8 @@ class QauthConfig:
     # Proxies whose X-Forwarded-For header is believed (IP addresses or CIDR ranges). With none,
     # the socket address is used, so a client cannot choose its own "address".
     trusted_proxies: tuple[str, ...] = ()
+    # accept requests that carry no client address (a unix socket); they share one rate-limit key
+    allow_unknown_client_address: bool = False
 
     # Email (all optional; without SMTP the email flows are simply unavailable)
     public_url: str | None = None  # base of links in emails, e.g. https://app.example.com
@@ -79,6 +146,7 @@ class QauthConfig:
 
     sso_link_by_email: bool = True  # link an IdP login to an existing account by verified email
     allow_private_idp: bool = False  # let an identity provider live on a private address
+    allow_private_smtp: bool = False  # let a project's own SMTP server be on a private address
     sso_clock_leeway: int = 60  # seconds of clock difference tolerated on identity tokens
 
     webauthn_rp_name: str = "Qauth"  # shown by the browser when asking for a security key
@@ -100,10 +168,37 @@ class QauthConfig:
     clock: Callable[[], datetime] = field(default=utcnow, repr=False)
 
     def __post_init__(self) -> None:
-        if len(self.secret_key) < 16:
-            raise ValueError("secret_key must be at least 16 characters")
+        if len(self.secret_key) < 32:
+            raise ValueError("secret_key must be at least 32 characters")
+        if self.introspection_secret is not None and len(self.introspection_secret) < 32:
+            raise ValueError("introspection_secret must be at least 32 characters")
+        if self.public_url is not None:
+            _check_public_url(self.public_url)
         if self.signup_mode not in {"invite_only", "open", "closed"}:
             raise ValueError("signup_mode must be 'invite_only', 'open' or 'closed'")
+        for proxy in self.trusted_proxies:
+            try:
+                network = ipaddress.ip_network(proxy, strict=False)
+            except ValueError:
+                raise ValueError(
+                    f"trusted_proxies: {proxy!r} is not an IP address or CIDR range"
+                ) from None
+            if network.prefixlen == 0:
+                log.warning(
+                    "trusted_proxies contains %s: every client may then choose its own address "
+                    "with X-Forwarded-For",
+                    proxy,
+                )
+        for name in _POSITIVE:
+            if getattr(self, name) < 1:
+                raise ValueError(f"{name} must be at least 1")
+        for name in _NOT_NEGATIVE:
+            if getattr(self, name) < 0:
+                raise ValueError(f"{name} must not be negative")
+        for name in ("session_max_age", "max_sessions", "password_max_age_days", "api_token_max_days"):
+            value = getattr(self, name)
+            if value is not None and value < 1:
+                raise ValueError(f"{name} must be at least 1 (or unset)")
 
     @staticmethod
     def generate_secret() -> str:
@@ -117,3 +212,17 @@ class RequestContext:
     ip: str = ""
     user_agent: str = ""
     request_id: str = ""
+
+    @property
+    def ip_key(self) -> str:
+        """The address as a rate-limit key: an IPv6 client is keyed by its /64 (one customer owns
+        a whole /64, so per-address keys would be unlimited); no address at all shares one key."""
+        try:
+            address = ipaddress.ip_address(self.ip)
+        except ValueError:
+            return self.ip or "unknown"
+        if isinstance(address, ipaddress.IPv6Address):
+            if address.ipv4_mapped is not None:
+                return str(address.ipv4_mapped)
+            return str(ipaddress.ip_network((address, 64), strict=False))
+        return str(address)

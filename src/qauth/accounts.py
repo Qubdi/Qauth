@@ -8,6 +8,7 @@ is enforced by the HTTP layer and by products through `rbac.require`.
 from __future__ import annotations
 
 import re
+import unicodedata
 import uuid
 from datetime import timedelta
 from typing import TYPE_CHECKING
@@ -34,12 +35,17 @@ from .tokens import hash_token, new_opaque_token, tokens_equal
 if TYPE_CHECKING:
     from .app import Qauth
 
-_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_EMAIL = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")  # no list or header syntax
 INVITE_PREFIX = "qi_"
 
 
+def canonical_email(email: str) -> str:
+    """The form emails are stored and looked up in (no validation)."""
+    return unicodedata.normalize("NFKC", email.strip()).lower()  # fullwidth and similar forms
+
+
 def normalize_email(email: str) -> str:
-    value = email.strip().lower()
+    value = canonical_email(email)
     if len(value) > 320 or "\x00" in value or not _EMAIL.match(value):
         raise AuthError("invalid_email", status=422)
     return value
@@ -76,6 +82,18 @@ class Accounts:
         the `bootstrapped` setting is a unique row, so two parallel calls cannot both win."""
         cfg = self.q.config
         expected = cfg.setup_token
+        if expected is None and not cfg.allow_open_bootstrap:
+            raise Forbidden("setup_token_required")  # never hand the instance to the first caller
+        if expected is not None:  # the token can be guessed, so tries are limited per address
+            tries = await self.q.stores.throttle.hit(
+                session,
+                "bootstrap:" + self.q.keyed.hash(ctx.ip_key),
+                window=cfg.login_window,
+                now=self.q.clock(),
+            )
+            if tries > cfg.login_attempts:
+                await session.commit()
+                raise AuthError("rate_limited", status=429, retry_after=cfg.login_window)
         if expected is not None and not (
             setup_token is not None and tokens_equal(setup_token, expected)
         ):
@@ -203,6 +221,8 @@ class Accounts:
             reason = "used_up"
         elif inv.email is not None and inv.email != email:
             reason = "email_mismatch"
+        elif email_verified is False:
+            reason = "email_unverified"  # an IdP sign-up needs an email the IdP vouches for
         if reason is not None:
             self.q.audit.write(
                 session,
@@ -295,7 +315,7 @@ class Accounts:
 
     async def _rate_limit_redemptions(self, session: AsyncSession, ctx: RequestContext) -> None:
         cfg = self.q.config
-        key = "redeem:" + self.q.keyed.hash(ctx.ip or "unknown")
+        key = "redeem:" + self.q.keyed.hash(ctx.ip_key)
         count = await self.q.stores.throttle.hit(
             session, key, window=cfg.login_window, now=self.q.clock()
         )
@@ -372,6 +392,7 @@ class Accounts:
         ctx: RequestContext = NO_CONTEXT,
     ) -> None:
         """Disable an account and end all its sessions at once."""
+        await self.lock_admins(session)
         user = await session.get(User, user_id, with_for_update=True)
         if user is None:
             raise NotFound("user_not_found")
@@ -417,6 +438,14 @@ class Accounts:
         await session.commit()
         await self.q.events.emit(events.USER_ENABLED, user_id=user_id)
 
+    async def lock_admins(self, session: AsyncSession) -> None:
+        """Lock every admin row, always in id order, before looking at or changing one. Two
+        admins removing each other at the same moment then queue up, and the second one counts
+        what the first left behind (without this each sees the other still active)."""
+        await session.execute(
+            select(User.id).where(User.is_admin.is_(True)).order_by(User.id).with_for_update()
+        )
+
     async def _require_another_admin(self, session: AsyncSession, user: User) -> None:
         """Never leave the instance without an active administrator."""
         others = (
@@ -442,6 +471,7 @@ class Accounts:
         ctx: RequestContext = NO_CONTEXT,
     ) -> None:
         """Make someone an instance admin, or take it away (never from the last active admin)."""
+        await self.lock_admins(session)
         user = await session.get(User, user_id, with_for_update=True)
         if user is None:
             raise NotFound("user_not_found")
@@ -529,7 +559,7 @@ class Accounts:
         if "\x00" in email:  # Postgres refuses NUL in text, SQLite's LIKE stops at it
             return None
         return (
-            await session.execute(select(User).where(User.email == email.strip().lower()))
+            await session.execute(select(User).where(User.email == canonical_email(email)))
         ).scalar_one_or_none()
 
     async def get(self, session: AsyncSession, user_id: uuid.UUID) -> User:

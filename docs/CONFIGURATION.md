@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Configuration reference
 
-All settings are fields of `QauthConfig`. Only `secret_key` is required.
+Almost all settings are fields of `QauthConfig`; the few that belong to the FastAPI layer (the route prefix, cookie security, refresh token in the body) are arguments of `AuthKit`, listed under *`AuthKit` options* below. Only `secret_key` is required.
 
 ```python
 QauthConfig(secret_key="...", product="myapp", setup_token="...", trusted_proxies=("10.0.0.0/8",))
@@ -11,7 +11,7 @@ QauthConfig(secret_key="...", product="myapp", setup_token="...", trusted_proxie
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `secret_key` | required, at least 16 characters | Encrypts MFA secrets and signing keys at rest and keys the failed-login hashes. Keep it stable and secret. Losing it makes stored MFA secrets and keys unreadable (people must re-enroll, new keys are created). Generate one with `QauthConfig.generate_secret()` |
+| `secret_key` | required, at least 32 characters | Encrypts MFA secrets and signing keys at rest and keys the failed-login hashes. Keep it stable and secret. Losing it makes stored MFA secrets and keys unreadable (people must re-enroll, new keys are created). Generate one with `QauthConfig.generate_secret()` |
 | `issuer` | `"qauth"` | The `iss` claim of access tokens |
 | `product` | `"app"` | Name recorded in every audit row |
 
@@ -20,7 +20,8 @@ QauthConfig(secret_key="...", product="myapp", setup_token="...", trusted_proxie
 | Setting | Default | Meaning |
 |---|---|---|
 | `signup_mode` | `"invite_only"` | The starting choice for who may register. `"invite_only"`: a valid invitation is needed. `"open"`: anyone may sign up with an email and password. `"closed"`: no registration at all, accounts are created by admins. An administrator can change it later (Registration in the web UI, `PUT /auth/admin/signup`); the saved choice then wins over this setting. See [REGISTRATION.md](REGISTRATION.md) |
-| `setup_token` | `None` | When set, `POST /auth/bootstrap` must send it. Always set this in production |
+| `setup_token` | `None` | When set, `POST /auth/bootstrap` must send it. Without it that call is refused (`setup_token_required`) unless `allow_open_bootstrap` is on |
+| `allow_open_bootstrap` | `False` | Let the first caller of `POST /auth/bootstrap` become the admin when no `setup_token` is set. Only for a private network or a throwaway instance; `qauth create-admin` is not affected |
 | `invite_ttl_days` | `7` | Default life of an invitation |
 
 ## Sessions
@@ -30,6 +31,7 @@ QauthConfig(secret_key="...", product="myapp", setup_token="...", trusted_proxie
 | `access_ttl` | `600` s | Life of an access token |
 | `refresh_ttl` | 30 days | Life of a session's refresh token |
 | `idle_timeout` | 14 days | A session unused for this long ends |
+| `session_max_age` | 90 days | A session ends this long after sign-in, however active it is (`None` = no limit) |
 | `refresh_grace` | `10` s | A just-rotated refresh token may be replayed this long (tabs restored together) |
 | `refresh_grace_max_replays` | `3` | How many replays inside the grace window before it counts as theft |
 | `last_seen_interval` | `300` s | How often `last_seen` is written at most |
@@ -64,6 +66,8 @@ QauthConfig(secret_key="...", product="myapp", setup_token="...", trusted_proxie
 
 | Setting | Default | Meaning |
 |---|---|---|
+| `api_token_max_days` | `365` | Longest life of a new API token; `expires_in_days: null` is refused while this is set. `None` allows up to 3650 days and tokens without an end (library calls only: the HTTP body takes 1 to 3650) |
+| `max_body_bytes` | `1048576` | Largest request body the auth routes read; more answers `413 body_too_large` |
 | `api_token_prefix` | `"q"` | Tokens look like `q_<prefix>_<secret>`. Change it per product if you want to tell them apart |
 
 ## Email (optional)
@@ -72,8 +76,8 @@ Email is off until an admin saves SMTP settings (`PUT /auth/admin/email`) and a 
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `public_url` | `None` | Base of the links in emails and of the SSO callback, for example `https://app.example.com`. Also gives the WebAuthn origin |
-| `require_verified_email` | `False` | Refuse sign-in until the address is verified (only when email is on, so enabling SMTP later locks nobody out) |
+| `public_url` | `None` | Base of the links in emails and of the SSO callback, for example `https://app.example.com`. Must be an https origin (http only for localhost), with no credentials, query or fragment. Also gives the WebAuthn origin |
+| `require_verified_email` | `False` | Refuse sign-in until the address is verified. If email stops working later the gate stays on (nobody can then verify, so they wait for an administrator), except for instance administrators, who are let in so the instance cannot lock itself out. Email cannot be turned off while this (or the sign-up rule) is on: `409 verified_email_required` |
 | `send_alerts` | `True` | Email "password changed", "MFA changed", "security key added", "new sign-in address", "administrator signed in as you" |
 | `verify_token_hours` | `24` | Life of verification and email-change links |
 | `reset_token_minutes` | `60` | Life of password reset links |
@@ -116,7 +120,8 @@ See [FEDERATION.md](FEDERATION.md). Off by default.
 | `oidc_provider_enabled` | `False` | Make this instance an OpenID Connect provider that products sign in against |
 | `oidc_code_ttl` | `60` s | Life of an authorization code |
 | `oidc_id_token_ttl` | `300` s | Life of an ID token |
-| `introspection_secret` | `None` | Shared secret for `POST /auth/introspect`; unset means the endpoint does not exist ([TOKEN-CONTRACT.md](TOKEN-CONTRACT.md)) |
+| `introspection_secret` | `None` | Shared secret (at least 32 characters) for `POST /auth/introspect`; unset means the endpoint does not exist ([TOKEN-CONTRACT.md](TOKEN-CONTRACT.md)). A project can instead use its own client id and secret (Basic auth) and then sees only its own members and roles |
+| `allow_private_smtp` | `False` | Let a project's own SMTP server be on a private address (the instance SMTP settings are not restricted). Project servers must use port 25, 465, 587 or 2525 either way |
 
 ## Support impersonation
 
@@ -149,12 +154,13 @@ Install with `pip install "qubdi-qauth[redis]"`.
 | Setting | Default | Meaning |
 |---|---|---|
 | `trusted_proxies` | `()` | IP addresses or CIDR ranges whose `X-Forwarded-For` header is believed. With none, the socket address is used. Set it to exactly your proxies, or clients can choose their own address |
+| `allow_unknown_client_address` | `False` | Env `QAUTH_ALLOW_UNKNOWN_CLIENT_ADDRESS`. A request with no client address (the server listens on a unix socket and no trusted proxy forwards one) is refused with `400 client_address_unknown`, because every such caller would share one rate-limit key. Turn it on only for a unix-socket deployment you accept that for; better, put a trusted proxy in front and list it in `trusted_proxies` |
 
 ## Audit
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `audit_retention_days` | `365` | Used by `qauth purge-audit` and `qauth maintenance` |
+| `audit_retention_days` | `365` | Used by `qauth purge-audit` (needs `--days` of at least 1 and `--yes`) and `qauth maintenance` |
 
 ## `AuthKit` options
 

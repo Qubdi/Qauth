@@ -71,6 +71,31 @@ async def test_bootstrap_needs_the_setup_token_when_configured(  # type: ignore[
         assert await count(s, User) == 1
 
 
+async def test_bootstrap_is_refused_without_a_setup_token_unless_allowed(  # type: ignore[no-untyped-def]
+    make_qauth, session_factory: Factory
+) -> None:
+    q = make_qauth(allow_open_bootstrap=False)
+    async with session_factory() as s:
+        with pytest.raises(Forbidden) as err:
+            await bootstrap(q, s)
+        assert err.value.code == "setup_token_required"
+        assert await count(s, User) == 0
+
+
+async def test_setup_token_guesses_are_limited_per_address(  # type: ignore[no-untyped-def]
+    make_qauth, session_factory: Factory
+) -> None:
+    q = make_qauth(setup_token="s3cret-setup-token", login_attempts=3)
+    async with session_factory() as s:
+        for _ in range(3):
+            with pytest.raises(Forbidden):
+                await bootstrap(q, s, setup_token="wrong")
+        with pytest.raises(AuthError) as err:  # the right token is not even compared now
+            await bootstrap(q, s, setup_token="s3cret-setup-token")
+        assert err.value.code == "rate_limited" and err.value.status == 429
+        assert await count(s, User) == 0
+
+
 async def test_failed_bootstrap_keeps_the_door_open(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
         with pytest.raises(WeakPassword):
@@ -367,3 +392,12 @@ async def test_a_session_that_expires_on_commit_is_refused_with_a_clear_message(
     async with bad_factory() as s:
         with pytest.raises(RuntimeError, match="expire_on_commit=False"):
             await q.accounts.bootstrap(s, email="root@example.com", password=PW)
+
+
+def test_emails_are_normalised_and_list_syntax_is_refused() -> None:
+    from qauth.accounts import normalize_email
+
+    assert normalize_email("  Ａnn@Example.COM ") == "ann@example.com"  # fullwidth A
+    for bad in ("a,b@example.com", "a@example.com,b@example.com", "<a@example.com>", "a;b@example.com"):
+        with pytest.raises(AuthError):
+            normalize_email(bad)

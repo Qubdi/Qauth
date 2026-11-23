@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { h, mount, field, message, icon } from "../dom.js";
-import { api, ApiError, setToken } from "../api.js";
-import { explain } from "../strings.js";
+import { api, ApiError, prefix, setToken } from "../api.js";
+import { explain, policy } from "../strings.js";
 import { action, loadConfig, loadMe, navigate, state } from "../shell.js";
 import * as webauthn from "../webauthn.js";
 
-const safeNext = (value) => (value && value.startsWith("/") && !value.startsWith("//") && !value.includes("\\") ? value : "/account");
+// Only a path on this site: no "//host", no backslash, and no control characters (a tab or newline
+// in front of the slashes is dropped by the browser's URL parser, and makes pushState throw).
+const safeNext = (value) => (value && value.startsWith("/") && !value.startsWith("//") && !value.includes("\\") && !/[\u0000-\u001f\u007f]/.test(value) ? value : "/account");
 
 async function signedIn(result, next) {
   setToken(result.access_token);
@@ -14,7 +16,7 @@ async function signedIn(result, next) {
   if (result.mfa_enrollment_required) return navigate("/account/two-step?notice=mfa", { replace: true });
   const dest = safeNext(next);
   // an address served by the API (the OpenID Connect authorize step) needs a real page load
-  if (dest.startsWith("/auth/")) { location.assign(dest); return null; }
+  if (dest.startsWith(`${prefix}/`)) { location.assign(dest); return null; }
   return navigate(dest, { replace: true });
 }
 
@@ -42,7 +44,7 @@ export async function loginView({ query }) {
         state.config.password_reset ? h("p", { class: "forgot" }, h("a", { href: "/forgot-password", "data-link": true }, "Forgot your password?")) : null,
         h("p", {}, h("button", { class: "primary", type: "submit" }, "Sign in"))),
       sso.length ? h("div", { class: "divider" }, h("span", {}, state.config.password_login === false ? "Single sign-on" : "or")) : null,
-      sso.map((p) => h("p", {}, h("a", { class: "button", href: `/auth/sso/${p.slug}/login?next=${encodeURIComponent(safeNext(next))}` }, `Sign in with ${p.label}`))),
+      sso.map((p) => h("p", {}, h("a", { class: "button", href: `${prefix}/sso/${p.slug}/login?next=${encodeURIComponent(safeNext(next))}` }, `Sign in with ${p.label}`))),
       state.config.signup_mode === "open" ? h("p", { class: "alt" }, "New here? ", h("a", { href: "/register", "data-link": true }, "Create an account")) : null);
   }
   function passwordField() {
@@ -64,7 +66,7 @@ export async function loginView({ query }) {
       h("form", { onsubmit: action(box, async () => {
         const done = await api("/mfa/verify", { method: "POST", auth: false, body: { ticket: r.mfa_ticket, code: $v("code").trim() } });
         return signedIn(done, next);
-      }) },
+      }, { ctx: "mfa" }) },
         h("p", {}, methods.includes("totp") ? "Enter the 6-digit code from your authenticator app, or a recovery code." : "Enter one of your recovery codes."),
         field("code", "Code", { autocomplete: "one-time-code", inputmode: "text", required: true }),
         h("p", { class: "row" },
@@ -73,7 +75,7 @@ export async function loginView({ query }) {
             const cred = await webauthn.get(r.webauthn_options);
             const done = await api("/mfa/verify", { method: "POST", auth: false, body: { ticket: r.mfa_ticket, webauthn: cred } });
             return signedIn(done, next);
-          }) }, "Use a security key") : null)));
+          }, { ctx: "mfa" }) }, "Use a security key") : null)));
     document.getElementById("code").focus();
   }
 
@@ -96,7 +98,7 @@ export async function registerView({ query }) {
   }) },
     field("email", "Email", { type: "email", autocomplete: "username", required: true }),
     field("name", "Your name", { autocomplete: "name" }),
-    field("password", "Password", { type: "password", autocomplete: "new-password", required: true }, "At least 10 characters."),
+    field("password", "Password", { type: "password", autocomplete: "new-password", required: true }, `At least ${policy.minLength} characters.`),
     field("again", "Repeat the password", { type: "password", autocomplete: "new-password", required: true }),
     h("p", {}, h("button", { class: "primary", type: "submit" }, "Create account")));
   return { title: "Create your account", lead: invite ? "You were invited. Choose how you will sign in." : "It takes a minute.", narrow: true, nodes: [box, form] };
@@ -116,6 +118,7 @@ export async function forgotView() {
 
 export async function resetView({ query }) {
   const token = query.get("token") || "";
+  stripToken();
   const box = h("div", {});
   const form = h("form", { onsubmit: action(box, async () => {
     const v = (id) => document.getElementById(id).value;
@@ -123,15 +126,19 @@ export async function resetView({ query }) {
     await api("/reset-password", { method: "POST", auth: false, body: { token, new_password: v("password") } });
     return navigate("/login?notice=reset", { replace: true });
   }) },
-  field("password", "New password", { type: "password", autocomplete: "new-password", required: true }, "At least 10 characters."),
+  field("password", "New password", { type: "password", autocomplete: "new-password", required: true }, `At least ${policy.minLength} characters.`),
   field("again", "Repeat the password", { type: "password", autocomplete: "new-password", required: true }),
   h("p", {}, h("button", { class: "primary", type: "submit" }, "Change password")));
   return { title: "Choose a new password", narrow: true, nodes: [box, token ? form : h("p", {}, "This link is incomplete. Request a new one.")] };
 }
 
+/** A link from an email carries a one-time token: keep it out of the address bar and the history. */
+function stripToken() { history.replaceState(history.state, "", location.pathname); }
+
 async function confirmLink(path, query, title, okText) {
   const box = h("div", {}, h("p", {}, "Checking the link…"));
   const token = query.get("token");
+  stripToken();
   (async () => {
     try { await api(path, { method: "POST", auth: false, body: { token } }); mount(box, message("ok", okText)); }
     catch (err) { mount(box, message("error", err instanceof ApiError ? explain(err) : "That did not work.")); }

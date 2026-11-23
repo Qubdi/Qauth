@@ -82,7 +82,11 @@ class ApiTokens:
         name = name.strip()
         if not name or len(name) > MAX_NAME:
             raise AuthError("invalid_name", status=422)
-        if expires_in_days is not None and not 0 < expires_in_days <= 3650:
+        longest = cfg.api_token_max_days or 3650
+        if expires_in_days is None:
+            if cfg.api_token_max_days is not None:  # a token must end; an operator may allow more
+                raise AuthError("invalid_expiry", status=422)
+        elif not 0 < expires_in_days <= min(longest, 3650):
             raise AuthError("invalid_expiry", status=422)
         granted = self._validate_scopes(scopes)
         now = q.clock()
@@ -121,7 +125,7 @@ class ApiTokens:
         repeated failures from one address are throttled."""
         q, cfg = self.q, self.q.config
         now = q.clock()
-        key = "apitoken:" + q.keyed.hash(ctx.ip or "unknown")
+        key = "apitoken:" + q.keyed.hash(ctx.ip_key)
         if await q.stores.throttle.check(session, key, now) is not None:
             hmac.compare_digest(hash_token(value), hash_token("x"))  # keep timing similar
             raise InvalidToken()
@@ -237,6 +241,7 @@ class ApiTokens:
     ) -> None:
         """Revoke a token: its owner may, and so may anyone holding `qauth.apitoken.manage`.
         Someone else's token looks like not-found to everybody else."""
+        forbid_impersonated(by)
         row = await session.get(ApiToken, token_id, with_for_update=True)
         allowed = row is not None and (
             row.user_id == by.user_id or await self.q.rbac.can(session, by, "qauth.apitoken.manage")

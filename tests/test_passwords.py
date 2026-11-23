@@ -41,7 +41,7 @@ def test_short_email_name_is_not_a_rule() -> None:
 
 def test_min_length_is_configurable() -> None:
     assert PasswordPolicy(min_length=30).check(GOOD) == ["min_length"]
-    assert PasswordPolicy(min_length=5).check("abcde") == []
+    assert PasswordPolicy(min_length=5).check("xk3pq") == []
 
 
 def test_product_can_ban_extra_words() -> None:
@@ -62,6 +62,19 @@ def test_hash_is_argon2id_and_verifies() -> None:
     assert hashed.startswith("$argon2id$")
     assert h.verify(hashed, GOOD)
     assert not h.verify(hashed, GOOD + "x")
+
+
+def test_the_same_password_in_another_unicode_form_is_the_same_password() -> None:
+    h = PasswordHasher(**FAST)
+    composed, decomposed = "caf\u00e9 au lait 2024", "cafe\u0301 au lait 2024"
+    hashed = h.hash(composed)
+    assert h.verify(hashed, decomposed) and h.verify(hashed, "\uff43af\u00e9 au lait 2024")
+    assert not h.verify(hashed, "cafe au lait 2024")
+    legacy = h._hasher.hash(decomposed)  # made before normalisation, over the raw text
+    assert h.verify(legacy, decomposed)
+    assert PasswordPolicy().check("".join(chr(ord(c) + 0xFEE0) for c in "password123")) == [
+        "too_common"
+    ]
 
 
 def test_same_password_hashes_differently() -> None:
@@ -113,3 +126,13 @@ def test_unknown_account_still_costs_one_verification(monkeypatch: pytest.Monkey
     assert h.verify_or_dummy(real_hash, GOOD) is True
     assert h.verify_or_dummy(real_hash, "wrong") is False
     assert len(calls) == 2
+
+
+def test_the_shipped_common_password_list_is_used() -> None:
+    from qauth.passwords import _COMMON, PasswordPolicy
+
+    assert len(_COMMON) > 5000 and all(w == w.lower() for w in _COMMON)
+    policy = PasswordPolicy()
+    for weak in ("Password2024!", "iloveyou2024", "QWERTYUIOP123", "1q2w3e4r5t6y", "ｐａｓｓｗｏｒｄ１２３４"):
+        assert "too_common" in policy.check(weak), weak
+    assert "too_common" not in policy.check("correct horse battery staple")

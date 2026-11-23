@@ -205,14 +205,22 @@ class FallbackThrottleStore:
     ) -> None:
         self._primary, self._fallback = primary, fallback
         self._breaker = _Breaker(cooldown)
+        self._pending_resets: set[str] = set()  # resets Redis missed; retried when it answers
 
     async def _run(self, name: str, *args: Any, **kwargs: Any) -> Any:
         if not self._breaker.open:
             try:
+                await self._flush_resets(args[0])
                 return await getattr(self._primary, name)(*args, **kwargs)
             except (RedisError, OSError) as exc:
                 self._breaker.trip(name, exc)
         return await getattr(self._fallback, name)(*args, **kwargs)
+
+    async def _flush_resets(self, session: AsyncSession) -> None:
+        while self._pending_resets:
+            key = next(iter(self._pending_resets))
+            await self._primary.reset(session, key)
+            self._pending_resets.discard(key)
 
     async def check(self, session: AsyncSession, key: str, now: datetime) -> datetime | None:
         return await self._run("check", session, key, now)  # type: ignore[no-any-return]
@@ -224,7 +232,17 @@ class FallbackThrottleStore:
         return await self._run("hit", session, key, **kw)  # type: ignore[no-any-return]
 
     async def reset(self, session: AsyncSession, key: str) -> None:
-        await self._run("reset", session, key)
+        if self._breaker.open:
+            failed = True
+        else:
+            try:
+                await self._primary.reset(session, key)
+                failed = False
+            except (RedisError, OSError) as exc:
+                self._breaker.trip("reset", exc)
+                failed = True
+        if failed and len(self._pending_resets) < 10_000:
+            self._pending_resets.add(key)  # else the key's own expiry clears it
         # a lock set while Redis was down lives in Postgres, so clear both
         if self._primary is not self._fallback:
             await self._fallback.reset(session, key)

@@ -12,10 +12,11 @@ import re
 import secrets
 import uuid
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import pyotp
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
 
 DIGITS, INTERVAL, DRIFT_STEPS, RECOVERY_CODES = 6, 30, 1, 10
 _NORMALIZE = re.compile(r"[\s-]")
+_CODE = re.compile(r"[0-9]{6}")  # ASCII digits only (str.isdigit accepts others)
 
 
 @dataclass(frozen=True)
@@ -45,11 +47,12 @@ def _user_actor(user: User) -> Actor:
 
 
 def new_recovery_code() -> str:
-    raw = secrets.token_hex(6)
-    return f"{raw[:6]}-{raw[6:]}"
+    raw = secrets.token_hex(10)  # 80 bits
+    return "-".join(raw[i : i + 5] for i in range(0, 20, 5))
 
 
-def _hash_recovery(code: str) -> str:
+def _legacy_hash_recovery(code: str) -> str:
+    """Codes issued before 80-bit codes were stored as plain SHA-256; they still work once."""
     return hash_token(_NORMALIZE.sub("", code).lower())
 
 
@@ -123,7 +126,7 @@ class Mfa:
     def _match(self, secret: str, code: str) -> int | None:
         """The time step a TOTP code belongs to (within the allowed drift), or None."""
         code = _NORMALIZE.sub("", code)
-        if not (code.isdigit() and len(code) == DIGITS):
+        if not _CODE.fullmatch(code):
             return None
         totp = pyotp.TOTP(secret, digits=DIGITS, interval=INTERVAL)
         now = int(self.q.clock().timestamp())
@@ -181,7 +184,7 @@ class Mfa:
         if not user.mfa_enabled:
             return None
         normalized = _NORMALIZE.sub("", code)
-        if normalized.isdigit() and len(normalized) == DIGITS:
+        if _CODE.fullmatch(normalized):
             if user.mfa_secret_enc is None:
                 return None  # a security-key-only account has no authenticator app to check
             step = self._match(self.q.box.decrypt(user.mfa_secret_enc), normalized)
@@ -199,7 +202,9 @@ class Mfa:
                 select(RecoveryCode)
                 .where(
                     RecoveryCode.user_id == user.id,
-                    RecoveryCode.code_hash == _hash_recovery(code),
+                    RecoveryCode.code_hash.in_(
+                        [self._hash_recovery(code), _legacy_hash_recovery(code)]
+                    ),
                     RecoveryCode.used_at.is_(None),
                 )
                 .with_for_update()
@@ -264,6 +269,8 @@ class Mfa:
         user = await session.get(User, uuid.UUID(claims["sub"]), with_for_update=True)
         if user is None or user.status != "active" or not user.mfa_enabled:
             raise InvalidCredentials()
+        if claims.get("sv") != user.session_version:
+            raise InvalidCredentials()
         await self._guard(session, user, ctx)
         method: str | None
         if webauthn is not None:
@@ -285,6 +292,7 @@ class Mfa:
             await session.rollback()
             raise InvalidToken()
         await q.stores.throttle.reset(session, self._key(user))
+        await q.sessions.sign_in_succeeded(session, user, ctx)
         pair = await q.sessions.start_session(session, user, ctx, method=f"password+{method}")
         await session.commit()
         return LoginResult(
@@ -293,21 +301,16 @@ class Mfa:
 
     # ---- managing MFA ----
 
+    def _hash_recovery(self, code: str) -> str:
+        """Keyed hash (HMAC under the instance key): a stolen database cannot be searched offline."""
+        return self.q.keyed.hash("recovery:" + _NORMALIZE.sub("", code))
+
     async def _new_recovery_codes(self, session: AsyncSession, user_id: uuid.UUID) -> list[str]:
         await session.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user_id))
         codes = [new_recovery_code() for _ in range(RECOVERY_CODES)]
         for c in codes:
-            session.add(RecoveryCode(user_id=user_id, code_hash=_hash_recovery(c)))
+            session.add(RecoveryCode(user_id=user_id, code_hash=self._hash_recovery(c)))
         return codes
-
-    async def remaining_recovery_codes(self, session: AsyncSession, user_id: uuid.UUID) -> int:
-        return (
-            await session.execute(
-                select(func.count())
-                .select_from(RecoveryCode)
-                .where(RecoveryCode.user_id == user_id, RecoveryCode.used_at.is_(None))
-            )
-        ).scalar_one()
 
     async def regenerate_recovery_codes(
         self,
@@ -325,12 +328,11 @@ class Mfa:
         codes = await self._new_recovery_codes(session, user.id)
         self.q.audit.write(
             session,
-            Events.MFA_ENROLLED,
+            Events.RECOVERY_CODES_REGENERATED,
             actor=_user_actor(user),
             ctx=ctx,
             target_type="user",
             target_id=str(user.id),
-            details={"action": "recovery_codes_regenerated"},
         )
         await session.commit()
         return codes
@@ -350,9 +352,9 @@ class Mfa:
         user = await self._user(session, principal.user_id, lock=True)
         if not user.mfa_enabled:
             raise AuthError("mfa_not_enabled", status=409)
-        if not q.hasher.verify_or_dummy(user.password_hash, password):
-            await self._fail(session, user, ctx, "disable")
-            raise InvalidCredentials()
+        await q.credentials.check_current_password(
+            session, user, password, event=Events.MFA_FAILED, ctx=ctx
+        )
         await self.require_code(session, user, code, ctx, principal)
         self._clear(user)
         await session.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user.id))
@@ -399,9 +401,7 @@ class Mfa:
         user = await self._user(session, user_id, lock=True)
         self._clear(user)
         if user.is_admin:
-            user.mfa_grace_until = q.clock() + __import__("datetime").timedelta(
-                days=q.config.mfa_grace_days
-            )
+            user.mfa_grace_until = q.clock() + timedelta(days=q.config.mfa_grace_days)
         await session.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user.id))
         await session.execute(
             delete(WebAuthnCredential).where(WebAuthnCredential.user_id == user.id)

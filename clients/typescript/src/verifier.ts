@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { decodeProtectedHeader, errors, importJWK, jwtVerify } from "jose";
 import type { JWK, CryptoKey } from "jose";
+import { readJson } from "./body.js";
 import { KeySetError, TokenError } from "./errors.js";
 import type { AccessClaims, FetchLike } from "./types.js";
 
@@ -11,7 +12,7 @@ export interface VerifierOptions {
   issuer: string;
   /** Clock leeway for exp/iat. Default 30. */
   leewaySeconds?: number;
-  /** How long the key set is cached. Default 600 (the contract's maximum). */
+  /** How long the key set is cached. Default 600, which is also the most allowed (the contract's maximum). */
   cacheSeconds?: number;
   /** Defaults to the global `fetch`. */
   fetch?: FetchLike;
@@ -26,6 +27,10 @@ export interface Verifier {
 /** At most one forced key-set refetch per this many milliseconds (unknown `kid` flood guard). */
 export const REFETCH_MIN_INTERVAL_MS = 5000;
 const FETCH_TIMEOUT_MS = 10_000;
+/** A key set of a few keys is under 1 KB; refuse an answer that announces more than this. */
+const MAX_JWKS_BYTES = 256 * 1024;
+/** The contract: never serve a key set older than 10 minutes. */
+const MAX_CACHE_SECONDS = 600;
 
 interface KeySet {
   fetchedAt: number;
@@ -35,7 +40,7 @@ interface KeySet {
 export function createVerifier(options: VerifierOptions): Verifier {
   const { jwksUrl, issuer } = options;
   const leeway = options.leewaySeconds ?? 30;
-  const cacheMs = (options.cacheSeconds ?? 600) * 1000;
+  const cacheMs = Math.min(options.cacheSeconds ?? MAX_CACHE_SECONDS, MAX_CACHE_SECONDS) * 1000;
   const doFetch: FetchLike | undefined =
     options.fetch ?? (globalThis.fetch as unknown as FetchLike | undefined);
   const now = options.now ?? Date.now;
@@ -53,14 +58,17 @@ export function createVerifier(options: VerifierOptions): Verifier {
         method: "GET",
         headers: { Accept: "application/json" },
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        redirect: "error",
       });
     } catch {
       throw new KeySetError();
     }
     if (res.status !== 200) throw new KeySetError();
+    const announced = Number(res.headers?.get("content-length"));
+    if (Number.isFinite(announced) && announced > MAX_JWKS_BYTES) throw new KeySetError();
     let body: unknown;
     try {
-      body = await res.json();
+      body = await readJson(res, MAX_JWKS_BYTES);
     } catch {
       throw new KeySetError();
     }
@@ -110,8 +118,12 @@ export function createVerifier(options: VerifierOptions): Verifier {
     // Unknown kid: keys may have rotated. One refetch, rate limited, and never
     // right after we just loaded the set for this very call.
     if (!loadedNow && now() - lastRefetchAt >= REFETCH_MIN_INTERVAL_MS) {
-      lastRefetchAt = now();
-      ks = await refresh();
+      lastRefetchAt = now(); // spent even if the refetch fails: an outage must not turn into a request flood
+      try {
+        ks = await refresh();
+      } catch {
+        return undefined; // a token we cannot match to a key is a 401, whether or not qauth answered just now
+      }
       return ks.keys.get(kid);
     }
     return undefined;

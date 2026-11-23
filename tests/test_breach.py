@@ -63,13 +63,23 @@ async def test_an_unreachable_service_fails_open_unless_told_otherwise() -> None
     assert await err500.is_breached("anything at all") is False
 
 
+async def test_the_failure_log_does_not_hold_the_request_url(caplog) -> None:  # type: ignore[no-untyped-def]
+    with caplog.at_level("WARNING", logger="qauth.breach"):
+        assert await hibp(lambda r: httpx.Response(503)).is_breached("anything at all") is False
+    digest = sha1("anything at all")
+    assert "HTTPStatusError" in caplog.text
+    assert digest[:5] not in caplog.text and "http" not in caplog.text.lower().replace(
+        "httpstatuserror", ""
+    )
+
+
 async def test_it_guards_every_place_a_password_is_set(session_factory: Factory, clock) -> None:  # type: ignore[no-untyped-def]
     class Leaked:
         async def is_breached(self, password: str) -> bool:
             return password.startswith("leaked")
 
     q = Qauth(
-        QauthConfig(secret_key="k" * 32, clock=clock),
+        QauthConfig(secret_key="k" * 32, clock=clock, allow_open_bootstrap=True),
         hasher=PasswordHasher(time_cost=1, memory_cost=8, parallelism=1),
         breach_checker=Leaked(),
     )

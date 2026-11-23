@@ -14,6 +14,7 @@ import hmac
 import ipaddress
 import json
 import socket
+import time
 import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
@@ -21,6 +22,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
@@ -56,6 +58,16 @@ def row_to_dict(row: AuditLog) -> dict[str, Any]:
     }
 
 
+def failure_text(exc: Exception) -> str:
+    """Describe a delivery failure without echoing text that may hold the webhook URL (httpx
+    puts the full URL in its messages): the class name and, for an HTTP answer, the status."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"{type(exc).__name__}: status {exc.response.status_code}"
+    if isinstance(exc, (AuthError, RuntimeError)) and not isinstance(exc, httpx.HTTPError):
+        return str(exc)[:200]
+    return type(exc).__name__
+
+
 class AuditSink(Protocol):
     name: str
 
@@ -63,14 +75,18 @@ class AuditSink(Protocol):
         """Deliver the batch or raise (the batch is then retried later)."""
 
 
-async def ensure_public_host(host: str, *, allow_private: bool = False) -> None:
+async def ensure_public_host(host: str, *, allow_private: bool = False) -> list[str]:
     """Refuse addresses on the private network, so a webhook cannot be used to reach internal
-    services (SSRF). Checked when the webhook is saved and again before every delivery."""
+    services (SSRF). Checked when the webhook is saved and again before every delivery.
+
+    Returns the addresses a name resolved to (empty for an address literal or when private
+    addresses are allowed), so the caller can connect to the address it just checked."""
     if allow_private:
-        return
+        return []
     bad = AuthError("webhook_url_not_allowed", status=422)
     if not host or host.lower() in {"localhost", "localhost.localdomain"}:
         raise bad
+    resolved: list[str] = []
     try:
         addresses = [ipaddress.ip_address(host)]
     except ValueError:
@@ -79,19 +95,36 @@ async def ensure_public_host(host: str, *, allow_private: bool = False) -> None:
         except OSError as exc:
             raise bad from exc
         addresses = [ipaddress.ip_address(info[4][0]) for info in infos]
+        resolved = [str(a) for a in addresses]
     if not addresses or not all(a.is_global for a in addresses):
         raise bad
+    return resolved
 
 
-def validate_webhook_url(url: str) -> str:
+def pin_address(url: str, addresses: list[str]) -> tuple[str, dict[str, str], dict[str, Any]]:
+    """Rewrite `url` to connect to an address that was already checked (so a second DNS answer
+    cannot point somewhere else), keeping the original name for the Host header and TLS."""
+    if not addresses:
+        return url, {}, {}
+    parsed = httpx.URL(url)
+    host = parsed.host
+    netloc = host if parsed.port is None else f"{host}:{parsed.port}"
+    pinned = str(parsed.copy_with(host=addresses[0]))
+    return pinned, {"Host": netloc}, {"sni_hostname": host}
+
+
+def validate_webhook_url(url: str, *, allow_private: bool = False) -> str:
     parts = urlsplit(url)
-    if parts.scheme not in ("https", "http") or not parts.hostname or parts.username:
+    allowed = ("https", "http") if allow_private else ("https",)
+    if parts.scheme not in allowed or not parts.hostname or parts.username:
         raise AuthError("webhook_url_not_allowed", status=422)
     return url
 
 
 class WebhookSink:
-    """POSTs `{"events": [...]}` as JSON, signed: `X-Qauth-Signature: sha256=<hmac of the body>`."""
+    """POSTs `{"events": [...]}` as JSON, signed: `X-Qauth-Signature: sha256=<hmac of the body>`.
+    `X-Qauth-Timestamp` and `X-Qauth-Signature-Timed` (hmac of `<timestamp>.<delivery id>.<body>`)
+    let a receiver reject replays: check the timestamp is recent and the delivery id is new."""
 
     def __init__(
         self,
@@ -103,31 +136,45 @@ class WebhookSink:
         allow_private: bool = False,
         timeout: float = 10.0,
     ) -> None:
-        self.name, self.url, self._secret = name, validate_webhook_url(url), secret
+        self.name, self._secret = name, secret
+        self.url = validate_webhook_url(url, allow_private=allow_private)
         self._client, self._allow_private, self._timeout = client, allow_private, timeout
 
     @staticmethod
     def sign(secret: str, body: bytes) -> str:
         return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
 
+    @staticmethod
+    def sign_timed(secret: str, body: bytes, timestamp: str, delivery: str) -> str:
+        message = f"{timestamp}.{delivery}.".encode() + body
+        return "sha256=" + hmac.new(secret.encode(), message, hashlib.sha256).hexdigest()
+
     async def send(self, events: list[dict[str, Any]]) -> None:
         host = urlsplit(self.url).hostname or ""
-        await ensure_public_host(host, allow_private=self._allow_private)
+        addresses = await ensure_public_host(host, allow_private=self._allow_private)
         body = json.dumps({"events": events}, separators=(",", ":")).encode()
+        delivery, timestamp = uuid.uuid4().hex, str(int(time.time()))
         headers = {
             "Content-Type": "application/json",
             "X-Qauth-Signature": self.sign(self._secret, body),
-            "X-Qauth-Delivery": uuid.uuid4().hex,
+            "X-Qauth-Delivery": delivery,
+            "X-Qauth-Timestamp": timestamp,
+            "X-Qauth-Signature-Timed": self.sign_timed(self._secret, body, timestamp, delivery),
         }
+        url, extra_headers, extensions = self.url, {}, {}
+        if self._client is None:  # an injected client is the caller's own transport
+            url, extra_headers, extensions = pin_address(self.url, addresses)
+        headers.update(extra_headers)
         client = self._client or httpx.AsyncClient()
         try:
             # redirects are not followed: a 302 could point at an internal address
             response = await client.post(
-                self.url,
+                url,
                 content=body,
                 headers=headers,
                 timeout=self._timeout,
                 follow_redirects=False,
+                extensions=extensions,
             )
             response.raise_for_status()
         finally:
@@ -222,10 +269,9 @@ class AuditSinks:
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> None:
-        validate_webhook_url(url)
-        await ensure_public_host(
-            urlsplit(url).hostname or "", allow_private=self.q.config.allow_private_webhooks
-        )
+        allow_private = self.q.config.allow_private_webhooks
+        validate_webhook_url(url, allow_private=allow_private)
+        await ensure_public_host(urlsplit(url).hostname or "", allow_private=allow_private)
         row = await session.get(InstanceSetting, WEBHOOK_SETTING)
         previous = dict(row.value) if row else {}
         secret_enc = self.q.box.encrypt(secret) if secret else previous.get("secret_enc", "")
@@ -241,7 +287,11 @@ class AuditSinks:
             Events.SINK_SETTINGS,
             actor=actor,
             ctx=ctx,
-            details={"sink": WEBHOOK_SINK, "url": url, "enabled": enabled},
+            details={
+                "sink": WEBHOOK_SINK,
+                "host": urlsplit(url).hostname,  # the full URL may carry a token
+                "enabled": enabled,
+            },
         )
         await session.commit()
 
@@ -273,7 +323,13 @@ class AuditSinks:
             )
         return sinks
 
-    async def test_webhook(self, session: AsyncSession) -> None:
+    async def test_webhook(
+        self,
+        session: AsyncSession,
+        *,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> None:
         row = await session.get(InstanceSetting, WEBHOOK_SETTING)
         if row is None:
             raise AuthError("not_available", status=404)
@@ -294,7 +350,20 @@ class AuditSinks:
                 ]
             )
         except Exception as exc:
-            raise AuthError("webhook_test_failed", status=502, reason=str(exc)[:200]) from exc
+            self.q.audit.write(
+                session,
+                Events.SINK_TESTED,
+                outcome="failure",
+                actor=actor,
+                ctx=ctx,
+                details={"sink": WEBHOOK_SINK},
+            )
+            await session.commit()
+            raise AuthError("webhook_test_failed", status=502, reason=failure_text(exc)) from exc
+        self.q.audit.write(
+            session, Events.SINK_TESTED, actor=actor, ctx=ctx, details={"sink": WEBHOOK_SINK}
+        )
+        await session.commit()
 
     # ---- delivery ----
 
@@ -319,8 +388,15 @@ class AuditSinks:
                     else (await session.execute(select(func.max(AuditLog.id)))).scalar() or 0
                 )
                 state = SinkState(name=sink.name, last_id=start, updated_at=self.q.clock())
-                session.add(state)
-                await session.flush()
+                try:
+                    async with session.begin_nested():
+                        session.add(state)
+                except IntegrityError:  # another worker created it first: take its row
+                    state = (
+                        await session.execute(
+                            select(SinkState).where(SinkState.name == sink.name).with_for_update()
+                        )
+                    ).scalar_one()
             rows = (
                 (
                     await session.execute(
@@ -337,7 +413,7 @@ class AuditSinks:
                 try:
                     await sink.send([row_to_dict(r) for r in rows])
                 except Exception as exc:  # noqa: BLE001  (any failure means "retry this batch later")
-                    state.last_error = str(exc)[:500]
+                    state.last_error = failure_text(exc)
                     result.error = state.last_error
                 else:
                     state.last_id, state.last_error = rows[-1].id, ""

@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from http_helpers import PW, Factory, bearer, bootstrap, build, csrf, make_user, signed_in
 from qauth import Scope
-from qauth.models import ProjectMember, ProjectMfa, RoleAssignment
+from qauth.models import AuditLog, AuthSession, ProjectMember, ProjectMfa, RoleAssignment
 from test_mfa import code_at
 from test_oidc_provider import (
     ISSUER_HOST,
@@ -189,9 +189,20 @@ async def test_leaving_a_project_removes_its_roles_and_its_authenticator(idp) ->
     tok = await access(idp)
     await enroll(idp, tok, shop.client_id)
     await enroll(idp, tok, docs.client_id)
+    changes: list[dict] = []  # type: ignore[type-arg]
+    idp.q.events.on("role.changed", lambda **kw: changes.append(kw))
     async with idp.factory() as s:
         await idp.q.projects.remove_member(s, shop.client_id, user.id)
+    assert [(c["role"], c["scope_id"], c["action"]) for c in changes] == [
+        ("viewer", shop.client_id, "removed")
+    ]
     async with idp.factory() as s:
+        rows = (
+            (await s.execute(select(AuditLog).where(AuditLog.event == "role.removed")))
+            .scalars()
+            .all()
+        )
+        assert [(r.scope_id, r.details["role"]) for r in rows] == [(shop.client_id, "viewer")]
         assert await s.get(ProjectMfa, (user.id, shop.client_id)) is None
         assert await s.get(ProjectMfa, (user.id, docs.client_id)) is not None  # untouched
         kept = (await s.execute(select(RoleAssignment.scope_id))).scalars().all()
@@ -211,9 +222,9 @@ async def test_administrators_manage_members_over_http(idp) -> None:  # type: ig
     assert r.status_code == 201 and r.json()[0]["email"] == "ann@example.com"
     assert r.json()[0]["roles"] == ["viewer"] and r.json()[0]["two_step"] is False
     assert (await idp.get(base, headers=bearer(admin))).json()[0]["email"] == "ann@example.com"
-    assert (
-        await idp.post(base, headers=bearer(admin), json={"email": "no@example.com"})
-    ).status_code == 404
+    unknown = await idp.post(base, headers=bearer(admin), json={"email": "no@example.com"})
+    assert unknown.status_code == 201  # the same answer as for an address that has an account
+    assert [m["email"] for m in unknown.json()] == ["ann@example.com"]  # and nothing was added
     ann = await user_of(idp)
     assert (await idp.get(f"/auth/admin/projects/{shop.client_id}", headers=bearer(admin))).json()[
         "members"
@@ -239,9 +250,15 @@ async def test_an_administrator_can_reset_a_lost_authenticator(idp) -> None:  # 
     ).json()
     assert members[0]["two_step"] is True
     await idp.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
+    async with idp.factory() as s:
+        proven = [x.proofs for x in (await s.execute(select(AuthSession))).scalars()]
+        assert any(shop.client_id in (p or []) for p in proven)
     r = await idp.delete(
         f"/auth/admin/projects/{shop.client_id}/members/{ann.id}/mfa", headers=bearer(admin)
     )
+    async with idp.factory() as s:
+        proven = [x.proofs for x in (await s.execute(select(AuthSession))).scalars()]
+        assert shop.client_id not in [c for p in proven for c in (p or [])]  # the proof went too
     assert r.status_code == 204
     members = (
         await idp.get(f"/auth/admin/projects/{shop.client_id}/members", headers=bearer(admin))
@@ -367,3 +384,27 @@ async def test_the_project_list_says_what_a_person_can_do_in_each(idp) -> None: 
     assert {p["name"] for p in everything} == {"Shop", "Docs"} and all(
         p["can_manage"] for p in everything
     )
+
+
+async def test_a_user_manager_of_a_project_cannot_strip_its_administrators_or_itself(idp) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(idp)
+    shop, _ = await project(idp, "Shop")
+    idp.q.registry.set_role("userdesk", ["qauth.user.manage"])
+    uma = await make_user(idp, "uma@example.com", must_change_password=False)
+    dana, _ = await project_admin(idp, shop)
+    ann = await make_user(idp, "ann2@example.com", must_change_password=False)
+    async with idp.factory() as s:
+        for person, role in ((uma, "userdesk"), (ann, "viewer")):
+            await idp.q.projects.add_member(s, shop.client_id, person.id, role=role)
+    token = await signed_in(idp, "uma@example.com")
+    await idp.post("/auth/step-up", headers=bearer(token), json={"password": PW})
+    base = f"/auth/admin/projects/{shop.client_id}/members"
+    for target in (dana.id, uma.id):  # the administrator, and herself
+        for tail in ("", "/mfa"):
+            r = await idp.delete(f"{base}/{target}{tail}", headers=bearer(token))
+            assert r.status_code in (403, 409), (target, tail, r.status_code)
+    async with idp.factory() as s:
+        assert await idp.q.projects.is_member(s, dana.id, shop.client_id)
+        assert await idp.q.projects.is_member(s, uma.id, shop.client_id)
+    # people with less than she holds are hers to manage
+    assert (await idp.delete(f"{base}/{ann.id}", headers=bearer(token))).status_code == 204

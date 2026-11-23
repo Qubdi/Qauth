@@ -3,15 +3,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
-from .errors import AuthError, InvalidCredentials, NotFound, WeakPassword
+from .errors import AuthError, Conflict, InvalidCredentials, NotFound, WeakPassword
 from .impersonation import forbid_impersonated
 from .models import PasswordHistory, User
 from .principal import Principal
@@ -38,7 +39,7 @@ class Credentials:
         sets a password (change, reset, admin reset) so they all obey the same policy."""
         q, cfg = self.q, self.q.config
         await q.check_password(new_password, user.email)
-        if user.password_hash and q.hasher.verify(user.password_hash, new_password):
+        if user.password_hash and await asyncio.to_thread(q.hasher.verify, user.password_hash, new_password):
             raise AuthError("password_unchanged", status=422)
         if cfg.password_history > 0:
             recent = (
@@ -53,17 +54,70 @@ class Credentials:
                 .scalars()
                 .all()
             )
-            if any(q.hasher.verify(old, new_password) for old in recent):
+            if any([await asyncio.to_thread(q.hasher.verify, old, new_password) for old in recent]):
                 raise WeakPassword(["recently_used"])
+            # keep only the newest `password_history` hashes, counting the one added below
+            stale = (
+                select(PasswordHistory.id)
+                .where(PasswordHistory.user_id == user.id)
+                .order_by(PasswordHistory.created_at.desc(), PasswordHistory.id.desc())
+                .offset(cfg.password_history - 1)
+            )
+            await session.execute(
+                delete(PasswordHistory).where(
+                    PasswordHistory.id.in_(select(stale.subquery().c.id))
+                )
+            )
             if user.password_hash:
                 session.add(
                     PasswordHistory(
                         user_id=user.id, password_hash=user.password_hash, created_at=q.clock()
                     )
                 )
-        user.password_hash = q.hasher.hash(new_password)
+        user.password_hash = await asyncio.to_thread(q.hasher.hash, new_password)
         user.password_changed_at = q.clock()
         user.must_change_password = temporary
+
+    async def check_current_password(
+        self,
+        session: AsyncSession,
+        user: User,
+        password: str,
+        *,
+        event: str,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> None:
+        """Verify the password of a signed-in person before a sensitive change, on the same
+        throttle as `change_password` (one budget for all of them), so a stolen session cannot
+        guess it. The caller holds the user row locked. Raises InvalidCredentials."""
+        q, cfg = self.q, self.q.config
+        now = q.clock()
+        key = f"pwchange:{user.id.hex}"
+        locked = await q.stores.throttle.check(session, key, now)
+        ok = await asyncio.to_thread(q.hasher.verify_or_dummy, user.password_hash, password)
+        if locked is None and ok:
+            return
+        if locked is None:
+            await q.stores.throttle.fail(
+                session,
+                key,
+                limit=cfg.login_attempts,
+                window=cfg.login_window,
+                lockout=cfg.lockout_seconds,
+                now=now,
+            )
+        q.audit.write(
+            session,
+            event,
+            outcome="failure",
+            actor=Actor("user", str(user.id), user.email),
+            ctx=ctx,
+            target_type="user",
+            target_id=str(user.id),
+            details={"reason": "locked" if locked else "bad_current_password"},
+        )
+        await session.commit()
+        raise InvalidCredentials()
 
     async def change_password(
         self,
@@ -81,12 +135,13 @@ class Credentials:
         q, cfg = self.q, self.q.config
         now = q.clock()
         key = f"pwchange:{principal.user_id.hex}"
-        locked = await q.stores.throttle.check(session, key, now)
         user = await session.get(User, principal.user_id, with_for_update=True)
         if user is None:
             raise NotFound("user_not_found")
+        # checked only now: with the row locked, parallel guesses queue up and each sees the last
+        locked = await q.stores.throttle.check(session, key, now)
         stored = user.password_hash
-        ok = q.hasher.verify_or_dummy(stored, current_password)
+        ok = await asyncio.to_thread(q.hasher.verify_or_dummy, stored, current_password)
         if locked is not None or not ok:
             if locked is None:
                 await q.stores.throttle.fail(
@@ -119,6 +174,14 @@ class Credentials:
             actor=Actor("user", str(user.id), user.email),
             commit=False,
         )
+        tokens = await q.api_tokens.revoke_all_for_user(
+            session,
+            user.id,
+            reason="password_changed",
+            actor=Actor("user", str(user.id), user.email),
+            ctx=ctx,
+            commit=False,
+        )
         q.audit.write(
             session,
             Events.PASSWORD_CHANGED,
@@ -126,7 +189,7 @@ class Credentials:
             ctx=ctx,
             target_type="user",
             target_id=str(user.id),
-            details={"sessions_revoked": len(revoked)},
+            details={"sessions_revoked": len(revoked), "api_tokens_revoked": tokens},
         )
         q.recovery.alert(
             session,
@@ -153,6 +216,9 @@ class Credentials:
         user = await session.get(User, user_id, with_for_update=True)
         if user is None:
             raise NotFound("user_not_found")
+        if user.password_hash is None:  # an SSO-only account must not quietly gain password login
+            await session.rollback()
+            raise Conflict("no_password_account")
         password = new_password or secrets.token_urlsafe(max(12, q.config.password_min_length))
         await self.apply_password(session, user, password, temporary=True)
         revoked = await q.sessions.revoke_user_sessions(
@@ -170,6 +236,12 @@ class Credentials:
             target_type="user",
             target_id=str(user.id),
             details={"sessions_revoked": len(revoked)},
+        )
+        q.recovery.alert(
+            session,
+            user,
+            "Your password was reset by an administrator",
+            "An administrator set a temporary password on your account and ended your sessions.",
         )
         await session.commit()
         await q.sessions.notify_revoked(revoked, user.id, "password_reset")
