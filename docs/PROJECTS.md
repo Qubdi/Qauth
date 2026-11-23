@@ -54,7 +54,7 @@ The authenticator under *Your account* (`/auth/mfa/*`) is separate: it protects 
 |---|---|
 | `GET /auth/projects` | signed-in person: the projects they can open |
 | `GET`, `POST .../mfa/enroll`, `confirm`, `verify`, `disable` under `/auth/projects/{client_id}/mfa` | signed-in member |
-| `GET`/`POST /auth/admin/projects/{client_id}/members` | settings permission (step-up to add); body `{"email", "role"}` |
+| `GET`/`POST /auth/admin/projects/{client_id}/members` | user management permission `qauth.user.manage` (step-up to add); body `{"email", "role"}` |
 | `DELETE /auth/admin/projects/{client_id}/members/{user_id}` and `.../mfa` | same |
 | `GET /auth/admin/users/{user_id}/projects` | user management permission |
 

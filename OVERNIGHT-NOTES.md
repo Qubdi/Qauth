@@ -183,3 +183,24 @@ TypeScript client tests and `tsc` could NOT be run (no node, no `node_modules`, 
 - CLI-039 fixed: a failed refetch for an unknown `kid` returns the unknown-key result (401). The refetch slot stays spent on purpose, so an outage plus a flood cannot hammer qauth.
 - CLI-040 fixed (not run): tests for absent `iat`, `cacheSeconds` above 600 (now clamped to 600 in code), and no stale key set; plus one for the forged-kid outage.
 - Also fixed, outside the lens list: CLI-001 (CSV export now goes through `api()`, so it renews tokens and asks for a step-up), needed by the new CSV spec.
+
+## Repository lens (REPO)
+- REPO-003 skipped: a fail-under threshold needs a measured baseline and a new dev dependency (pytest-cov); cannot be measured offline.
+- REPO-004 fixed: `SECURITY.md` (private reporting via GitHub, no email invented) and `.github/dependabot.yml`. CODEOWNERS not added: needs real owner handles (decision for the maintainers).
+- REPO-005 skipped: digests cannot be verified offline; pinning a guessed digest would break builds.
+- REPO-006 fixed: `latest` is tagged only when the server tag has no pre-release suffix (release.yml, bash logic tested locally).
+- REPO-007 skipped: Dockerfile.dev is bind-mounted over `/app` by `scripts/test.sh`; a non-root user would hit host file ownership problems (dev-only image).
+- REPO-008 fixed: `.dockerignore` adds .env*, e2e, examples, audit, design, .claude, load results (server image still builds).
+- REPO-009 fixed: db and redis get `cap_drop: ALL`, a minimal `cap_add` and `no-new-privileges`; verified by running postgres:19 and redis:8 with exactly those caps (redis needs SETPCAP too).
+- REPO-010 fixed: `.env.*` ignored, `!.env.example` kept.
+- REPO-011 fixed: UPGRADING reworded (0001 and 0002 may still change, 0.1.0 listed under Unreleased); changelog left as is.
+- REPO-012 fixed: PROJECTS.md and a comment in admin.py say `qauth.user.manage`.
+- REPO-013 skipped: the audit gives no detail of which claims in T5/T8/T22 are wrong; needs a manual review against the related fixes.
+- REPO-016 fixed: `timeout-minutes` on every job, `concurrency` on all workflows (release never cancels in flight). YAML parses; not run on GitHub.
+- REPO-017 skipped: a lockfile needs network access to generate; `npm install` stays.
+- REPO-018 skipped: hashed constraints need network (pip-compile) to generate.
+- REPO-020 fixed: gitignore adds `scripts/load/results/`, client `dist` and `build-test`, `e2e/playwright-report/`.
+- REPO-021 fixed: comment says Postgres 19 and Redis 8.
+- REPO-022 fixed: ERRORS.md documents `holders`.
+- REPO-023 fixed: CONFIGURATION.md intro points to the existing *AuthKit options* section.
+- REPO-024 fixed: README uses `QAUTH_DATABASE_URL`.

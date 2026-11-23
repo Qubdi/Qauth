@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Configuration reference
 
-All settings are fields of `QauthConfig`. Only `secret_key` is required.
+Almost all settings are fields of `QauthConfig`; the few that belong to the FastAPI layer (the route prefix, cookie security, refresh token in the body) are arguments of `AuthKit`, listed under *`AuthKit` options* below. Only `secret_key` is required.
 
 ```python
 QauthConfig(secret_key="...", product="myapp", setup_token="...", trusted_proxies=("10.0.0.0/8",))

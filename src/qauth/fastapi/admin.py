@@ -419,7 +419,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             ctx=ctx,
         )
 
-    # --- who belongs to a project (settings permission; changes need a fresh step-up) ---
+    # --- who belongs to a project (user management permission; changes need a fresh step-up) ---
 
     @router.get("/projects/{client_id}/members")
     async def project_members(

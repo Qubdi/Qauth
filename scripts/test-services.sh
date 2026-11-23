@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Run the suite against real Postgres 14 and Redis 7 containers. Usage: scripts/test-services.sh [pytest args]
+# Run the suite against real Postgres 19 and Redis 8 containers. Usage: scripts/test-services.sh [pytest args]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 docker build -q -f Dockerfile.dev -t qauth-dev . >/dev/null

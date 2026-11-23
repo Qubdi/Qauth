@@ -9,3 +9,11 @@ clients/*/dist
 clients/*/build-test
 docs
 tests
+.env
+.env.*
+e2e
+examples
+audit
+design
+.claude
+scripts/load/results

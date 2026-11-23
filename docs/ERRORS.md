@@ -7,7 +7,7 @@ Over HTTP every error has this shape, and the HTTP status is the one in the tabl
 {"error": {"code": "weak_password", "rules": ["min_length"]}}
 ```
 
-Only `rules` (weak passwords) and `scope` (an invalid API-token scope) ever appear besides `code`. A `401` carries `WWW-Authenticate: Bearer`. A lockout adds `Retry-After: <seconds>` to a `401 invalid_credentials`, and a throttled request returns `429 rate_limited` with the same header.
+Only `rules` (weak passwords), `scope` (an invalid API-token scope) and `holders` (how many people still hold the role, sent with `role_in_use`) ever appear besides `code`. A `401` carries `WWW-Authenticate: Bearer`. A lockout adds `Retry-After: <seconds>` to a `401 invalid_credentials`, and a throttled request returns `429 rate_limited` with the same header.
 
 In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 
@@ -58,7 +58,7 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `cannot_modify_self` | Use the account pages, not the admin endpoints, on yourself |
 | `cannot_retire_active_key` | Rotate keys first |
 | `role_exists`, `provider_exists`, `security_key_exists` | The name or key is already registered |
-| `role_in_use` | A role still has holders (`force` removes the assignments) |
+| `role_in_use` | A role still has holders (`force` removes the assignments); the body also carries `holders`, the number of assignments |
 | `no_sso_provider`, `last_sign_in_method` | Turning off password sign-in, or the last SSO provider, would lock everyone out |
 | `user_disabled`, `not_impersonating` | The target of an impersonation is disabled / you are not impersonating |
 | `too_many_keys` | At most ten security keys per person |
