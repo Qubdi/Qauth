@@ -88,3 +88,40 @@
 - SEC-107 fixed (6bfadc2): forced IdP key-set re-read at most once per 5 s.
 - SEC-108 fixed (271e62d): project invitation list and revoke also require scope type and id to be the project.
 - SEC-109 fixed (4068f40): `/auth/health` shows `ok` or 503; `degraded` only on the admin health endpoint.
+
+## Lens SRV (server and API structure)
+
+All in 94f60ff unless noted.
+- SRV-001 fixed: admin router has a router-level `Depends(kit._current)` (signed in is the floor); per-route permission guards stay.
+- SRV-002 fixed partly: `/projects` returns a typed `ProjectOut`. The admin user export stays a free-form dict (it is a documented export document with no fixed shape).
+- SRV-003 fixed: argon2 verify/hash on login, step-up, password change, reset-flow, MFA disable and self-erase, and QR drawing, run in `asyncio.to_thread`. `AccountService._new_user` hashing (sync helper) left as is.
+- SRV-004 fixed: `Body` caps list items at 2048 characters and free-form objects at 32768 characters in total.
+- SRV-005 fixed: every audit column is truncated in `AuditWriter.write`.
+- SRV-006 fixed: NUL (and resolve errors) in `/_ui/` paths give 404.
+- SRV-007 fixed: `q.auth_prefix` (set by the kit) builds the SSO callback URI.
+- SRV-008 fixed: project `sso_providers` must name existing providers (422 `invalid_project_policy`).
+- SRV-009 fixed: `register` delegates to `register_open` and `register_invited`.
+- SRV-010 fixed: normal `timedelta` import.
+- SRV-011 fixed: impersonation stop marks, audits and commits once, then notifies.
+- SRV-012 fixed: `start_session` no longer commits; it marks old sessions revoked and notifies the cache straight away (over-revoking early is the safe direction).
+- SRV-016 fixed: SinkState creation in a savepoint; on IntegrityError the other worker's row is used.
+- SRV-017 fixed: event handlers stopped after 10 s (logged).
+- SRV-018 fixed: IdP `jti` is SHA-256 hashed in the ephemeral key.
+- SRV-019 fixed: `purge-audit` needs days >= 1 and `--yes`. Behaviour change for scripts.
+- SRV-020 fixed: `rotate-keys --retire-old` needs `--yes`.
+- SRV-021 fixed: CLI `maintenance` calls `run_maintenance` (same output wording).
+- SRV-022 fixed: range checks in `QauthConfig.__post_init__` (positive lifetimes and limits; zero allowed for grace and history style settings; optional ones None or >= 1).
+- SRV-023 fixed: `trusted_proxies` validated in config (becomes a SettingsError in the server); a `/0` logs a warning, it is not refused.
+- SRV-024 fixed: QR URI capped at 1000 UTF-8 bytes, overflow gives 422.
+- SRV-025 fixed: `/projects` uses one assignment query and the new `Rbac.can_many`.
+- SRV-026 fixed: any other `AuthError` on the OIDC token route answers in the OAuth error shape.
+- SRV-027 fixed: `QAUTH_LOG_LEVEL` validated (critical, error, warning, info, debug) in `Settings`.
+- SRV-028 fixed partly: logout notices go out concurrently with `asyncio.gather` (cost is one timeout, not one per client). Not moved to background tasks, because the session revoke handler is awaited and tests rely on the audit rows being written.
+- SRV-029 fixed: `state` or `nonce` over 255 characters is answered with `invalid_request` on the registered redirect.
+- SRV-030 fixed: ten-address cap enforced on update.
+- SRV-031 fixed: IdP discovery, JWKS and token responses are streamed with a 256 KB limit.
+- SRV-032 fixed: authenticator codes match `[0-9]{6}` in `mfa.py` and `project_mfa.py`.
+- SRV-033 fixed: project people list includes role-only holders (`member: false`, empty `since`).
+- SRV-034 fixed: tests for a 500 and a CSRF refusal carrying the security headers.
+
+Tests: full suite 622 passed, 12 skipped; ruff check clean. TypeScript client tests not run (no change to the client).
