@@ -389,3 +389,36 @@ async def test_project_invitations_are_capped_follow_closed_signup_and_stay_in_t
         await idp.q.signup.update(s, mode="closed")
     closed = await idp.post(path, headers=bearer(admin), json={})
     assert closed.status_code == 403 and closed.json()["error"]["code"] == "signup_disabled"
+
+
+async def test_a_project_introspects_only_its_own_people_and_roles(idp) -> None:  # type: ignore[no-untyped-def]
+    import base64
+
+    from qauth import Scope
+
+    client, secret = await register(idp)
+    other, other_secret = await register(idp, name="Wiki")
+    user = await sign_in_here(idp)
+    access = await token_for(idp)
+    async with idp.factory() as s:
+        await idp.q.projects.add_member(s, client.client_id, user.id)
+        await idp.q.rbac.assign(s, user.id, "viewer", Scope("project", client.client_id))
+        await idp.q.rbac.assign(s, user.id, "viewer", Scope("project", other.client_id))
+        await idp.q.rbac.assign(s, user.id, "viewer", Scope("workspace", "w1"))
+
+    def basic(cid, sec):  # type: ignore[no-untyped-def]
+        return {"Authorization": "Basic " + base64.b64encode(f"{cid}:{sec}".encode()).decode()}
+
+    async def ask(headers):  # type: ignore[no-untyped-def]
+        return await idp.post("/auth/introspect", headers=headers, json={"token": access})
+
+    mine = await ask(basic(client.client_id, secret))
+    assert mine.status_code == 200 and mine.json()["active"] is True
+    assert mine.json()["roles"] == [
+        {"role": "viewer", "scope_type": "project", "scope_id": client.client_id}
+    ]  # not the other project's role, not the workspace role
+    # another project (the person is not a member there) learns nothing, and a secret of one
+    # project does not open another
+    assert (await ask(basic(other.client_id, secret))).status_code == 401
+    assert (await ask(basic(other.client_id, other_secret))).json() == {"active": False}
+    assert (await ask({"Authorization": "Bearer " + secret})).status_code == 404  # no global secret

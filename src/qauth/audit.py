@@ -80,6 +80,7 @@ class Events:
     RESET_REQUESTED = "password.reset_requested"
     RESET_LINK_ISSUED = "password.reset_link_issued"
     USER_UPDATED = "user.updated"
+    DATA_EXPORTED = "data.exported"
 
 
 _HISTORY_EVENTS = (

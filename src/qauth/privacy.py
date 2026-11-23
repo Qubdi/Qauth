@@ -24,6 +24,7 @@ from .models import (
     Invitation,
     InvitationRedemption,
     KnownAddress,
+    OutboxMessage,
     PasswordHistory,
     ProjectMember,
     ProjectMfa,
@@ -257,6 +258,20 @@ class Privacy:
             row.details = {k: v for k, v in row.details.items() if k != "identifier_hash"}
         await session.execute(
             update(Invitation).where(Invitation.created_by == user_id).values(created_by=None)
+        )
+        # the address sits in other tables too: queued and sent mail, invitations made out to it,
+        # and the record of which invitations this person redeemed
+        await session.execute(delete(OutboxMessage).where(OutboxMessage.to_address == user.email))
+        await session.execute(
+            update(Invitation)
+            .where(Invitation.email == user.email, Invitation.revoked_at.is_(None))
+            .values(revoked_at=q.clock())
+        )
+        await session.execute(
+            update(Invitation).where(Invitation.email == user.email).values(email=pseudonym)
+        )
+        await session.execute(
+            delete(InvitationRedemption).where(InvitationRedemption.user_id == user_id)
         )
         await session.execute(
             update(AuditLog)

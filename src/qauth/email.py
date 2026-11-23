@@ -32,6 +32,9 @@ if TYPE_CHECKING:
 
 SETTING = "smtp"
 SECURITY_MODES = ("starttls", "ssl", "none")
+# A project's own SMTP server may only be on a mail port: the settings are written by project
+# admins, and any port would turn "send a test mail" into a way to probe the network.
+PROJECT_SMTP_PORTS = frozenset({25, 465, 587, 2525})
 PENDING_TTL = timedelta(days=2)  # an unsent message (a reset link, say) is dropped after this
 
 
@@ -58,8 +61,10 @@ class SmtpMailer:
         password: str = "",
         security: str = "starttls",
         timeout: float = 10.0,
+        require_public: bool = False,
     ) -> None:
         self.host, self.port, self.sender = host, port, sender
+        self.require_public = require_public
         self.username, self.password = username, password
         self.security, self.timeout = security, timeout
 
@@ -68,10 +73,15 @@ class SmtpMailer:
         second DNS answer cannot redirect it (the name is kept for the TLS check)."""
         try:
             ipaddress.ip_address(self.host)
+            found = [self.host]
         except ValueError:
+            if self.host.lower() in {"localhost", "localhost.localdomain"} and self.require_public:
+                raise OSError("the SMTP host is not a public address") from None
             infos = socket.getaddrinfo(self.host, self.port, type=socket.SOCK_STREAM)
-            return list(dict.fromkeys(str(info[4][0]) for info in infos))
-        return [self.host]
+            found = list(dict.fromkeys(str(info[4][0]) for info in infos))
+        if self.require_public and not all(ipaddress.ip_address(a).is_global for a in found):
+            raise OSError("the SMTP host is not a public address")
+        return found
 
     def _connect(self, context: ssl.SSLContext) -> smtplib.SMTP:
         last: OSError = OSError("no address for the SMTP host")
@@ -185,6 +195,16 @@ class EmailService:
             raise AuthError("invalid_smtp_settings", status=422)
         if security == "none" and username:  # the login would cross the network in clear text
             raise AuthError("invalid_smtp_settings", status=422)
+        if key != SETTING and not self.q.config.allow_private_smtp:
+            # a project's own server: mail ports only, and not a name or address on our network
+            # (names are resolved again, and the address checked, whenever a connection is made)
+            name = host.strip().strip("[]").lower()
+            try:
+                private = not ipaddress.ip_address(name).is_global
+            except ValueError:
+                private = name in {"localhost", "localhost.localdomain"}
+            if port not in PROJECT_SMTP_PORTS or private:
+                raise AuthError("invalid_smtp_settings", status=422)
         previous = await self.settings(session, key) or {}
         moved = (previous.get("host"), previous.get("port"), previous.get("username")) != (
             host.strip(),
@@ -256,6 +276,7 @@ class EmailService:
             username=data.get("username", ""),
             password=password,
             security=data.get("security", "starttls"),
+            require_public=own and not self.q.config.allow_private_smtp,
         )
 
     async def send_test(
@@ -276,7 +297,10 @@ class EmailService:
         try:
             await mailer.send(Mail(to, "qauth test message", "Email delivery is working."))
         except Exception as exc:
-            raise AuthError("smtp_test_failed", status=502, reason=str(exc)[:200]) from exc
+            # a project's writers must not read what the server said (or which addresses were
+            # refused): that would show them what is reachable from here
+            reason = str(exc)[:200] if key == SETTING else type(exc).__name__
+            raise AuthError("smtp_test_failed", status=502, reason=reason) from exc
         row = await session.get(InstanceSetting, key)
         if row is not None:
             row.value = {**row.value, "enabled": True, "tested_at": self.q.clock().isoformat()}

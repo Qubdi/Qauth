@@ -140,6 +140,7 @@ class QauthConfig:
 
     sso_link_by_email: bool = True  # link an IdP login to an existing account by verified email
     allow_private_idp: bool = False  # let an identity provider live on a private address
+    allow_private_smtp: bool = False  # let a project's own SMTP server be on a private address
     sso_clock_leeway: int = 60  # seconds of clock difference tolerated on identity tokens
 
     webauthn_rp_name: str = "Qauth"  # shown by the browser when asking for a security key

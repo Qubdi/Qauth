@@ -9,6 +9,17 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 - Base images (python, postgres, redis, k6, Playwright) are pinned as `tag@sha256:digest`, so dependabot still updates them. The server image installs third-party packages from a hash-locked `server/requirements.txt` (`--require-hashes`); regeneration steps are in `server/Dockerfile`.
 - Browser tests install from a committed `e2e/package-lock.json` with `npm ci`. The dev image runs as a non-root user and the test scripts run it as your own uid. CI measures coverage and fails under 90% (`COVERAGE=1 bash scripts/test.sh` locally).
 
+### Security (Medium audit findings, SEC-002 to SEC-011)
+- Identity provider requests (discovery, token, keys) refuse private addresses; a refusal now fails the sign-in cleanly instead of answering 422 (SEC-002).
+- A project's own SMTP server must be on port 25, 465, 587 or 2525 and on a public address (checked again at every connection); setting `allow_private_smtp` lifts the address rule. Its test error no longer shows what the server said. The instance SMTP settings are unchanged (SEC-003).
+- `POST /auth/introspect` also accepts a project's client id and secret (HTTP Basic): the answer is limited to members of that project and to the roles given in it. The instance-wide `introspection_secret` keeps working for trusted backends (SEC-004).
+- SSO step-up marks the session that began it, and needs an `auth_time` claim in the ID token (SEC-005, SEC-006). An identity provider that never sends `auth_time` can no longer be used for step-up.
+- A project user manager cannot remove or reset anyone whose project roles hold more than their own (a project administrator, an instance administrator), nor themselves (SEC-007).
+- The people CSV export needs `qauth.user.manage` as well as `qauth.audit.read` (SEC-008).
+- User data exports (own and administrator), report CSV exports and audit exports write a `data.exported` audit row (SEC-009).
+- Erasing an account also deletes its queued and sent mail, revokes and blanks invitations made out to its address, and deletes its invitation redemptions (SEC-010).
+- `POST /auth/mfa/enroll` and `/auth/mfa/confirm` need a fresh step-up (SEC-011).
+
 ### Library 0.1.0 (first release)
 - Schema migration 0002: foreign keys from project links and invitation redemptions, extra indexes (audit log, sessions, grants), batched housekeeping deletes, password history pruning.
 - Invite-only registration with a protected first administrator, invitations, admin-created accounts.

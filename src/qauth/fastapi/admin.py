@@ -7,8 +7,9 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import AfterValidator
 
-from ..audit import Actor, audit_to_csv
+from ..audit import Actor, Events, audit_to_csv
 from ..authz import Scope
+from ..config import RequestContext
 from ..errors import AuthError, Conflict, Forbidden, NotFound
 from ..models import AuditLog, Invitation, User
 from ..principal import Principal
@@ -100,6 +101,41 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         if user.is_admin and not manager.is_admin:
             raise Forbidden("cannot_manage_admin")
         return user
+
+    async def member_target(
+        session: Any, manager: Principal, client_id: str, user_id: uuid.UUID
+    ) -> User:
+        """The person a project member action is about: like `target_of`, plus nobody may act on
+        someone whose project roles hold more than they do (a peer or a project administrator),
+        so a user manager cannot strip the administrators of the project or itself."""
+        user = await target_of(session, manager, user_id)
+        if not manager.is_admin:
+            scope = Scope("project", client_id)
+            for a in await q.rbac.list_assignments(session, user_id=user.id, scope=scope):
+                if not await q.rbac.may_grant(session, manager, a.role, scope):
+                    raise Forbidden("cannot_manage_admin")
+        return user
+
+    async def record_export(
+        session: Any,
+        principal: Principal,
+        ctx: RequestContext,
+        kind: str,
+        *,
+        target_id: str | None = None,
+        **details: Any,
+    ) -> None:
+        """Every export of people's data leaves a row saying who took what."""
+        q.audit.write(
+            session,
+            Events.DATA_EXPORTED,
+            actor=actor_of(principal),
+            ctx=ctx,
+            target_type="user" if target_id else "",
+            target_id=target_id or "",
+            details={"kind": kind, **details},
+        )
+        await session.commit()
 
     # --- users ---
 
@@ -235,10 +271,12 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.get("/users/{user_id}/export")
     async def export_user(
-        user_id: uuid.UUID, manager: ManagerStepUp, session: SessionDep
+        user_id: uuid.UUID, manager: ManagerStepUp, session: SessionDep, ctx: CtxDep
     ) -> sc.UserExportOut:
         user = await target_of(session, manager, user_id)
-        return sc.UserExportOut(**await q.privacy.export_user(session, user.id))
+        data = await q.privacy.export_user(session, user.id)
+        await record_export(session, manager, ctx, "user_data", target_id=str(user.id))
+        return sc.UserExportOut(**data)
 
     @router.delete("/users/{user_id}", status_code=204)
     async def delete_user(
@@ -349,12 +387,16 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.get("/reports/export")
     async def reports_export(
-        _: AuditReaderPlain,
+        principal: AuditReaderPlain,
         session: SessionDep,
+        ctx: CtxDep,
         kind: Annotated[str, Query(max_length=16)],
         days: Annotated[int, Query()] = 30,
     ) -> Response:
+        if kind == "people":  # the list of everyone with emails and who is an administrator
+            await q.rbac.require(session, principal, "qauth.user.manage")
         body = await q.reports.export(session, kind, days)
+        await record_export(session, principal, ctx, f"report:{kind}", days=days)
         return Response(
             body,
             media_type="text/csv",
@@ -461,6 +503,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         session: SessionDep,
         ctx: CtxDep,
     ) -> Response:
+        await member_target(session, admin, client_id, user_id)
         await q.projects.remove_member(session, client_id, user_id, actor=actor_of(admin), ctx=ctx)
         return Response(status_code=204)
 
@@ -472,6 +515,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         session: SessionDep,
         ctx: CtxDep,
     ) -> Response:
+        await member_target(session, admin, client_id, user_id)
         await q.project_mfa.reset(session, client_id, user_id, actor=actor_of(admin), ctx=ctx)
         return Response(status_code=204)
 
@@ -959,8 +1003,9 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.get("/audit/export")
     async def export_audit(
-        _: AuditReader,
+        principal: AuditReader,
         session: SessionDep,
+        ctx: CtxDep,
         format: Annotated[str, Query(pattern="^(csv|json)$")] = "csv",
         event: Annotated[Text | None, Query(max_length=64)] = None,
         outcome: Annotated[str | None, Query(pattern="^(success|failure)$")] = None,
@@ -988,6 +1033,16 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             )
             collected += rows
         collected = collected[:MAX_EXPORT_ROWS]
+        await record_export(
+            session,
+            principal,
+            ctx,
+            "audit",
+            format=format,
+            rows=len(collected),
+            scope_type=scope_type,
+            scope_id=scope_id if scope_type else None,
+        )
         if format == "json":
             body = sc.AuditPage(items=[_audit_out(r) for r in collected], next_before_id=None)
             return Response(
