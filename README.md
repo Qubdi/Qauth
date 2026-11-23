@@ -22,7 +22,7 @@ from qauth import Principal, Qauth, QauthConfig, Scope
 from qauth.fastapi import AuthKit, session_dependency
 from qauth.migrations import migrate
 
-engine = create_async_engine(os.environ["DATABASE_URL"])  # postgresql+asyncpg://...
+engine = create_async_engine(os.environ["QAUTH_DATABASE_URL"])  # postgresql+asyncpg://...
 q = Qauth(QauthConfig(secret_key=os.environ["QAUTH_SECRET_KEY"], product="myapp"))
 
 # 1. Tell qauth what your product can do, and which roles get which permission

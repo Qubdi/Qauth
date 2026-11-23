@@ -272,6 +272,13 @@ async def test_an_unverified_email_is_never_trusted(qs, idp, session_factory: Fa
             await sign_in(qs, s, idp, verified=False)
         with pytest.raises(SsoNotInvited):
             await sign_in(qs, s, idp, email=None)  # no email claim at all
+        _, bound = await qs.invitations.create(s, email="new@example.com")
+        with pytest.raises(SsoNotInvited):  # a bound invitation needs a verified email
+            await sign_in(qs, s, idp, invite=bound, email="new@example.com", verified=False)
+        assert await failure_reason(s) == "invitation:invitation_invalid"
+        _, open_inv = await qs.invitations.create(s)
+        with pytest.raises(SsoNotInvited):  # and so does an invitation not tied to an address
+            await sign_in(qs, s, idp, invite=open_inv, email="other@example.com", verified=False)
         assert (await s.execute(select(AuthIdentity))).scalars().all() == []
 
 
@@ -318,7 +325,7 @@ async def test_a_bad_or_misdirected_invitation_does_not_create_an_account(
         await sign_in(qs, s, idp, invite=bound, email="intended@example.com", sub="intended")
 
 
-async def test_allowed_domains_limit_new_links_but_not_existing_identities(
+async def test_allowed_domains_limit_links_invitations_and_later_sign_ins(
     qs, idp, session_factory: Factory
 ) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
@@ -331,7 +338,10 @@ async def test_allowed_domains_limit_new_links_but_not_existing_identities(
             await sign_in(qs, s, idp, email="bob@other.org", sub="bob")
         assert await failure_reason(s) == "domain_not_allowed"
         await sign_in(qs, s, idp, invite=invite, email="ann@example.com", sub="ann")
-        await sign_in(qs, s, idp, email="ann@moved-away.org", sub="ann")  # already linked: fine
+        await sign_in(qs, s, idp, email="ann@example.com", sub="ann")
+        with pytest.raises(SsoFailed):  # a domain list tightened later applies to known identities
+            await sign_in(qs, s, idp, email="ann@moved-away.org", sub="ann")
+        assert await failure_reason(s) == "domain_not_allowed"
 
 
 async def test_a_disabled_account_cannot_sign_in_with_sso(
@@ -515,6 +525,11 @@ async def test_the_identity_providers_key_rotation_is_followed(
         await sign_in(qs, s, idp, sub="a", email="a@example.com")
         assert idp.jwks_fetches == fetches  # the key set is cached
         idp.rotate_key()  # the provider starts signing with a new key
+        with pytest.raises(SsoFailed):  # an unknown key id cannot force a re-read every few seconds
+            await sign_in(qs, s, idp, sub="a", email="a@example.com")
+        assert idp.jwks_fetches == fetches
+        for issuer, (fetched, keys) in list(qs.sso._jwks.items()):
+            qs.sso._jwks[issuer] = (fetched - 10, keys)
         await sign_in(
             qs, s, idp, sub="a", email="a@example.com"
         )  # re-reads the key set once, then succeeds
@@ -548,6 +563,16 @@ async def test_the_login_next_path_is_sanitized_in_the_flow(
         assert result.redirect_to == "/"
 
 
+async def test_testing_a_provider_is_audited(qs, idp, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        await provider(qs, s)
+        await qs.sso.test_provider(s, "corp", ctx=HOME)
+        row = (
+            await s.execute(select(AuditLog).where(AuditLog.event == "sso.provider_tested"))
+        ).scalar_one()
+        assert row.outcome == "success" and row.target_id == "corp" and row.ip == HOME.ip
+
+
 # ---- signing out at the identity provider ----
 
 
@@ -569,6 +594,21 @@ async def test_backchannel_logout_ends_the_named_session_only(
         with pytest.raises(InvalidToken):
             await qs.sessions.authenticate(s, first.tokens.access_token)
         await qs.sessions.authenticate(s, second.tokens.access_token)  # the other device lives on
+
+
+async def test_backchannel_logout_only_touches_sessions_of_that_provider(
+    qs, idp, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        first, _ = await sso_users(qs, s, idp)
+        row = (
+            await s.execute(select(AuthSession).where(AuthSession.idp_sid == "sid-a"))
+        ).scalar_one()
+        row.auth_method = "sso:other"  # same sid, but another provider's session
+        await s.commit()
+        ended = await qs.sso.backchannel_logout(s, "corp", idp.logout_token(sub="u1", sid="sid-a"))
+        assert ended == 0
+        await qs.sessions.authenticate(s, first.tokens.access_token)
 
 
 async def test_backchannel_logout_by_subject_ends_every_sso_session_but_not_password_ones(
@@ -602,6 +642,7 @@ async def test_backchannel_logout_rejects_anything_unproven(
             "an ID token (has a nonce)": idp.logout_token(sub="u1", nonce="x"),
             "no subject or session": idp.logout_token(),
             "no jti": idp.logout_token(sub="u1", jti=None),
+            "older than five minutes": idp.logout_token(sub="u1", iat=int(idp.now) - 1000),
             "unsigned": idp.make_token(
                 {
                     "iss": idp.issuer,
@@ -674,6 +715,30 @@ async def test_step_up_through_the_identity_provider(
         qs.stepup.require(again)  # now fresh
 
 
+async def test_step_up_only_sends_the_browser_to_the_providers_own_origin(
+    qs, idp, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        first, _ = await sso_users(qs, s, idp)
+        principal = await qs.sessions.authenticate(s, first.tokens.access_token)
+        qs.sso._discovery.clear()
+        real = idp.handler
+
+        def elsewhere(request):  # type: ignore[no-untyped-def]
+            answer = real(request)
+            if request.url.path == "/.well-known/openid-configuration":
+                import json
+
+                doc = json.loads(answer.content)
+                doc["authorization_endpoint"] = "https://evil.example.net/authorize"
+                return httpx.Response(200, json=doc)
+            return answer
+
+        qs.sso.client_factory = lambda: httpx.AsyncClient(transport=httpx.MockTransport(elsewhere))
+        with pytest.raises(SsoFailed):
+            await qs.sso.begin_step_up(s, principal, "corp")
+
+
 async def test_step_up_refuses_the_wrong_person_and_stale_logins(
     qs, idp, session_factory: Factory
 ) -> None:  # type: ignore[no-untyped-def]
@@ -695,6 +760,40 @@ async def test_step_up_refuses_the_wrong_person_and_stale_logins(
         qs.stepup.require.__self__  # noqa: B018
         with pytest.raises(AuthError):
             qs.stepup.require(await qs.sessions.authenticate(s, first.tokens.access_token))
+
+
+async def test_step_up_needs_auth_time_and_marks_the_session_that_began_it(
+    qs, idp, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        first, second = await sso_users(qs, s, idp)
+        principal = await qs.sessions.authenticate(s, first.tokens.access_token)
+        # a provider that leaves auth_time out cannot prove prompt=login was honoured
+        url, cookie = await qs.sso.begin_step_up(s, principal, "corp")
+        code = idp.authorize(url, sub="u1", email="u1@example.com", claims={"auth_time": None})
+        state = dict(p.split("=") for p in url.split("?")[1].split("&"))["state"]
+        with pytest.raises(SsoFailed):
+            await qs.sso.handle_callback(
+                s, "corp", code=code, state=state, state_cookie=cookie, ctx=HOME
+            )
+        assert await failure_reason(s) == "step_up_not_fresh"
+        # the second device was seen last, yet only the one that asked gets the step-up
+        url, cookie = await qs.sso.begin_step_up(s, principal, "corp")
+        code = idp.authorize(url, sub="u1", email="u1@example.com")
+        state = dict(p.split("=") for p in url.split("?")[1].split("&"))["state"]
+        await qs.sso.handle_callback(
+            s, "corp", code=code, state=state, state_cookie=cookie, ctx=HOME
+        )
+        qs.stepup.require(await qs.sessions.authenticate(s, first.tokens.access_token))
+        with pytest.raises(AuthError):
+            qs.stepup.require(await qs.sessions.authenticate(s, second.tokens.access_token))
+
+
+async def test_provider_requests_refuse_private_addresses_for_every_url(make_qauth) -> None:  # type: ignore[no-untyped-def]
+    q = make_qauth(public_url="https://app.example.com")  # allow_private_idp stays off
+    for url in ("https://127.0.0.1/jwks", "https://10.0.0.5/token", "https://localhost/jwks"):
+        with pytest.raises(ValueError, match="public"):
+            await q.sso._json_request("GET", url)
 
 
 # ---- turning password sign-in off ----
@@ -775,3 +874,11 @@ def test_the_cli_can_turn_password_login_back_on(tmp_path, monkeypatch, capsys) 
     assert asyncio.run(state()) is False
     assert main(["enable-password-login"]) == 0
     assert "on again" in capsys.readouterr().out and asyncio.run(state()) is True
+
+
+async def test_provider_requests_check_the_host_unless_the_client_is_replaced(  # type: ignore[no-untyped-def]
+    make_qauth,
+) -> None:
+    q = make_qauth(public_url="https://app.example.com")  # private providers not allowed
+    with pytest.raises(ValueError, match="public"):
+        await q.sso._json_request("GET", "https://localhost/.well-known/openid-configuration")

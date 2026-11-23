@@ -8,11 +8,14 @@ from __future__ import annotations
 import hmac
 from typing import TYPE_CHECKING, Any
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .audit import NO_CONTEXT
 from .config import RequestContext
 from .errors import AuthError, InvalidToken
+from .models import OidcClient
+from .tokens import hash_token
 
 if TYPE_CHECKING:
     from .app import Qauth
@@ -22,24 +25,38 @@ class Introspection:
     def __init__(self, q: Qauth) -> None:
         self.q = q
 
-    def enabled(self) -> bool:
-        return bool(self.q.config.introspection_secret)
-
     async def check_caller(
-        self, session: AsyncSession, presented: str, ctx: RequestContext = NO_CONTEXT
-    ) -> None:
-        """The product proves itself with the shared secret. Wrong guesses are throttled per
-        address, and a missing setting looks like a missing endpoint."""
+        self,
+        session: AsyncSession,
+        presented: str,
+        ctx: RequestContext = NO_CONTEXT,
+        *,
+        client_id: str | None = None,
+    ) -> str | None:
+        """The product proves itself with a secret. Either the instance-wide `introspection_secret`
+        (a trusted backend: sees every project), or, with `client_id`, that project's own client
+        secret (sees only that project). Returns the project's client_id for the second kind, so
+        `introspect` can limit the answer. Wrong guesses are throttled per address, and a missing
+        setting looks like a missing endpoint."""
         q, cfg = self.q, self.q.config
         secret = cfg.introspection_secret
-        if not secret:
+        if not secret and client_id is None:
             raise AuthError("not_available", status=404)
-        key = "introspect:" + q.keyed.hash(ctx.ip or "unknown")
+        key = "introspect:" + q.keyed.hash(ctx.ip_key)
         now = q.clock()
         if await q.stores.throttle.check(session, key, now) is not None:
             await session.commit()
             raise AuthError("rate_limited", status=429, retry_after=cfg.login_window)
-        if not hmac.compare_digest(presented.encode(), secret.encode()):
+        if client_id is not None:
+            client = (
+                await session.execute(select(OidcClient).where(OidcClient.client_id == client_id))
+            ).scalar_one_or_none()
+            stored = client.secret_hash if client and client.secret_hash else hash_token("none")
+            good = hmac.compare_digest(stored, hash_token(presented)) and bool(presented)
+            ok = good and client is not None and client.enabled and client.secret_hash is not None
+        else:
+            ok = bool(secret) and hmac.compare_digest(presented.encode(), (secret or "").encode())
+        if not ok:
             await q.stores.throttle.fail(
                 session,
                 key,
@@ -50,18 +67,33 @@ class Introspection:
             )
             await session.commit()
             raise InvalidToken()
+        return client_id
 
     async def introspect(
-        self, session: AsyncSession, token: str, ctx: RequestContext = NO_CONTEXT
+        self,
+        session: AsyncSession,
+        token: str,
+        ctx: RequestContext = NO_CONTEXT,
+        *,
+        project: str | None = None,
     ) -> dict[str, Any]:
         """`{"active": false}` for anything not valid right now (expired, revoked, disabled
         owner, wrong type, garbage), and never any reason why. For a valid token: who, which
-        session, and the roles they hold."""
+        session, and the roles they hold. A project caller (`project`) is told about members of
+        that project only, and sees only the roles given in that project."""
         try:
             principal = await self.q.authenticate(session, token, ctx=ctx)
         except InvalidToken:
             return {"active": False}
+        if project is not None and not await self.q.projects.is_member(
+            session, principal.user_id, project
+        ):
+            return {"active": False}  # not their person: no answer that tells them apart
         assignments = await self.q.rbac.list_assignments(session, user_id=principal.user_id)
+        if project is not None:
+            assignments = [
+                a for a in assignments if (a.scope_type, a.scope_id) == ("project", project)
+            ]
         user = await self.q.accounts.get(session, principal.user_id)
         answer: dict[str, Any] = {
             "active": True,

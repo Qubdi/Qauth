@@ -6,7 +6,7 @@ from sqlalchemy import select
 from http_helpers import PW, Factory, bearer, bootstrap, build, make_user, signed_in
 from qauth import Scope
 from qauth.errors import AuthError, Conflict, Forbidden, NotFound
-from qauth.models import AuditLog, RoleAssignment
+from qauth.models import AuditLog, CustomRole, RoleAssignment
 
 W1 = Scope("workspace", "w1")
 
@@ -40,6 +40,22 @@ async def test_a_custom_role_grants_what_it_lists(qa, session_factory: Factory) 
         await qa.rbac.assign(s, user.id, "triager", W1)
         assert await qa.rbac.can(s, principal, "qplan.issue.delete", W1)
         assert not await qa.rbac.can(s, principal, "qplan.project.delete", W1)
+
+
+async def test_a_cut_made_by_another_process_is_seen_by_permission_checks(  # type: ignore[no-untyped-def]
+    qa, session_factory: Factory
+) -> None:
+    async with session_factory() as s:
+        user, principal = await person(qa, s)
+        await qa.rbac.create_role(s, "triager", ["qplan.issue.delete"])
+        await qa.rbac.assign(s, user.id, "triager", W1)
+        assert await qa.rbac.can(s, principal, "qplan.issue.delete", W1)
+        row = await s.get(CustomRole, "triager")  # another process cuts the permission
+        row.permissions = []
+        await s.commit()
+        assert await qa.rbac.can(s, principal, "qplan.issue.delete", W1)  # inside the interval
+        qa.rbac._custom_loaded = float("-inf")  # the interval has passed
+        assert not await qa.rbac.can(s, principal, "qplan.issue.delete", W1)
 
 
 async def test_creation_rules(qa, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
@@ -209,3 +225,15 @@ async def test_role_admin_over_http(q, session_factory: Factory) -> None:  # typ
         assert (
             await c.delete("/auth/admin/roles/triager", headers=bearer(admin))
         ).status_code == 404
+
+
+async def test_forcing_a_role_away_needs_holding_what_it_gives(qa, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        holder, _ = await person(qa, s)
+        _, clerk = await person(qa, s, email="clerk@example.com")  # holds nothing
+        await qa.rbac.create_role(s, "triager", ["qplan.issue.create"])
+        await qa.rbac.assign(s, holder.id, "triager", W1)
+        with pytest.raises(Forbidden):
+            await qa.rbac.delete_role(s, "triager", force=True, granter=clerk)
+        assert qa.registry.has_role("triager")
+        assert await qa.rbac.delete_role(s, "triager", force=True) == 1  # the library caller

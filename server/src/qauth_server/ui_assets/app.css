@@ -9,7 +9,7 @@
   --text: light-dark(#14171f, #eceff6);
   --muted: light-dark(#566074, #a2acbd);
   --border: light-dark(#dde1ec, #2b3240);
-  --border-strong: light-dark(#bfc6d6, #424b5e);
+  --border-strong: light-dark(#80899f, #68738a);  /* 3:1 against the page and card colours (WCAG 1.4.11) */
   --accent: light-dark(#4338ca, #a5a9ff);
   --accent-hover: light-dark(#3730a3, #c0c3ff);
   --accent-soft: light-dark(#eceafd, #23264a);
@@ -32,7 +32,7 @@
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0; min-height: 100dvh; background: var(--bg); color: var(--text);
-  font: 15px/1.55 var(--font); -webkit-font-smoothing: antialiased;
+  font: .9375rem/1.55 var(--font);  /* 15px at the default size, and follows the reader's text size setting */ -webkit-font-smoothing: antialiased;
   background-image: radial-gradient(60rem 28rem at 50% -12rem, var(--accent-soft), transparent);
   background-repeat: no-repeat;
 }
@@ -40,6 +40,7 @@ body {
 a { color: var(--accent); text-underline-offset: 2px; }
 a:hover { color: var(--accent-hover); }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }  /* visually hidden, still read aloud */
 .skip { position: fixed; top: 0; left: -999px; }  /* fixed: never adds scrollable area (Firefox counted the hidden live region) */
 .skip:focus { left: 8px; top: 8px; background: var(--surface); padding: 8px 12px; z-index: 20; border-radius: var(--radius-sm); box-shadow: var(--shadow-lg); }
 
@@ -80,17 +81,6 @@ p { margin: 0 0 12px; }
 .auth-card .button { width: 100%; margin-top: 4px; }
 .auth-card form > p:has(> button.primary:only-child) button { width: 100%; }
 
-ul.tabs {
-  display: flex; gap: 2px; flex-wrap: wrap; margin: 0 0 22px; padding: 0; list-style: none;
-  border-bottom: 1px solid var(--border);
-}
-ul.tabs a {
-  display: block; padding: 9px 14px; margin-bottom: -1px; text-decoration: none; color: var(--muted); font-weight: 500;
-  border-bottom: 2px solid transparent; border-radius: var(--radius-sm) var(--radius-sm) 0 0;
-}
-ul.tabs a:hover { color: var(--text); background: var(--surface-2); }
-ul.tabs a[aria-current="page"] { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
-
 /* ---- cards ---- */
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; margin: 0 0 16px; box-shadow: var(--shadow); }
 .card > :last-child { margin-bottom: 0; }
@@ -107,7 +97,7 @@ textarea { min-height: 88px; resize: vertical; }
 input:focus-visible, select:focus-visible, textarea:focus-visible {
   outline: none; box-shadow: none; border-color: color-mix(in srgb, var(--text) 60%, var(--border-strong));  /* no glow: just a darker edge, so keyboard users can still see where they are */
 }
-input::placeholder, textarea::placeholder { color: var(--muted); opacity: .8; }
+input::placeholder, textarea::placeholder { color: var(--muted); }
 input[type="checkbox"], input[type="radio"] { width: 1.05rem; height: 1.05rem; min-height: 0; padding: 0; margin-right: 8px; vertical-align: -3px; }
 label:has(> input[type="checkbox"]), label:has(> input[type="radio"]) { display: flex; align-items: center; font-weight: 500; margin: 8px 0; }
 fieldset { border: 1px solid var(--border); border-radius: var(--radius); margin: 14px 0; padding: 6px 14px 10px; background: var(--surface-2); }
@@ -226,7 +216,6 @@ label.choice .hint { margin: 0; }
 .subform { margin-top: 14px; padding: 14px 16px; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); }
 .subform h3 { margin-top: 0; }
 .card.tone { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 25%, var(--border)); box-shadow: none; }
-p.back { margin: 0 0 12px; font-size: .9rem; }
 
 /* ---- avatars, stats, profile, checklist ---- */
 .avatar {
@@ -335,8 +324,49 @@ dialog form > .row, dialog .row:last-child { margin-top: 18px; }
 dialog .row { gap: 8px; }
 dialog .row button { flex: 0 0 auto; }
 dialog .msg { margin: 0 0 12px; }
-select { max-width: 100%; text-overflow: ellipsis; }
+
+/* ---- dropdowns ----
+   Closed state: one look in every browser (own chevron, same height and edge as the other fields).
+   Open list: where the browser supports customizable selects, it is styled to match the account menu; elsewhere the
+   system list is used, which is always correct for keyboards, touch and screen readers. */
+select {
+  max-width: 100%; text-overflow: ellipsis; cursor: pointer; appearance: none; -webkit-appearance: none;
+  padding-right: 38px;
+  background-color: var(--surface);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 19px) 50%, calc(100% - 13px) 50%;
+  background-size: 6px 6px, 6px 6px;
+  background-repeat: no-repeat;
+}
+select:hover:not(:disabled) { border-color: var(--muted); }
+select:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+select:disabled { opacity: .6; cursor: not-allowed; }
 select option, select optgroup { background: var(--surface); color: var(--text); }
+@supports (appearance: base-select) {
+  select, ::picker(select) { appearance: base-select; }
+  select::picker-icon {
+    content: ""; width: 7px; height: 7px; margin-right: 3px;
+    border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: translateY(-2px) rotate(45deg);
+    transition: transform .15s;
+  }
+  select:open::picker-icon { transform: translateY(1px) rotate(225deg); }
+  select { background-image: none; padding-right: 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  ::picker(select) {
+    margin-top: 6px; padding: 6px; max-height: min(60dvh, 360px); background: var(--surface); color: var(--text);
+    border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-lg);
+  }
+  select option {
+    display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: var(--radius-sm);
+    font-weight: 500; cursor: pointer; background: transparent;
+  }
+  select option:hover, select option:focus-visible { background: var(--surface-2); outline: none; }
+  select option:checked { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  select option::checkmark { content: ""; order: 1; margin-left: auto; width: 5px; height: 10px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg) translate(-2px, -1px); }
+  select option:disabled { opacity: .5; cursor: not-allowed; }
+}
+@media (forced-colors: active) { select { background-image: none; } }
 @media (max-width: 640px) {
   dialog { padding: 20px; }
   dialog .row button { flex: 1 1 100%; }              /* full-width buttons that never wrap under each other */
@@ -363,7 +393,7 @@ select option, select optgroup { background: var(--surface); color: var(--text);
 .hero-panel .mark { width: 34px; height: 34px; border-radius: 10px; background: #fff url(/_ui/logo.svg) center / 84% no-repeat; box-shadow: 0 2px 10px rgb(0 0 0 / .25); }
 .hero-title { font-size: clamp(1.8rem, 3vw, 2.6rem); line-height: 1.15; font-weight: 700; letter-spacing: -.02em; margin: 0 0 24px; max-width: 16ch; }
 .hero-copy ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
-.hero-copy li { display: flex; align-items: center; gap: 12px; font-size: 1rem; opacity: .92; }
+.hero-copy li { display: flex; align-items: center; gap: 12px; font-size: 1rem; }
 .hero-copy .icon { flex: none; width: 22px; height: 22px; padding: 3px; border-radius: 50%; background: rgb(255 255 255 / .2); }
 .hero-main { display: grid; place-items: center; padding: 32px 24px; }
 .hero-box { width: 100%; max-width: 400px; }
@@ -408,3 +438,22 @@ select option, select optgroup { background: var(--surface); color: var(--text);
 .back-link:hover { background: var(--surface-2); color: var(--text); }
 .back-link .icon { width: 16px; height: 16px; }
 .menu .side-label { display: block; }
+
+/* ---- alignment fixes (frontend scan) ---- */
+label.choice, .choices > label.choice { margin: 0; font-weight: 400; }        /* beat the checkbox/radio label rule, so the cards sit 8px apart */
+.choices + p, .choices + button { margin-top: 14px; }
+a.chip { display: inline-flex; align-items: center; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); text-decoration: none; font-weight: 600; }
+a.chip[aria-current="page"] { color: var(--accent-text); }
+a.chip:hover { color: var(--accent); }
+a.chip[aria-current="page"]:hover { color: var(--accent-text); }
+.row > div:has(> button:only-child) { min-width: 0; }                          /* a lone button is as wide as it is, not 12rem */
+.meter-row { display: grid; grid-template-columns: minmax(80px, 1fr) minmax(9rem, auto); gap: 4px 14px; }
+.meter-row progress { width: 100%; max-width: none; flex: none; }
+.report-head + .stats, .report-head + .stats-wrap { margin-top: 14px; }
+.card > h2 + .badge, .card > h2 + p > .badge:first-child { margin-top: 2px; }
+.card > .hint + .empty { margin-top: 10px; }
+input[type="checkbox"], input[type="radio"] { margin-left: 0; }                /* the browser's own 4px left margin pushed boxes off the text edge */
+ol.steps li { align-content: start; }                                          /* number and title start at the same height in every card */
+.empty { margin-bottom: 16px; }
+.card .empty, .card > .empty:last-child { margin-bottom: 0; }
+.card > .hint + .empty, .card > h2 + .empty { margin-bottom: 14px; }

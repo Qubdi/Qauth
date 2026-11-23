@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from starlette.types import ASGIApp
 
 from qauth import Qauth
 from qauth.fastapi import AuthKit
@@ -49,8 +50,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await workers.stop()
         await engine.dispose()
 
-    app = FastAPI(title="qauth", lifespan=lifespan, docs_url=None, redoc_url=None)
-    app.add_middleware(SecurityHeadersMiddleware, hsts=settings.cookie_secure)
+    app = FastAPI(
+        title="qauth", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
+    )
+    # outermost, so that Starlette's own 500 answer carries the security headers too
+    build = app.build_middleware_stack
+
+    def build_with_headers() -> ASGIApp:
+        return SecurityHeadersMiddleware(build(), hsts=settings.cookie_secure)
+
+    app.build_middleware_stack = build_with_headers  # type: ignore[method-assign]
     kit.install(app)
     if settings.ui:
         from .ui import install_ui

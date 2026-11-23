@@ -10,9 +10,11 @@ There are no refresh tokens: a product opens its own session after verifying the
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
+import logging
 import re
 import secrets
 import uuid
@@ -21,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode, urlsplit
 
 import httpx
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,6 +35,7 @@ from .errors import AuthError, Conflict, InvalidToken, NotFound
 from .models import (
     AuthSession,
     InstanceSetting,
+    Invitation,
     OidcClient,
     OidcGrant,
     ProjectMember,
@@ -40,12 +43,13 @@ from .models import (
     RoleAssignment,
     User,
 )
-from .sinks import ensure_public_host
+from .sinks import ensure_public_host, pin_address
 from .tokens import hash_token, new_opaque_token
 
 if TYPE_CHECKING:
     from .app import Qauth
 
+log = logging.getLogger(__name__)
 SCOPES = ("openid", "profile", "email", "roles")
 BACKCHANNEL_EVENT = "http://schemas.openid.net/event/backchannel-logout"
 _VERIFIER = re.compile(r"[A-Za-z0-9\-._~]{43,128}")
@@ -84,6 +88,7 @@ def valid_redirect_uri(uri: str) -> bool:
 class OidcProvider:
     def __init__(self, q: Qauth) -> None:
         self.q = q
+        self._notices: set[asyncio.Task[None]] = set()
         q.events.on("session.revoked", self._on_session_revoked)
 
     def enabled(self) -> bool:
@@ -173,7 +178,11 @@ class OidcProvider:
             raise NotFound("client_not_found")
         secret = None
         if redirect_uris is not None:
-            if not redirect_uris or not all(valid_redirect_uri(u) for u in redirect_uris):
+            if (
+                not redirect_uris
+                or len(redirect_uris) > 10
+                or not all(valid_redirect_uri(u) for u in redirect_uris)
+            ):
                 raise AuthError("invalid_redirect_uri", status=422)
             client.redirect_uris = list(redirect_uris)
         if enabled is not None:
@@ -206,6 +215,12 @@ class OidcProvider:
         client = await self._client(session, client_id, lock=True)
         if client is None:
             raise NotFound("client_not_found")
+        # an open invitation to the project can no longer be redeemed (the member row needs it)
+        await session.execute(
+            update(Invitation)
+            .where(Invitation.project == client_id, Invitation.revoked_at.is_(None))
+            .values(revoked_at=self.q.clock())
+        )
         await session.execute(delete(OidcGrant).where(OidcGrant.client_id == client_id))
         await session.execute(delete(ProjectMember).where(ProjectMember.client_id == client_id))
         await session.execute(delete(ProjectMfa).where(ProjectMfa.client_id == client_id))
@@ -297,6 +312,9 @@ class OidcProvider:
             sep = "&" if "?" in redirect_uri else "?"
             return AuthorizeResult("redirect", f"{redirect_uri}{sep}{urlencode(query)}")
 
+        if len(state or "") > 255 or len(params.get("nonce") or "") > 255:
+            state = None  # not echoed back: it is the oversize part
+            return back("invalid_request", "state and nonce are limited to 255 characters")
         if params.get("response_type") != "code":
             return back("unsupported_response_type")
         challenge = params.get("code_challenge", "")
@@ -371,15 +389,19 @@ class OidcProvider:
         ctx: RequestContext,
         error: OidcError,
     ) -> OidcError:
-        self.q.audit.write(
-            session,
-            Events.OIDC_FAILED,
-            outcome="failure",
-            ctx=ctx,
-            target_type="oidc_client",
-            target_id=client_id[:64],
-            details={"reason": reason},
-        )
+        verdict = await self.q.unauthenticated_failure(session, "oidc", ctx)
+        if verdict is not None:
+            self.q.audit.write(
+                session,
+                Events.OIDC_FAILED,
+                outcome="failure",
+                ctx=ctx,
+                target_type="oidc_client",
+                target_id=client_id[:64],
+                details={
+                    "reason": reason if verdict == "record" else "further_failures_not_recorded"
+                },
+            )
         await session.commit()
         return error
 
@@ -463,7 +485,12 @@ class OidcProvider:
             sub=str(user.id),
             typ="oidc_access",
             ttl=600,
-            claims={"aud": client.client_id, "scope": " ".join(scope), "iss": issuer},
+            claims={
+                "aud": client.client_id,
+                "scope": " ".join(scope),
+                "iss": issuer,
+                "sid": claims["sid"],  # lets userinfo notice a revoked session
+            },
         )
         try:
             async with session.begin_nested():
@@ -517,6 +544,18 @@ class OidcProvider:
         user = await session.get(User, uuid.UUID(claims["sub"]))
         if user is None or user.status != "active":
             raise InvalidToken()
+        # the token outlives neither the sign-in it came from nor the person's place in the project
+        if claims.get("sid"):
+            sess = await session.get(AuthSession, uuid.UUID(claims["sid"]))
+            if sess is None or sess.revoked_at is not None:
+                raise InvalidToken()
+        client = await self._client(session, str(claims.get("aud", "")))
+        if client is None or not client.enabled:
+            raise InvalidToken()
+        if self.q.projects.normalized(client.policy)["access"] == "members" and not (
+            await self.q.projects.is_member(session, user.id, client.client_id)
+        ):
+            raise InvalidToken()
         scope = str(claims.get("scope", "")).split()
         out: dict[str, Any] = {"sub": str(user.id)}
         if "email" in scope:
@@ -532,9 +571,33 @@ class OidcProvider:
     async def _on_session_revoked(
         self, session_ids: list[uuid.UUID], user_id: uuid.UUID, reason: str
     ) -> None:
-        """A session ended here: tell every product that signed in through it (best effort)."""
+        """A session ended here (the revocation is already saved): tell every product that signed
+        in through it, in the background and as best effort, so a slow product never holds up
+        the request. The task is kept referenced until it ends; `wait_for_logout_notices` lets
+        a test or a shutdown wait for it."""
         if not self.enabled() or self.q.session_factory is None:
             return
+        task = asyncio.create_task(self._deliver_logout_notices(session_ids, user_id, reason))
+        self._notices.add(task)
+        task.add_done_callback(self._notices.discard)
+
+    async def wait_for_logout_notices(self) -> None:
+        """Wait until every logout notice started so far has been tried."""
+        while self._notices:
+            await asyncio.gather(*list(self._notices), return_exceptions=True)
+
+    async def _deliver_logout_notices(
+        self, session_ids: list[uuid.UUID], user_id: uuid.UUID, reason: str
+    ) -> None:
+        try:
+            await self._send_logout_notices(session_ids, user_id, reason)
+        except Exception:
+            log.exception("back-channel logout delivery failed")
+
+    async def _send_logout_notices(
+        self, session_ids: list[uuid.UUID], user_id: uuid.UUID, reason: str
+    ) -> None:
+        assert self.q.session_factory is not None
         async with self.q.session_factory() as session:
             rows = (
                 await session.execute(
@@ -549,9 +612,9 @@ class OidcProvider:
             if not rows:
                 return
             ring = await self.q.keys.ring(session)
-            for grant, client in rows:
-                now = int(self.q.clock().timestamp())
-                token = self._sign(
+            now = int(self.q.clock().timestamp())
+            tokens = [
+                self._sign(
                     ring,
                     {
                         "iss": self.q.oidc_issuer,
@@ -563,7 +626,16 @@ class OidcProvider:
                         "events": {BACKCHANNEL_EVENT: {}},
                     },
                 )
-                ok = await self._send_logout(client.backchannel_logout_uri or "", token)
+                for grant, client in rows
+            ]
+            # all clients at once, so one that is down costs the timeout once, not once each
+            sent = await asyncio.gather(
+                *(
+                    self._send_logout(client.backchannel_logout_uri or "", token)
+                    for (_, client), token in zip(rows, tokens, strict=True)
+                )
+            )
+            for (_, client), ok in zip(rows, sent, strict=True):
                 self.q.audit.write(
                     session,
                     Events.OIDC_LOGOUT_SENT,
@@ -577,7 +649,12 @@ class OidcProvider:
     async def _send_logout(self, url: str, token: str) -> bool:
         try:
             host = urlsplit(url).hostname or ""
-            await ensure_public_host(host, allow_private=self.q.config.allow_private_webhooks)
+            addresses = await ensure_public_host(
+                host, allow_private=self.q.config.allow_private_webhooks
+            )
+            target, headers, extensions = url, {}, {}
+            if not self.q.oidc_http:  # an injected client is the caller's own transport
+                target, headers, extensions = pin_address(url, addresses)
             client = (
                 self.q.oidc_http()
                 if self.q.oidc_http
@@ -585,7 +662,12 @@ class OidcProvider:
             )
             try:
                 response = await client.post(
-                    url, data={"logout_token": token}, timeout=5.0, follow_redirects=False
+                    target,
+                    data={"logout_token": token},
+                    headers=headers,
+                    timeout=5.0,
+                    follow_redirects=False,
+                    extensions=extensions,
                 )
             finally:
                 await client.aclose()

@@ -17,6 +17,7 @@ import secrets
 from typing import TYPE_CHECKING
 
 import pyotp
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .audit import NO_CONTEXT, Actor, Events
@@ -34,6 +35,7 @@ if TYPE_CHECKING:
 
 DIGITS, INTERVAL, DRIFT_STEPS, RECOVERY_CODES = 6, 30, 1, 8
 _NORMALIZE = re.compile(r"[\s-]")
+_CODE = re.compile(r"[0-9]{6}")  # ASCII digits only (str.isdigit accepts others)
 
 
 def _hash(code: str) -> str:
@@ -73,7 +75,7 @@ class ProjectMfaService:
 
     def _match(self, secret: str, code: str) -> int | None:
         code = _NORMALIZE.sub("", code)
-        if not (code.isdigit() and len(code) == DIGITS):
+        if not _CODE.fullmatch(code):
             return None
         totp = pyotp.TOTP(secret, digits=DIGITS, interval=INTERVAL)
         now = int(self.q.clock().timestamp())
@@ -232,7 +234,7 @@ class ProjectMfaService:
         await self._guard(session, user, client_id)
         method: str | None = None
         normalized = _NORMALIZE.sub("", code)
-        if normalized.isdigit() and len(normalized) == DIGITS:
+        if _CODE.fullmatch(normalized):
             step = self._match(self.q.box.decrypt(row.secret_enc), normalized)
             if step is not None and step > row.last_step:
                 claimed = await self.q.stores.ephemeral.claim(
@@ -318,5 +320,23 @@ class ProjectMfaService:
             target_id=client_id,
             details={"action": "reset", "user_id": str(user_id)},
         )
+        # sessions that passed this project's second step with the old authenticator lose that proof
+        for sess in (
+            await session.execute(
+                select(AuthSession).where(
+                    AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None)
+                )
+            )
+        ).scalars():
+            if client_id in (sess.proofs or []):
+                sess.proofs = [p for p in sess.proofs if p != client_id]
+        user = await session.get(User, user_id)
+        if user is not None:
+            self.q.recovery.alert(
+                session,
+                user,
+                "Two-step verification for a project was reset",
+                "An administrator removed your authenticator for one of the projects you use.",
+            )
         await session.commit()
         return True

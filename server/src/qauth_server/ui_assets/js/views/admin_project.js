@@ -9,8 +9,9 @@ import { action, state, withStepUp } from "../shell.js";
 const v = (id) => document.getElementById(id)?.value ?? "";
 
 /** A group of radio buttons; `current` is the saved value. Returns the element and a reader. */
+const GROUP_NAMES = { mfa: "Two-step verification", sso: "Single sign-on", email: "Email", access: "Who can open this project", "dflt-mfa": "Default two-step verification", "signup-mode": "Who can create an account" };
 export function choices(name, current, options) {
-  const box = h("div", { class: "choices", role: "radiogroup" }, options.map(([value, title, text, extra]) =>
+  const box = h("div", { class: "choices", role: "radiogroup", "aria-label": GROUP_NAMES[name] || name }, options.map(([value, title, text, extra]) =>
     h("label", { class: "choice" },
       h("input", { type: "radio", name, value, checked: value === current }),
       h("span", {}, h("strong", {}, title), text ? h("span", { class: "hint" }, text) : null, extra || null))));
@@ -117,8 +118,8 @@ export async function projectView(body, box, clientId, notice, part = "settings"
             h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api(`/admin/projects/${clientId}/members/${m.user_id}`, { method: "DELETE" })); drawPeople(); }) }, "Remove")))))))) : h("p", { class: "empty" }, "Nobody belongs to this project yet."),
       h("form", { class: "subform", onsubmit: action(out, async () => {
         await withStepUp(() => api(`/admin/projects/${clientId}/members`, { method: "POST", body: { email: v("mem-email").trim(), role: v("mem-role") || null } }));
-        mount(out, message("ok", "Added."));
-        drawPeople();
+        await drawPeople();
+        mount(out, message("ok", "Done. If that email belongs to an account, the person is now listed."));
       }) }, h("h3", {}, "Add a person"),
       h("div", { class: "grid-2" }, field("mem-email", "Their email (they need an account here)", { type: "email", required: true }),
         h("div", {}, h("label", { for: "mem-role" }, "Role in this project"), h("select", { id: "mem-role" }, h("option", { value: "" }, "No role"), roles.map((r) => h("option", { value: r }, r))))),
@@ -133,7 +134,7 @@ export async function projectView(body, box, clientId, notice, part = "settings"
       await redraw("Access saved.");
     }) }, "Save access")),
     peopleBox);
-  if (part === "people") drawPeople().catch(() => {});
+  if (part === "people") drawPeople().catch((err) => mount(out, message("error", err instanceof ApiError ? explain(err) : "Could not load the people list.")));
 
   if (notice) mount(out, message("ok", notice));
   if (part === "people") { mount(body, out, peopleCard); return; }

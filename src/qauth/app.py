@@ -89,6 +89,7 @@ class Qauth:
         )
         # set by the HTTP layer: where this instance lives as an OIDC issuer, how to open a session
         # outside a request (for logout notices), and (tests) how to reach clients
+        self.auth_prefix = "/auth"  # the web kit sets the prefix it is mounted at
         self.oidc_issuer = (config.public_url or "").rstrip("/") + "/auth/oidc"
         self.session_factory: Any = None
         self.oidc_http: Any = None
@@ -147,6 +148,25 @@ class Qauth:
         if self.api_tokens.looks_like_token(bearer):
             return await self.api_tokens.authenticate(session, bearer, ctx=ctx)
         return await self.sessions.authenticate(session, bearer)
+
+    async def unauthenticated_failure(
+        self, session: AsyncSession, kind: str, ctx: RequestContext
+    ) -> str | None:
+        """For a failure anyone on the internet can cause (a bad callback, a bad token request):
+        how much to write to the audit log. Each address gets a budget per window, so a flood
+        cannot fill the table. Returns None (write nothing), "marker" (write one row saying
+        that more failures follow), or "record" (write the row as usual)."""
+        cfg = self.config
+        count = await self.stores.throttle.hit(
+            session,
+            f"auditfail:{kind}:{self.keyed.hash(ctx.ip_key)}",
+            window=cfg.login_window,
+            now=self.clock(),
+        )
+        budget = cfg.login_attempts * 6
+        if count <= budget:
+            return "record"
+        return "marker" if count == budget + 1 else None
 
     async def check_password(self, password: str, email: str = "") -> None:
         """The rules, then (when switched on) the breached-password check. Raises WeakPassword

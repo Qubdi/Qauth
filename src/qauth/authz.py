@@ -49,7 +49,7 @@ def _pairs(scope: Scope, parents: Iterable[Scope]) -> set[tuple[str, str]]:
     }
 
 
-CUSTOM_ROLE_REFRESH = 30.0  # seconds before a process re-reads admin-defined roles
+CUSTOM_ROLE_REFRESH = 10.0  # seconds before a process re-reads admin-defined roles
 _ROLE_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 
@@ -66,7 +66,7 @@ class Rbac:
         self._custom_loaded = time.monotonic()
 
     async def sync_roles(self, session: AsyncSession) -> None:
-        """Pick up roles created or changed by another process (at most every 30 s); changes made
+        """Pick up roles created or changed by another process (at most every 10 s); changes made
         by this process apply at once."""
         if time.monotonic() - self._custom_loaded > CUSTOM_ROLE_REFRESH:
             await self.load_custom_roles(session)
@@ -185,6 +185,7 @@ class Rbac:
         name: str,
         *,
         force: bool = False,
+        granter: Principal | None = None,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> int:
@@ -206,6 +207,15 @@ class Rbac:
             await session.commit()
             raise Conflict("role_in_use", holders=len(holders))
         affected = [(h.user_id, h.scope_type, h.scope_id) for h in holders]
+        if force and holders and granter is not None:
+            # stripping a role from people at every scope is revoking it there: the caller must
+            # hold what the role gives at each of those scopes
+            for scope_type, scope_id in {(a[1], a[2]) for a in affected}:
+                if not await self._may_grant(
+                    session, granter, name, Scope(scope_type, scope_id), ()
+                ):
+                    await session.commit()
+                    raise Forbidden("cannot_grant_more_than_you_hold")
         await session.execute(delete(RoleAssignment).where(RoleAssignment.role == name))
         await session.delete(row)
         q.audit.write(
@@ -259,6 +269,7 @@ class Rbac:
         """Permission patterns the person's roles grant at `scope` (what a UI can show)."""
         if principal.is_admin:
             return frozenset({"*"})
+        await self.sync_roles(session)
         roles = await self.roles_in(session, principal.user_id, scope, parents)
         return frozenset(p for r in roles for p in self.q.registry.role_patterns(r))
 
@@ -279,6 +290,7 @@ class Rbac:
             raise RegistryError(f"unknown permission {permission!r}")
         if principal.restricted and not allow_restricted:
             return False
+        await self.sync_roles(session)  # a role cut made by another process shows up within 10 s
         if principal.kind == "token":
             if principal.scopes is None or not matches(principal.scopes, permission):
                 return False
@@ -290,6 +302,38 @@ class Rbac:
             return True
         roles = await self.roles_in(session, principal.user_id, scope, parents)
         return self.q.registry.role_grants(roles, permission)
+
+    async def can_many(
+        self,
+        session: AsyncSession,
+        principal: Principal,
+        permission: str,
+        scopes: Sequence[Scope],
+    ) -> dict[Scope, bool]:
+        """`can` for a person at several scopes with one query (a list screen). Scopes have no
+        parents here; instance-wide roles count, as in `can`."""
+        if not self.q.registry.is_known(permission):
+            raise RegistryError(f"unknown permission {permission!r}")
+        if principal.kind == "token":
+            return {s: await self.can(session, principal, permission, s) for s in scopes}
+        if principal.restricted:
+            return dict.fromkeys(scopes, False)
+        if principal.is_admin:
+            return dict.fromkeys(scopes, True)
+        await self.sync_roles(session)
+        rows = await session.execute(
+            select(RoleAssignment.role, RoleAssignment.scope_type, RoleAssignment.scope_id).where(
+                RoleAssignment.user_id == principal.user_id
+            )
+        )
+        held: dict[tuple[str, str], set[str]] = {}
+        for role, st, sid in rows.all():
+            held.setdefault((st, sid), set()).add(role)
+        everywhere = held.get((INSTANCE.type, INSTANCE.id), set())
+        return {
+            s: self.q.registry.role_grants(everywhere | held.get((s.type, s.id), set()), permission)
+            for s in scopes
+        }
 
     async def require(
         self,

@@ -9,19 +9,22 @@ never blocks or fails a request.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import smtplib
+import socket
 import ssl
 from dataclasses import dataclass
 from datetime import timedelta
 from email.message import EmailMessage
 from typing import TYPE_CHECKING, Any, Protocol
 
-from sqlalchemy import delete, select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
+from .batching import delete_batched
 from .config import RequestContext
-from .errors import AuthError
+from .errors import AuthError, Conflict
 from .models import InstanceSetting, OutboxMessage
 
 if TYPE_CHECKING:
@@ -29,6 +32,10 @@ if TYPE_CHECKING:
 
 SETTING = "smtp"
 SECURITY_MODES = ("starttls", "ssl", "none")
+# A project's own SMTP server may only be on a mail port: the settings are written by project
+# admins, and any port would turn "send a test mail" into a way to probe the network.
+PROJECT_SMTP_PORTS = frozenset({25, 465, 587, 2525})
+PENDING_TTL = timedelta(days=2)  # an unsent message (a reset link, say) is dropped after this
 
 
 @dataclass(frozen=True)
@@ -54,22 +61,54 @@ class SmtpMailer:
         password: str = "",
         security: str = "starttls",
         timeout: float = 10.0,
+        require_public: bool = False,
     ) -> None:
         self.host, self.port, self.sender = host, port, sender
+        self.require_public = require_public
         self.username, self.password = username, password
         self.security, self.timeout = security, timeout
+
+    def _addresses(self) -> list[str]:
+        """Resolve the server name once; the connection then goes to these addresses, so a
+        second DNS answer cannot redirect it (the name is kept for the TLS check)."""
+        try:
+            ipaddress.ip_address(self.host)
+            found = [self.host]
+        except ValueError:
+            if self.host.lower() in {"localhost", "localhost.localdomain"} and self.require_public:
+                raise OSError("the SMTP host is not a public address") from None
+            infos = socket.getaddrinfo(self.host, self.port, type=socket.SOCK_STREAM)
+            found = list(dict.fromkeys(str(info[4][0]) for info in infos))
+        if self.require_public and not all(ipaddress.ip_address(a).is_global for a in found):
+            raise OSError("the SMTP host is not a public address")
+        return found
+
+    def _connect(self, context: ssl.SSLContext) -> smtplib.SMTP:
+        last: OSError = OSError("no address for the SMTP host")
+        for address in self._addresses():
+            client: smtplib.SMTP = (
+                smtplib.SMTP_SSL(timeout=self.timeout, context=context)
+                if self.security == "ssl"
+                else smtplib.SMTP(timeout=self.timeout)
+            )
+            client._host = self.host  # server name for the TLS check, whatever address we dial
+            try:
+                client.connect(address, self.port)
+            except OSError as exc:
+                last = exc
+                client.close()
+                continue
+            return client
+        raise last
 
     def _send_blocking(self, mail: Mail) -> None:
         message = EmailMessage()  # the stdlib class rejects header injection (newlines)
         message["From"], message["To"], message["Subject"] = self.sender, mail.to, mail.subject
         message.set_content(mail.body)
+        if self.username and self.security == "none":
+            raise ValueError("refusing to send an SMTP password without encryption")
         context = ssl.create_default_context()
-        if self.security == "ssl":
-            client: smtplib.SMTP = smtplib.SMTP_SSL(
-                self.host, self.port, timeout=self.timeout, context=context
-            )
-        else:
-            client = smtplib.SMTP(self.host, self.port, timeout=self.timeout)
+        client = self._connect(context)
         with client:
             if self.security == "starttls":
                 client.starttls(context=context)
@@ -154,11 +193,29 @@ class EmailService:
             raise AuthError("invalid_smtp_settings", status=422)
         if "@" not in sender or "\n" in sender or "\r" in sender:
             raise AuthError("invalid_smtp_settings", status=422)
+        if security == "none" and username:  # the login would cross the network in clear text
+            raise AuthError("invalid_smtp_settings", status=422)
+        if key != SETTING and not self.q.config.allow_private_smtp:
+            # a project's own server: mail ports only, and not a name or address on our network
+            # (names are resolved again, and the address checked, whenever a connection is made)
+            name = host.strip().strip("[]").lower()
+            try:
+                private = not ipaddress.ip_address(name).is_global
+            except ValueError:
+                private = name in {"localhost", "localhost.localdomain"}
+            if port not in PROJECT_SMTP_PORTS or private:
+                raise AuthError("invalid_smtp_settings", status=422)
         previous = await self.settings(session, key) or {}
+        moved = (previous.get("host"), previous.get("port"), previous.get("username")) != (
+            host.strip(),
+            port,
+            username,
+        )
+        # a stored password is never carried to another server or login: it must be typed again
         password_enc = (
             self.q.box.encrypt(password)
             if password is not None
-            else previous.get("password_enc", "")
+            else ("" if moved else previous.get("password_enc", ""))
         )
         value = {
             "host": host.strip(),
@@ -192,6 +249,12 @@ class EmailService:
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> None:
+        if key == SETTING and (
+            self.q.config.require_verified_email
+            or (await self.q.signup.settings(session))["require_verified"]
+        ):
+            # turning email off would leave people who have not verified unable to ever do so
+            raise Conflict("verified_email_required")
         row = await session.get(InstanceSetting, key)
         if row is not None and row.value.get("enabled"):
             row.value = {**row.value, "enabled": False}
@@ -213,6 +276,7 @@ class EmailService:
             username=data.get("username", ""),
             password=password,
             security=data.get("security", "starttls"),
+            require_public=own and not self.q.config.allow_private_smtp,
         )
 
     async def send_test(
@@ -233,7 +297,10 @@ class EmailService:
         try:
             await mailer.send(Mail(to, "qauth test message", "Email delivery is working."))
         except Exception as exc:
-            raise AuthError("smtp_test_failed", status=502, reason=str(exc)[:200]) from exc
+            # a project's writers must not read what the server said (or which addresses were
+            # refused): that would show them what is reachable from here
+            reason = str(exc)[:200] if key == SETTING else type(exc).__name__
+            raise AuthError("smtp_test_failed", status=502, reason=reason) from exc
         row = await session.get(InstanceSetting, key)
         if row is not None:
             row.value = {**row.value, "enabled": True, "tested_at": self.q.clock().isoformat()}
@@ -303,6 +370,7 @@ class EmailService:
         for row in rows:
             if row.project and await self.q.projects.email_mode(session, row.project) == "off":
                 row.status, row.last_error = "failed", "email is off for this project"
+                row.body = ""
                 failed += 1
                 continue
             mailer = await mailer_for(row.project)
@@ -311,13 +379,14 @@ class EmailService:
             try:
                 await mailer.send(Mail(row.to_address, row.subject, row.body))
                 row.status, row.sent_at = "sent", self.q.clock()
+                row.body = ""  # the message may hold a reset link: keep it only until it is sent
                 sent += 1
             except Exception as exc:  # noqa: BLE001  (any mailer failure means "retry later")
                 row.attempts += 1
                 row.last_error = str(exc)[:500]
                 failed += 1
                 if row.attempts >= cfg.outbox_max_attempts:
-                    row.status = "failed"
+                    row.status, row.body = "failed", ""
                 else:
                     wait = min(60 * 2**row.attempts, 3600)
                     row.next_attempt_at = self.q.clock() + timedelta(seconds=wait)
@@ -325,14 +394,25 @@ class EmailService:
         return sent, failed
 
     async def purge(self, session: AsyncSession, keep_days: int = 30) -> int:
-        cutoff = self.q.clock() - timedelta(days=keep_days)
-        result = await session.execute(
-            delete(OutboxMessage).where(
-                OutboxMessage.status.in_(("sent", "failed")), OutboxMessage.created_at < cutoff
+        now = self.q.clock()
+        # a message that could not be sent for days is dropped, so its links do not linger
+        await session.execute(
+            update(OutboxMessage)
+            .where(
+                OutboxMessage.status == "pending",
+                OutboxMessage.created_at < now - PENDING_TTL,
             )
+            .values(status="failed", body="", last_error="expired before it could be sent")
         )
+        cutoff = now - timedelta(days=keep_days)
         await session.commit()
-        return int(result.rowcount or 0)  # type: ignore[attr-defined]
+        return await delete_batched(
+            session,
+            OutboxMessage,
+            OutboxMessage.id,
+            OutboxMessage.status.in_(("sent", "failed")),
+            OutboxMessage.created_at < cutoff,
+        )
 
     async def stats(self, session: AsyncSession) -> dict[str, int]:
         from sqlalchemy import func

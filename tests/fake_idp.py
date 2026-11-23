@@ -105,6 +105,7 @@ class FakeIdp:
             "aud": self.client_id,
             "sub": entry["sub"],
             "iat": int(self.now),
+            "auth_time": int(self.now),
             "exp": int(self.now) + 300,
             "nonce": entry["query"]["nonce"],
             "sid": entry.get("sid", f"idp-session-{entry['sub']}"),

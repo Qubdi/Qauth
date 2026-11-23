@@ -27,10 +27,21 @@ export type FetchLike = (
     headers?: Record<string, string>;
     body?: string;
     signal?: AbortSignal;
+    /** The client sets "error": an answer that redirects is a failure, never followed. */
+    redirect?: "error" | "follow" | "manual";
   },
 ) => Promise<{
   status: number;
-  headers: { get(name: string): string | null };
+  /** Optional: a minimal fetch stand-in without headers is accepted (no size announcement is then checked). */
+  headers?: { get(name: string): string | null };
+  /**
+   * Optional: the body as a stream (a real `Response` has one). When present it is read in pieces and
+   * refused past the size limit even if the answer announced no length; a stand-in without it is
+   * read with `json()`.
+   */
+  body?: {
+    getReader(): { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel(): Promise<unknown> | void };
+  } | null;
   json(): Promise<unknown>;
 }>;
 

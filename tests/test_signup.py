@@ -91,6 +91,17 @@ async def test_new_people_can_never_be_given_an_administration_role(c) -> None: 
         assert r.status_code == 422, role
 
 
+async def test_a_role_widened_after_it_was_chosen_does_not_reach_new_people(c) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(c)
+    admin = await signed_in(c)
+    c.q.registry.set_role("viewer", ["qplan.issue.create"])
+    assert (await admin_sets(c, admin, mode="open", role="viewer")).status_code == 200
+    c.q.registry.set_role("viewer", ["qplan.issue.create", "qauth.user.manage"])  # redefined later
+    assert (await c.post("/auth/register", json=join())).status_code == 201
+    async with c.factory() as s:
+        assert "viewer" not in (await s.execute(select(RoleAssignment.role))).scalars().all()
+
+
 async def test_an_invitation_does_not_work_once_sign_up_is_closed(c) -> None:  # type: ignore[no-untyped-def]
     await bootstrap(c)
     admin = await signed_in(c)
@@ -131,3 +142,28 @@ async def test_only_settings_managers_can_read_or_change_it(c) -> None:  # type:
         await c.put("/auth/admin/signup", headers=bearer(plain), json={"mode": "open"})
     ).status_code == 403
     assert (await c.get("/auth/admin/signup")).status_code == 401
+
+
+async def test_with_email_set_up_a_taken_address_gets_the_usual_answer(c) -> None:  # type: ignore[no-untyped-def]
+    from qauth.email import MemoryMailer
+
+    await bootstrap(c)
+    admin = await signed_in(c)
+    await admin_sets(c, admin, mode="open")
+    c.q.mailer = MemoryMailer()
+    first = await c.post("/auth/register", json=join("dup@example.com"))
+    assert first.status_code == 201
+    again = await c.post("/auth/register", json=join("dup@example.com", display_name="Other"))
+    assert again.status_code == 201  # same answer as for a new address, no email_taken
+    assert again.json()["id"] != first.json()["id"]  # a stand-in, nothing was stored
+    async with c.factory() as s:
+        users = (await s.execute(select(User).where(User.email == "dup@example.com"))).scalars()
+        assert len(list(users)) == 1
+        from qauth.models import OutboxMessage
+
+        notices = (
+            (await s.execute(select(OutboxMessage).where(OutboxMessage.to_address == "dup@example.com")))
+            .scalars()
+            .all()
+        )
+    assert any("tried to register" in m.subject for m in notices)

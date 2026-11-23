@@ -73,6 +73,8 @@ Content-Type: application/json
 {"token": "<access token or q_… API token>"}
 ```
 
+**One project, not the whole instance.** A product that is registered as a project (an OIDC client with a secret) can authenticate with `Authorization: Basic base64(client_id:client_secret)` instead. It then gets `{"active": false}` for anyone who is not a member of its project, and `roles` holds only the roles given in that project (scope `project`/<client_id>). Prefer this over the instance-wide secret for every product that is not part of the same trust boundary as qauth itself. Wrong credentials are throttled like a wrong shared secret.
+
 Answer for a valid token:
 
 ```json

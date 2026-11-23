@@ -12,9 +12,10 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .batching import delete_batched
 from .config import RequestContext
 from .crypto import KeyedHasher
 from .models import AuditLog
@@ -34,6 +35,7 @@ class Events:
     MFA_RESET = "mfa.reset"
     MFA_FAILED = "mfa.failed"
     RECOVERY_CODE_USED = "mfa.recovery_code_used"
+    RECOVERY_CODES_REGENERATED = "mfa.recovery_codes_regenerated"
     STEP_UP = "auth.step_up"
     BOOTSTRAP = "user.bootstrap"
     REGISTERED = "user.registered"
@@ -68,6 +70,8 @@ class Events:
     ROLE_DEFINED = "role.defined"
     ROLE_DELETED = "role.deleted"
     SINK_SETTINGS = "audit.sink_settings_changed"
+    SINK_TESTED = "audit.sink_tested"
+    SSO_TESTED = "sso.provider_tested"
     KEY_ROTATED = "key.rotated"
     ADMIN_CHANGED = "user.admin_changed"
     EMAIL_VERIFIED = "email.verified"
@@ -76,6 +80,7 @@ class Events:
     RESET_REQUESTED = "password.reset_requested"
     RESET_LINK_ISSUED = "password.reset_link_issued"
     USER_UPDATED = "user.updated"
+    DATA_EXPORTED = "data.exported"
 
 
 _HISTORY_EVENTS = (
@@ -92,6 +97,7 @@ _HISTORY_EVENTS = (
     Events.MFA_RESET,
     Events.MFA_FAILED,
     Events.RECOVERY_CODE_USED,
+    Events.RECOVERY_CODES_REGENERATED,
     Events.STEP_UP,
 )
 
@@ -146,8 +152,12 @@ NO_ACTOR = Actor()
 NO_CONTEXT = RequestContext()
 
 _SENSITIVE = re.compile(
-    r"pass|secret|token|code|hash|authorization|cookie|credential|key", re.IGNORECASE
+    r"pass|secret|token|code|hash|authorization|cookie|credential|key|otp|jti|signature|nonce"
+    r"|(^|_)sig(_|$)",
+    re.IGNORECASE,
 )
+# values that are credentials whatever their key is called: a JWT, a bearer header
+_SENSITIVE_VALUE = re.compile(r"eyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*|bearer\s+\S{8,}", re.IGNORECASE)
 _MAX_DETAILS_CHARS = 4000
 
 
@@ -160,9 +170,11 @@ def redact(value: Any) -> Any:
         }
     if isinstance(value, (list, tuple)):
         return [redact(v) for v in value]
-    if isinstance(value, (str, int, float, bool)) or value is None:
+    if isinstance(value, str):
+        return _SENSITIVE_VALUE.sub("[redacted]", value)
+    if isinstance(value, (int, float, bool)) or value is None:
         return value
-    return str(value)
+    return _SENSITIVE_VALUE.sub("[redacted]", str(value))
 
 
 class AuditWriter:
@@ -195,16 +207,16 @@ class AuditWriter:
             clean = {"truncated": True}
         row = AuditLog(
             occurred_at=self._clock(),
-            event=event,
-            outcome=outcome,
-            product=self._product,
-            scope_type=scope_type,
-            scope_id=scope_id,
-            actor_type=actor.type,
-            actor_id=actor.id,
-            actor_email=actor.email,
-            target_type=target_type,
-            target_id=target_id,
+            event=event[:64],
+            outcome=outcome[:16],
+            product=self._product[:32],
+            scope_type=scope_type[:64],
+            scope_id=scope_id[:128],
+            actor_type=actor.type[:16],
+            actor_id=actor.id[:64],
+            actor_email=actor.email[:320],
+            target_type=target_type[:32],
+            target_id=target_id[:64],
             ip=ctx.ip[:64],
             user_agent=ctx.user_agent[:400],
             request_id=ctx.request_id[:64],
@@ -225,10 +237,13 @@ class AuditWriter:
         scope_id: str | None = None,
         since: datetime | None = None,
         until: datetime | None = None,
+        project: str | None = None,
         before_id: int | None = None,
         limit: int = 100,
     ) -> list[AuditLog]:
-        """Newest first. Page with `before_id` (the smallest id of the previous page)."""
+        """Newest first. Page with `before_id` (the smallest id of the previous page). `project`
+        (a client_id) gives everything about that project: rows that target it, and role rows
+        whose scope is it (those target the person)."""
         stmt = select(AuditLog).order_by(AuditLog.id.desc()).limit(max(1, min(limit, 1000)))
         for column, value in (
             (AuditLog.event, event),
@@ -240,6 +255,13 @@ class AuditWriter:
         ):
             if value is not None:
                 stmt = stmt.where(column == value)
+        if project is not None:
+            stmt = stmt.where(
+                or_(
+                    AuditLog.target_id == project,
+                    and_(AuditLog.scope_type == "project", AuditLog.scope_id == project),
+                )
+            )
         if since is not None:
             stmt = stmt.where(AuditLog.occurred_at >= since)
         if until is not None:
@@ -278,6 +300,4 @@ class AuditWriter:
         """Maintenance job: delete rows older than the retention period. In production this runs
         under a separate database role, because the application role may only INSERT and SELECT."""
         cutoff = self._clock() - timedelta(days=retention_days)
-        result = await session.execute(delete(AuditLog).where(AuditLog.occurred_at < cutoff))
-        await session.commit()
-        return int(result.rowcount or 0)  # type: ignore[attr-defined]
+        return await delete_batched(session, AuditLog, AuditLog.id, AuditLog.occurred_at < cutoff)

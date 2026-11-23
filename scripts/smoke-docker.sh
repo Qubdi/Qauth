@@ -8,7 +8,7 @@ cleanup() { docker rm -f "$APP" "$DB" >/dev/null 2>&1 || true; docker network rm
 trap cleanup EXIT; cleanup
 docker build -q -f server/Dockerfile -t qauth-server:smoke . >/dev/null
 docker network create "$NET" >/dev/null
-docker run -d --name "$DB" --network "$NET" -e POSTGRES_USER=qauth -e POSTGRES_PASSWORD=smoke -e POSTGRES_DB=qauth postgres:19 >/dev/null
+docker run -d --name "$DB" --network "$NET" -e POSTGRES_USER=qauth -e POSTGRES_PASSWORD=smoke -e POSTGRES_DB=qauth postgres:19@sha256:766ddae4967301b9802b341bb596905f11dd5c558149690a7a4d80c2f61bbcf9 >/dev/null
 for _ in $(seq 1 40); do docker exec "$DB" pg_isready -U qauth -d qauth >/dev/null 2>&1 && break; sleep 1; done; sleep 2
 docker run -d --name "$APP" --network "$NET" -p 127.0.0.1:$PORT:8080 --read-only --cap-drop ALL \
   -e QAUTH_DATABASE_URL=postgresql+asyncpg://qauth:smoke@$DB:5432/qauth \

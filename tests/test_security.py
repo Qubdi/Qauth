@@ -120,6 +120,7 @@ async def test_T2_each_token_type_works_only_where_it_belongs(web) -> None:  # t
     await bootstrap(web)
     access = await signed_in(web)
     refresh = web.cookies.get("qauth_refresh")
+    await web.post("/auth/step-up", headers=bearer(access), json={"password": PW})
     secret = (
         await web.post(
             "/auth/api-tokens", headers=bearer(access), json={"name": "t", "scopes": ["*"]}
@@ -127,6 +128,7 @@ async def test_T2_each_token_type_works_only_where_it_belongs(web) -> None:  # t
     ).json()["token"]
     async with web.factory() as s:
         _, invite = await web.q.invitations.create(s)
+    await web.post("/auth/step-up", headers=bearer(access), json={"password": PW})
     start = (await web.post("/auth/mfa/enroll", headers=bearer(access))).json()
     await web.post(
         "/auth/mfa/confirm",
@@ -278,6 +280,7 @@ async def test_T5_an_admins_api_token_cannot_perform_step_up_actions(web) -> Non
     me = await bootstrap(web)
     admin = await signed_in(web)
     victim = await make_user(web, "v@example.com")
+    await web.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
     secret = (
         await web.post(
             "/auth/api-tokens", headers=bearer(admin), json={"name": "all", "scopes": ["*"]}
@@ -325,6 +328,7 @@ async def test_T7_no_secret_is_stored_in_plaintext_anywhere(web) -> None:  # typ
     access = r.json()["access_token"]
     secrets["refresh token"] = web.cookies.get("qauth_refresh")
     secrets["csrf token"] = web.cookies.get("qauth_csrf")
+    await web.post("/auth/step-up", headers=bearer(access), json={"password": PW})
     api = (
         await web.post(
             "/auth/api-tokens", headers=bearer(access), json={"name": "t", "scopes": ["*"]}
@@ -333,6 +337,7 @@ async def test_T7_no_secret_is_stored_in_plaintext_anywhere(web) -> None:  # typ
     secrets["api token secret"] = api.split("_", 2)[2]
     invite = (await web.post("/auth/invitations", headers=bearer(access), json={})).json()["token"]
     secrets["invitation token"] = invite
+    await web.post("/auth/step-up", headers=bearer(access), json={"password": PW})
     start = (await web.post("/auth/mfa/enroll", headers=bearer(access))).json()
     secrets["totp secret"] = start["secret"]
     codes = (
@@ -467,6 +472,7 @@ async def test_T10_force_signout_and_admin_reset_also_revoke_api_tokens(web) -> 
     admin = await signed_in(web)
     user = await make_user(web, "dev@example.com", must_change_password=False)
     plain = await signed_in(web, "dev@example.com")
+    await web.post("/auth/step-up", headers=bearer(plain), json={"password": PW})
     secret = (
         await web.post(
             "/auth/api-tokens", headers=bearer(plain), json={"name": "ci", "scopes": ["*"]}
@@ -488,6 +494,7 @@ async def test_T10_force_signout_and_admin_reset_also_revoke_api_tokens(web) -> 
     ).status_code == 401  # default: tokens die too
 
     plain = await signed_in(web, "dev@example.com")
+    await web.post("/auth/step-up", headers=bearer(plain), json={"password": PW})
     second = (
         await web.post(
             "/auth/api-tokens", headers=bearer(plain), json={"name": "ci2", "scopes": ["*"]}
@@ -579,3 +586,39 @@ async def test_T13_the_library_itself_survives_nul_too(q, session_factory: Facto
         assert total == 1 and rows  # the NUL is dropped instead of matching nothing or everything
         with pytest.raises(Exception, match="invalid_email"):
             await q.accounts.create_user(s, email="b@example.com\x00", password=PW)
+
+
+async def test_a_request_without_a_client_address_is_refused_unless_allowed(
+    make_qauth, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
+    for allowed, expected in ((False, 400), (True, 200)):
+        q = make_qauth(allow_unknown_client_address=allowed)
+        app, _ = build(q, session_factory)
+        transport = httpx.ASGITransport(app=app, client=None)  # type: ignore[arg-type]
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+            r = await c.get("/auth/config")
+            assert r.status_code == 200  # no caller identity is needed here
+            r = await c.post("/auth/login", json={"email": "who@example.com", "password": PW})
+            assert (r.status_code == 400) is (not allowed), r.text
+            if not allowed:
+                assert r.json()["error"]["code"] == "client_address_unknown"
+            assert expected
+
+
+async def test_a_huge_request_body_is_refused_before_it_is_read(web) -> None:  # type: ignore[no-untyped-def]
+    limit = web.q.config.max_body_bytes
+    big = b'{"email":"a@b.co","password":"' + b"x" * (limit + 10) + b'"}'
+    headers = {"content-type": "application/json"}
+    r = await web.post("/auth/login", content=big, headers=headers)
+    assert r.status_code == 413 and r.json() == {"error": {"code": "body_too_large"}}
+
+    async def chunks():  # type: ignore[no-untyped-def]  # no Content-Length: counted as it arrives
+        for i in range(0, len(big), 65536):
+            yield big[i : i + 65536]
+
+    r = await web.post("/auth/login", content=chunks(), headers=headers)
+    assert r.status_code in (400, 413)
+    form = {"content-type": "application/x-www-form-urlencoded"}
+    r = await web.post("/auth/oidc/token", content=b"a=" + b"x" * (limit + 10), headers=form)
+    assert r.status_code == 413
+    assert (await web.post("/auth/login", json={"email": "a@b.co", "password": PW})).status_code == 401

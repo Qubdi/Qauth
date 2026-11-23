@@ -5,7 +5,7 @@ Every product that embeds qauth runs qauth's schema in its own database, so a br
 
 ## Pre-release warning
 
-qauth `0.1.0` is **not published yet**. Until the first release tag, the initial migration (`0001_initial_schema`) is still being edited as the design settles. **Do not run a pre-release build against data you keep.** From the first tag on, a released migration is never edited.
+qauth `0.1.0` is **not published yet** (the changelog lists it under Unreleased). Until the first release tag, the migrations (`0001_initial_schema`, `0002_integrity_and_indexes`) may still be edited as the design settles. **Do not run a pre-release build against data you keep.** From the first tag on, a released migration is never edited.
 
 ## Semantic versioning
 

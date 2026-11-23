@@ -157,7 +157,9 @@ def test_rotate_keys(env, capsys) -> None:  # type: ignore[no-untyped-def]
     assert with_db(env, count) == 1
     assert main(["rotate-keys"]) == 0
     assert with_db(env, count) == 2  # the old key still verifies existing tokens
-    assert main(["rotate-keys", "--retire-old"]) == 0
+    assert main(["rotate-keys", "--retire-old"]) == 1  # needs confirmation
+    assert with_db(env, count) == 2
+    assert main(["rotate-keys", "--retire-old", "--yes"]) == 0
     assert "retired 2 old key(s)" in capsys.readouterr().out
     assert with_db(env, count) == 1
 
@@ -194,12 +196,27 @@ def test_purge_and_maintenance(env, monkeypatch, capsys) -> None:  # type: ignor
     stdin(monkeypatch, PW)
     main(["create-admin", "--email", "a@example.com", "--password-stdin"])
     capsys.readouterr()
-    assert main(["purge-audit", "--days", "0"]) == 0  # everything is older than "now minus nothing"
-    assert "removed" in capsys.readouterr().out
+    assert main(["purge-audit", "--days", "0", "--yes"]) == 1  # zero would delete everything
+    assert main(["purge-audit", "--days", "1"]) == 1  # needs confirmation
 
     async def left(q, s):  # type: ignore[no-untyped-def]
         return (await s.execute(select(func.count()).select_from(AuditLog))).scalar_one()
 
+    assert with_db(env, left) > 0
+    capsys.readouterr()
+    assert main(["purge-audit", "--days", "1", "--yes"]) == 0
+    assert "removed 0 audit row(s) older than 1 days" in capsys.readouterr().out
+    assert with_db(env, left) > 0
+
+    async def age(q, s):  # type: ignore[no-untyped-def]
+        from datetime import UTC, datetime
+
+        for row in (await s.execute(select(AuditLog))).scalars():
+            row.occurred_at = datetime(2000, 1, 1, tzinfo=UTC)
+        await s.commit()
+
+    with_db(env, age)
+    assert main(["purge-audit", "--days", "1", "--yes"]) == 0
     assert with_db(env, left) == 0
     assert main(["maintenance"]) == 0
     assert "expired refresh token(s)" in capsys.readouterr().out

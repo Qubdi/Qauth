@@ -127,6 +127,23 @@ async def test_failed_logins_store_no_plain_identifier(q, session_factory: Facto
 # ---- lockout and rate limits ----
 
 
+async def test_unknown_addresses_lock_like_known_ones(  # type: ignore[no-untyped-def]
+    make_qauth, session_factory: Factory
+) -> None:
+    q = make_qauth(login_attempts=3, lockout_seconds=600)
+    async with session_factory() as s:
+        await seed(q, s)
+        waits = []
+        for email in ("ann@example.com", "nobody@example.com"):
+            for _ in range(3):
+                with pytest.raises(InvalidCredentials):
+                    await login(q, s, email=email, password="wrong wrong wrong")
+            with pytest.raises(InvalidCredentials) as err:
+                await login(q, s, email=email, password="wrong wrong wrong")
+            waits.append(err.value.retry_after)
+        assert waits[1] is not None and waits[0] == waits[1]  # no way to tell who has an account
+
+
 async def test_lockout_after_too_many_failures_blocks_even_the_right_password(  # type: ignore[no-untyped-def]
     make_qauth, session_factory: Factory, clock
 ) -> None:
@@ -311,6 +328,37 @@ async def test_replay_inside_the_grace_window_gets_a_successor_but_is_capped(  #
         with pytest.raises(InvalidToken):  # a fourth replay is treated as theft
             await q.sessions.refresh(s, first.refresh_token)
         assert (await s.get(AuthSession, first.session_id)).revoked_at is not None
+
+
+async def test_a_grace_replay_does_not_leave_a_second_unwatched_chain(  # type: ignore[no-untyped-def]
+    q, session_factory: Factory, clock
+) -> None:
+    async with session_factory() as s:
+        await seed(q, s)
+        first = (await login(q, s)).tokens
+        second = await q.sessions.refresh(s, first.refresh_token)
+        clock.advance(seconds=5)
+        await q.sessions.refresh(s, first.refresh_token)  # replay inside the grace window
+        clock.advance(seconds=11)
+        with pytest.raises(InvalidToken):  # the earlier successor is now watched like any used one
+            await q.sessions.refresh(s, second.refresh_token)
+        assert (await s.get(AuthSession, first.session_id)).revoked_at is not None
+
+
+async def test_a_session_ends_at_its_absolute_age_however_active(  # type: ignore[no-untyped-def]
+    make_qauth, session_factory: Factory, clock
+) -> None:
+    q = make_qauth(session_max_age=3 * 86400)
+    async with session_factory() as s:
+        await seed(q, s)
+        pair = (await login(q, s)).tokens
+        for _ in range(2):  # active every day: refreshing slides idle, not the absolute limit
+            clock.advance(days=1)
+            pair = await q.sessions.refresh(s, pair.refresh_token)
+        clock.advance(days=1, seconds=1)
+        with pytest.raises(InvalidToken):
+            await q.sessions.refresh(s, pair.refresh_token)
+        assert (await s.get(AuthSession, pair.session_id)).revoke_reason == "max_age"
 
 
 async def test_reuse_after_the_grace_window_revokes_the_whole_session(  # type: ignore[no-untyped-def]

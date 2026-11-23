@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Talks to the JSON API. The access token lives in memory only; the refresh token is an HttpOnly cookie.
-const prefix = document.querySelector('meta[name="qauth-prefix"]')?.content || "/auth";
+export const prefix = document.querySelector('meta[name="qauth-prefix"]')?.content || "/auth";
 let access = null;
 let refreshing = null;
 
@@ -12,6 +12,9 @@ export class ApiError extends Error {
   }
 }
 export const token = () => access;
+// The shell registers what to do when a session cannot be renewed (clear state, go to sign-in).
+let onSessionLost = () => {};
+export const setSessionLostHandler = (fn) => { onSessionLost = fn; };
 export const setToken = (value) => { access = value; };
 
 function csrf() {
@@ -45,7 +48,10 @@ export async function api(path, { method = "GET", body, auth = true, raw = false
   let r = await send(path, method, body, auth, headers);
   if (r.status === 401 && auth && !path.startsWith("/refresh")) {
     const code = (await r.clone().json().catch(() => ({})))?.error?.code;
-    if ((code === "invalid_token" || code === "token_expired") && (await refresh())) r = await send(path, method, body, auth, headers);
+    if (code === "invalid_token" || code === "token_expired") {
+      if (await refresh()) r = await send(path, method, body, auth, headers);
+      else onSessionLost();
+    }
   }
   if (raw && r.ok) return r;
   let data = null;
