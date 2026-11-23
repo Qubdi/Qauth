@@ -225,3 +225,15 @@ async def test_role_admin_over_http(q, session_factory: Factory) -> None:  # typ
         assert (
             await c.delete("/auth/admin/roles/triager", headers=bearer(admin))
         ).status_code == 404
+
+
+async def test_forcing_a_role_away_needs_holding_what_it_gives(qa, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        holder, _ = await person(qa, s)
+        _, clerk = await person(qa, s, email="clerk@example.com")  # holds nothing
+        await qa.rbac.create_role(s, "triager", ["qplan.issue.create"])
+        await qa.rbac.assign(s, holder.id, "triager", W1)
+        with pytest.raises(Forbidden):
+            await qa.rbac.delete_role(s, "triager", force=True, granter=clerk)
+        assert qa.registry.has_role("triager")
+        assert await qa.rbac.delete_role(s, "triager", force=True) == 1  # the library caller

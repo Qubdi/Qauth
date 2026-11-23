@@ -205,7 +205,7 @@ async def test_dangerous_actions_need_a_fresh_step_up(web) -> None:  # type: ign
     await bootstrap(web)
     user, _ = await _plain(web)
     admin = await signed_in(web)
-    for path in ("reset-mfa", "temporary-password"):
+    for path in ("reset-mfa", "temporary-password", "verify-email"):
         r = await web.post(f"/auth/admin/users/{user.id}/{path}", headers=bearer(admin))
         assert r.status_code == 403 and r.json()["error"]["code"] == "step_up_required"
     await step_up(web, admin)
@@ -419,3 +419,17 @@ async def test_the_role_editor_can_list_every_registered_permission(web) -> None
     plain = await signed_in(web, "plain@example.com")
     assert (await web.get("/auth/admin/permissions", headers=bearer(plain))).status_code == 403
     assert (await web.get("/auth/admin/permissions")).status_code == 401
+
+
+async def test_force_deleting_a_role_needs_step_up_and_holding_what_it_gives(web, q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(web)
+    admin = await signed_in(web)
+    user, _ = await _plain(web)
+    async with session_factory() as s:
+        await q.rbac.create_role(s, "triager", ["qplan.issue.create"])
+        await q.rbac.assign(s, user.id, "triager", Scope("workspace", "w1"))
+    r = await web.delete("/auth/admin/roles/triager?force=true", headers=bearer(admin))
+    assert r.status_code == 403 and r.json()["error"]["code"] == "step_up_required"
+    await step_up(web, admin)
+    r = await web.delete("/auth/admin/roles/triager?force=true", headers=bearer(admin))
+    assert r.status_code == 204
