@@ -9,7 +9,7 @@
 ## Step 2 - low audit findings
 Six workers (security x2, server, database, client, repository, dead code) fixed the Low rows of audit/audit.md rev 2.
 Per-ID results (fixed / partly / skipped with reason) are in the lens sections below.
-audit/audit.md and the seven HTML pages were updated to rev 3 afterwards (160 fixed, 5 newly accepted, 3 dropped, 12 partly fixed and kept open with what remains; High and Med untouched). A full re-audit (audit/Prompt.md) would still re-verify them.
+audit/audit.md and the seven HTML pages are at rev 4: every Low finding is fixed except CLI-012 (accepted: no passkey sign-in exists). High and Med untouched.
 
 ## Final verification (parent)
 - Python: `bash scripts/test.sh` -> 628 passed, 12 skipped, ruff clean. Workers also ran scripts/test-services.sh (real Postgres + Redis, 0002 migration): 1094 passed.
