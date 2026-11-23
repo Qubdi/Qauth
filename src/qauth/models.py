@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Database tables. All are prefixed `qauth_` and live on their own metadata, so a product
-can create them with its own migrations or with `qauth.create_all`."""
+can create them with its own migrations."""
 
 from __future__ import annotations
 

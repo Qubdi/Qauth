@@ -232,19 +232,19 @@ class AuthKit:
 
     # ---- cookies ----
 
-    def _is_secure(self, request: Request) -> bool:
+    def _is_secure(self) -> bool:
         # Explicit on purpose: behind a TLS-terminating proxy the app sees "http", so guessing
         # from the request scheme would silently drop the Secure flag in production.
         return self._secure
 
     def _names(self, request: Request) -> tuple[str, str]:
-        if self._is_secure(request):  # __Host- pins the cookie to this host, over https, at "/"
+        if self._is_secure():  # __Host- pins the cookie to this host, over https, at "/"
             return "__Host-qauth_refresh", "__Host-qauth_csrf"
         return "qauth_refresh", "qauth_csrf"
 
     def _set_cookies(self, request: Request, response: Response, refresh_token: str) -> None:
         refresh_name, csrf_name = self._names(request)
-        secure = self._is_secure(request)
+        secure = self._is_secure()
         response.set_cookie(
             refresh_name,
             refresh_token,
@@ -265,7 +265,7 @@ class AuthKit:
         )
 
     def _sso_cookie_name(self, request: Request) -> str:
-        return "__Host-qauth_sso" if self._is_secure(request) else "qauth_sso"
+        return "__Host-qauth_sso" if self._is_secure() else "qauth_sso"
 
     def _set_sso_cookie(self, request: Request, response: Response, value: str) -> None:
         response.set_cookie(
@@ -273,7 +273,7 @@ class AuthKit:
             value,
             max_age=600,
             httponly=True,
-            secure=self._is_secure(request),
+            secure=self._is_secure(),
             samesite="lax",
             path="/",
         )
@@ -282,7 +282,7 @@ class AuthKit:
         response.delete_cookie(
             self._sso_cookie_name(request),
             path="/",
-            secure=self._is_secure(request),
+            secure=self._is_secure(),
             samesite="lax",
         )
 
@@ -290,7 +290,7 @@ class AuthKit:
         """Sign-out: the refresh and CSRF cookies, and any half-finished SSO attempt."""
         self._clear_sso_cookie(request, response)
         for name in self._names(request):
-            response.delete_cookie(name, path="/", secure=self._is_secure(request), samesite="lax")
+            response.delete_cookie(name, path="/", secure=self._is_secure(), samesite="lax")
 
     def _csrf_ok(self, request: Request) -> bool:
         _, csrf_name = self._names(request)

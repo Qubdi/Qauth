@@ -81,17 +81,6 @@ p { margin: 0 0 12px; }
 .auth-card .button { width: 100%; margin-top: 4px; }
 .auth-card form > p:has(> button.primary:only-child) button { width: 100%; }
 
-ul.tabs {
-  display: flex; gap: 2px; flex-wrap: wrap; margin: 0 0 22px; padding: 0; list-style: none;
-  border-bottom: 1px solid var(--border);
-}
-ul.tabs a {
-  display: block; padding: 9px 14px; margin-bottom: -1px; text-decoration: none; color: var(--muted); font-weight: 500;
-  border-bottom: 2px solid transparent; border-radius: var(--radius-sm) var(--radius-sm) 0 0;
-}
-ul.tabs a:hover { color: var(--text); background: var(--surface-2); }
-ul.tabs a[aria-current="page"] { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
-
 /* ---- cards ---- */
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; margin: 0 0 16px; box-shadow: var(--shadow); }
 .card > :last-child { margin-bottom: 0; }
@@ -227,7 +216,6 @@ label.choice .hint { margin: 0; }
 .subform { margin-top: 14px; padding: 14px 16px; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); }
 .subform h3 { margin-top: 0; }
 .card.tone { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 25%, var(--border)); box-shadow: none; }
-p.back { margin: 0 0 12px; font-size: .9rem; }
 
 /* ---- avatars, stats, profile, checklist ---- */
 .avatar {

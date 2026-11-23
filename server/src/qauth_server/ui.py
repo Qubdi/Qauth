@@ -28,7 +28,6 @@ PAGES = {
     "/verify-email",
     "/confirm-email-change",
 }
-PAGE_PREFIXES = ("/account", "/admin", "/p")
 ASSETS = Path(str(resources.files("qauth_server") / "ui_assets"))
 NO_STORE = {"Cache-Control": "no-store"}
 MAX_URI_BYTES = 1000  # UTF-8 bytes; a level H code holds about 1270
@@ -37,7 +36,6 @@ TYPES = {
     ".js": "text/javascript",
     ".css": "text/css",
     ".svg": "image/svg+xml",
-    ".ico": "image/x-icon",
 }
 
 

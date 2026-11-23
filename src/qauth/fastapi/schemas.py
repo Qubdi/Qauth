@@ -460,10 +460,6 @@ class ProjectOut(BaseModel):
     roles: list[str]
 
 
-class UrlOut(BaseModel):
-    url: str
-
-
 class WebAuthnStateOut(BaseModel):
     options: dict[str, Any]
     state: str
