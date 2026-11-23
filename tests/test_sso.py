@@ -272,9 +272,10 @@ async def test_an_unverified_email_is_never_trusted(qs, idp, session_factory: Fa
             await sign_in(qs, s, idp, verified=False)
         with pytest.raises(SsoNotInvited):
             await sign_in(qs, s, idp, email=None)  # no email claim at all
-        _, invite = await qs.invitations.create(s)
-        with pytest.raises(SsoNotInvited):  # an invitation does not make an unverified email count
-            await sign_in(qs, s, idp, invite=invite, email="new@example.com", verified=False)
+        _, bound = await qs.invitations.create(s, email="new@example.com")
+        with pytest.raises(SsoNotInvited):  # a bound invitation needs a verified email
+            await sign_in(qs, s, idp, invite=bound, email="new@example.com", verified=False)
+        assert await failure_reason(s) == "invitation:invitation_invalid"
         assert (await s.execute(select(AuthIdentity))).scalars().all() == []
 
 
