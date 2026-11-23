@@ -310,6 +310,26 @@ async def test_deleting_a_project_takes_its_own_smtp_settings_with_it(idp) -> No
         assert await s.get(InstanceSetting, key) is None
 
 
+async def test_deleting_a_project_revokes_its_open_invitations(idp) -> None:  # type: ignore[no-untyped-def]
+    from datetime import timedelta
+
+    from qauth.models import Invitation
+
+    client, _ = await register(idp)
+    async with idp.factory() as s:
+        inv = Invitation(
+            token_hash="h" * 64,
+            project=client.client_id,
+            expires_at=idp.q.clock() + timedelta(days=1),
+            created_at=idp.q.clock(),
+        )
+        s.add(inv)
+        await s.commit()
+        await idp.q.oidc.delete_client(s, client.client_id)
+        await s.refresh(inv)
+        assert inv.revoked_at is not None
+
+
 async def test_only_administrators_with_the_settings_permission_may_read_or_change(idp) -> None:  # type: ignore[no-untyped-def]
     from http_helpers import make_user
 

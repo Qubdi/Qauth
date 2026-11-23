@@ -18,6 +18,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     Uuid,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -81,7 +82,16 @@ class AuthSession(Base):
         JSON, default=list
     )  # projects whose 2FA this session passed
 
-    __table_args__ = (Index("ix_qauth_sessions_user", "user_id"),)
+    __table_args__ = (
+        Index("ix_qauth_sessions_user", "user_id"),
+        # the live-session lookups (per person, and the health count) never read revoked rows
+        Index(
+            "ix_qauth_sessions_active",
+            "user_id",
+            postgresql_where=text("revoked_at IS NULL"),
+            sqlite_where=text("revoked_at IS NULL"),
+        ),
+    )
 
 
 class RefreshToken(Base):
@@ -126,11 +136,16 @@ class InvitationRedemption(Base):
     __tablename__ = "qauth_invitation_redemptions"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
-    invitation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("qauth_invitations.id"))
-    user_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    invitation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("qauth_invitations.id", ondelete="CASCADE")
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("qauth_users.id", ondelete="CASCADE"))
     redeemed_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
-    __table_args__ = (Index("ix_qauth_redemptions_invitation", "invitation_id"),)
+    __table_args__ = (
+        Index("ix_qauth_redemptions_invitation", "invitation_id"),
+        Index("ix_qauth_redemptions_user", "user_id"),
+    )
 
 
 class RecoveryCode(Base):
@@ -210,7 +225,7 @@ class AuditLog(Base):
 
     id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True)
     occurred_at: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
-    event: Mapped[str] = mapped_column(String(64), index=True)
+    event: Mapped[str] = mapped_column(String(64))
     outcome: Mapped[str] = mapped_column(String(16))  # success | failure
     product: Mapped[str] = mapped_column(String(32), default="")
     scope_type: Mapped[str] = mapped_column(String(64), default="")
@@ -224,6 +239,12 @@ class AuditLog(Base):
     user_agent: Mapped[str] = mapped_column(String(400), default="")
     request_id: Mapped[str] = mapped_column(String(64), default="")
     details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+    __table_args__ = (
+        Index("ix_qauth_audit_event_time", "event", "occurred_at"),
+        Index("ix_qauth_audit_actor", "actor_id", "id"),
+        Index("ix_qauth_audit_target", "target_id", "id"),
+    )
 
 
 class SigningKey(Base):
@@ -388,8 +409,12 @@ class OidcGrant(Base):
     session_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("qauth_sessions.id", ondelete="CASCADE"), primary_key=True
     )
-    client_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    client_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("qauth_oidc_clients.client_id", ondelete="CASCADE"), primary_key=True
+    )
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+    __table_args__ = (Index("ix_qauth_oidc_grants_client", "client_id"),)
 
 
 class ProjectMember(Base):
@@ -401,9 +426,13 @@ class ProjectMember(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("qauth_users.id", ondelete="CASCADE"), primary_key=True
     )
-    client_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    client_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("qauth_oidc_clients.client_id", ondelete="CASCADE"), primary_key=True
+    )
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
     added_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, default=None)
+
+    __table_args__ = (Index("ix_qauth_project_members_client", "client_id"),)
 
 
 class ProjectMfa(Base):
@@ -415,10 +444,14 @@ class ProjectMfa(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("qauth_users.id", ondelete="CASCADE"), primary_key=True
     )
-    client_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    client_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("qauth_oidc_clients.client_id", ondelete="CASCADE"), primary_key=True
+    )
     secret_enc: Mapped[str | None] = mapped_column(String(512), default=None)
     pending_enc: Mapped[str | None] = mapped_column(String(512), default=None)
     last_step: Mapped[int] = mapped_column(BigInteger, default=0)
     enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     recovery: Mapped[list[str]] = mapped_column(JSON, default=list)  # hashes of unused codes
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+    __table_args__ = (Index("ix_qauth_project_mfa_client", "client_id"),)

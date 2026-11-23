@@ -650,6 +650,27 @@ async def test_password_history_blocks_reuse(make_qauth, session_factory: Factor
         )  # PW aged out of the last 2
 
 
+async def test_password_history_keeps_only_the_configured_number(  # type: ignore[no-untyped-def]
+    make_qauth, session_factory: Factory, clock
+) -> None:
+    from sqlalchemy import func, select
+
+    from qauth.models import PasswordHistory
+
+    q = make_qauth(password_history=2)
+    async with session_factory() as s:
+        await person(q, s)
+        login = await q.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
+        principal = await q.sessions.authenticate(s, login.tokens.access_token)
+        old = PW
+        for new in ("second long passphrase", "third long passphrase", "fourth long passphrase"):
+            clock.advance(minutes=1)
+            await q.credentials.change_password(s, principal, current_password=old, new_password=new)
+            old = new
+        kept = (await s.execute(select(func.count()).select_from(PasswordHistory))).scalar_one()
+        assert kept == 2
+
+
 async def test_passwords_can_expire(make_qauth, session_factory: Factory, clock) -> None:  # type: ignore[no-untyped-def]
     q = make_qauth(password_max_age_days=90)
     async with session_factory() as s:

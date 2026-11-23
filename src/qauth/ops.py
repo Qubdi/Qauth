@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -25,6 +26,23 @@ if TYPE_CHECKING:
 class Ops:
     def __init__(self, q: Qauth) -> None:
         self.q = q
+        self._counts: tuple[float, dict[str, int]] | None = None
+
+    async def _big_counts(self, session: AsyncSession) -> dict[str, int]:
+        """Row counts of the two large tables, kept for 30 seconds: counting them is a full scan
+        and monitoring scrapes often."""
+        if self._counts is not None and time.monotonic() - self._counts[0] < 30:
+            return self._counts[1]
+        counts = {
+            "throttle_rows": (
+                await session.execute(select(func.count()).select_from(ThrottleCounter))
+            ).scalar_one(),
+            "audit_rows": (
+                await session.execute(select(func.count()).select_from(AuditLog))
+            ).scalar_one(),
+        }
+        self._counts = (time.monotonic(), counts)
+        return counts
 
     async def status(self, session: AsyncSession) -> str:
         """`ok`, `degraded` (Redis is down but Postgres carries on) or `down` (no database).
@@ -74,8 +92,7 @@ class Ops:
                 .where(AuthSession.revoked_at.is_(None))
             ),
             "signing_key_age_days": int((now - newest_key).days) if newest_key else None,
-            "throttle_rows": await scalar(select(func.count()).select_from(ThrottleCounter)),
-            "audit_rows": await scalar(select(func.count()).select_from(AuditLog)),
+            **await self._big_counts(session),
             "failed_sign_ins_last_hour": await scalar(
                 select(func.count())
                 .select_from(AuditLog)
