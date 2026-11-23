@@ -186,13 +186,15 @@ async def test_privacy_endpoints(q, session_factory: Factory) -> None:  # type: 
         admin = await signed_in(c)
         victim = await make_user(c, "v@example.com", must_change_password=False)
         mine = await signed_in(c, "v@example.com")
-        export = await c.get("/auth/me/export", headers=bearer(mine))
-        assert export.status_code == 200 and export.json()["profile"]["email"] == "v@example.com"
+        early = await c.get("/auth/me/export", headers=bearer(mine))
+        assert early.status_code == 403 and early.json()["error"]["code"] == "step_up_required"
         assert (await c.get("/auth/me/export")).status_code == 401
 
         r = await c.request("DELETE", "/auth/me", headers=bearer(mine), json={"password": PW})
         assert r.status_code == 403 and r.json()["error"]["code"] == "step_up_required"
         await c.post("/auth/step-up", headers=bearer(mine), json={"password": PW})
+        export = await c.get("/auth/me/export", headers=bearer(mine))
+        assert export.status_code == 200 and export.json()["profile"]["email"] == "v@example.com"
         wrong = await c.request(
             "DELETE", "/auth/me", headers=bearer(mine), json={"password": "wrong wrong wrong"}
         )

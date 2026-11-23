@@ -58,6 +58,10 @@ async def test_validation_errors(web) -> None:  # type: ignore[no-untyped-def]
     assert (await web.post("/auth/login", json={"email": "a@b.co"})).status_code == 422
     huge = await web.post("/auth/login", json={"email": "a@b.co", "password": "x" * 5000})
     assert huge.status_code == 422
+    echoed = await web.post("/auth/login", json={"email": "a.co", "password": 12345})
+    assert echoed.status_code == 422 and "12345" not in echoed.text
+    assert echoed.json()["error"]["code"] == "invalid_request"
+    assert echoed.headers["cache-control"] == "no-store"
     weak = await web.post("/auth/bootstrap", json={"email": "a@example.com", "password": "short"})
     assert weak.status_code == 422 and weak.json()["error"] == {
         "code": "weak_password",

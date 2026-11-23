@@ -15,6 +15,7 @@ from typing import Annotated, Any
 from urllib.parse import parse_qs, quote, unquote
 
 from fastapi import APIRouter, Depends, FastAPI, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
@@ -62,7 +63,18 @@ def add_error_handlers(app: FastAPI) -> None:
             headers["Retry-After"] = str(int(retry))
         error: dict[str, Any] = {"code": exc.code}
         error.update({k: v for k, v in exc.extra.items() if k in _SAFE_EXTRAS and v is not None})
+        headers["Cache-Control"] = "no-store"
         return JSONResponse({"error": error}, status_code=exc.status, headers=headers)
+
+    @app.exception_handler(RequestValidationError)
+    async def handle_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        # the default answer echoes the submitted input, which can be a password
+        fields = [".".join(str(p) for p in e["loc"] if p != "body") for e in exc.errors()]
+        return JSONResponse(
+            {"error": {"code": "invalid_request", "fields": fields}},
+            status_code=422,
+            headers={"Cache-Control": "no-store"},
+        )
 
 
 def _user_out(user: Any) -> sc.UserOut:
@@ -351,11 +363,11 @@ class AuthKit:
 
         @router.get("/health")
         async def health(session: SessionDep, response: Response) -> sc.StatusOut:
-            """For load balancers: ok, degraded (Redis down, still serving) or down (503)."""
-            status = await q.ops.status(session)
-            if status == "down":
+            """For load balancers: ok or down (503); Redis trouble is shown to admins only."""
+            if await q.ops.status(session) == "down":
                 response.status_code = 503
-            return sc.StatusOut(status=status)
+                return sc.StatusOut(status="down")
+            return sc.StatusOut()  # degraded detail is for admins (/admin/health)
 
         @router.post("/introspect")
         async def introspect(
@@ -445,7 +457,7 @@ class AuthKit:
                 failed = JSONResponse(
                     {"error": {"code": exc.code}},
                     status_code=401,
-                    headers={"WWW-Authenticate": "Bearer"},
+                    headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"},
                 )
                 kit._clear_cookies(request, failed)
                 return failed
@@ -454,7 +466,7 @@ class AuthKit:
                 expires_in=pair.expires_in,
                 refresh_token=pair.refresh_token if kit._body else None,
             )
-            reply = JSONResponse(out.model_dump(mode="json"))
+            reply = JSONResponse(out.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
             kit._set_cookies(request, reply, pair.refresh_token)
             return reply
 
@@ -768,6 +780,7 @@ class AuthKit:
         async def export_me(principal: UserSession, session: SessionDep) -> dict[str, Any]:
             """Everything qauth holds about the caller, as JSON."""
             forbid_impersonated(principal)
+            q.stepup.require(principal)  # the export holds everything about the person
             return await q.privacy.export_user(session, principal.user_id)
 
         @router.delete("/me", status_code=204)
