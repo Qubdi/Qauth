@@ -25,7 +25,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
   db:
-    image: postgres:19
+    image: postgres:19@sha256:766ddae4967301b9802b341bb596905f11dd5c558149690a7a4d80c2f61bbcf9
     restart: unless-stopped
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]  # what the image entrypoint needs to prepare its data directory and drop to postgres
@@ -42,7 +42,7 @@ services:
       timeout: 3s
       retries: 20
   redis:
-    image: redis:8
+    image: redis:8@sha256:1f88291b4c57bdf249f02eb085a8669889b2d2954e91d4de5118a5da6b78dd53
     profiles: [redis]
     restart: unless-stopped
     cap_drop: [ALL]
