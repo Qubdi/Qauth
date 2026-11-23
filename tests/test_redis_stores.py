@@ -138,3 +138,31 @@ async def test_lock_set_while_redis_was_down_is_cleared_by_reset(
         await s.commit()
         assert await db.check(s, "k", T0) is None
     await client.aclose()
+
+
+async def test_a_reset_redis_missed_is_retried_when_it_answers(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    from redis.exceptions import RedisError
+
+    from qauth.stores.redis_store import FallbackThrottleStore
+
+    class Flaky:
+        down, resets = True, []  # type: ignore[var-annotated]
+
+        async def reset(self, session, key):  # type: ignore[no-untyped-def]
+            if self.down:
+                raise RedisError("down")
+            self.resets.append(key)
+
+        async def check(self, session, key, now):  # type: ignore[no-untyped-def]
+            return None
+
+    primary, db = Flaky(), DbThrottleStore()
+    store = FallbackThrottleStore(primary, db, cooldown=0)  # type: ignore[arg-type]
+    async with session_factory() as s:
+        await store.reset(s, "k")
+        assert primary.resets == []
+        primary.down = False
+        await store.check(s, "k", T0)
+        assert primary.resets == ["k"]

@@ -150,8 +150,12 @@ NO_ACTOR = Actor()
 NO_CONTEXT = RequestContext()
 
 _SENSITIVE = re.compile(
-    r"pass|secret|token|code|hash|authorization|cookie|credential|key", re.IGNORECASE
+    r"pass|secret|token|code|hash|authorization|cookie|credential|key|otp|jti|signature|nonce"
+    r"|(^|_)sig(_|$)",
+    re.IGNORECASE,
 )
+# values that are credentials whatever their key is called: a JWT, a bearer header
+_SENSITIVE_VALUE = re.compile(r"eyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*|bearer\s+\S{8,}", re.IGNORECASE)
 _MAX_DETAILS_CHARS = 4000
 
 
@@ -164,9 +168,11 @@ def redact(value: Any) -> Any:
         }
     if isinstance(value, (list, tuple)):
         return [redact(v) for v in value]
-    if isinstance(value, (str, int, float, bool)) or value is None:
+    if isinstance(value, str):
+        return _SENSITIVE_VALUE.sub("[redacted]", value)
+    if isinstance(value, (int, float, bool)) or value is None:
         return value
-    return str(value)
+    return _SENSITIVE_VALUE.sub("[redacted]", str(value))
 
 
 class AuditWriter:
