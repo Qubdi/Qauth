@@ -22,9 +22,6 @@ class Introspection:
     def __init__(self, q: Qauth) -> None:
         self.q = q
 
-    def enabled(self) -> bool:
-        return bool(self.q.config.introspection_secret)
-
     async def check_caller(
         self, session: AsyncSession, presented: str, ctx: RequestContext = NO_CONTEXT
     ) -> None:

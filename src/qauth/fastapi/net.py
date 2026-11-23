@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import ipaddress
-import logging
 import re
 import uuid
 from collections.abc import Iterable
@@ -12,8 +11,8 @@ from collections.abc import Iterable
 from fastapi import Request
 
 from ..config import RequestContext
+from ..errors import AuthError
 
-log = logging.getLogger("qauth.net")
 Network = ipaddress.IPv4Network | ipaddress.IPv6Network
 
 
@@ -54,23 +53,15 @@ def _request_id(sent: str) -> str:
     return sent if _REQUEST_ID.fullmatch(sent) else uuid.uuid4().hex
 
 
-_warned = False
-
-
-def _warn_no_address() -> None:
-    global _warned
-    if not _warned:
-        _warned = True
-        log.warning(
-            "a request arrived without a client address; every such caller shares one rate-limit "
-            "key. Check the proxy setup (trusted_proxies) or the socket the server listens on."
-        )
-
-
-def request_context(request: Request, trusted: list[Network]) -> RequestContext:
+def request_context(
+    request: Request, trusted: list[Network], *, allow_unknown: bool = False
+) -> RequestContext:
+    """Who is calling. A request with no client address (for example over a unix socket) would
+    share one rate-limit key with every other such caller, so it is refused with 400 unless
+    `allow_unknown_client_address` is on."""
     ip = client_ip(request, trusted)
-    if not ip:
-        _warn_no_address()
+    if not ip and not allow_unknown:
+        raise AuthError("client_address_unknown", status=400)
     return RequestContext(
         ip=ip,
         user_agent=request.headers.get("user-agent", "")[:400],

@@ -131,3 +131,28 @@ async def test_only_settings_managers_can_read_or_change_it(c) -> None:  # type:
         await c.put("/auth/admin/signup", headers=bearer(plain), json={"mode": "open"})
     ).status_code == 403
     assert (await c.get("/auth/admin/signup")).status_code == 401
+
+
+async def test_with_email_set_up_a_taken_address_gets_the_usual_answer(c) -> None:  # type: ignore[no-untyped-def]
+    from qauth.email import MemoryMailer
+
+    await bootstrap(c)
+    admin = await signed_in(c)
+    await admin_sets(c, admin, mode="open")
+    c.q.mailer = MemoryMailer()
+    first = await c.post("/auth/register", json=join("dup@example.com"))
+    assert first.status_code == 201
+    again = await c.post("/auth/register", json=join("dup@example.com", display_name="Other"))
+    assert again.status_code == 201  # same answer as for a new address, no email_taken
+    assert again.json()["id"] != first.json()["id"]  # a stand-in, nothing was stored
+    async with c.factory() as s:
+        users = (await s.execute(select(User).where(User.email == "dup@example.com"))).scalars()
+        assert len(list(users)) == 1
+        from qauth.models import OutboxMessage
+
+        notices = (
+            (await s.execute(select(OutboxMessage).where(OutboxMessage.to_address == "dup@example.com")))
+            .scalars()
+            .all()
+        )
+    assert any("tried to register" in m.subject for m in notices)

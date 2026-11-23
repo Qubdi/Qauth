@@ -111,7 +111,6 @@ async def test_it_does_not_exist_unless_a_secret_is_configured(q, session_factor
     ) as c:
         r = await c.post("/auth/introspect", headers=bearer("anything"), json={"token": "x"})
     assert r.status_code == 404 and r.json() == {"error": {"code": "not_available"}}
-    assert q.introspection.enabled() is False
 
 
 async def test_guessing_the_secret_is_throttled(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]

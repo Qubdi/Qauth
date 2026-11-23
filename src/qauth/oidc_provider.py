@@ -14,6 +14,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import logging
 import re
 import secrets
 import uuid
@@ -48,6 +49,7 @@ from .tokens import hash_token, new_opaque_token
 if TYPE_CHECKING:
     from .app import Qauth
 
+log = logging.getLogger(__name__)
 SCOPES = ("openid", "profile", "email", "roles")
 BACKCHANNEL_EVENT = "http://schemas.openid.net/event/backchannel-logout"
 _VERIFIER = re.compile(r"[A-Za-z0-9\-._~]{43,128}")
@@ -86,6 +88,7 @@ def valid_redirect_uri(uri: str) -> bool:
 class OidcProvider:
     def __init__(self, q: Qauth) -> None:
         self.q = q
+        self._notices: set[asyncio.Task[None]] = set()
         q.events.on("session.revoked", self._on_session_revoked)
 
     def enabled(self) -> bool:
@@ -568,9 +571,33 @@ class OidcProvider:
     async def _on_session_revoked(
         self, session_ids: list[uuid.UUID], user_id: uuid.UUID, reason: str
     ) -> None:
-        """A session ended here: tell every product that signed in through it (best effort)."""
+        """A session ended here (the revocation is already saved): tell every product that signed
+        in through it, in the background and as best effort, so a slow product never holds up
+        the request. The task is kept referenced until it ends; `wait_for_logout_notices` lets
+        a test or a shutdown wait for it."""
         if not self.enabled() or self.q.session_factory is None:
             return
+        task = asyncio.create_task(self._deliver_logout_notices(session_ids, user_id, reason))
+        self._notices.add(task)
+        task.add_done_callback(self._notices.discard)
+
+    async def wait_for_logout_notices(self) -> None:
+        """Wait until every logout notice started so far has been tried."""
+        while self._notices:
+            await asyncio.gather(*list(self._notices), return_exceptions=True)
+
+    async def _deliver_logout_notices(
+        self, session_ids: list[uuid.UUID], user_id: uuid.UUID, reason: str
+    ) -> None:
+        try:
+            await self._send_logout_notices(session_ids, user_id, reason)
+        except Exception:
+            log.exception("back-channel logout delivery failed")
+
+    async def _send_logout_notices(
+        self, session_ids: list[uuid.UUID], user_id: uuid.UUID, reason: str
+    ) -> None:
+        assert self.q.session_factory is not None
         async with self.q.session_factory() as session:
             rows = (
                 await session.execute(

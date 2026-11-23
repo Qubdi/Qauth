@@ -313,7 +313,7 @@ async def test_login_can_require_a_verified_email(
     qm = make_qauth(mailer=mailer, require_verified_email=True)
     off = make_qauth(
         require_verified_email=True
-    )  # email not set up: the gate must not lock anyone out
+    )  # email not (or no longer) set up: the gate stays on, except for instance admins
     async with session_factory() as s:
         await person(qm, s)
         await qm.accounts.create_user(
@@ -334,9 +334,35 @@ async def test_login_can_require_a_verified_email(
         assert (
             await qm.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
         ).status == "ok"
-        assert (
+        with pytest.raises(AuthError) as gate:  # fail closed: the gate is not silently dropped
             await off.sessions.login(s, email="x@example.com", password=PW, ctx=HOME)
-        ).status == "ok"
+        assert gate.value.code == "email_not_verified"
+        await off.accounts.create_user(
+            s,
+            email="boss@example.com",
+            password=PW,
+            is_admin=True,
+            send_verification=False,
+            must_change_password=False,
+        )
+        assert (  # an instance admin still gets in, so nobody is locked out of the instance
+            await off.sessions.login(s, email="boss@example.com", password=PW, ctx=HOME)
+        ).status in ("ok", "mfa_required", "mfa_enrollment_required")
+
+
+async def test_email_cannot_be_turned_off_while_verified_email_is_required(
+    make_qauth, session_factory: Factory, mailer
+) -> None:  # type: ignore[no-untyped-def]
+    from qauth.errors import Conflict
+
+    qm = make_qauth(mailer=mailer, require_verified_email=True)
+    async with session_factory() as s:
+        with pytest.raises(Conflict) as err:
+            await qm.email.disable(s)
+        assert err.value.code == "verified_email_required"
+    free = make_qauth(mailer=mailer)
+    async with session_factory() as s:
+        await free.email.disable(s)  # nothing requires verification: allowed
 
 
 # ---- forgotten password ----
@@ -393,17 +419,64 @@ async def test_forgot_password_is_unavailable_without_email_and_is_rate_limited(
         await qm.recovery.forgot_password(s, "u9@example.com", ctx=RequestContext(ip="192.0.2.9"))
 
 
-async def test_account_is_limited_to_three_reset_emails_an_hour(
+async def test_a_stranger_cannot_use_up_the_owners_reset_quota(
     qm, session_factory: Factory
 ) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
         await person(qm, s)
         before = len(await outbox(s))
-        for i in range(6):
+        stranger = RequestContext(ip="203.0.113.5")
+        for _ in range(6):
+            await qm.recovery.forgot_password(s, "ann@example.com", ctx=stranger)
+        assert len(await outbox(s)) - before == 3  # one caller is held to three an hour
+        await qm.recovery.forgot_password(s, "ann@example.com", ctx=RequestContext(ip="198.51.100.7"))
+        assert len(await outbox(s)) - before == 4  # the owner still gets a link
+
+
+async def test_an_address_has_a_ceiling_over_all_callers(qm, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        await person(qm, s)
+        before = len(await outbox(s))
+        for i in range(14):
             await qm.recovery.forgot_password(
                 s, "ann@example.com", ctx=RequestContext(ip=f"203.0.113.{i}")
             )
-        assert len(await outbox(s)) - before == 3  # nobody can flood an inbox
+        assert len(await outbox(s)) - before == 10  # nobody can flood an inbox
+
+
+async def test_the_awaited_part_of_forgot_password_is_the_same_for_every_address(
+    qm, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
+    """The route answers after `forgot_password_check`; the lookup, token and mail come later.
+    The check must do identical work for a registered and an unknown address."""
+    from sqlalchemy import event
+
+    async with session_factory() as s:
+        await person(qm, s)
+        engine = s.sync_session.get_bind()
+        statements: list[str] = []
+
+        def record(conn, cursor, statement, *rest):  # type: ignore[no-untyped-def]
+            statements.append(statement)
+
+        async def no_lookup(*a, **k):  # type: ignore[no-untyped-def]
+            raise AssertionError("the answer must not wait for an account lookup")
+
+        qm.accounts.get_by_email = no_lookup  # type: ignore[method-assign]
+        runs: list[list[str]] = []
+        mails_before = len(await outbox(s))
+        for email in ("ann@example.com", "nobody@example.com"):
+            statements.clear()
+            event.listen(engine, "before_cursor_execute", record)
+            try:
+                job = await qm.recovery.forgot_password_check(s, email, ctx=HOME)
+            finally:
+                event.remove(engine, "before_cursor_execute", record)
+            runs.append(list(statements))
+            assert job.allowed
+        assert runs[0] == runs[1]  # the same statements, whoever asked
+        assert not [x for x in runs[0] if "email_tokens" in x or "outbox" in x or "users" in x]
+        assert len(await outbox(s)) == mails_before  # no mail and no token yet
 
 
 async def test_reset_password_finishes_the_job(qm, session_factory: Factory, mailer) -> None:  # type: ignore[no-untyped-def]
@@ -725,3 +798,24 @@ async def test_a_stored_smtp_password_does_not_follow_a_new_host_or_login(  # ty
         await q.email.configure(s, host="smtp.a.example.com", username="u", password="pw", **base)
         await q.email.configure(s, host="smtp.a.example.com", username="other", **base)
         assert (await q.email.public_settings(s))["password_set"] is False
+
+
+def test_smtp_connects_to_the_address_it_resolved_and_keeps_the_name(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import socket
+
+    answers = iter([[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.10", 25))]])
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: next(answers))  # a second call would fail
+    mailer = SmtpMailer("mail.example.com", 25, "noreply@example.com")
+    dialed: list[tuple[str, int]] = []
+
+    class Fake:
+        def __init__(self, **kw) -> None:  # type: ignore[no-untyped-def]
+            pass
+
+        def connect(self, host, port):  # type: ignore[no-untyped-def]
+            dialed.append((host, port))
+            assert self._host == "mail.example.com"  # the name stays, for the TLS check
+
+    monkeypatch.setattr("qauth.email.smtplib.SMTP", Fake)
+    mailer._connect(None)  # type: ignore[arg-type]
+    assert dialed == [("192.0.2.10", 25)]

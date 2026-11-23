@@ -38,7 +38,7 @@ from .errors import AuthError, Conflict, Forbidden, InvalidToken, NotFound
 from .models import AuthIdentity, AuthSession, InstanceSetting, SsoProvider, User
 from .principal import Principal
 from .sessions import TokenPair
-from .sinks import ensure_public_host
+from .sinks import ensure_public_host, pin_address
 
 if TYPE_CHECKING:
     from .app import Qauth
@@ -83,13 +83,19 @@ def safe_next(value: str | None) -> str:
     return value[:500]
 
 
+def _origin(url: str) -> tuple[str, str, int | None]:
+    parts = urlsplit(url)
+    return parts.scheme, (parts.hostname or "").lower(), parts.port or (443 if parts.scheme == "https" else None)
+
+
 class SsoService:
     def __init__(self, q: Qauth) -> None:
         self.q = q
         # tests replace this to talk to a fake identity provider
-        self.client_factory: Callable[[], httpx.AsyncClient] = lambda: httpx.AsyncClient(
+        self._default_factory: Callable[[], httpx.AsyncClient] = lambda: httpx.AsyncClient(
             timeout=10.0, follow_redirects=False
         )
+        self.client_factory: Callable[[], httpx.AsyncClient] = self._default_factory
         self._discovery: dict[str, tuple[float, dict[str, Any]]] = {}
         self._jwks: dict[str, tuple[float, dict[str, Any]]] = {}
 
@@ -282,10 +288,19 @@ class SsoService:
         """One request to an identity provider. The body is read in pieces and refused past
         `MAX_IDP_RESPONSE` bytes, so a hostile or broken provider cannot make us hold a huge
         document in memory. Raises httpx.HTTPError or ValueError on any problem."""
+        headers = {"Accept": "application/json"}
+        extensions: dict[str, Any] = {}
+        if self.client_factory is self._default_factory:
+            # connect to the address that was just checked, so a second DNS answer cannot point
+            # somewhere else (a replaced client factory is the caller's own transport)
+            host = urlsplit(url).hostname or ""
+            addresses = await ensure_public_host(host, allow_private=self.q.config.allow_private_idp)
+            url, extra, extensions = pin_address(url, addresses)
+            headers.update(extra)
         client = self.client_factory()
         try:
             async with client.stream(
-                method, url, headers={"Accept": "application/json"}, **kwargs
+                method, url, headers=headers, extensions=extensions, **kwargs
             ) as response:
                 response.raise_for_status()
                 body = bytearray()
@@ -501,7 +516,7 @@ class SsoService:
         """Re-authenticate an SSO user at the IdP (they have no password to re-enter)."""
         if principal.kind != "user" or principal.session_id is None:
             raise Forbidden("step_up_not_available_for_tokens")
-        return await self._begin(
+        url, cookie = await self._begin(
             session,
             slug,
             purpose="step_up",
@@ -510,6 +525,12 @@ class SsoService:
             user_id=principal.user_id,
             reauth=True,
         )
+        # The browser is sent to this address by the UI: it must be on the origin the provider
+        # was registered with, whatever the discovery document says.
+        provider = await self._provider(session, slug)
+        if _origin(url) != _origin(provider.issuer):
+            raise SsoFailed()
+        return url, cookie
 
     async def _fail(
         self,

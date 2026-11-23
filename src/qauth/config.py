@@ -120,6 +120,8 @@ class QauthConfig:
     # Proxies whose X-Forwarded-For header is believed (IP addresses or CIDR ranges). With none,
     # the socket address is used, so a client cannot choose its own "address".
     trusted_proxies: tuple[str, ...] = ()
+    # accept requests that carry no client address (a unix socket); they share one rate-limit key
+    allow_unknown_client_address: bool = False
 
     # Email (all optional; without SMTP the email flows are simply unavailable)
     public_url: str | None = None  # base of links in emails, e.g. https://app.example.com

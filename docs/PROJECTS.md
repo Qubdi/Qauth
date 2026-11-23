@@ -54,7 +54,7 @@ The authenticator under *Your account* (`/auth/mfa/*`) is separate: it protects 
 |---|---|
 | `GET /auth/projects` | signed-in person: the projects they can open |
 | `GET`, `POST .../mfa/enroll`, `confirm`, `verify`, `disable` under `/auth/projects/{client_id}/mfa` | signed-in member |
-| `GET`/`POST /auth/admin/projects/{client_id}/members` | user management permission `qauth.user.manage` (step-up to add); body `{"email", "role"}` |
+| `GET`/`POST /auth/admin/projects/{client_id}/members` | user management permission `qauth.user.manage` (step-up to add); body `{"email", "role"}`; the answer (the member list) is the same whether or not the email has an account, so the call cannot be used to find out which addresses exist (nothing is added when there is no such account) |
 | `DELETE /auth/admin/projects/{client_id}/members/{user_id}` and `.../mfa` | same |
 | `GET /auth/admin/users/{user_id}/projects` | user management permission |
 
