@@ -250,7 +250,7 @@ async function tokens(body, box) {
     h("h2", {}, "Create a token"),
     h("form", { onsubmit: action(out, async () => {
       const scopes = v("scopes").split(",").map((s) => s.trim()).filter(Boolean);
-      const t = await api("/api-tokens", { method: "POST", body: { name: v("tname"), scopes, expires_in_days: Number(v("days")) || 365 } });
+      const t = await withStepUp(() => api("/api-tokens", { method: "POST", body: { name: v("tname"), scopes, expires_in_days: Number(v("days")) || 365 } }));
       await tokens(body, box);
       const shown = h("div", { class: "msg ok", role: "status", tabindex: "-1" }, h("p", {}, h("strong", {}, "Copy this token now. It is shown only once.")), h("p", { class: "secret mono" }, t.token), copyButton(t.token, "API token"));
       document.querySelector("main").prepend(shown);

@@ -32,7 +32,7 @@ from ..principal import Principal
 from ..sessions import LoginResult
 from ..sso import SsoFailed
 from . import schemas as sc
-from .net import parse_networks, request_context
+from .net import BodyLimit, parse_networks, read_capped, request_context
 
 log = logging.getLogger(__name__)
 
@@ -233,6 +233,7 @@ class AuthKit:
 
     def install(self, app: FastAPI) -> None:
         add_error_handlers(app)
+        app.add_middleware(BodyLimit, limit=self.q.config.max_body_bytes, prefix=self.prefix)
         app.include_router(self.router)
 
     # ---- cookies ----
@@ -575,7 +576,7 @@ class AuthKit:
         ) -> Response:
             """The identity provider calls this when someone signs out there (form field
             `logout_token`). No browser, no cookies, no CSRF: the signed token is the proof."""
-            fields = parse_qs((await request.body()).decode(errors="replace"))
+            fields = parse_qs((await read_capped(request, q.config.max_body_bytes)).decode(errors="replace"))
             token = (fields.get("logout_token") or [""])[0]
             try:
                 await q.sso.backchannel_logout(session, slug, token, ctx=ctx)
@@ -665,7 +666,7 @@ class AuthKit:
         async def oidc_token(request: Request, session: SessionDep, ctx: CtxDep) -> Response:
             form = {
                 k: v[0]
-                for k, v in parse_qs((await request.body()).decode(errors="replace")).items()
+                for k, v in parse_qs((await read_capped(request, q.config.max_body_bytes)).decode(errors="replace")).items()
             }
             basic = None
             header = request.headers.get("authorization", "")
@@ -1083,7 +1084,8 @@ class AuthKit:
                 actor=Actor("user", str(principal.user_id), principal.email),
                 ctx=ctx,
             )
-            return invitation_out(inv, token)
+            # an emailed invitation reaches only its mailbox: the creator never sees the link
+            return invitation_out(inv, None if inv.emailed else token)
 
         @router.delete("/invitations/{invitation_id}", status_code=204)
         async def revoke_invitation(
@@ -1122,6 +1124,7 @@ class AuthKit:
         async def create_api_token(
             body: sc.ApiTokenIn, principal: UserSession, session: SessionDep, ctx: CtxDep
         ) -> sc.ApiTokenOut:
+            q.stepup.require(principal)  # a stolen session must not mint a long-lived credential
             bound = (
                 Scope(body.bound_scope_type, body.bound_scope_id or "")
                 if body.bound_scope_type

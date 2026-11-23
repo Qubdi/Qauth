@@ -19,6 +19,7 @@ def settings(tmp_path, **extra: str) -> Settings:  # type: ignore[no-untyped-def
             "QAUTH_COOKIE_SECURE": "false",
             "QAUTH_BACKGROUND": "false",
             "QAUTH_UI_NAME": "Acme <ID>",
+            "QAUTH_ALLOW_OPEN_BOOTSTRAP": "true",
             **extra,
         }
     )

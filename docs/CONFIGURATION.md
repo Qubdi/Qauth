@@ -20,7 +20,8 @@ QauthConfig(secret_key="...", product="myapp", setup_token="...", trusted_proxie
 | Setting | Default | Meaning |
 |---|---|---|
 | `signup_mode` | `"invite_only"` | The starting choice for who may register. `"invite_only"`: a valid invitation is needed. `"open"`: anyone may sign up with an email and password. `"closed"`: no registration at all, accounts are created by admins. An administrator can change it later (Registration in the web UI, `PUT /auth/admin/signup`); the saved choice then wins over this setting. See [REGISTRATION.md](REGISTRATION.md) |
-| `setup_token` | `None` | When set, `POST /auth/bootstrap` must send it. Always set this in production |
+| `setup_token` | `None` | When set, `POST /auth/bootstrap` must send it. Without it that call is refused (`setup_token_required`) unless `allow_open_bootstrap` is on |
+| `allow_open_bootstrap` | `False` | Let the first caller of `POST /auth/bootstrap` become the admin when no `setup_token` is set. Only for a private network or a throwaway instance; `qauth create-admin` is not affected |
 | `invite_ttl_days` | `7` | Default life of an invitation |
 
 ## Sessions
@@ -65,6 +66,8 @@ QauthConfig(secret_key="...", product="myapp", setup_token="...", trusted_proxie
 
 | Setting | Default | Meaning |
 |---|---|---|
+| `api_token_max_days` | `365` | Longest life of a new API token; `expires_in_days: null` is refused while this is set. `None` allows up to 3650 days and tokens without an end (library calls only: the HTTP body takes 1 to 3650) |
+| `max_body_bytes` | `1048576` | Largest request body the auth routes read; more answers `413 body_too_large` |
 | `api_token_prefix` | `"q"` | Tokens look like `q_<prefix>_<secret>`. Change it per product if you want to tell them apart |
 
 ## Email (optional)

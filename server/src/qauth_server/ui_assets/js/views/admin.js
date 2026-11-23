@@ -90,6 +90,7 @@ async function invitations(body, box) {
   }
   mount(body, out, h("form", { class: "card", onsubmit: action(out, async () => {
     const r = await api("/invitations", { method: "POST", body: { email: v("inv-email") || null, role: v("inv-role") || null, max_uses: Number(v("inv-uses")) || 1, ttl_days: Number(v("inv-days")) || 7, project: v("inv-app") || null, send_email: !!document.getElementById("inv-mail")?.checked } });
+    if (!r.token) { mount(out, h("div", { class: "msg ok" }, h("p", {}, `The invitation was emailed to ${r.email}. The link is not shown here.`))); await load(); return; }
     const link = `${location.origin}/register?invite=${r.token}`;
     mount(out, h("div", { class: "msg ok" }, h("p", {}, h("strong", {}, "Send this link. It is shown only once:")), h("p", { class: "secret mono" }, link),
       copyButton(link, "invitation link")));

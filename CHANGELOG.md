@@ -20,6 +20,18 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 - Erasing an account also deletes its queued and sent mail, revokes and blanks invitations made out to its address, and deletes its invitation redemptions (SEC-010).
 - `POST /auth/mfa/enroll` and `/auth/mfa/confirm` need a fresh step-up (SEC-011).
 
+### Security (Medium audit findings, SEC-012 to SEC-019, SEC-055, SEC-056)
+- Creating an API token over HTTP needs a fresh step-up, and every token must expire: the new setting `api_token_max_days` (default 365) caps the life, and `expires_in_days: null` is refused unless it is set to `None` (SEC-012).
+- Recovery codes are 80 bits (`xxxxx-xxxxx-xxxxx-xxxxx`) and stored as a keyed HMAC. Codes issued earlier keep working once (SEC-013).
+- Turning off two-step verification and changing the email address check the password on the same throttle as a password change (SEC-014).
+- A support (impersonation) session ends as soon as the admin behind it is disabled, no longer an admin, or has no live session of their own (SEC-015).
+- Sign-in failures for an address with no account are counted like any other, so the lockout and `Retry-After` look the same for every address (SEC-016).
+- Open sign-up checks the saved role again at registration: a role that gained administration rights after it was chosen is not given to new people (SEC-017).
+- Demoting, disabling or erasing an admin first locks every admin row, so two admins cannot remove each other at the same moment (SEC-018).
+- Request bodies are capped: new setting `max_body_bytes` (default 1 MiB) answers `413 body_too_large` (SEC-019).
+- `POST /auth/bootstrap` is refused (`setup_token_required`) when no `setup_token` is set, unless the new setting `allow_open_bootstrap` is on. `qauth create-admin` is unchanged. Existing deployments without a setup token must set one or create the admin with the CLI (SEC-055).
+- An invitation that was emailed is not returned to its creator (`token` is `null`); the link reaches only the mailbox (SEC-056).
+
 ### Library 0.1.0 (first release)
 - Schema migration 0002: foreign keys from project links and invitation redemptions, extra indexes (audit log, sessions, grants), batched housekeeping deletes, password history pruning.
 - Invite-only registration with a protected first administrator, invitations, admin-created accounts.

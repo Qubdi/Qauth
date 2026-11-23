@@ -627,7 +627,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             ctx=ctx,
         )
         return sc.ProjectInvitationOut(
-            id=str(inv.id), token=token, email=inv.email, role=inv.role
+            id=str(inv.id), token=None if inv.emailed else token, email=inv.email, role=inv.role
         )
 
     @router.delete("/projects/{client_id}/invitations/{invitation_id}", status_code=204)
