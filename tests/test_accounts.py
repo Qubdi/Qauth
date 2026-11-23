@@ -71,6 +71,17 @@ async def test_bootstrap_needs_the_setup_token_when_configured(  # type: ignore[
         assert await count(s, User) == 1
 
 
+async def test_bootstrap_is_refused_without_a_setup_token_unless_allowed(  # type: ignore[no-untyped-def]
+    make_qauth, session_factory: Factory
+) -> None:
+    q = make_qauth(allow_open_bootstrap=False)
+    async with session_factory() as s:
+        with pytest.raises(Forbidden) as err:
+            await bootstrap(q, s)
+        assert err.value.code == "setup_token_required"
+        assert await count(s, User) == 0
+
+
 async def test_setup_token_guesses_are_limited_per_address(  # type: ignore[no-untyped-def]
     make_qauth, session_factory: Factory
 ) -> None:

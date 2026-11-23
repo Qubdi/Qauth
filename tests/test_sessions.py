@@ -127,6 +127,23 @@ async def test_failed_logins_store_no_plain_identifier(q, session_factory: Facto
 # ---- lockout and rate limits ----
 
 
+async def test_unknown_addresses_lock_like_known_ones(  # type: ignore[no-untyped-def]
+    make_qauth, session_factory: Factory
+) -> None:
+    q = make_qauth(login_attempts=3, lockout_seconds=600)
+    async with session_factory() as s:
+        await seed(q, s)
+        waits = []
+        for email in ("ann@example.com", "nobody@example.com"):
+            for _ in range(3):
+                with pytest.raises(InvalidCredentials):
+                    await login(q, s, email=email, password="wrong wrong wrong")
+            with pytest.raises(InvalidCredentials) as err:
+                await login(q, s, email=email, password="wrong wrong wrong")
+            waits.append(err.value.retry_after)
+        assert waits[1] is not None and waits[0] == waits[1]  # no way to tell who has an account
+
+
 async def test_lockout_after_too_many_failures_blocks_even_the_right_password(  # type: ignore[no-untyped-def]
     make_qauth, session_factory: Factory, clock
 ) -> None:

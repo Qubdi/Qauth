@@ -78,6 +78,47 @@ class Credentials:
         user.password_changed_at = q.clock()
         user.must_change_password = temporary
 
+    async def check_current_password(
+        self,
+        session: AsyncSession,
+        user: User,
+        password: str,
+        *,
+        event: str,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> None:
+        """Verify the password of a signed-in person before a sensitive change, on the same
+        throttle as `change_password` (one budget for all of them), so a stolen session cannot
+        guess it. The caller holds the user row locked. Raises InvalidCredentials."""
+        q, cfg = self.q, self.q.config
+        now = q.clock()
+        key = f"pwchange:{user.id.hex}"
+        locked = await q.stores.throttle.check(session, key, now)
+        ok = await asyncio.to_thread(q.hasher.verify_or_dummy, user.password_hash, password)
+        if locked is None and ok:
+            return
+        if locked is None:
+            await q.stores.throttle.fail(
+                session,
+                key,
+                limit=cfg.login_attempts,
+                window=cfg.login_window,
+                lockout=cfg.lockout_seconds,
+                now=now,
+            )
+        q.audit.write(
+            session,
+            event,
+            outcome="failure",
+            actor=Actor("user", str(user.id), user.email),
+            ctx=ctx,
+            target_type="user",
+            target_id=str(user.id),
+            details={"reason": "locked" if locked else "bad_current_password"},
+        )
+        await session.commit()
+        raise InvalidCredentials()
+
     async def change_password(
         self,
         session: AsyncSession,

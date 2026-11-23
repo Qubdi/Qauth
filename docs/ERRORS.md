@@ -38,6 +38,8 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `email_domain_not_allowed` | Open sign-up only accepts the email domains an administrator listed |
 | `aal2_required` | The session proved only one factor (for example single sign-on) and the action or app needs two. Step up with the second factor (`/auth/step-up`) |
 | `setup_token_invalid` | Bootstrap needs the configured setup token |
+| `body_too_large` | The request body is over `max_body_bytes` (answered with 413) |
+| `setup_token_required` | Bootstrap is refused because no `setup_token` is configured (set one, create the admin with the CLI, or switch `allow_open_bootstrap` on) |
 | `impersonation_disabled`, `impersonation_not_allowed`, `cannot_impersonate_admin` | Support impersonation is off, the caller is not an instance admin, or the target is an admin |
 | `not_while_impersonating` | Account-security actions are refused during an impersonation |
 | `email_not_verified` | Sign-in requires a verified email (only shown after the correct password) |

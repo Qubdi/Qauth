@@ -41,6 +41,32 @@ async def staff(web, email, role):  # type: ignore[no-untyped-def]
 # ---- library: last-admin protection, search, profile ----
 
 
+async def test_two_admins_removing_each_other_at_once_leave_one(
+    q, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
+    import asyncio
+
+    from sqlalchemy import func, select
+
+    from qauth.models import User
+
+    async with session_factory() as probe:
+        if probe.bind.dialect.name == "sqlite":  # type: ignore[union-attr]
+            pytest.skip("needs real Postgres: the SQLite test engine shares one connection")
+        a = await q.accounts.create_user(probe, email="a@example.com", password=PW, is_admin=True)
+        b = await q.accounts.create_user(probe, email="b@example.com", password=PW, is_admin=True)
+
+    async def demote(target):  # type: ignore[no-untyped-def]
+        async with session_factory() as s:
+            await q.accounts.set_admin(s, target.id, False)
+
+    results = await asyncio.gather(demote(a), demote(b), return_exceptions=True)
+    assert sum(isinstance(r, Conflict) for r in results) == 1
+    async with session_factory() as s:
+        left = select(func.count()).select_from(User).where(User.is_admin.is_(True))
+        assert (await s.execute(left)).scalar_one() == 1
+
+
 async def test_the_last_active_admin_cannot_be_disabled_or_demoted(
     q, session_factory: Factory
 ) -> None:  # type: ignore[no-untyped-def]

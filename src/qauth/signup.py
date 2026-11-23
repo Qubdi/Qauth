@@ -14,6 +14,7 @@ administration permission, and the first administrator is always created locally
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.exc import IntegrityError
@@ -28,6 +29,8 @@ from .models import InstanceSetting, RoleAssignment, User
 
 if TYPE_CHECKING:
     from .app import Qauth
+
+log = logging.getLogger(__name__)
 
 MODES = ("invite_only", "open", "closed")
 KEY = "signup"
@@ -172,7 +175,15 @@ class SignupService:
             if not await q.email.enabled(session):
                 raise Conflict("email_taken") from None
             return await self._already_registered(session, user, ctx)
-        role = cfg["role"] if cfg["role"] and q.registry.has_role(cfg["role"]) else None
+        role = cfg["role"] or None
+        if role is not None:
+            try:
+                # the saved role is checked again now: roles can be redefined after it was chosen
+                # (a role that has since gained admin rights must not reach strangers)
+                self._check_role(role)
+            except AuthError:
+                log.warning("open sign-up role %r is no longer allowed; account made without it", role)
+                role = None
         if role:
             await q.rbac.sync_roles(session)
             q.accounts.start_mfa_grace(user, role)

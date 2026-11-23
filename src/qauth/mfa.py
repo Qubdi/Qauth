@@ -7,7 +7,6 @@ against QBase. They are the defaults every authenticator app supports.
 
 from __future__ import annotations
 
-import asyncio
 import hmac
 import re
 import secrets
@@ -48,11 +47,12 @@ def _user_actor(user: User) -> Actor:
 
 
 def new_recovery_code() -> str:
-    raw = secrets.token_hex(6)
-    return f"{raw[:6]}-{raw[6:]}"
+    raw = secrets.token_hex(10)  # 80 bits
+    return "-".join(raw[i : i + 5] for i in range(0, 20, 5))
 
 
-def _hash_recovery(code: str) -> str:
+def _legacy_hash_recovery(code: str) -> str:
+    """Codes issued before 80-bit codes were stored as plain SHA-256; they still work once."""
     return hash_token(_NORMALIZE.sub("", code).lower())
 
 
@@ -202,7 +202,9 @@ class Mfa:
                 select(RecoveryCode)
                 .where(
                     RecoveryCode.user_id == user.id,
-                    RecoveryCode.code_hash == _hash_recovery(code),
+                    RecoveryCode.code_hash.in_(
+                        [self._hash_recovery(code), _legacy_hash_recovery(code)]
+                    ),
                     RecoveryCode.used_at.is_(None),
                 )
                 .with_for_update()
@@ -299,11 +301,15 @@ class Mfa:
 
     # ---- managing MFA ----
 
+    def _hash_recovery(self, code: str) -> str:
+        """Keyed hash (HMAC under the instance key): a stolen database cannot be searched offline."""
+        return self.q.keyed.hash("recovery:" + _NORMALIZE.sub("", code))
+
     async def _new_recovery_codes(self, session: AsyncSession, user_id: uuid.UUID) -> list[str]:
         await session.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user_id))
         codes = [new_recovery_code() for _ in range(RECOVERY_CODES)]
         for c in codes:
-            session.add(RecoveryCode(user_id=user_id, code_hash=_hash_recovery(c)))
+            session.add(RecoveryCode(user_id=user_id, code_hash=self._hash_recovery(c)))
         return codes
 
     async def regenerate_recovery_codes(
@@ -346,9 +352,9 @@ class Mfa:
         user = await self._user(session, principal.user_id, lock=True)
         if not user.mfa_enabled:
             raise AuthError("mfa_not_enabled", status=409)
-        if not await asyncio.to_thread(q.hasher.verify_or_dummy, user.password_hash, password):
-            await self._fail(session, user, ctx, "disable")
-            raise InvalidCredentials()
+        await q.credentials.check_current_password(
+            session, user, password, event=Events.MFA_FAILED, ctx=ctx
+        )
         await self.require_code(session, user, code, ctx, principal)
         self._clear(user)
         await session.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user.id))

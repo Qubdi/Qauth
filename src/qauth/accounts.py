@@ -82,6 +82,8 @@ class Accounts:
         the `bootstrapped` setting is a unique row, so two parallel calls cannot both win."""
         cfg = self.q.config
         expected = cfg.setup_token
+        if expected is None and not cfg.allow_open_bootstrap:
+            raise Forbidden("setup_token_required")  # never hand the instance to the first caller
         if expected is not None:  # the token can be guessed, so tries are limited per address
             tries = await self.q.stores.throttle.hit(
                 session,
@@ -390,6 +392,7 @@ class Accounts:
         ctx: RequestContext = NO_CONTEXT,
     ) -> None:
         """Disable an account and end all its sessions at once."""
+        await self.lock_admins(session)
         user = await session.get(User, user_id, with_for_update=True)
         if user is None:
             raise NotFound("user_not_found")
@@ -435,6 +438,14 @@ class Accounts:
         await session.commit()
         await self.q.events.emit(events.USER_ENABLED, user_id=user_id)
 
+    async def lock_admins(self, session: AsyncSession) -> None:
+        """Lock every admin row, always in id order, before looking at or changing one. Two
+        admins removing each other at the same moment then queue up, and the second one counts
+        what the first left behind (without this each sees the other still active)."""
+        await session.execute(
+            select(User.id).where(User.is_admin.is_(True)).order_by(User.id).with_for_update()
+        )
+
     async def _require_another_admin(self, session: AsyncSession, user: User) -> None:
         """Never leave the instance without an active administrator."""
         others = (
@@ -460,6 +471,7 @@ class Accounts:
         ctx: RequestContext = NO_CONTEXT,
     ) -> None:
         """Make someone an instance admin, or take it away (never from the last active admin)."""
+        await self.lock_admins(session)
         user = await session.get(User, user_id, with_for_update=True)
         if user is None:
             raise NotFound("user_not_found")

@@ -82,6 +82,8 @@ def make_qauth(clock: FakeClock):  # type: ignore[no-untyped-def]
         stores = overrides.pop("stores", None) or Stores(
             MemoryThrottleStore(), MemoryEphemeralStore(), NullRevocationCache(), "memory"
         )
+        if overrides.get("setup_token") is None:
+            overrides.setdefault("allow_open_bootstrap", True)  # most tests start from a bare setup
         config = QauthConfig(secret_key="k" * 32, product="test", clock=clock, **overrides)
         return Qauth(
             config,

@@ -120,7 +120,11 @@ class Sessions:
         if retry_at is not None:
             return await self._fail(session, email_norm, user, ctx, "locked", retry_at)
         if user is None:
-            return await self._fail(session, email_norm, None, ctx, "unknown_email", None)
+            # counted like any wrong password (on keyed hashes), so a lockout, and the Retry-After
+            # it brings, looks the same for an address with no account
+            return await self._fail(
+                session, email_norm, None, ctx, "unknown_email", None, count=True, keys=(k_pair, k_acct)
+            )
         if not valid:
             reason = "no_password" if stored is None else "bad_password"
             return await self._fail(
@@ -495,6 +499,13 @@ class Sessions:
         if problem is not None:
             await self._revoke(session, [sess.id], user.id, problem, NO_CONTEXT)
             raise InvalidToken()
+        if sess.impersonator_id is not None and not await self._impersonator_active(
+            session, sess.impersonator_id, now
+        ):
+            # the admin was disabled, demoted or signed out everywhere since this support
+            # session began: it must not outlive their authority
+            await self._revoke(session, [sess.id], user.id, "impersonator_inactive", NO_CONTEXT)
+            raise InvalidToken()
         await q.stores.revocation.put(sid, CachedSession(user.id, sv, True), cfg.access_ttl)
         if await q.stores.ephemeral.claim(
             session, f"touch:{sid.hex}", ttl=cfg.last_seen_interval, now=now
@@ -502,6 +513,27 @@ class Sessions:
             sess.last_seen_at = now
             await session.commit()
         return await self.principal_for(session, user, sess)
+
+    async def _impersonator_active(
+        self, session: AsyncSession, admin_id: uuid.UUID, now: datetime
+    ) -> bool:
+        """The admin behind a support session is still an active admin with a live session of
+        their own."""
+        admin = await session.get(User, admin_id)
+        if admin is None or admin.status != "active" or not admin.is_admin:
+            return False
+        live = await session.execute(
+            select(AuthSession.id)
+            .where(
+                AuthSession.user_id == admin.id,
+                AuthSession.sv == admin.session_version,
+                AuthSession.revoked_at.is_(None),
+                AuthSession.impersonator_id.is_(None),
+                (AuthSession.expires_at.is_(None)) | (AuthSession.expires_at > now),
+            )
+            .limit(1)
+        )
+        return live.first() is not None
 
     async def principal_for(
         self, session: AsyncSession, user: User, sess: AuthSession | None

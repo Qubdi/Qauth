@@ -134,7 +134,7 @@ The OpenAPI schema is not served publicly (`/openapi.json` is off); generate it 
 
 ## 8. First administrator
 
-Either `qauth create-admin --email you@example.com` (prompts for a password), or `POST /auth/bootstrap`, which works exactly once (while there are no users) and needs `setup_token` if you configured one. After that, registration is only possible with an invitation.
+Either `qauth create-admin --email you@example.com` (prompts for a password), or `POST /auth/bootstrap`, which works exactly once (while there are no users) and needs `setup_token` (without one it is refused unless `allow_open_bootstrap` is on). After that, registration is only possible with an invitation.
 
 ## 9. Events
 

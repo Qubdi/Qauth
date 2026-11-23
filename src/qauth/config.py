@@ -36,6 +36,7 @@ def _check_public_url(url: str) -> None:
 
 # numbers that make no sense at zero or below (a zero lifetime or limit locks everyone out)
 _POSITIVE = (
+    "max_body_bytes",
     "access_ttl",
     "refresh_ttl",
     "idle_timeout",
@@ -81,6 +82,9 @@ class QauthConfig:
 
     signup_mode: str = "invite_only"  # "invite_only" | "open" | "closed"
     setup_token: str | None = None  # required for the bootstrap call when set
+    # without a setup_token the first caller to reach `POST /auth/bootstrap` would become the
+    # admin, so that call is refused unless this is switched on (create the admin with the CLI)
+    allow_open_bootstrap: bool = False
 
     access_ttl: int = 600  # seconds
     refresh_ttl: int = 30 * 86400
@@ -111,6 +115,8 @@ class QauthConfig:
     step_up_ttl: int = 300
     invite_ttl_days: int = 7
     api_token_prefix: str = "q"
+    max_body_bytes: int = 1_048_576  # largest request body the auth routes read (413 above it)
+    api_token_max_days: int | None = 365  # longest life of a new API token (None = up to 10 years)
 
     redis_url: str | None = None  # optional; Postgres stays the source of truth
     redis_prefix: str = "qauth:"
@@ -189,7 +195,7 @@ class QauthConfig:
         for name in _NOT_NEGATIVE:
             if getattr(self, name) < 0:
                 raise ValueError(f"{name} must not be negative")
-        for name in ("session_max_age", "max_sessions", "password_max_age_days"):
+        for name in ("session_max_age", "max_sessions", "password_max_age_days", "api_token_max_days"):
             value = getattr(self, name)
             if value is not None and value < 1:
                 raise ValueError(f"{name} must be at least 1 (or unset)")

@@ -445,6 +445,11 @@ async def test_api_tokens_over_http(web) -> None:  # type: ignore[no-untyped-def
     async with web.factory() as session:
         await web.q.rbac.assign(session, user.id, "member", Scope("workspace", "w1"))
     token = await signed_in(web, "ann@example.com")
+    blocked = await web.post(  # a session that has not re-entered the password cannot mint one
+        "/auth/api-tokens", headers=bearer(token), json={"name": "ci", "scopes": ["qplan.issue.create"]}
+    )
+    assert blocked.status_code == 403 and blocked.json()["error"]["code"] == "step_up_required"
+    await web.post("/auth/step-up", headers=bearer(token), json={"password": PW})
     created = await web.post(
         "/auth/api-tokens",
         headers=bearer(token),

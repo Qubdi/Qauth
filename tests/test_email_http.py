@@ -44,13 +44,34 @@ async def last_token(web, to: str) -> str:  # type: ignore[no-untyped-def]
             .scalars()
             .all()
         )
-    return re.search(r"token=([\w-]+)", rows[0].body).group(1)  # type: ignore[union-attr]
+    return re.search(r"(?:token|invite)=([\w-]+)", rows[0].body).group(1)  # type: ignore[union-attr]
 
 
 async def test_config_reports_email_and_forgot_is_unavailable_without_it(plain) -> None:  # type: ignore[no-untyped-def]
     assert (await plain.get("/auth/config")).json()["email"] is False
     r = await plain.post("/auth/forgot-password", json={"email": "a@b.co"})
     assert r.status_code == 404 and r.json() == {"error": {"code": "not_available"}}
+
+
+async def test_an_emailed_invitation_link_is_not_shown_to_its_creator(web) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(web)
+    admin = await signed_in(web)
+    mailed = await web.post(
+        "/auth/invitations",
+        headers=bearer(admin),
+        json={"email": "new@example.com", "send_email": True},
+    )
+    assert mailed.status_code == 201 and mailed.json()["token"] is None
+    token = await last_token(web, "new@example.com")  # only the mailbox has it
+    web.cookies.clear()
+    made = await web.post(
+        "/auth/register", json={"token": token, "email": "new@example.com", "password": PW}
+    )
+    assert made.status_code == 201
+    # a link shown to the creator (not emailed) still comes back, and its holder is not trusted
+    admin = await signed_in(web)
+    shown = await web.post("/auth/invitations", headers=bearer(admin), json={"email": "x@example.com"})
+    assert shown.json()["token"]
 
 
 async def test_forgot_and_reset_over_http(web) -> None:  # type: ignore[no-untyped-def]

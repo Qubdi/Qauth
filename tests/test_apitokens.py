@@ -81,12 +81,24 @@ async def test_creation_is_validated(qa, session_factory: Factory) -> None:  # t
             ({"name": "x" * 121}, "invalid_name"),
             ({"expires_in_days": 0}, "invalid_expiry"),
             ({"expires_in_days": 4000}, "invalid_expiry"),
+            ({"expires_in_days": 366}, "invalid_expiry"),  # over api_token_max_days
+            ({"expires_in_days": None}, "invalid_expiry"),  # a token must end
         ):
             with pytest.raises(AuthError) as err:
                 await make_token(qa, s, ann, **kwargs)
             assert err.value.code == code, kwargs
         await make_token(qa, s, ann, scopes=["qplan.*"])  # patterns are fine
-        await make_token(qa, s, ann, scopes=["*"], expires_in_days=None)
+        await make_token(qa, s, ann, scopes=["*"], expires_in_days=365)
+
+
+async def test_an_operator_can_allow_longer_or_endless_tokens(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    q = make_qauth(api_token_max_days=None)
+    q.registry.register("qplan", {"qplan.issue.create": "Create issues"})
+    async with session_factory() as s:
+        _, ann = await person(q, s)
+        row, _ = await make_token(q, s, ann, expires_in_days=None)
+        assert row.expires_at is None
+        await make_token(q, s, ann, expires_in_days=3650)
 
 
 async def test_tokens_cannot_create_tokens_and_restricted_users_cannot_either(  # type: ignore[no-untyped-def]
