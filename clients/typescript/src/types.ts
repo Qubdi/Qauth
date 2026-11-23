@@ -27,6 +27,8 @@ export type FetchLike = (
     headers?: Record<string, string>;
     body?: string;
     signal?: AbortSignal;
+    /** The client sets "error": an answer that redirects is a failure, never followed. */
+    redirect?: "error" | "follow" | "manual";
   },
 ) => Promise<{
   status: number;

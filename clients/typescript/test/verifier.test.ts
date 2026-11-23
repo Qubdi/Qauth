@@ -106,6 +106,10 @@ describe("verifier conformance (TOKEN-CONTRACT section 5)", () => {
     await rejects(mk(), await sign(issuer, now(), { iat: nowSec + 120, exp: nowSec + 900 }));
   });
 
+  it("rejects a token without iat (section 5, step 5)", async () => {
+    await rejects(mk(), await sign(issuer, now(), { noIat: true }));
+  });
+
   it("rejects a token without sub", async () => {
     await rejects(mk(), await sign(issuer, now(), { sub: null }));
   });
@@ -173,6 +177,44 @@ describe("verifier conformance (TOKEN-CONTRACT section 5)", () => {
     } finally {
       await s.close();
     }
+  });
+
+  it("never caches the key set longer than 600 seconds, whatever cacheSeconds says", async () => {
+    const s = await startServer([issuer.publicJwk]);
+    const c = { t: Date.now() };
+    try {
+      const v = createVerifier({ jwksUrl: s.jwksUrl, issuer: "qauth", cacheSeconds: 86_400, now: () => c.t });
+      await v.verify(await sign(issuer, c.t));
+      c.t += 601_000;
+      await v.verify(await sign(issuer, c.t));
+      assert.equal(s.jwksHits(), 2);
+    } finally {
+      await s.close();
+    }
+  });
+
+  it("does not serve a stale key set when qauth is unreachable after the cache expired", async () => {
+    const s = await startServer([issuer.publicJwk]);
+    const c = { t: Date.now() };
+    const v = createVerifier({ jwksUrl: s.jwksUrl, issuer: "qauth", now: () => c.t });
+    await v.verify(await sign(issuer, c.t));
+    await s.close();
+    c.t += 601_000;
+    await assert.rejects(
+      async () => v.verify(await sign(issuer, c.t)),
+      (e: unknown) => (e as Error).name === "KeySetError",
+    );
+  });
+
+  it("answers an unknown kid with a token error, not an outage error, when the refetch fails", async () => {
+    const s = await startServer([issuer.publicJwk]);
+    const c = { t: Date.now() };
+    const v = createVerifier({ jwksUrl: s.jwksUrl, issuer: "qauth", now: () => c.t });
+    await v.verify(await sign(issuer, c.t)); // primes the cache
+    await s.close();
+    c.t += 6_000; // the cache is still fresh, and the refetch slot is free
+    await rejects(v, await sign(issuer, c.t, { kid: "forged" }));
+    await v.verify(await sign(issuer, c.t)); // known keys still work
   });
 
   it("rate-limits key-set refetches under a flood of unknown-kid tokens", async () => {
