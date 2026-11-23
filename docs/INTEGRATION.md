@@ -130,7 +130,7 @@ Non-browser clients (CLIs, mobile) can create `AuthKit(..., refresh_in_body=True
 | `/auth/admin/users`, `/auth/admin/audit`, `/auth/admin/roles/assignments` | Administration |
 | `GET /auth/jwks` | Public keys, for services that verify access tokens themselves |
 
-The OpenAPI schema (`/openapi.json`) lists every field.
+The OpenAPI schema is not served publicly (`/openapi.json` is off); generate it from the app with `app.openapi()`.
 
 ## 8. First administrator
 
