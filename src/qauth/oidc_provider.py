@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode, urlsplit
 
 import httpx
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,6 +34,7 @@ from .errors import AuthError, Conflict, InvalidToken, NotFound
 from .models import (
     AuthSession,
     InstanceSetting,
+    Invitation,
     OidcClient,
     OidcGrant,
     ProjectMember,
@@ -211,6 +212,12 @@ class OidcProvider:
         client = await self._client(session, client_id, lock=True)
         if client is None:
             raise NotFound("client_not_found")
+        # an open invitation to the project can no longer be redeemed (the member row needs it)
+        await session.execute(
+            update(Invitation)
+            .where(Invitation.project == client_id, Invitation.revoked_at.is_(None))
+            .values(revoked_at=self.q.clock())
+        )
         await session.execute(delete(OidcGrant).where(OidcGrant.client_id == client_id))
         await session.execute(delete(ProjectMember).where(ProjectMember.client_id == client_id))
         await session.execute(delete(ProjectMfa).where(ProjectMfa.client_id == client_id))

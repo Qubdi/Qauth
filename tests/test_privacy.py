@@ -223,10 +223,12 @@ async def test_privacy_endpoints(q, session_factory: Factory) -> None:  # type: 
 
 async def test_export_covers_memberships_and_rows_about_the_person(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
     from qauth.audit import Actor
-    from qauth.models import ProjectMember
+    from qauth.models import OidcClient, ProjectMember
 
     async with session_factory() as s:
         user, _, _ = await lived_in(q, s)
+        s.add(OidcClient(client_id="c_shop", name="Shop", created_at=q.clock()))
+        await s.flush()
         s.add(ProjectMember(user_id=user.id, client_id="c_shop", created_at=q.clock()))
         q.audit.write(
             s,
@@ -246,10 +248,12 @@ async def test_export_covers_memberships_and_rows_about_the_person(q, session_fa
 async def test_erasure_removes_memberships_added_by_links_and_failed_sign_in_hashes(  # type: ignore[no-untyped-def]
     q, session_factory: Factory
 ) -> None:
-    from qauth.models import ProjectMember
+    from qauth.models import OidcClient, ProjectMember
 
     async with session_factory() as s:
         user, _, _ = await lived_in(q, s)
+        s.add(OidcClient(client_id="c_shop", name="Shop", created_at=q.clock()))
+        await s.flush()
         other = await q.accounts.create_user(
             s, email="o@example.com", password=PW, must_change_password=False
         )

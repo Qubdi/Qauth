@@ -71,3 +71,22 @@ async def test_upgrade_helper_usable_inside_a_product_transaction(
         await conn.run_sync(upgrade)
     async with raw_engine.connect() as conn:
         assert EXPECTED <= await conn.run_sync(_tables)
+
+
+async def test_batched_purge_removes_everything_across_slices(raw_engine: AsyncEngine) -> None:
+    from datetime import UTC, datetime
+
+    from sqlalchemy import func, select
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from qauth.batching import delete_batched
+    from qauth.models import EphemeralKey
+
+    await migrate(raw_engine)
+    factory = async_sessionmaker(raw_engine, expire_on_commit=False)
+    past = datetime(2020, 1, 1, tzinfo=UTC)
+    async with factory() as s:
+        s.add_all([EphemeralKey(key=f"k{i}", expires_at=past) for i in range(7)])
+        await s.commit()
+        assert await delete_batched(s, EphemeralKey, EphemeralKey.key, batch=3) == 7
+        assert (await s.execute(select(func.count()).select_from(EphemeralKey))).scalar_one() == 0

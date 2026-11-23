@@ -7,7 +7,7 @@ import asyncio
 import secrets
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
@@ -56,6 +56,18 @@ class Credentials:
             )
             if any([await asyncio.to_thread(q.hasher.verify, old, new_password) for old in recent]):
                 raise WeakPassword(["recently_used"])
+            # keep only the newest `password_history` hashes, counting the one added below
+            stale = (
+                select(PasswordHistory.id)
+                .where(PasswordHistory.user_id == user.id)
+                .order_by(PasswordHistory.created_at.desc(), PasswordHistory.id.desc())
+                .offset(cfg.password_history - 1)
+            )
+            await session.execute(
+                delete(PasswordHistory).where(
+                    PasswordHistory.id.in_(select(stale.subquery().c.id))
+                )
+            )
             if user.password_hash:
                 session.add(
                     PasswordHistory(
