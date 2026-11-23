@@ -63,7 +63,7 @@ export function createVerifier(options: VerifierOptions): Verifier {
       throw new KeySetError();
     }
     if (res.status !== 200) throw new KeySetError();
-    const announced = Number(res.headers.get("content-length"));
+    const announced = Number(res.headers?.get("content-length"));
     if (Number.isFinite(announced) && announced > MAX_JWKS_BYTES) throw new KeySetError();
     let body: unknown;
     try {

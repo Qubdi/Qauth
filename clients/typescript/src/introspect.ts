@@ -64,7 +64,7 @@ export function createIntrospector(options: IntrospectorOptions): Introspector {
       });
     }
     if (res.status === 429) {
-      const ra = Number(res.headers.get("retry-after"));
+      const ra = Number(res.headers?.get("retry-after"));
       throw new IntrospectionError("rate_limited", "Introspection is rate limited (429)", {
         status: 429,
         ...(Number.isFinite(ra) && ra >= 0 ? { retryAfterSeconds: ra } : {}),
@@ -81,7 +81,7 @@ export function createIntrospector(options: IntrospectorOptions): Introspector {
       });
     }
 
-    const announced = Number(res.headers.get("content-length"));
+    const announced = Number(res.headers?.get("content-length"));
     if (Number.isFinite(announced) && announced > MAX_BODY_BYTES) {
       throw new IntrospectionError("bad_response", "Introspection answer is too large", { status: 200 });
     }
