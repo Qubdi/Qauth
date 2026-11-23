@@ -11,7 +11,7 @@ QauthConfig(secret_key="...", product="myapp", setup_token="...", trusted_proxie
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `secret_key` | required, at least 16 characters | Encrypts MFA secrets and signing keys at rest and keys the failed-login hashes. Keep it stable and secret. Losing it makes stored MFA secrets and keys unreadable (people must re-enroll, new keys are created). Generate one with `QauthConfig.generate_secret()` |
+| `secret_key` | required, at least 32 characters | Encrypts MFA secrets and signing keys at rest and keys the failed-login hashes. Keep it stable and secret. Losing it makes stored MFA secrets and keys unreadable (people must re-enroll, new keys are created). Generate one with `QauthConfig.generate_secret()` |
 | `issuer` | `"qauth"` | The `iss` claim of access tokens |
 | `product` | `"app"` | Name recorded in every audit row |
 
@@ -73,7 +73,7 @@ Email is off until an admin saves SMTP settings (`PUT /auth/admin/email`) and a 
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `public_url` | `None` | Base of the links in emails and of the SSO callback, for example `https://app.example.com`. Also gives the WebAuthn origin |
+| `public_url` | `None` | Base of the links in emails and of the SSO callback, for example `https://app.example.com`. Must be an https origin (http only for localhost), with no credentials, query or fragment. Also gives the WebAuthn origin |
 | `require_verified_email` | `False` | Refuse sign-in until the address is verified (only when email is on, so enabling SMTP later locks nobody out) |
 | `send_alerts` | `True` | Email "password changed", "MFA changed", "security key added", "new sign-in address", "administrator signed in as you" |
 | `verify_token_hours` | `24` | Life of verification and email-change links |
@@ -117,7 +117,7 @@ See [FEDERATION.md](FEDERATION.md). Off by default.
 | `oidc_provider_enabled` | `False` | Make this instance an OpenID Connect provider that products sign in against |
 | `oidc_code_ttl` | `60` s | Life of an authorization code |
 | `oidc_id_token_ttl` | `300` s | Life of an ID token |
-| `introspection_secret` | `None` | Shared secret for `POST /auth/introspect`; unset means the endpoint does not exist ([TOKEN-CONTRACT.md](TOKEN-CONTRACT.md)) |
+| `introspection_secret` | `None` | Shared secret (at least 32 characters) for `POST /auth/introspect`; unset means the endpoint does not exist ([TOKEN-CONTRACT.md](TOKEN-CONTRACT.md)) |
 
 ## Support impersonation
 

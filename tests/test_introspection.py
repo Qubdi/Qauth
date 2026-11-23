@@ -6,7 +6,7 @@ from http_helpers import PW, Factory, bearer, bootstrap, build, make_user, signe
 from qauth import RequestContext, Scope
 from qauth.errors import AuthError, InvalidToken
 
-SECRET = "introspection-shared-secret-123"
+SECRET = "introspection-shared-secret-12345"
 HOME = RequestContext(ip="198.51.100.1")
 
 

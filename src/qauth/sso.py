@@ -667,8 +667,6 @@ class SsoService:
                 return existing
         # a new person with a valid invitation
         if invite and email:
-            if not verified:
-                raise await self._fail(session, slug, "email_not_verified", ctx, SsoNotInvited())
             if not self._domain_ok(provider, email):
                 raise await self._fail(session, slug, "domain_not_allowed", ctx)
             try:
