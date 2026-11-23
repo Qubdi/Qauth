@@ -6,7 +6,7 @@ name: qauth-load
 
 services:
   db:
-    image: postgres:19
+    image: postgres:19@sha256:766ddae4967301b9802b341bb596905f11dd5c558149690a7a4d80c2f61bbcf9
     environment:
       POSTGRES_USER: qauth
       POSTGRES_PASSWORD: ${LOAD_DB_PASSWORD:?run this through run.sh}
@@ -21,7 +21,7 @@ services:
       retries: 30
 
   redis:
-    image: redis:8
+    image: redis:8@sha256:1f88291b4c57bdf249f02eb085a8669889b2d2954e91d4de5118a5da6b78dd53
     profiles: [redis]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -61,7 +61,7 @@ services:
       retries: 60
 
   k6:
-    image: grafana/k6:latest
+    image: grafana/k6:latest@sha256:3d8e5c7f1d53ec59408c2ffbd9943602a0985ffcbd4a2430ec00f3ffca89796e
     profiles: [tools]
     working_dir: /load
     volumes: ["./:/load"]

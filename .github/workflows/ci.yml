@@ -20,13 +20,13 @@ jobs:
         python: ["3.12", "3.15"]  # oldest supported and newest
     services:
       postgres:
-        image: postgres:19
+        image: postgres:19@sha256:766ddae4967301b9802b341bb596905f11dd5c558149690a7a4d80c2f61bbcf9
         env: { POSTGRES_PASSWORD: qauth, POSTGRES_DB: qauth }
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
       redis:
-        image: redis:8
+        image: redis:8@sha256:1f88291b4c57bdf249f02eb085a8669889b2d2954e91d4de5118a5da6b78dd53
         ports: ["6379:6379"]
     env:
       QAUTH_TEST_POSTGRES_URL: postgresql+asyncpg://postgres:qauth@localhost:5432/qauth
