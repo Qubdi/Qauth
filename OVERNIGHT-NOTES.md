@@ -129,16 +129,16 @@ Tests: full suite 622 passed, 12 skipped; ruff check clean. TypeScript client te
 ## Lens DB (database)
 
 New migration `0002_integrity_and_indexes` (0001 untouched). It removes rows that would break a new key, adds Postgres keys as NOT VALID then validates, and rebuilds the tables in batch mode on SQLite.
-- DB-011 fixed: index on `qauth_oidc_grants.client_id`.
-- DB-012 fixed: `client_id` on grants, project members and project MFA now references `qauth_oidc_clients.client_id` ON DELETE CASCADE (plus an index on each). Deleting a project also revokes its open invitations, since redeeming one would need the project row.
-- DB-013 fixed: redemption `invitation_id` FK is ON DELETE CASCADE.
-- DB-014 fixed: redemption `user_id` FK (CASCADE) and index. Redemption rows of already-erased people are removed by the migration.
-- DB-015 fixed: indexes `(actor_id, id)` and `(target_id, id)` on the audit log.
-- DB-016 fixed: composite `(event, occurred_at)` index; it replaces the single-column event index (dropped).
+- DB-011 fixed (c5d58fb): index on `qauth_oidc_grants.client_id`.
+- DB-012 fixed (c5d58fb): `client_id` on grants, project members and project MFA now references `qauth_oidc_clients.client_id` ON DELETE CASCADE (plus an index on each). Deleting a project also revokes its open invitations, since redeeming one would need the project row.
+- DB-013 fixed (c5d58fb): redemption `invitation_id` FK is ON DELETE CASCADE.
+- DB-014 fixed (c5d58fb): redemption `user_id` FK (CASCADE) and index. Redemption rows of already-erased people are removed by the migration.
+- DB-015 fixed (c5d58fb): indexes `(actor_id, id)` and `(target_id, id)` on the audit log.
+- DB-016 fixed (c5d58fb): composite `(event, occurred_at)` index; it replaces the single-column event index (dropped).
 - DB-017 skipped: JSON to JSONB rewrites every row of the audit table under an exclusive lock, and no query uses JSON operators in SQL (reads happen in Python).
-- DB-018 fixed: new `batching.delete_batched`; audit purge, refresh tokens, known addresses, throttle, ephemeral keys and sent mail are deleted 5000 rows at a time, committing per slice.
-- DB-019 fixed: partial index `ix_qauth_sessions_active` on `user_id WHERE revoked_at IS NULL`.
-- DB-020 fixed: password history is pruned to `password_history` rows on each change.
+- DB-018 fixed (c5d58fb): new `batching.delete_batched`; audit purge, refresh tokens, known addresses, throttle, ephemeral keys and sent mail are deleted 5000 rows at a time, committing per slice.
+- DB-019 fixed (c5d58fb): partial index `ix_qauth_sessions_active` on `user_id WHERE revoked_at IS NULL`.
+- DB-020 fixed (c5d58fb): password history is pruned to `password_history` rows on each change.
 - DB-021 skipped: `/admin/users` documents `offset` and `total`; keyset paging would break that API.
-- DB-023 fixed partly: audit and throttle row counts are cached for 30 s per process; live-session count stays exact.
+- DB-023 fixed partly (c5d58fb): audit and throttle row counts are cached for 30 s per process; live-session count stays exact.
 - DB-024 skipped: already fixed (`PENDING_TTL` expiry in `Outbox.purge`).
