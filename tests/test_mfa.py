@@ -364,3 +364,15 @@ async def test_admin_reset_removes_mfa_and_ends_sessions(  # type: ignore[no-unt
             (await s.execute(select(AuditLog).where(AuditLog.event == "mfa.reset"))).scalars().all()
         )
         assert [r.actor_email for r in resets] == ["boss@example.com"]
+
+
+async def test_a_ticket_dies_when_the_sessions_are_reset(  # type: ignore[no-untyped-def]
+    q, session_factory: Factory, clock
+) -> None:
+    async with session_factory() as s:
+        user = await make_user(q, s)
+        _, _, secret, _ = await enroll(q, s, clock)
+        ticket = (await q.sessions.login(s, email=EMAIL, password=PW, ctx=HOME)).mfa_ticket
+        await q.sessions.revoke_user_sessions(s, user.id, "password_reset")
+        with pytest.raises(InvalidCredentials):
+            await q.mfa.complete_login(s, ticket=ticket, code=code_at(secret, clock))
