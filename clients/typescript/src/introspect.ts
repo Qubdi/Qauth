@@ -9,6 +9,8 @@ export interface IntrospectorOptions {
   secret: string;
   /** Defaults to the global `fetch`. */
   fetch?: FetchLike;
+  /** The secret is sent with every call, so `http:` is refused except for localhost. Set this to allow it on a trusted private network. */
+  allowInsecureHttp?: boolean;
 }
 
 export interface Introspector {
@@ -16,12 +18,26 @@ export interface Introspector {
 }
 
 const TIMEOUT_MS = 10_000;
+const MAX_BODY_BYTES = 64 * 1024;
+
+function isLocalhost(hostname: string): boolean {
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]" || hostname.endsWith(".localhost");
+}
 
 export function createIntrospector(options: IntrospectorOptions): Introspector {
   const { url, secret } = options;
   const doFetch: FetchLike | undefined =
     options.fetch ?? (globalThis.fetch as unknown as FetchLike | undefined);
   if (!doFetch) throw new Error("No fetch implementation available; pass options.fetch");
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error("Introspection url is not a valid URL");
+  }
+  if (parsed.protocol !== "https:" && !(options.allowInsecureHttp || (parsed.protocol === "http:" && isLocalhost(parsed.hostname)))) {
+    throw new Error("Introspection url must be https (the secret is sent with every call); http is allowed only for localhost");
+  }
 
   async function introspect(token: string): Promise<Introspection> {
     let res;
@@ -35,6 +51,7 @@ export function createIntrospector(options: IntrospectorOptions): Introspector {
         },
         body: JSON.stringify({ token }),
         signal: AbortSignal.timeout(TIMEOUT_MS),
+        redirect: "error",
       });
     } catch {
       // The underlying error is not forwarded: keep messages free of anything sensitive.
@@ -64,6 +81,10 @@ export function createIntrospector(options: IntrospectorOptions): Introspector {
       });
     }
 
+    const announced = Number(res.headers.get("content-length"));
+    if (Number.isFinite(announced) && announced > MAX_BODY_BYTES) {
+      throw new IntrospectionError("bad_response", "Introspection answer is too large", { status: 200 });
+    }
     let body: unknown;
     try {
       body = await res.json();

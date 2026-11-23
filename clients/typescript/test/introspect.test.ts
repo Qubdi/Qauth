@@ -85,7 +85,7 @@ describe("introspector", () => {
 
   it("throws unavailable on network errors without echoing the underlying message or secret", async () => {
     const intro = createIntrospector({
-      url: "http://x.invalid/auth/introspect",
+      url: "https://x.invalid/auth/introspect",
       secret: SECRET,
       fetch: async () => {
         throw new Error(`connect failed, Authorization: Bearer ${SECRET}`);
@@ -97,9 +97,33 @@ describe("introspector", () => {
     );
   });
 
+  it("refuses a plain http url, except for localhost or when explicitly allowed", () => {
+    const fetch = async () => ({ status: 200, headers: { get: () => null }, json: async () => ({ active: false }) });
+    assert.throws(() => createIntrospector({ url: "http://qauth.example/auth/introspect", secret: SECRET, fetch }), /https/);
+    assert.throws(() => createIntrospector({ url: "not a url", secret: SECRET, fetch }));
+    createIntrospector({ url: "http://localhost:8000/auth/introspect", secret: SECRET, fetch });
+    createIntrospector({ url: "http://127.0.0.1:8000/auth/introspect", secret: SECRET, fetch });
+    createIntrospector({ url: "http://[::1]:8000/auth/introspect", secret: SECRET, fetch });
+    createIntrospector({ url: "http://qauth.internal/auth/introspect", secret: SECRET, fetch, allowInsecureHttp: true });
+  });
+
+  it("does not follow redirects and refuses an oversize answer", async () => {
+    let init: { redirect?: string } | undefined;
+    const intro = createIntrospector({
+      url: "https://x/",
+      secret: SECRET,
+      fetch: async (_u, i) => {
+        init = i;
+        return { status: 200, headers: { get: (n: string) => (n === "content-length" ? "10000000" : null) }, json: async () => ({ active: false }) };
+      },
+    });
+    await assert.rejects(() => intro.introspect("t"), (e: unknown) => e instanceof IntrospectionError && e.code === "bad_response");
+    assert.equal(init?.redirect, "error");
+  });
+
   it("throws bad_response on an unexpected shape", async () => {
     const intro = createIntrospector({
-      url: "http://x/",
+      url: "https://x/",
       secret: SECRET,
       fetch: async () => ({ status: 200, headers: { get: () => null }, json: async () => ({ active: "yes" }) }),
     });

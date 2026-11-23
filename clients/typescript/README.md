@@ -50,7 +50,7 @@ try {
 }
 ```
 
-`createVerifier` options: `jwksUrl`, `issuer`, `leewaySeconds` (30), `cacheSeconds` (600), `fetch`. The key set is cached; an unknown `kid` triggers one refetch (at most one per 5 seconds, so a flood of bad tokens cannot hammer qauth) and is then rejected.
+`createVerifier` options: `jwksUrl`, `issuer`, `leewaySeconds` (30), `cacheSeconds` (600, and never more than 600), `fetch`. Redirects are not followed and a key set that announces more than 256 KB is refused. The key set is cached; an unknown `kid` triggers one refetch (at most one per 5 seconds, so a flood of bad tokens cannot hammer qauth) and is then rejected.
 
 ## Strict revocation with introspection
 
@@ -68,6 +68,8 @@ const result = await introspector.introspect(token);   // also accepts q_... API
 if (!result.active) throw new Error("not signed in");
 console.log(result.roles, result.is_admin, result.restricted);
 ```
+
+`createIntrospector` refuses an `http:` url (the secret goes with every call) except for localhost; pass `allowInsecureHttp: true` on a trusted private network. Redirects are not followed.
 
 `IntrospectionError.code` is `unauthorized` (401), `rate_limited` (429, see `retryAfterSeconds`), `disabled` (404), `unavailable` (network, 5xx) or `bad_response`. Messages never contain the secret. Roles are resolved by your product: map `roles` to what each role may do.
 
