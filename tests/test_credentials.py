@@ -169,3 +169,17 @@ async def test_admin_reset_with_a_chosen_password_is_validated(  # type: ignore[
         assert await q.credentials.admin_reset_password(s, user.id, new_password=NEW) == NEW
         with pytest.raises(NotFound):
             await q.credentials.admin_reset_password(s, __import__("uuid").uuid4())
+
+
+async def test_changing_the_password_also_ends_api_tokens(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        user = await setup_user(q, s)
+        await q.rbac.assign(s, user.id, "member", __import__("qauth").Scope("workspace", "w1"))
+        _, principal = await sign_in(q, s)
+        _, secret = await q.api_tokens.create(s, principal, name="ci", scopes=["qauth.audit.read"], ctx=HOME)
+        await q.authenticate(s, secret)
+        await q.credentials.change_password(
+            s, principal, current_password=PW, new_password=NEW, ctx=HOME
+        )
+        with pytest.raises(InvalidToken):
+            await q.authenticate(s, secret)
