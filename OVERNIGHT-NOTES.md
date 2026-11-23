@@ -7,7 +7,16 @@
 - Checked with Playwright screenshots (desktop 1280, mobile 390, light/dark for dropdown). server/tests/test_ui.py passes.
 
 ## Step 2 - low audit findings
-(see below)
+Six workers (security x2, server, database, client, repository, dead code) fixed the Low rows of audit/audit.md rev 2.
+Per-ID results (fixed / partly / skipped with reason) are in the lens sections below.
+audit/audit.md itself was NOT rewritten: re-run the audit (audit/Prompt.md) to refresh counts.
+
+## Final verification (parent)
+- Python: `bash scripts/test.sh` -> 628 passed, 12 skipped, ruff clean. Workers also ran scripts/test-services.sh (real Postgres + Redis, 0002 migration): 1094 passed.
+- TypeScript client (node:22 container): tsc + 44 tests pass (6 interop tests had failed after CLI-008; fixed in 6e913b8 by tolerating a fetch stand-in without headers).
+- Browser e2e (Playwright, real server + Postgres): 20/20 pass. Fixed the new axe loop in e2e (a `networkidle` wait never settled; now waits for aria-current and has a 120 s test timeout).
+- Not done: modern-web-guidance CLI (npx missing); items skipped by workers need product decisions (SEC-028, 039, 084, 086, 095, 099, 102; DB-017, 021; REPO-003, 005, 007, 013, 017, 018; DEAD-003/004/005/013 partly).
+- Nothing pushed; everything is on branch overnight/ui-polish-and-low-audit.
 
 ### Lens: security, SEC-020 to SEC-050
 - SEC-020 fixed (6803cbc): back-channel logout only ends sessions started by that provider (`auth_method == sso:<slug>`).
