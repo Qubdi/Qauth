@@ -204,3 +204,21 @@ TypeScript client tests and `tsc` could NOT be run (no node, no `node_modules`, 
 - REPO-022 fixed: ERRORS.md documents `holders`.
 - REPO-023 fixed: CONFIGURATION.md intro points to the existing *AuthKit options* section.
 - REPO-024 fixed: README uses `QAUTH_DATABASE_URL`.
+
+## Dead-code lens
+
+- DEAD-001 fixed (a70b5dc): PAGE_PREFIXES removed.
+- DEAD-002 fixed (a70b5dc): UrlOut removed.
+- DEAD-003 fixed in part (a70b5dc): Passkeys.has_credentials removed (no users). Introspection.enabled and Mfa.remaining_recovery_codes skipped: tests assert public behaviour through them.
+- DEAD-004 skipped: assert_not_restricted and Invitations.redemptions are public service API covered by behaviour tests.
+- DEAD-005 skipped: since/until are covered by audit tests and the admin route passes filters through.
+- DEAD-006 fixed (a70b5dc): _is_secure takes no request.
+- DEAD-007 fixed (a70b5dc): unused icon import removed.
+- DEAD-008 fixed (a70b5dc): rows array removed.
+- DEAD-009 fixed (a70b5dc): emailBox second argument and stray null removed.
+- DEAD-010 fixed (a70b5dc): ul.tabs rules removed.
+- DEAD-011 fixed (a70b5dc): clear no longer exported.
+- DEAD-013 skipped: design/qr/generate.py is a standalone design-exploration script that draws all QR options; not wired to the app.
+- DEAD-014 fixed (a70b5dc): p.back rule removed.
+- DEAD-015 fixed (a70b5dc): .ico entry removed.
+- DEAD-016 fixed (a70b5dc): docstring no longer cites qauth.create_all.
