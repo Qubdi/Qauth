@@ -39,8 +39,13 @@ _EMAIL = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")  # no list or hea
 INVITE_PREFIX = "qi_"
 
 
+def canonical_email(email: str) -> str:
+    """The form emails are stored and looked up in (no validation)."""
+    return unicodedata.normalize("NFKC", email.strip()).lower()  # fullwidth and similar forms
+
+
 def normalize_email(email: str) -> str:
-    value = unicodedata.normalize("NFKC", email.strip()).lower()  # fullwidth and other lookalike forms
+    value = canonical_email(email)
     if len(value) > 320 or "\x00" in value or not _EMAIL.match(value):
         raise AuthError("invalid_email", status=422)
     return value
@@ -542,7 +547,7 @@ class Accounts:
         if "\x00" in email:  # Postgres refuses NUL in text, SQLite's LIKE stops at it
             return None
         return (
-            await session.execute(select(User).where(User.email == email.strip().lower()))
+            await session.execute(select(User).where(User.email == canonical_email(email)))
         ).scalar_one_or_none()
 
     async def get(self, session: AsyncSession, user_id: uuid.UUID) -> User:

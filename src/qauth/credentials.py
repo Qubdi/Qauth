@@ -81,10 +81,11 @@ class Credentials:
         q, cfg = self.q, self.q.config
         now = q.clock()
         key = f"pwchange:{principal.user_id.hex}"
-        locked = await q.stores.throttle.check(session, key, now)
         user = await session.get(User, principal.user_id, with_for_update=True)
         if user is None:
             raise NotFound("user_not_found")
+        # checked only now: with the row locked, parallel guesses queue up and each sees the last
+        locked = await q.stores.throttle.check(session, key, now)
         stored = user.password_hash
         ok = q.hasher.verify_or_dummy(stored, current_password)
         if locked is not None or not ok:
@@ -119,6 +120,14 @@ class Credentials:
             actor=Actor("user", str(user.id), user.email),
             commit=False,
         )
+        tokens = await q.api_tokens.revoke_all_for_user(
+            session,
+            user.id,
+            reason="password_changed",
+            actor=Actor("user", str(user.id), user.email),
+            ctx=ctx,
+            commit=False,
+        )
         q.audit.write(
             session,
             Events.PASSWORD_CHANGED,
@@ -126,7 +135,7 @@ class Credentials:
             ctx=ctx,
             target_type="user",
             target_id=str(user.id),
-            details={"sessions_revoked": len(revoked)},
+            details={"sessions_revoked": len(revoked), "api_tokens_revoked": tokens},
         )
         q.recovery.alert(
             session,
