@@ -687,3 +687,20 @@ async def test_a_reset_on_an_unverified_account_drops_factors_set_before_the_own
         await q.recovery.reset_password(s, link.split("token=")[1], "yet another long passphrase")
         await s.refresh(user)
         assert user.mfa_enabled is True
+
+
+async def test_a_stored_smtp_password_does_not_follow_a_new_host_or_login(  # type: ignore[no-untyped-def]
+    q, session_factory: Factory
+) -> None:
+    base = {"port": 587, "sender": "noreply@example.com", "security": "starttls"}
+    async with session_factory() as s:
+        await q.email.configure(
+            s, host="smtp.a.example.com", username="u", password="pw-one", **base
+        )
+        await q.email.configure(s, host="smtp.a.example.com", username="u", **base)  # same place
+        assert (await q.email.public_settings(s))["password_set"] is True
+        await q.email.configure(s, host="smtp.evil.example.com", username="u", **base)
+        assert (await q.email.public_settings(s))["password_set"] is False
+        await q.email.configure(s, host="smtp.a.example.com", username="u", password="pw", **base)
+        await q.email.configure(s, host="smtp.a.example.com", username="other", **base)
+        assert (await q.email.public_settings(s))["password_set"] is False
