@@ -2,10 +2,10 @@
 // Inside one project: its own people, sign-in settings, authenticator and numbers. Everything here
 // applies to this project only; outside it (at the QAuth level) the same kinds of screens apply to
 // QAuth itself.
-import { h, mount, field, message, stat, fmt, eventName, icon } from "../dom.js";
-import { api, ApiError } from "../api.js";
+import { h, mount, field, message, stat, fmt, eventName, icon, actionsHead, copyButton } from "../dom.js";
+import { api, ApiError, prefix } from "../api.js";
 import { explain } from "../strings.js";
-import { action, currentProject, loadProjects, navigate, state, withStepUp } from "../shell.js";
+import { action, confirmDialog, currentProject, loadProjects, navigate, state, withStepUp } from "../shell.js";
 import { projectAuthenticator } from "./account.js";
 import { projectView } from "./admin_project.js";
 import { bars, meter, table } from "./admin_reports.js";
@@ -83,17 +83,17 @@ async function invitations(body, box, p) {
   async function load() {
     const rows = await api(`/admin/projects/${cid}/invitations`);
     if (!rows.length) { mount(list, h("p", { class: "empty" }, "No invitations yet. Create one above and send the link.")); return; }
-    mount(list, h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["For", "Role", "Uses", "Expires", ""].map((t) => h("th", {}, t)))),
+    mount(list, h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["For", "Role", "Uses", "Expires"].map((t) => h("th", {}, t)), actionsHead())),
       h("tbody", {}, rows.map((i) => h("tr", {}, h("td", {}, i.email || "anyone with the link"), h("td", {}, i.role || "–"), h("td", {}, `${i.uses}/${i.max_uses}`),
         h("td", {}, i.revoked ? "revoked" : fmt(i.expires_at)),
-        h("td", {}, i.revoked ? null : h("button", { type: "button", class: "danger", onclick: action(box, async () => { await withStepUp(() => api(`/admin/projects/${cid}/invitations/${i.id}`, { method: "DELETE" })); load(); }) }, "Revoke"))))))));
+        h("td", {}, i.revoked ? null : h("button", { type: "button", class: "danger", onclick: action(box, async () => { await withStepUp(() => api(`/admin/projects/${cid}/invitations/${i.id}`, { method: "DELETE" })); await load(); }) }, "Revoke"))))))));
   }
   mount(body, out, h("form", { class: "card", onsubmit: action(out, async () => {
     const r = await withStepUp(() => api(`/admin/projects/${cid}/invitations`, { method: "POST", body: { email: v("pi-email") || null, role: v("pi-role") || null, max_uses: Number(v("pi-uses")) || 1, ttl_days: Number(v("pi-days")) || 7, send_email: !!document.getElementById("pi-mail")?.checked } }));
     const link = `${location.origin}/register?invite=${r.token}`;
     mount(out, h("div", { class: "msg ok" }, h("p", {}, h("strong", {}, "Send this link. It is shown only once:")), h("p", { class: "secret mono" }, link),
-      h("button", { type: "button", onclick: () => navigator.clipboard?.writeText(link) }, "Copy link")));
-    load();
+      copyButton(link, "invitation link")));
+    await load();
   }) }, h("h2", {}, `Invite someone to ${p.name}`),
   h("p", { class: "hint" }, "They create an account and become a member of this project only. The role applies here."),
   field("pi-email", "Email (optional)", { type: "email" }, "If set, only this address can use the link."),
@@ -144,14 +144,14 @@ async function connection(body, box, p) {
   mount(body, out, h("div", { class: "card" }, h("h2", {}, "How the application connects"),
     h("div", { class: "table-wrap" }, h("table", {}, h("tbody", {},
       row("Client ID", h("span", { class: "mono" }, c.client_id)),
-      row("Sign-in address", h("span", { class: "mono" }, `${location.origin}/auth/oidc/authorize`)),
-      row("Discovery address", h("span", { class: "mono" }, `${location.origin}/auth/oidc/.well-known/openid-configuration`)),
+      row("Sign-in address", h("span", { class: "mono" }, `${location.origin}${prefix}/oidc/authorize`)),
+      row("Discovery address", h("span", { class: "mono" }, `${location.origin}${prefix}/oidc/.well-known/openid-configuration`)),
       row("Redirect addresses", h("span", { class: "mono" }, c.redirect_uris.join(", "))),
       row("Client secret", c.public ? "None (a public client relies on PKCE)" : "Kept hidden. An instance administrator can issue a new one."),
       row("Status", c.enabled ? h("span", { class: "badge ok" }, "on") : h("span", { class: "badge off" }, "off"))))),
     admin ? h("div", { class: "row" },
       c.public ? null : h("button", { type: "button", onclick: action(out, async () => { const r = await patch({ rotate_secret: true }); mount(out, h("div", { class: "msg ok" }, h("p", {}, h("strong", {}, "New secret. Copy it now. It is shown only once.")), h("p", { class: "secret mono" }, r.client_secret))); }) }, "New secret"),
       h("button", { type: "button", onclick: action(out, async () => { await patch({ enabled: !c.enabled }); connection(body, box, p); }) }, c.enabled ? "Turn off" : "Turn on"),
-      h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api(`/admin/oidc-clients/${p.client_id}`, { method: "DELETE" })); await loadProjects(); navigate("/admin/settings/shared-login"); }) }, "Delete project"))
+      h("button", { type: "button", class: "danger", onclick: action(out, async () => { if (!(await confirmDialog(`Delete ${p.name}?`, "Its people, settings and sign-in connection are removed. This cannot be undone.", "Delete project"))) return; await withStepUp(() => api(`/admin/oidc-clients/${p.client_id}`, { method: "DELETE" })); await loadProjects(); navigate("/admin/settings/shared-login"); }) }, "Delete project"))
       : h("p", { class: "hint" }, "Changing the secret or deleting the project is done by a QAuth administrator.")));
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { h, mount, $, announce, field, message, avatar, icon } from "./dom.js";
-import { api, ApiError, refresh, setToken } from "./api.js";
-import { explain } from "./strings.js";
+import { api, ApiError, refresh, setSessionLostHandler, setToken } from "./api.js";
+import { explain, policy } from "./strings.js";
 import * as webauthn from "./webauthn.js";
 
 export const state = { me: null, config: null, routes: [], projects: [] };
@@ -13,6 +13,7 @@ export function route(pattern, handler) { state.routes.push({ pattern, handler }
 
 export async function loadConfig() {
   try { state.config = await api("/config", { auth: false }); } catch { state.config = { sso_providers: [] }; }
+  if (Number.isInteger(state.config.password_min_length)) policy.minLength = state.config.password_min_length;
   return state.config;
 }
 export async function loadMe() {
@@ -36,6 +37,14 @@ export function navigate(path, { replace = false } = {}) {
   if (replace) history.replaceState({}, "", path); else history.pushState({}, "", path);
   return render();
 }
+
+// A session that cannot be renewed any more (the refresh cookie is gone or revoked): forget the
+// person and go to the sign-in page, instead of leaving a signed-in screen that fails on every click.
+setSessionLostHandler(() => {
+  if (!state.me) return;
+  state.me = null; state.projects = [];
+  navigate(`/login?next=${encodeURIComponent(location.pathname)}`, { replace: true });
+});
 
 async function signOut() {
   try { await api("/logout", { method: "POST", auth: false }); }
@@ -84,14 +93,14 @@ function projectSidebar(p) {
 function switcher() {
   const here = currentProject();
   const label = here ? here.name : brand;
-  const menu = h("div", { class: "menu", role: "menu", hidden: true },
-    h("a", { role: "menuitem", href: "/account", "data-link": true, "aria-current": here ? null : "true" }, h("span", { class: "mark", "aria-hidden": "true" }), h("span", {}, brand)),
+  const menu = h("div", { class: "menu", hidden: true },
+    h("a", { href: "/account", "data-link": true, "aria-current": here ? null : "true" }, h("span", { class: "mark", "aria-hidden": "true" }), h("span", {}, brand)),
     h("p", { class: "side-label" }, "Projects"),
-    state.projects.length ? state.projects.map((p) => h("a", { role: "menuitem", href: `/p/${p.client_id}`, "data-link": true, "aria-current": here?.client_id === p.client_id ? "true" : null },
+    state.projects.length ? state.projects.map((p) => h("a", { href: `/p/${p.client_id}`, "data-link": true, "aria-current": here?.client_id === p.client_id ? "true" : null },
       h("span", { class: "dot", "aria-hidden": "true" }, (p.name || "?").slice(0, 1).toUpperCase()), h("span", {}, p.name)))
       : h("p", { class: "hint menu-empty" }, "You are not part of any project yet."),
-    state.me.user.is_admin ? h("a", { role: "menuitem", class: "menu-more", href: "/admin/settings/shared-login", "data-link": true }, icon("grid"), h("span", {}, "All projects")) : null);
-  const button = h("button", { type: "button", class: "switch", "aria-haspopup": "menu", "aria-expanded": "false" },
+    state.me.user.is_admin ? h("a", { class: "menu-more", href: "/admin/settings/shared-login", "data-link": true }, icon("grid"), h("span", {}, "All projects")) : null);
+  const button = h("button", { type: "button", class: "switch", "aria-expanded": "false" },
     h("span", { class: "mark", "aria-hidden": "true" }), h("span", { class: "switch-name" }, label), icon("chevron"));
   const close = (focus) => { menu.hidden = true; button.setAttribute("aria-expanded", "false"); if (focus) button.focus(); };
   button.addEventListener("click", () => {
@@ -101,9 +110,12 @@ function switcher() {
   });
   const wrap = h("div", { class: "switcher" }, button, menu);
   wrap.addEventListener("keydown", (e) => { if (e.key === "Escape") close(true); });
-  document.addEventListener("click", (e) => { if (!wrap.isConnected) return; if (!wrap.contains(e.target)) close(false); });
+  openSwitcher = { wrap, close };
   return wrap;
 }
+// One listener for every redraw of the top bar: a click elsewhere closes the open switcher.
+let openSwitcher = null;
+document.addEventListener("click", (e) => { if (openSwitcher?.wrap.isConnected && !openSwitcher.wrap.contains(e.target)) openSwitcher.close(false); });
 
 function sidebar() {
   const here_ = currentProject();
@@ -196,15 +208,21 @@ export async function withStepUp(fn) {
 
 export function stepUpDialog() {
   return new Promise((resolve) => {
+    const opener = document.activeElement;
     const status = h("div", {});
     const sso = (state.config?.sso_providers || [])[0];
     const dialog = h("dialog", { "aria-labelledby": "su-title" });
-    const finish = (ok) => { dialog.close(); dialog.remove(); resolve(ok); };
+    let busy = false;
+    const finish = (ok) => { dialog.close(); dialog.remove(); opener?.focus?.(); resolve(ok); };
+    // while a request runs the buttons are off, so a double click cannot burn the attempt limit
+    const working = (on) => { busy = on; for (const b of dialog.querySelectorAll("button:not([data-cancel])")) b.disabled = on; };
     async function submit(e, useKey) {
       e.preventDefault();
+      if (busy) return;
       const body = { password: $("#su-password", dialog).value };
       const code = $("#su-code", dialog).value.trim();
       if (code) body.mfa_code = code;
+      working(true);
       try {
         if (useKey) {
           const { options, state: st } = await api("/webauthn/assertion-options", { method: "POST" });
@@ -212,7 +230,24 @@ export function stepUpDialog() {
         }
         await api("/step-up", { method: "POST", body });
         finish(true);
-      } catch (err) { mount(status, message("error", err instanceof ApiError ? explain(err) : "That did not work.")); }
+      } catch (err) {
+        mount(status, message("error", err instanceof ApiError ? explain(err, "mfa") : err instanceof webauthn.KeyError ? err.message : "That did not work."));
+        working(false);
+      }
+    }
+    async function viaSso() {
+      if (busy) return;
+      working(true);
+      try {
+        const r = await api(`/sso/${sso.slug}/step-up?next=${encodeURIComponent(location.pathname)}`, { method: "POST" });
+        // the identity provider lives on another site, so only the scheme can be checked
+        const url = new URL(r.url, location.origin);
+        if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("bad address");
+        location.href = url.href;
+      } catch (err) {
+        mount(status, message("error", err instanceof ApiError ? explain(err) : "Could not start single sign-on."));
+        working(false);
+      }
     }
     mount(dialog, h("form", { onsubmit: (e) => submit(e, false) },
       h("h2", { id: "su-title" }, "Confirm it is you"),
@@ -223,24 +258,40 @@ export function stepUpDialog() {
       h("div", { class: "row" },
         h("button", { class: "primary", type: "submit" }, "Confirm"),
         webauthn.supported() ? h("button", { type: "button", onclick: (e) => submit(e, true) }, "Use a security key") : null,
-        sso ? h("button", { type: "button", onclick: async () => {
-          const r = await api(`/sso/${sso.slug}/step-up?next=${encodeURIComponent(location.pathname)}`, { method: "POST" });
-          location.href = r.url;
-        } }, `Use ${sso.label}`) : null,
-        h("button", { type: "button", onclick: () => finish(false) }, "Cancel"))));
-    dialog.addEventListener("cancel", () => resolve(false));
+        sso ? h("button", { type: "button", onclick: viaSso }, `Use ${sso.label}`) : null,
+        h("button", { type: "button", "data-cancel": true, onclick: () => finish(false) }, "Cancel"))));
+    // Esc closes a modal dialog by itself; take it out of the page too, or the next one repeats its ids
+    dialog.addEventListener("cancel", () => { dialog.remove(); opener?.focus?.(); resolve(false); });
     document.body.append(dialog); dialog.showModal(); $("#su-password", dialog).focus();
   });
 }
 
+let confirmCount = 0;
+/** Ask before something that cannot be undone. Resolves true on the confirm button, false on Cancel or Esc. */
+export function confirmDialog(title, text, okLabel = "Delete") {
+  return new Promise((resolve) => {
+    const opener = document.activeElement;
+    const id = `confirm-title-${++confirmCount}`;
+    const dialog = h("dialog", { "aria-labelledby": id });
+    const finish = (ok) => { dialog.close(); dialog.remove(); opener?.focus?.(); resolve(ok); };
+    mount(dialog, h("form", { onsubmit: (e) => { e.preventDefault(); finish(true); } },
+      h("h2", { id }, title), h("p", {}, text),
+      h("div", { class: "row" },
+        h("button", { class: "danger", type: "submit" }, okLabel),
+        h("button", { type: "button", onclick: () => finish(false) }, "Cancel"))));
+    dialog.addEventListener("cancel", () => { dialog.remove(); opener?.focus?.(); resolve(false); });
+    document.body.append(dialog); dialog.showModal(); dialog.querySelector("button[type=button]").focus();  // Cancel first: a stray Enter does not delete
+  });
+}
+
 /** Wrap an async action for a button: shows errors in `box`, disables the button while it runs. */
-export function action(box, fn, { ok } = {}) {
+export function action(box, fn, { ok, ctx } = {}) {
   return async (event) => {
     const button = event.currentTarget?.querySelector?.("button[type=submit]") || event.submitter || event.currentTarget;
     event.preventDefault();
     if (button) button.disabled = true;
     try { const result = await fn(event); if (ok) mount(box, message("ok", ok)); return result; }
-    catch (err) { mount(box, message("error", err instanceof ApiError ? explain(err) : String(err.message || err))); box.scrollIntoView?.({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }
+    catch (err) { mount(box, message("error", err instanceof ApiError ? explain(err, ctx) : String(err.message || err))); box.scrollIntoView?.({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }
     finally { if (button) button.disabled = false; }
   };
 }

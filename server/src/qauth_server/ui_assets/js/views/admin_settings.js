@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, mount, field, message, fmt, icon } from "../dom.js";
+import { h, mount, field, message, fmt, icon, copyButton } from "../dom.js";
 import { choices, defaultsCard } from "./admin_project.js";
-import { api, ApiError } from "../api.js";
+import { api, ApiError, prefix } from "../api.js";
 import { explain } from "../strings.js";
-import { action, loadConfig, state, withStepUp } from "../shell.js";
+import { action, confirmDialog, loadConfig, state, withStepUp } from "../shell.js";
 
 const SECTIONS = [["sign-up", "Registration"], ["email", "Email"], ["sso", "Single sign-on"], ["shared-login", "Apps"], ["audit-webhook", "Log delivery"], ["sign-in", "Password sign-in"], ["health", "Health"]];
 export const settingsTitle = (slug) => (SECTIONS.find(([s2]) => s2 === (slug || "email")) || SECTIONS[0])[1];
 const v = (id) => document.getElementById(id).value;
 const lines = (id) => v(id).split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
-const prefix = document.querySelector('meta[name="qauth-prefix"]')?.content || "/auth";
 
 export async function settingsView(body, box, section) {
   section = section || "email";
@@ -60,13 +59,6 @@ const PRESETS = [
     help: "Any provider that supports OpenID Connect works. The issuer address is the one that serves /.well-known/openid-configuration." },
 ];
 
-function copyButton(text) {
-  return h("button", { type: "button", class: "copy", "aria-label": `Copy ${text}`, onclick: async (e) => {
-    const b = e.currentTarget;
-    try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; } catch { b.textContent = "Select and copy"; }
-    setTimeout(() => { b.textContent = "Copy"; }, 1600);
-  } }, "Copy");
-}
 const addrRow = (label, text) => h("div", { class: "addr" }, h("span", { class: "addr-label" }, label), h("code", {}, text), copyButton(text));
 
 async function sso(c, out) {
@@ -101,7 +93,7 @@ async function sso(c, out) {
         h("div", { class: "row" },
           h("button", { type: "button", onclick: action(out, async () => { const r = await api(`/admin/sso-providers/${p.slug}/test`, { method: "POST" }); mount(out, message("ok", `Works: ${r.keys} signing key(s) found.`)); }) }, "Test connection"),
           h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api(`/admin/sso-providers/${p.slug}`, { method: "PATCH", body: { enabled: !p.enabled } })); await loadConfig(); redraw(); }) }, p.enabled ? "Turn off" : "Turn on"),
-          h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api(`/admin/sso-providers/${p.slug}`, { method: "DELETE" })); await loadConfig(); redraw(); }) }, "Delete")))))
+          h("button", { type: "button", class: "danger", onclick: action(out, async () => { if (!(await confirmDialog(`Delete ${p.label || p.slug}?`, "People who sign in through it will have to use another way. This cannot be undone.", "Delete provider"))) return; await withStepUp(() => api(`/admin/sso-providers/${p.slug}`, { method: "DELETE" })); await loadConfig(); redraw(); }) }, "Delete")))))
     : h("div", { class: "empty" }, h("span", { class: "empty-icon", "aria-hidden": "true" }, icon("link")), h("p", {}, h("strong", {}, "None yet."), " Add your first provider below, and people can sign in with their company account."));
 
   const form = h("form", { class: "card", onsubmit: action(out, async () => {
@@ -148,7 +140,7 @@ async function sharedLogin(c, out) {
         h("a", { class: "button", href: `/p/${k.client_id}`, "data-link": true }, "Open"),
         k.public ? null : h("button", { type: "button", onclick: action(out, async () => { const r = await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "PATCH", body: { rotate_secret: true } })); secretBox("New secret.", r); }) }, "New secret"),
         h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "PATCH", body: { enabled: !k.enabled } })); redraw(); }) }, k.enabled ? "Turn off" : "Turn on"),
-        h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "DELETE" })); redraw(); }) }, "Delete"))))) : h("p", { class: "empty" }, "None yet. Add a product below."),
+        h("button", { type: "button", class: "danger", onclick: action(out, async () => { if (!(await confirmDialog(`Delete ${k.name}?`, "Its people, settings and sign-in connection are removed. This cannot be undone.", "Delete project"))) return; await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "DELETE" })); redraw(); }) }, "Delete"))))) : h("p", { class: "empty" }, "None yet. Add a product below."),
     h("form", { onsubmit: action(out, async () => {
       const scopes = ["openid", ...["profile", "email", "roles"].filter((s2) => document.getElementById(`sc-${s2}`).checked)];
       const r = await withStepUp(() => api("/admin/oidc-clients", { method: "POST", body: { name: v("oc-name"), redirect_uris: lines("oc-uris"), scopes, public: document.getElementById("oc-public").checked, backchannel_logout_uri: v("oc-logout") || null } }));

@@ -1,7 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // All visible wording lives here, so a translation is one file.
+/** Filled in from /config once it is loaded. */
+export const policy = { minLength: 10 };
 export const S = {
   errors: {
+    invalid_code: "That code is not valid. Check it and try again.",
+    mfa_enrollment_required: "Two-step verification is required. Set it up first.",
+    must_change_password: "Choose a new password first.",
+    cannot_grant_more_than_you_hold: "You cannot give more access than you have yourself.",
+    cannot_manage_admin: "Only an administrator of the whole service can do that to an administrator.",
+    cannot_modify_self: "Use your own account pages for that, not the administration screen.",
+    role_exists: "A role with that name already exists.",
+    too_many_keys: "You already have ten security keys. Remove one first.",
+    last_sign_in_method: "That would leave nobody able to sign in. Keep at least one way to sign in.",
+    no_sso_provider: "Add a single sign-on provider before turning off password sign-in.",
     invalid_credentials: "That email and password do not match, or sign-in is temporarily locked. Try again in a moment.",
     invalid_token: "Your session has ended. Please sign in again.",
     token_expired: "Your session has ended. Please sign in again.",
@@ -32,15 +44,27 @@ export const S = {
     email_not_verified: "Verify your email address first. Check your inbox.",
     csrf_failed: "Something went wrong. Reload the page and try again.",
   },
+  // shown when a code was refused during a second step: the account is not in doubt, the code is
+  mfaErrors: { invalid_credentials: "That code did not match, or too many wrong tries. Check it and try again in a moment." },
+  webauthn: {
+    NotAllowedError: "The security key request was cancelled or timed out. Try again.",
+    InvalidStateError: "This security key is already registered, or cannot be used here.",
+    NotSupportedError: "This browser or key cannot do that.",
+    SecurityError: "The browser refused to use a security key on this address.",
+    default: "The security key did not work. Try again.",
+  },
   rules: {
-    min_length: "at least 10 characters", too_long: "shorter than 1024 characters",
+    min_length: () => `at least ${policy.minLength} characters`, too_long: "shorter than 1024 characters",
     contains_email_name: "not containing your email name", too_common: "not a very common password",
     all_same_char: "not one repeated character", breached: "not found in known data breaches",
     recently_used: "different from your recent passwords",
   },
 };
-export function explain(err) {
-  if (err.code === "weak_password" && err.extra.rules) return `Password must be: ${err.extra.rules.map((r) => S.rules[r] || r).join(", ")}.`;
-  if (err.retryAfter) return `${S.errors[err.code] || S.errors.rate_limited} (try again in ${err.retryAfter} seconds)`;
-  return S.errors[err.code] || "Something went wrong. Please try again.";
+/** `context` "mfa" is for a second-step code, where "invalid_credentials" means a wrong code. */
+export function explain(err, context) {
+  const rule = (r) => (typeof S.rules[r] === "function" ? S.rules[r]() : S.rules[r] || r);
+  const known = (context === "mfa" && S.mfaErrors[err.code]) || S.errors[err.code];
+  if (err.code === "weak_password" && err.extra.rules) return `Password must be: ${err.extra.rules.map(rule).join(", ")}.`;
+  if (err.retryAfter) return `${known || S.errors.rate_limited} (try again in ${err.retryAfter} seconds)`;
+  return known || "Something went wrong. Please try again.";
 }

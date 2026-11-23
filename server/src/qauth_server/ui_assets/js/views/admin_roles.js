@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, mount, field, message } from "../dom.js";
+import { h, mount, field, message, actionsHead } from "../dom.js";
 import { api, ApiError } from "../api.js";
 import { action } from "../shell.js";
 
@@ -41,7 +41,7 @@ export async function rolesView(body, box) {
   }
 
   mount(body, out, h("div", { class: "card" }, h("h2", {}, "Roles"),
-    h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Role"), h("th", {}, "Gives"), h("th", {}, ""))),
+    h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Role"), h("th", {}, "Gives"), actionsHead())),
       h("tbody", {}, roles.map((r) => h("tr", {},
         h("td", {}, h("strong", {}, r.name), " ", r.builtin ? h("span", { class: "badge" }, "built in") : null, r.description ? h("div", { class: "hint" }, r.description) : null),
         h("td", { class: "mono" }, r.permissions.join(", ") || "nothing"),

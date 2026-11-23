@@ -29,7 +29,23 @@ export function message(kind, text) {
   return h("p", { class: `msg ${kind}`, role: kind === "error" ? "alert" : "status" }, text);
 }
 export function field(id, label, attrs = {}, hint) {
-  return h("div", {}, h("label", { for: id }, label), h("input", { id, name: id, ...attrs }), hint ? h("p", { class: "hint" }, hint) : null);
+  // no spellchecking of emails, codes or user names; the hint is tied to the input for screen readers
+  const plain = attrs.type === "email" || /^(username|one-time-code)/.test(attrs.autocomplete || "");
+  const extra = { ...(plain ? { spellcheck: "false", autocapitalize: "none" } : {}), ...(hint ? { "aria-describedby": `${id}-hint` } : {}) };
+  return h("div", {}, h("label", { for: id }, label), h("input", { id, name: id, ...extra, ...attrs }), hint ? h("p", { class: "hint", id: `${id}-hint` }, hint) : null);
+}
+// Validation bridge: a field the browser refuses is marked aria-invalid until the person edits it.
+document.addEventListener("invalid", (e) => { if (e.target instanceof HTMLElement) e.target.setAttribute("aria-invalid", "true"); }, true);
+document.addEventListener("input", (e) => { if (e.target instanceof HTMLElement) e.target.removeAttribute("aria-invalid"); });
+/** A table heading for a column of buttons: empty to the eye, "Actions" to a screen reader. */
+export function actionsHead() { return h("th", {}, h("span", { class: "vh" }, "Actions")); }
+/** A copy button. `name` says what is copied (for screen readers); it defaults to the text itself. */
+export function copyButton(text, name) {
+  return h("button", { type: "button", class: "copy", "aria-label": `Copy ${name || text}`, onclick: async (e) => {
+    const b = e.currentTarget;
+    try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; } catch { b.textContent = "Select and copy"; }
+    setTimeout(() => { b.textContent = "Copy"; }, 1600);
+  } }, "Copy");
 }
 export function announce(text) {
   live ??= document.body.appendChild(h("div", { class: "skip", "aria-live": "polite" }));
