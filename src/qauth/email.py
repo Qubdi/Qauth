@@ -160,10 +160,16 @@ class EmailService:
         if security == "none" and username:  # the login would cross the network in clear text
             raise AuthError("invalid_smtp_settings", status=422)
         previous = await self.settings(session, key) or {}
+        moved = (previous.get("host"), previous.get("port"), previous.get("username")) != (
+            host.strip(),
+            port,
+            username,
+        )
+        # a stored password is never carried to another server or login: it must be typed again
         password_enc = (
             self.q.box.encrypt(password)
             if password is not None
-            else previous.get("password_enc", "")
+            else ("" if moved else previous.get("password_enc", ""))
         )
         value = {
             "host": host.strip(),
