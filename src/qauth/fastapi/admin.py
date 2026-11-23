@@ -9,12 +9,18 @@ from pydantic import AfterValidator
 
 from ..audit import Actor, audit_to_csv
 from ..authz import Scope
-from ..errors import Conflict, Forbidden, NotFound
-from ..models import AuditLog, User
+from ..errors import AuthError, Conflict, Forbidden, NotFound
+from ..models import AuditLog, Invitation, User
 from ..principal import Principal
 from . import schemas as sc
 
 MAX_EXPORT_ROWS = 10_000
+PROJECT_INVITE_MAX_USES = 50  # a project invitation makes accounts on the whole instance
+
+
+def _is_project_invitation(i: Invitation, client_id: str) -> bool:
+    """Only invitations made for this project, not instance ones that merely carry its tag."""
+    return i.project == client_id and i.scope_type == "project" and i.scope_id == client_id
 
 
 def _no_nul(value: str) -> str:
@@ -521,7 +527,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         rows = [
             i
             for i in await q.invitations.list(session, active_only=False)
-            if i.project == client_id
+            if _is_project_invitation(i, client_id)
         ]
         return [
             sc.InvitationOut(
@@ -551,6 +557,10 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         if not await q.projects.exists(session, client_id):
             raise NotFound("not_found")
         scope = Scope("project", client_id)
+        if await q.signup.mode(session) == "closed":  # these invitations make instance accounts
+            raise Forbidden("signup_disabled")
+        if body.max_uses > PROJECT_INVITE_MAX_USES:
+            raise AuthError("invalid_max_uses", status=422)
         if body.role and not await q.rbac.may_grant(session, principal, body.role, scope):
             raise Forbidden("cannot_grant_more_than_you_hold")
         inv, token = await q.invitations.create(
@@ -579,7 +589,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         mine = {
             i.id
             for i in await q.invitations.list(session, active_only=False)
-            if i.project == client_id
+            if _is_project_invitation(i, client_id)
         }
         if invitation_id not in mine:
             raise NotFound("not_found")
