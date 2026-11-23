@@ -303,6 +303,38 @@ class Rbac:
         roles = await self.roles_in(session, principal.user_id, scope, parents)
         return self.q.registry.role_grants(roles, permission)
 
+    async def can_many(
+        self,
+        session: AsyncSession,
+        principal: Principal,
+        permission: str,
+        scopes: Sequence[Scope],
+    ) -> dict[Scope, bool]:
+        """`can` for a person at several scopes with one query (a list screen). Scopes have no
+        parents here; instance-wide roles count, as in `can`."""
+        if not self.q.registry.is_known(permission):
+            raise RegistryError(f"unknown permission {permission!r}")
+        if principal.kind == "token":
+            return {s: await self.can(session, principal, permission, s) for s in scopes}
+        if principal.restricted:
+            return dict.fromkeys(scopes, False)
+        if principal.is_admin:
+            return dict.fromkeys(scopes, True)
+        await self.sync_roles(session)
+        rows = await session.execute(
+            select(RoleAssignment.role, RoleAssignment.scope_type, RoleAssignment.scope_id).where(
+                RoleAssignment.user_id == principal.user_id
+            )
+        )
+        held: dict[tuple[str, str], set[str]] = {}
+        for role, st, sid in rows.all():
+            held.setdefault((st, sid), set()).add(role)
+        everywhere = held.get((INSTANCE.type, INSTANCE.id), set())
+        return {
+            s: self.q.registry.role_grants(everywhere | held.get((s.type, s.id), set()), permission)
+            for s in scopes
+        }
+
     async def require(
         self,
         session: AsyncSession,

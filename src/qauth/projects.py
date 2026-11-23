@@ -184,6 +184,9 @@ class ProjectService:
                 raise AuthError("invalid_project_policy", status=422)
             policy["sso"]["mode"] = sso_mode
         if sso_providers is not None:
+            known = {p.slug for p in await self.q.sso.list_providers(session)}
+            if not set(sso_providers) <= known:
+                raise AuthError("invalid_project_policy", status=422, reason="unknown provider")
             policy["sso"]["providers"] = sorted(set(sso_providers))
         if policy["sso"]["mode"] == "selected" and not policy["sso"]["providers"]:
             raise AuthError("invalid_project_policy", status=422, reason="choose a provider")
@@ -409,6 +412,13 @@ class ProjectService:
                 await session.execute(select(ProjectMfa).where(ProjectMfa.client_id == client_id))
             ).scalars()
         }
+        listed_members = {u.id for _, u in rows}
+        people = [(u, m.created_at.isoformat()) for m, u in rows]
+        listed = {u.id for u, _ in people}
+        if roles.keys() - listed:  # someone who holds a role here without being a member
+            extra = await session.execute(select(User).where(User.id.in_(roles.keys() - listed)))
+            people += [(u, "") for u in extra.scalars()]
+            people.sort(key=lambda item: item[0].email)
         return [
             {
                 "user_id": str(u.id),
@@ -417,9 +427,10 @@ class ProjectService:
                 "status": u.status,
                 "roles": roles.get(u.id, []),
                 "two_step": bool(mfa.get(u.id)),
-                "since": m.created_at.isoformat(),
+                "since": since,
+                "member": u.id in listed_members,
             }
-            for m, u in rows
+            for u, since in people
         ]
 
     async def projects_of(

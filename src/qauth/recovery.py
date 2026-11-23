@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import timedelta
 from typing import TYPE_CHECKING
@@ -337,7 +338,7 @@ class Recovery:
         user = await session.get(User, principal.user_id, with_for_update=True)
         if user is None:
             raise NotFound("user_not_found")
-        if not q.hasher.verify_or_dummy(user.password_hash, password):
+        if not await asyncio.to_thread(q.hasher.verify_or_dummy, user.password_hash, password):
             raise InvalidCredentials()
         await q.mfa.require_code(session, user, mfa_code, ctx, principal)
         taken = await q.accounts.get_by_email(session, new_email)

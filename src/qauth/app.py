@@ -89,6 +89,7 @@ class Qauth:
         )
         # set by the HTTP layer: where this instance lives as an OIDC issuer, how to open a session
         # outside a request (for logout notices), and (tests) how to reach clients
+        self.auth_prefix = "/auth"  # the web kit sets the prefix it is mounted at
         self.oidc_issuer = (config.public_url or "").rstrip("/") + "/auth/oidc"
         self.session_factory: Any = None
         self.oidc_http: Any = None

@@ -155,7 +155,7 @@ Install with `pip install "qubdi-qauth[redis]"`.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `audit_retention_days` | `365` | Used by `qauth purge-audit` and `qauth maintenance` |
+| `audit_retention_days` | `365` | Used by `qauth purge-audit` (needs `--days` of at least 1 and `--yes`) and `qauth maintenance` |
 
 ## `AuthKit` options
 

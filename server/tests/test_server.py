@@ -78,6 +78,27 @@ async def test_security_headers_are_on_every_response(client) -> None:  # type: 
         assert "strict-transport-security" not in h  # plain-http test setup: cookie_secure is off
 
 
+async def test_security_headers_are_also_on_a_crash_and_a_csrf_refusal(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    app = create_app(settings(tmp_path))
+
+    @app.get("/boom")
+    async def boom() -> None:
+        raise RuntimeError("test crash")
+
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=transport, base_url="http://test") as c,
+    ):
+        crashed = await c.get("/boom")
+        c.cookies.set("qauth_refresh", "x")  # a cookie without the CSRF header
+        refused = await c.post("/auth/refresh")
+    assert crashed.status_code == 500
+    for r in (crashed, refused):
+        assert r.headers["content-security-policy"] == CSP
+        assert r.headers["x-frame-options"] == "DENY" and r.headers["x-content-type-options"]
+
+
 async def test_hsts_is_sent_when_the_site_is_secure(tmp_path) -> None:  # type: ignore[no-untyped-def]
     app = create_app(settings(tmp_path, QAUTH_COOKIE_SECURE="true"))
     async with (
@@ -86,6 +107,12 @@ async def test_hsts_is_sent_when_the_site_is_secure(tmp_path) -> None:  # type: 
     ):
         r = await c.get("/auth/health")
     assert "max-age=31536000" in r.headers["strict-transport-security"]
+
+
+def test_a_bad_log_level_is_a_clear_settings_error(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    with pytest.raises(Exception, match="QAUTH_LOG_LEVEL"):
+        settings(tmp_path, QAUTH_LOG_LEVEL="loud")
+    assert settings(tmp_path, QAUTH_LOG_LEVEL="DEBUG").log_level == "debug"
 
 
 async def test_api_docs_are_not_exposed(client) -> None:  # type: ignore[no-untyped-def]

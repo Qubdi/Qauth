@@ -32,6 +32,7 @@ SERVER_ONLY = {
     "UI_THEME",
 }
 SKIP = {"clock"}
+LOG_LEVELS = {"critical", "error", "warning", "info", "debug"}
 TRUE, FALSE = {"1", "true", "yes", "on"}, {"0", "false", "no", "off"}
 
 
@@ -145,4 +146,10 @@ class Settings:
             raw = _read(env, attr.upper())
             if raw is not None:
                 extra[attr] = _coerce(attr.upper(), raw, annotation)
+        level = str(extra.get("log_level", "info")).strip().lower()
+        if level not in LOG_LEVELS:
+            raise SettingsError(
+                f"QAUTH_LOG_LEVEL: expected one of {', '.join(sorted(LOG_LEVELS))}, got {level!r}"
+            )
+        extra["log_level"] = level
         return cls(config=config, database_url=database_url, **extra)  # type: ignore[arg-type]

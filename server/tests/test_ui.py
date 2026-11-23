@@ -120,6 +120,17 @@ async def test_assets_cannot_be_used_to_read_other_files(client, path: str) -> N
     )
 
 
+async def test_a_nul_byte_in_an_asset_path_is_a_404_not_a_500(client) -> None:
+    assert (await client.get("/_ui/js/%00.js")).status_code == 404
+
+
+async def test_an_oversize_non_ascii_qr_uri_is_refused_not_a_500(client) -> None:
+    headers = {"Authorization": f"Bearer {await signed_in(client)}"}
+    uri = "otpauth://totp/" + "\u00e9" * 900  # 900 characters, 1800 bytes
+    r = await client.post("/_ui/qr", json={"uri": uri}, headers=headers)
+    assert r.status_code == 422
+
+
 async def test_unknown_api_paths_are_json_not_the_shell(client) -> None:
     r = await client.get("/auth/nope")
     assert r.status_code == 404 and "application/json" in r.headers["content-type"]

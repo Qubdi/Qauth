@@ -7,6 +7,7 @@ session removes it immediately and it can never be copied to another device.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -70,7 +71,7 @@ class StepUp:
         # checked only now: with the row locked, parallel guesses queue up and each sees the last
         locked = await q.stores.throttle.check(session, key, now)
         actor = Actor("user", str(user.id), user.email)
-        ok = q.hasher.verify_or_dummy(user.password_hash, password)
+        ok = await asyncio.to_thread(q.hasher.verify_or_dummy, user.password_hash, password)
         if locked is not None or not ok:
             if locked is None:
                 await q.stores.throttle.fail(
