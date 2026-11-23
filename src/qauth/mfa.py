@@ -264,6 +264,8 @@ class Mfa:
         user = await session.get(User, uuid.UUID(claims["sub"]), with_for_update=True)
         if user is None or user.status != "active" or not user.mfa_enabled:
             raise InvalidCredentials()
+        if claims.get("sv") != user.session_version:
+            raise InvalidCredentials()
         await self._guard(session, user, ctx)
         method: str | None
         if webauthn is not None:

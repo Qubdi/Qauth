@@ -7,7 +7,7 @@ import uuid
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,7 +16,7 @@ from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError, Conflict, InvalidCredentials, NotFound
 from .impersonation import forbid_impersonated
-from .models import EmailToken, User
+from .models import EmailToken, RecoveryCode, User, WebAuthnCredential
 from .principal import Principal
 from .tokens import hash_token, new_opaque_token
 
@@ -253,7 +253,8 @@ class Recovery:
     ) -> None:
         """Finish a reset. The rules apply, every session and API token ends, other reset links
         die, and the person is notified. Two-step verification is NOT bypassed: the next sign-in
-        still asks for a code."""
+        still asks for a code, except on an account whose email was never verified (factors set
+        before the owner arrived are removed)."""
         q = self.q
         row = await self._consume(session, token, RESET)
         user = await session.get(User, row.user_id, with_for_update=True)
@@ -282,6 +283,16 @@ class Recovery:
             session, user.id, reason="password_reset", actor=actor, ctx=ctx, commit=False
         )
         await q.stores.throttle.reset(session, f"pwchange:{user.id.hex}")
+        cleared = not user.email_verified
+        if cleared:
+            # the account was never proven to belong to anyone: whoever registered it first may
+            # have set up the authenticator or keys. The link reached the address, so it is theirs.
+            q.mfa._clear(user)
+            user.email_verified = True
+            await session.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user.id))
+            await session.execute(
+                delete(WebAuthnCredential).where(WebAuthnCredential.user_id == user.id)
+            )
         q.audit.write(
             session,
             Events.PASSWORD_CHANGED,
@@ -289,7 +300,11 @@ class Recovery:
             ctx=ctx,
             target_type="user",
             target_id=str(user.id),
-            details={"method": "reset_link", "sessions_revoked": len(revoked)},
+            details={
+                "method": "reset_link",
+                "sessions_revoked": len(revoked),
+                "factors_cleared": cleared,
+            },
         )
         self.alert(
             session,
