@@ -16,10 +16,11 @@ from datetime import timedelta
 from email.message import EmailMessage
 from typing import TYPE_CHECKING, Any, Protocol
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
+from .batching import delete_batched
 from .config import RequestContext
 from .errors import AuthError
 from .models import InstanceSetting, OutboxMessage
@@ -349,13 +350,14 @@ class EmailService:
             .values(status="failed", body="", last_error="expired before it could be sent")
         )
         cutoff = now - timedelta(days=keep_days)
-        result = await session.execute(
-            delete(OutboxMessage).where(
-                OutboxMessage.status.in_(("sent", "failed")), OutboxMessage.created_at < cutoff
-            )
-        )
         await session.commit()
-        return int(result.rowcount or 0)  # type: ignore[attr-defined]
+        return await delete_batched(
+            session,
+            OutboxMessage,
+            OutboxMessage.id,
+            OutboxMessage.status.in_(("sent", "failed")),
+            OutboxMessage.created_at < cutoff,
+        )
 
     async def stats(self, session: AsyncSession) -> dict[str, int]:
         from sqlalchemy import func

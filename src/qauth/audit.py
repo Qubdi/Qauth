@@ -12,9 +12,10 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, delete, or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .batching import delete_batched
 from .config import RequestContext
 from .crypto import KeyedHasher
 from .models import AuditLog
@@ -298,6 +299,4 @@ class AuditWriter:
         """Maintenance job: delete rows older than the retention period. In production this runs
         under a separate database role, because the application role may only INSERT and SELECT."""
         cutoff = self._clock() - timedelta(days=retention_days)
-        result = await session.execute(delete(AuditLog).where(AuditLog.occurred_at < cutoff))
-        await session.commit()
-        return int(result.rowcount or 0)  # type: ignore[attr-defined]
+        return await delete_batched(session, AuditLog, AuditLog.id, AuditLog.occurred_at < cutoff)

@@ -6,6 +6,7 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 ## [Unreleased]
 
 ### Library 0.1.0 (first release)
+- Schema migration 0002: foreign keys from project links and invitation redemptions, extra indexes (audit log, sessions, grants), batched housekeeping deletes, password history pruning.
 - Invite-only registration with a protected first administrator, invitations, admin-created accounts.
 - Sign-in with lockout, rotating refresh tokens, immediate revocation, idle timeout, session list.
 - Two-step verification: authenticator app, recovery codes and security keys (WebAuthn), mandatory for administrators with a grace period; step-up re-authentication.
