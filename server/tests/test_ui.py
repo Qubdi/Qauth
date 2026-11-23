@@ -223,3 +223,12 @@ def test_every_script_has_a_licence_header_and_nothing_loads_from_elsewhere() ->
         )  # example addresses in placeholders are fine; loading is not
     for path in ASSETS.glob("*.css"):
         assert "url(http" not in path.read_text() and "@import" not in path.read_text(), path.name
+
+
+def test_the_scripts_follow_the_configured_prefix_and_use_no_half_made_menu() -> None:
+    """The API prefix comes from the page (CLI-025), and `role=menu` needs arrow-key handling the UI lacks (CLI-013)."""
+    for path in ASSETS.rglob("*.js"):
+        text = path.read_text()
+        if path.name != "api.js":
+            assert not re.search(r"[`\"']/auth/", text), path.name
+        assert 'role: "menu' not in text and "haspopup" not in text, path.name
