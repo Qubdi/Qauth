@@ -42,3 +42,49 @@
 - SEC-049 fixed (9a66d10): the real gap was that permission checks never re-read roles; `can` and `effective_patterns` now sync (interval 10 s). Docstring updated.
 - SEC-050 fixed (32cf6d1): /_ui/qr limited to 20 per person per minute (429).
 - Also (not in my range): SEC-076's sink-state error text is already done by `failure_text` in sinks.py (6803cbc), and the SEC-070 style redaction is untouched.
+
+### Lens: security, SEC-051 onward
+- SEC-051 fixed (ed933ef): `openapi_url=None`; docs/INTEGRATION.md says to use `app.openapi()`.
+- SEC-053 fixed (ed933ef): the security-headers wrapper now sits outside Starlette's error middleware (`build_middleware_stack`), so 500 answers carry the headers (test added).
+- SEC-068 fixed (d620ad8): a reset Redis missed is remembered (up to 10 000 keys) and retried when Redis answers; otherwise the key's own expiry applies.
+- SEC-069 fixed (70ed2a8): `RequestContext.ip_key` keys IPv6 by /64 (IPv4-mapped as IPv4); every rate-limit key uses it. Known-address records for IPv6 are therefore per /64 (people on IPv6 see one "new address" notice after upgrading).
+- SEC-070 fixed (d620ad8): keys `otp`, `jti`, `signature`, `nonce`, `sig` added; string values that look like a JWT or a bearer header are scrubbed.
+- SEC-071 fixed (70ed2a8): memory throttle, ephemeral and revocation stores sweep stale keys (every 1000 writes).
+- SEC-072 fixed (70ed2a8): idle purge uses at least the hourly reset window.
+- SEC-073 fixed (218883f): export adds project memberships, project authenticators (flag only) and redeemed invitations; audit rows are read in pages with no cap.
+- SEC-074 fixed (218883f): export includes audit rows where the person is the subject (other people's address and browser blanked).
+- SEC-075 fixed (218883f): an account with no password erases itself after a fresh step-up (IdP re-sign-in); `password` is optional in the request.
+- SEC-076 verified (6803cbc): `failure_text` records the exception class and, for HTTP errors, only the status; test exists in tests/test_sinks.py.
+- SEC-077 fixed (218883f): erasure removes the keyed `identifier_hash` of the person's address from audit details (the audit has no plain `identifier` column; only a keyed hash was stored).
+- SEC-078 fixed (ed933ef): uvicorn `access_log=False`.
+- SEC-079 fixed (4068f40): the router already set no-store on normal answers; now also on `AuthError` answers, the 422 answer and refresh (which returns its own response).
+- SEC-080 fixed (4068f40): 422 returns `{"error": {"code": "invalid_request", "fields": [...]}}` without input values. Behaviour change for clients that read FastAPI's `detail` list.
+- SEC-081 fixed (8100773): `secret_key` and `introspection_secret` need 32+ characters (setup_token left alone: it is throttled and one-time).
+- SEC-082 fixed (8100773): `public_url` must be an https origin without credentials, query or fragment; http only for localhost, 127.0.0.1, ::1. Stricter than "when email enabled" because the config cannot know that.
+- SEC-083 fixed (70ed2a8) partly: a one-time warning is logged when a request has no client address. Not rejected: unix-socket deployments legitimately have none.
+- SEC-084 skipped: client_id is a public OIDC identifier and the sign-in page shows the project name by design; a generic answer would break that page.
+- SEC-085 fixed (4068f40): `/me/export` needs a step-up (the UI already wraps it in step-up).
+- SEC-086 skipped: the refresh grace window already covers the parallel-tab race; past it, reuse revokes the session on purpose, so clearing cookies is correct there.
+- SEC-087 fixed (c4cfce0): throttle read after taking the row locks in step-up.
+- SEC-088 fixed (6bfadc2): back-channel logout token older than 5 minutes (+ leeway) refused.
+- SEC-089 fixed (6bfadc2): `allowed_domains` is applied to known identities too (uses the token's email, else the stored one).
+- SEC-090 fixed (8100773): an invitation bound to an email needs an email the IdP verified. Unbound invitations still accept an unverified email (the account is stored as unverified), because the project-login flow between our own instances relies on it.
+- SEC-091 fixed (c4cfce0): password change ends API tokens (audit detail `api_tokens_revoked`). Behaviour change.
+- SEC-092 fixed (c4cfce0): throttle read after taking the row lock in password change.
+- SEC-093 fixed (c4cfce0): login looks at the locks again after the password hash.
+- SEC-094 fixed (2b1f43d): a reset on an unverified account removes authenticator, recovery codes and keys and marks the address verified (the link reached it).
+- SEC-095 skipped: equalising needs the mail and token work queued after the response (background-task architecture), not a small change.
+- SEC-096 fixed (2b1f43d): MFA ticket carries `sv` (session version); a reset or sign-out-everywhere ends it.
+- SEC-097 fixed (8100773): NFKC on stored and looked-up emails (`canonical_email`), used by login, reset and lookups. Cyrillic and similar homoglyphs are not NFKC-equivalent and still differ.
+- SEC-098 fixed (8100773): comma, semicolon and angle brackets refused in addresses.
+- SEC-099 skipped: failing closed would lock out unverified admins whenever SMTP is off; needs a product decision.
+- SEC-100 fixed (cfc53ee): forced role delete needs step-up (route) and the caller must hold what the role gives at every scope it is removed from.
+- SEC-101 fixed (cadbcee): stored SMTP password cleared when host, port or login change and no new password is given.
+- SEC-102 skipped: the instance MFA setting is documented and tested as a default a project may opt out of (tests/test_projects.py); a floor is a product decision.
+- SEC-103 fixed (271e62d): project invitations capped at 50 uses and refused while sign-up is closed.
+- SEC-104 fixed (b32429d): project MFA reset alerts the person and removes that project's proof from their sessions.
+- SEC-105 fixed (cfc53ee): verify-email needs a step-up; admin accounts are already refused to non-admin managers by `target_of`.
+- SEC-106 fixed (218883f): `added_by` set to null on erasure (code only; no migration).
+- SEC-107 fixed (6bfadc2): forced IdP key-set re-read at most once per 5 s.
+- SEC-108 fixed (271e62d): project invitation list and revoke also require scope type and id to be the project.
+- SEC-109 fixed (4068f40): `/auth/health` shows `ok` or 503; `degraded` only on the admin health endpoint.
