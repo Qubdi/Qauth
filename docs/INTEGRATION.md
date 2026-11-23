@@ -174,8 +174,8 @@ Each of these is optional and off until set up. Details per setting are in [CONF
 - **Breached-password check**: `breached_password_check=True`.
 - **Custom roles**: admins create roles from registered permissions (`/auth/admin/roles`); nobody can put a permission into a role that they do not hold.
 - **Audit sinks**: an admin sets a signed webhook (`PUT /auth/admin/audit-webhook`) or you add `q.sinks.add(SyslogSink(...))` in code; run `qauth deliver-audit` regularly. Delivery is in order and at least once, so receivers should de-duplicate on `id`. Each delivery carries `X-Qauth-Signature` (HMAC-SHA256 of the body), `X-Qauth-Delivery` (a unique id) and `X-Qauth-Timestamp`; `X-Qauth-Signature-Timed` is the HMAC of `<timestamp>.<delivery>.<body>`, so a receiver can verify it and reject deliveries that are old or whose id it has seen. The address must be `https` (plain `http` only with `allow_private_webhooks`).
-- **Account export and deletion**: `GET /auth/me/export`, `DELETE /auth/me` (step-up, password, and a code if MFA is on). The audit trail is kept, anonymized.
-- **Health and metrics**: `GET /auth/health` for load balancers (`ok`, `degraded` or 503); `GET /auth/admin/health` and `/auth/admin/metrics` (Prometheus) need `qauth.audit.read`.
+- **Account export and deletion**: `GET /auth/me/export`, `DELETE /auth/me` (the export needs a recent step-up; deletion needs step-up, password, and a code if MFA is on). The audit trail is kept, anonymized.
+- **Health and metrics**: `GET /auth/health` for load balancers (`ok` or 503; `degraded` shows only on the admin endpoint); `GET /auth/admin/health` and `/auth/admin/metrics` (Prometheus) need `qauth.audit.read`.
 - **Support impersonation**: `impersonation_enabled=True`; an admin posts a reason to `/auth/admin/users/{id}/impersonate`. Account-security actions are refused while it lasts.
 
 ## 12. Production checklist
