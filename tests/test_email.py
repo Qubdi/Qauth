@@ -454,7 +454,9 @@ async def test_resetting_a_password_does_not_bypass_mfa(
     import pyotp
 
     async with session_factory() as s:
-        await person(qm, s)
+        user = await person(qm, s)
+        user.email_verified = True  # an unverified account would lose its factors instead
+        await s.commit()
         login = await qm.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
         principal = await qm.sessions.authenticate(s, login.tokens.access_token)
         start = await qm.mfa.begin_enrollment(s, principal)
@@ -665,3 +667,23 @@ async def test_passwords_can_expire(make_qauth, session_factory: Factory, clock)
             await q.sessions.login(s, email="ann@example.com", password=NEW, ctx=HOME)
         ).must_change_password
         assert timedelta(days=90).days == 90
+
+
+async def test_a_reset_on_an_unverified_account_drops_factors_set_before_the_owner_came(  # type: ignore[no-untyped-def]
+    q, session_factory: Factory
+) -> None:
+    async with session_factory() as s:
+        user = await person(q, s)
+        user.email_verified, user.mfa_enabled, user.mfa_secret_enc = False, True, "x"
+        await s.commit()
+        link = await q.recovery.admin_reset_link(s, user.id)
+        await q.recovery.reset_password(s, link.split("token=")[1], NEW)
+        await s.refresh(user)
+        assert user.mfa_enabled is False and user.mfa_secret_enc is None and user.email_verified
+
+        user.mfa_enabled, user.mfa_secret_enc = True, "y"  # now it is the owner's: kept
+        await s.commit()
+        link = await q.recovery.admin_reset_link(s, user.id)
+        await q.recovery.reset_password(s, link.split("token=")[1], "yet another long passphrase")
+        await s.refresh(user)
+        assert user.mfa_enabled is True

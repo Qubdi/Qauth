@@ -284,7 +284,12 @@ class Sessions:
     ) -> str:
         ring = await self.q.keys.ring(session)
         return self.q.keys.issue(
-            ring, sub=str(user.id), typ="mfa", ttl=self.q.config.mfa_ticket_ttl, claims=claims
+            ring,
+            sub=str(user.id),
+            typ="mfa",
+            ttl=self.q.config.mfa_ticket_ttl,
+            # a password reset or "sign out everywhere" raises the version and so ends the ticket
+            claims={**(claims or {}), "sv": user.session_version},
         )
 
     # ---- creating sessions ----
