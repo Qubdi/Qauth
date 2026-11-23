@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from http_helpers import PW, Factory, bearer, bootstrap, build, csrf, make_user, signed_in
 from qauth import Scope
-from qauth.models import AuditLog, ProjectMember, ProjectMfa, RoleAssignment
+from qauth.models import AuditLog, AuthSession, ProjectMember, ProjectMfa, RoleAssignment
 from test_mfa import code_at
 from test_oidc_provider import (
     ISSUER_HOST,
@@ -250,9 +250,15 @@ async def test_an_administrator_can_reset_a_lost_authenticator(idp) -> None:  # 
     ).json()
     assert members[0]["two_step"] is True
     await idp.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
+    async with idp.factory() as s:
+        proven = [x.proofs for x in (await s.execute(select(AuthSession))).scalars()]
+        assert any(shop.client_id in (p or []) for p in proven)
     r = await idp.delete(
         f"/auth/admin/projects/{shop.client_id}/members/{ann.id}/mfa", headers=bearer(admin)
     )
+    async with idp.factory() as s:
+        proven = [x.proofs for x in (await s.execute(select(AuthSession))).scalars()]
+        assert shop.client_id not in [c for p in proven for c in (p or [])]  # the proof went too
     assert r.status_code == 204
     members = (
         await idp.get(f"/auth/admin/projects/{shop.client_id}/members", headers=bearer(admin))

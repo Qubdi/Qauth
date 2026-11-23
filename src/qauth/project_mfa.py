@@ -17,6 +17,7 @@ import secrets
 from typing import TYPE_CHECKING
 
 import pyotp
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .audit import NO_CONTEXT, Actor, Events
@@ -318,5 +319,23 @@ class ProjectMfaService:
             target_id=client_id,
             details={"action": "reset", "user_id": str(user_id)},
         )
+        # sessions that passed this project's second step with the old authenticator lose that proof
+        for sess in (
+            await session.execute(
+                select(AuthSession).where(
+                    AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None)
+                )
+            )
+        ).scalars():
+            if client_id in (sess.proofs or []):
+                sess.proofs = [p for p in sess.proofs if p != client_id]
+        user = await session.get(User, user_id)
+        if user is not None:
+            self.q.recovery.alert(
+                session,
+                user,
+                "Two-step verification for a project was reset",
+                "An administrator removed your authenticator for one of the projects you use.",
+            )
         await session.commit()
         return True
