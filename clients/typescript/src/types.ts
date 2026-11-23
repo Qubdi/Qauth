@@ -32,7 +32,8 @@ export type FetchLike = (
   },
 ) => Promise<{
   status: number;
-  headers: { get(name: string): string | null };
+  /** Optional: a minimal fetch stand-in without headers is accepted (no size announcement is then checked). */
+  headers?: { get(name: string): string | null };
   json(): Promise<unknown>;
 }>;
 
