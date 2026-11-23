@@ -9,7 +9,7 @@
 ## Step 2 - low audit findings
 Six workers (security x2, server, database, client, repository, dead code) fixed the Low rows of audit/audit.md rev 2.
 Per-ID results (fixed / partly / skipped with reason) are in the lens sections below.
-audit/audit.md itself was NOT rewritten: re-run the audit (audit/Prompt.md) to refresh counts.
+audit/audit.md and the seven HTML pages were updated to rev 3 afterwards (160 fixed, 5 newly accepted, 3 dropped, 12 partly fixed and kept open with what remains; High and Med untouched). A full re-audit (audit/Prompt.md) would still re-verify them.
 
 ## Final verification (parent)
 - Python: `bash scripts/test.sh` -> 628 passed, 12 skipped, ruff clean. Workers also ran scripts/test-services.sh (real Postgres + Redis, 0002 migration): 1094 passed.
@@ -154,7 +154,7 @@ New migration `0002_integrity_and_indexes` (0001 untouched). It removes rows tha
 
 ## Lens CLI (TypeScript client and web UI)
 
-TypeScript client tests and `tsc` could NOT be run (no node, no `node_modules`, no network; the node image has no `jose` or `typescript`). The e2e specs were not run either. UI scripts were syntax-checked with `node --check`; the Python suite passes (628 passed, 12 skipped).
+(Superseded: the parent later ran tsc, the 44 client tests and the 20 e2e specs; all pass.) TypeScript client tests and `tsc` could NOT be run (no node, no `node_modules`, no network; the node image has no `jose` or `typescript`). The e2e specs were not run either. UI scripts were syntax-checked with `node --check`; the Python suite passes (628 passed, 12 skipped).
 - CLI-003 fixed: reset and verify links strip the token from the address bar and history after reading it.
 - CLI-004 fixed: `safeNext` refuses control characters.
 - CLI-005 fixed: admin `run()` uses `explain()` for API errors.
