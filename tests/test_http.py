@@ -280,12 +280,22 @@ async def test_must_change_password_blocks_product_routes_until_changed(web) -> 
 
 
 async def enroll_over_http(c, token):  # type: ignore[no-untyped-def]
+    await c.post("/auth/step-up", headers=bearer(token), json={"password": PW})
     start = (await c.post("/auth/mfa/enroll", headers=bearer(token))).json()
     code = pyotp.TOTP(start["secret"]).at(int(c.q.clock().timestamp()))
     confirmed = await c.post("/auth/mfa/confirm", headers=bearer(token), json={"code": code})
     assert confirmed.status_code == 200 and len(confirmed.json()["recovery_codes"]) == 10
     c.q.clock.advance(seconds=30)  # the enrollment code's time step is used up
     return start["secret"]
+
+
+async def test_setting_up_an_authenticator_needs_a_fresh_step_up(web) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(web)
+    token = await signed_in(web)  # a session someone could have stolen: no password re-entered
+    for path, body in (("/auth/mfa/enroll", None), ("/auth/mfa/confirm", {"code": "123456"})):
+        r = await web.post(path, headers=bearer(token), json=body)
+        assert r.status_code == 403 and r.json()["error"]["code"] == "step_up_required", path
+    await enroll_over_http(web, token)  # the same steps work after the password is typed again
 
 
 async def test_mfa_login_flow(web, clock) -> None:  # type: ignore[no-untyped-def]

@@ -33,7 +33,7 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `tokens_cannot_create_tokens` | Create tokens with a signed-in session |
 | `csrf_failed` | The `X-CSRF-Token` header did not match the CSRF cookie |
 | `cannot_grant_more_than_you_hold` | A role, invitation or admin grant would exceed the caller's own rights |
-| `cannot_manage_admin` | Only instance admins may act on instance admins |
+| `cannot_manage_admin` | Only instance admins may act on instance admins, and a project user manager may not act on someone whose project roles hold more than their own |
 | `signup_disabled` | Registration is closed, or sign-up without an invitation is not open, or the first user already exists |
 | `email_domain_not_allowed` | Open sign-up only accepts the email domains an administrator listed |
 | `aal2_required` | The session proved only one factor (for example single sign-on) and the action or app needs two. Step up with the second factor (`/auth/step-up`) |

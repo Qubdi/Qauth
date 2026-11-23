@@ -58,7 +58,7 @@ const EVENT_NAMES = {
   "auth.step_up": "Confirmed password again", "auth.sso_failed": "Single sign-on failed", "auth.sso_linked": "Single sign-on linked",
   "user.registered": "Registered", "user.created_by_admin": "Account created by an administrator", "user.disabled": "Account disabled",
   "user.enabled": "Account enabled", "user.deleted": "Account deleted", "user.bootstrap": "First administrator created",
-  "user.admin_changed": "Administrator rights changed", "user.updated": "Account updated",
+  "user.admin_changed": "Administrator rights changed", "user.updated": "Account updated", "data.exported": "Data exported",
   "invitation.created": "Invitation created", "invitation.redeemed": "Invitation used", "invitation.revoked": "Invitation revoked", "invitation.rejected": "Invitation refused",
   "mfa.enrolled": "Two-step turned on", "mfa.disabled": "Two-step turned off", "mfa.reset": "Two-step reset", "mfa.failed": "Wrong two-step code",
   "mfa.recovery_code_used": "Recovery code used", "mfa.recovery_codes_regenerated": "Recovery codes replaced", "mfa.security_key_added": "Security key added", "mfa.security_key_removed": "Security key removed",

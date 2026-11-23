@@ -127,6 +127,7 @@ async def test_T2_each_token_type_works_only_where_it_belongs(web) -> None:  # t
     ).json()["token"]
     async with web.factory() as s:
         _, invite = await web.q.invitations.create(s)
+    await web.post("/auth/step-up", headers=bearer(access), json={"password": PW})
     start = (await web.post("/auth/mfa/enroll", headers=bearer(access))).json()
     await web.post(
         "/auth/mfa/confirm",
@@ -333,6 +334,7 @@ async def test_T7_no_secret_is_stored_in_plaintext_anywhere(web) -> None:  # typ
     secrets["api token secret"] = api.split("_", 2)[2]
     invite = (await web.post("/auth/invitations", headers=bearer(access), json={})).json()["token"]
     secrets["invitation token"] = invite
+    await web.post("/auth/step-up", headers=bearer(access), json={"password": PW})
     start = (await web.post("/auth/mfa/enroll", headers=bearer(access))).json()
     secrets["totp secret"] = start["secret"]
     codes = (

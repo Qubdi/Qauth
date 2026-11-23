@@ -117,7 +117,8 @@ See [FEDERATION.md](FEDERATION.md). Off by default.
 | `oidc_provider_enabled` | `False` | Make this instance an OpenID Connect provider that products sign in against |
 | `oidc_code_ttl` | `60` s | Life of an authorization code |
 | `oidc_id_token_ttl` | `300` s | Life of an ID token |
-| `introspection_secret` | `None` | Shared secret (at least 32 characters) for `POST /auth/introspect`; unset means the endpoint does not exist ([TOKEN-CONTRACT.md](TOKEN-CONTRACT.md)) |
+| `introspection_secret` | `None` | Shared secret (at least 32 characters) for `POST /auth/introspect`; unset means the endpoint does not exist ([TOKEN-CONTRACT.md](TOKEN-CONTRACT.md)). A project can instead use its own client id and secret (Basic auth) and then sees only its own members and roles |
+| `allow_private_smtp` | `False` | Let a project's own SMTP server be on a private address (the instance SMTP settings are not restricted). Project servers must use port 25, 465, 587 or 2525 either way |
 
 ## Support impersonation
 

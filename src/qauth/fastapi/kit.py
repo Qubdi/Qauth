@@ -22,7 +22,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from ..app import Qauth
-from ..audit import Actor
+from ..audit import Actor, Events
 from ..authz import INSTANCE, Scope
 from ..config import RequestContext
 from ..errors import AuthError, Forbidden, InvalidToken
@@ -383,9 +383,20 @@ class AuthKit:
             """For other products: is this token valid right now, and whose is it? The caller
             sends the shared introspection secret as a bearer token."""
             header = request.headers.get("authorization", "")
-            presented = header[7:] if header.lower().startswith("bearer ") else ""
-            await q.introspection.check_caller(session, presented, ctx)
-            return await q.introspection.introspect(session, body.token, ctx)
+            presented, client_id = "", None
+            if header.lower().startswith("bearer "):
+                presented = header[7:]
+            elif header.lower().startswith("basic "):
+                # a project's own credentials (its client id and secret): sees that project only
+                try:
+                    user, _, secret = base64.b64decode(header[6:]).decode().partition(":")
+                    client_id, presented = unquote(user), unquote(secret)
+                except ValueError:
+                    client_id = ""
+            project = await q.introspection.check_caller(
+                session, presented, ctx, client_id=client_id
+            )
+            return await q.introspection.introspect(session, body.token, ctx, project=project)
 
         @router.get("/jwks")
         async def get_jwks(session: SessionDep) -> dict[str, Any]:
@@ -807,11 +818,24 @@ class AuthKit:
             return sc.StatusOut()
 
         @router.get("/me/export")
-        async def export_me(principal: UserSession, session: SessionDep) -> sc.UserExportOut:
+        async def export_me(
+            principal: UserSession, session: SessionDep, ctx: CtxDep
+        ) -> sc.UserExportOut:
             """Everything qauth holds about the caller, as JSON."""
             forbid_impersonated(principal)
             q.stepup.require(principal)  # the export holds everything about the person
-            return sc.UserExportOut(**await q.privacy.export_user(session, principal.user_id))
+            data = await q.privacy.export_user(session, principal.user_id)
+            q.audit.write(
+                session,
+                Events.DATA_EXPORTED,
+                actor=Actor("user", str(principal.user_id), principal.email),
+                ctx=ctx,
+                target_type="user",
+                target_id=str(principal.user_id),
+                details={"kind": "user_data", "self": True},
+            )
+            await session.commit()
+            return sc.UserExportOut(**data)
 
         @router.delete("/me", status_code=204)
         async def delete_me(
@@ -857,6 +881,8 @@ class AuthKit:
 
         @router.post("/mfa/enroll")
         async def mfa_enroll(principal: UserSession, session: SessionDep) -> sc.EnrollOut:
+            forbid_impersonated(principal)
+            q.stepup.require(principal)  # a stolen session must not plant its own authenticator
             start = await q.mfa.begin_enrollment(session, principal)
             return sc.EnrollOut(secret=start.secret, uri=start.uri)
 
@@ -864,6 +890,8 @@ class AuthKit:
         async def mfa_confirm(
             body: sc.CodeIn, principal: UserSession, session: SessionDep, ctx: CtxDep
         ) -> sc.RecoveryCodesOut:
+            forbid_impersonated(principal)
+            q.stepup.require(principal)
             codes = await q.mfa.confirm_enrollment(session, principal, body.code, ctx=ctx)
             return sc.RecoveryCodesOut(recovery_codes=codes)
 

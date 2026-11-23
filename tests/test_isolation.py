@@ -384,3 +384,27 @@ async def test_the_project_list_says_what_a_person_can_do_in_each(idp) -> None: 
     assert {p["name"] for p in everything} == {"Shop", "Docs"} and all(
         p["can_manage"] for p in everything
     )
+
+
+async def test_a_user_manager_of_a_project_cannot_strip_its_administrators_or_itself(idp) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(idp)
+    shop, _ = await project(idp, "Shop")
+    idp.q.registry.set_role("userdesk", ["qauth.user.manage"])
+    uma = await make_user(idp, "uma@example.com", must_change_password=False)
+    dana, _ = await project_admin(idp, shop)
+    ann = await make_user(idp, "ann2@example.com", must_change_password=False)
+    async with idp.factory() as s:
+        for person, role in ((uma, "userdesk"), (ann, "viewer")):
+            await idp.q.projects.add_member(s, shop.client_id, person.id, role=role)
+    token = await signed_in(idp, "uma@example.com")
+    await idp.post("/auth/step-up", headers=bearer(token), json={"password": PW})
+    base = f"/auth/admin/projects/{shop.client_id}/members"
+    for target in (dana.id, uma.id):  # the administrator, and herself
+        for tail in ("", "/mfa"):
+            r = await idp.delete(f"{base}/{target}{tail}", headers=bearer(token))
+            assert r.status_code in (403, 409), (target, tail, r.status_code)
+    async with idp.factory() as s:
+        assert await idp.q.projects.is_member(s, dana.id, shop.client_id)
+        assert await idp.q.projects.is_member(s, uma.id, shop.client_id)
+    # people with less than she holds are hers to manage
+    assert (await idp.delete(f"{base}/{ann.id}", headers=bearer(token))).status_code == 204
