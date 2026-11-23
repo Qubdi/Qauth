@@ -37,4 +37,4 @@ jobs:
         with: { python-version: "${{ matrix.python }}" }
       - run: pip install -e ".[dev]" -e ./server
       - run: ruff check src tests server scripts
-      - run: pytest
+      - run: pytest --cov --cov-report=term-missing:skip-covered  # fails under 90% (pyproject.toml)
