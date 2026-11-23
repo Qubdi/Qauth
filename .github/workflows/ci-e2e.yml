@@ -8,14 +8,19 @@ on:
     paths: ["server/**", "src/**", "e2e/**", "docker-compose.yml", "scripts/smoke-docker.sh", "scripts/e2e-ui.sh", ".github/workflows/ci-e2e.yml"]
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   smoke:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - run: scripts/smoke-docker.sh
   browser:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - run: scripts/e2e-ui.sh
