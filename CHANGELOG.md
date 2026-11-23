@@ -5,6 +5,10 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 
 ## [Unreleased]
 
+### Build and CI
+- Base images (python, postgres, redis, k6, Playwright) are pinned as `tag@sha256:digest`, so dependabot still updates them. The server image installs third-party packages from a hash-locked `server/requirements.txt` (`--require-hashes`); regeneration steps are in `server/Dockerfile`.
+- Browser tests install from a committed `e2e/package-lock.json` with `npm ci`. The dev image runs as a non-root user and the test scripts run it as your own uid. CI measures coverage and fails under 90% (`COVERAGE=1 bash scripts/test.sh` locally).
+
 ### Library 0.1.0 (first release)
 - Schema migration 0002: foreign keys from project links and invitation redemptions, extra indexes (audit log, sessions, grants), batched housekeeping deletes, password history pruning.
 - Invite-only registration with a protected first administrator, invitations, admin-created accounts.
