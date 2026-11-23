@@ -34,7 +34,7 @@ class Introspection:
         secret = cfg.introspection_secret
         if not secret:
             raise AuthError("not_available", status=404)
-        key = "introspect:" + q.keyed.hash(ctx.ip or "unknown")
+        key = "introspect:" + q.keyed.hash(ctx.ip_key)
         now = q.clock()
         if await q.stores.throttle.check(session, key, now) is not None:
             await session.commit()

@@ -564,3 +564,13 @@ def test_a_client_request_id_is_kept_only_when_it_looks_like_one() -> None:
     ):
         out = with_id(bad)
         assert out != bad and len(out) == 32 and out.isalnum()
+
+
+def test_rate_limit_key_masks_ipv6_to_a_64() -> None:
+    from qauth.config import RequestContext
+
+    a = RequestContext(ip="2001:db8:1:2:aaaa:bbbb:cccc:dddd").ip_key
+    assert a == RequestContext(ip="2001:db8:1:2::1").ip_key
+    assert a != RequestContext(ip="2001:db8:1:3::1").ip_key
+    assert RequestContext(ip="203.0.113.9").ip_key == "203.0.113.9"
+    assert RequestContext(ip="").ip_key == "unknown"

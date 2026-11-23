@@ -158,7 +158,7 @@ class Qauth:
         cfg = self.config
         count = await self.stores.throttle.hit(
             session,
-            f"auditfail:{kind}:{self.keyed.hash(ctx.ip or 'unknown')}",
+            f"auditfail:{kind}:{self.keyed.hash(ctx.ip_key)}",
             window=cfg.login_window,
             now=self.clock(),
         )

@@ -26,7 +26,8 @@ async def run_maintenance(q: Qauth, session: AsyncSession) -> dict[str, int]:
     }
     tokens = await session.execute(delete(RefreshToken).where(RefreshToken.expires_at <= now))
     removed["expired_refresh_tokens"] = int(tokens.rowcount or 0)  # type: ignore[attr-defined]
-    idle = max(cfg.login_window, cfg.lockout_seconds) * 2
+    # the longest window in use is the hourly password-reset counter
+    idle = max(cfg.login_window, cfg.lockout_seconds, 3600) * 2
     removed["idle_throttle_counters"] = await DbThrottleStore().purge(session, now, idle)
     known = await session.execute(
         delete(KnownAddress).where(

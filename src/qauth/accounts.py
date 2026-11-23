@@ -79,7 +79,7 @@ class Accounts:
         if expected is not None:  # the token can be guessed, so tries are limited per address
             tries = await self.q.stores.throttle.hit(
                 session,
-                "bootstrap:" + self.q.keyed.hash(ctx.ip or "unknown"),
+                "bootstrap:" + self.q.keyed.hash(ctx.ip_key),
                 window=cfg.login_window,
                 now=self.q.clock(),
             )
@@ -305,7 +305,7 @@ class Accounts:
 
     async def _rate_limit_redemptions(self, session: AsyncSession, ctx: RequestContext) -> None:
         cfg = self.q.config
-        key = "redeem:" + self.q.keyed.hash(ctx.ip or "unknown")
+        key = "redeem:" + self.q.keyed.hash(ctx.ip_key)
         count = await self.q.stores.throttle.hit(
             session, key, window=cfg.login_window, now=self.q.clock()
         )
