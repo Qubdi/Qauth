@@ -121,7 +121,7 @@ class ApiTokens:
         repeated failures from one address are throttled."""
         q, cfg = self.q, self.q.config
         now = q.clock()
-        key = "apitoken:" + q.keyed.hash(ctx.ip or "unknown")
+        key = "apitoken:" + q.keyed.hash(ctx.ip_key)
         if await q.stores.throttle.check(session, key, now) is not None:
             hmac.compare_digest(hash_token(value), hash_token("x"))  # keep timing similar
             raise InvalidToken()
