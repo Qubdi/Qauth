@@ -409,6 +409,7 @@ test("the settings screens: email, single sign-on, shared login, log delivery, p
 });
 
 test("registration is chosen from the screen; projects are members-only with their own QR codes; reports show it", async ({ page, browser }) => {
+  test.setTimeout(120_000); // a long walk through every project page, with an accessibility scan on each
   const csp = await watchCsp(page);
   await adminSignIn(page);
   const visitor = await browser.newContext();
@@ -551,7 +552,7 @@ test("registration is chosen from the screen; projects are members-only with the
   for (const name of ["Overview", "My two-step", "People", "Invitations", "Sign-in settings", "Activity", "Reports", "Connection"]) { // every page of the project area, not just the last
     await ap2.getByRole("navigation", { name: /sections/ }).getByRole("link", { name, exact: true }).click();
     await expect(ap2.getByRole("heading", { level: 1 })).toBeVisible();
-    await ap2.waitForLoadState("networkidle");
+    await expect(ap2.getByRole("navigation", { name: /sections/ }).getByRole("link", { name, exact: true })).toHaveAttribute("aria-current", "page"); // the page has switched
     expect(await axeProblems(ap2), name).toEqual([]);
   }
   await ap2.goto("/admin/settings/sign-up"); // administrating Shop is not administrating QAuth
