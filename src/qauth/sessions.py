@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from webauthn.helpers import bytes_to_base64url
 
 from . import events
+from .accounts import canonical_email
 from .assurance import level_for
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
@@ -73,7 +74,7 @@ class Sessions:
         accounts all raise the same InvalidCredentials, and each costs one password hash."""
         q, cfg = self.q, self.q.config
         now = q.clock()
-        email_norm = email.strip().lower()
+        email_norm = canonical_email(email)
         acct = q.keyed.hash(email_norm)
         ip_hash = q.keyed.hash(ctx.ip_key)
         k_rate, k_pair, k_acct = (
@@ -90,20 +91,29 @@ class Sessions:
         retry_at: datetime | None = None
         if rate > cfg.rate_limit_per_minute:
             retry_at = now + timedelta(seconds=60)
-        pair_lock = await throttle.check(session, k_pair, now)
-        acct_lock = await throttle.check(session, k_acct, now)
-        if (
-            acct_lock is not None
-            and user is not None
-            and await self._is_known(session, user, ip_hash)
-        ):
-            acct_lock = None  # the owner's usual address is not locked out by strangers
-        for lock in (pair_lock, acct_lock):
-            if lock is not None:
-                retry_at = max(retry_at, lock) if retry_at else lock
+
+        async def lock_until() -> datetime | None:
+            pair_lock = await throttle.check(session, k_pair, now)
+            acct_lock = await throttle.check(session, k_acct, now)
+            if (
+                acct_lock is not None
+                and user is not None
+                and await self._is_known(session, user, ip_hash)
+            ):
+                acct_lock = None  # the owner's usual address is not locked out by strangers
+            return max((lock for lock in (pair_lock, acct_lock) if lock is not None), default=None)
+
+        locked = await lock_until()
+        if locked is not None:
+            retry_at = max(retry_at, locked) if retry_at else locked
 
         stored = user.password_hash if user is not None else None
         valid = q.hasher.verify_or_dummy(stored, password)  # always exactly one verification
+        if retry_at is None:
+            # parallel guesses all pass the check above before any of them has failed, so look
+            # again now that the (slow) verification is done
+            locked = await lock_until()
+            retry_at = locked
         if not await q.sso.password_login_enabled(session):
             return await self._fail(session, email_norm, user, ctx, "password_login_disabled", None)
         if retry_at is not None:
@@ -182,7 +192,7 @@ class Sessions:
         password alone must not lift a lockout or mark an address as the owner's."""
         q = self.q
         ip_hash = q.keyed.hash(ctx.ip_key)
-        acct = q.keyed.hash(user.email.strip().lower())
+        acct = q.keyed.hash(canonical_email(user.email))
         await q.stores.throttle.reset(session, f"login:ae:{acct}:{ip_hash}")
         await self._remember(session, user, ip_hash)
 

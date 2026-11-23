@@ -11,7 +11,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .accounts import normalize_email
+from .accounts import canonical_email, normalize_email
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError, Conflict, InvalidCredentials, NotFound
@@ -179,7 +179,7 @@ class Recovery:
         ):
             await session.commit()
             raise AuthError("rate_limited", status=429, retry_after=cfg.login_window)
-        email_norm = email.strip().lower()
+        email_norm = canonical_email(email)
         acct_key = "forgot-a:" + q.keyed.hash(email_norm)
         too_many = await q.stores.throttle.hit(session, acct_key, window=3600, now=now) > 3
         user = await q.accounts.get_by_email(session, email_norm)

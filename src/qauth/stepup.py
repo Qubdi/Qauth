@@ -63,11 +63,12 @@ class StepUp:
             raise Forbidden("step_up_not_available_for_tokens")
         now = q.clock()
         key = f"stepup:{principal.user_id.hex}"
-        locked = await q.stores.throttle.check(session, key, now)
         user = await session.get(User, principal.user_id, with_for_update=True)
         sess = await session.get(AuthSession, principal.session_id, with_for_update=True)
         if user is None or sess is None or sess.revoked_at is not None:
             raise InvalidToken()
+        # checked only now: with the row locked, parallel guesses queue up and each sees the last
+        locked = await q.stores.throttle.check(session, key, now)
         actor = Actor("user", str(user.id), user.email)
         ok = q.hasher.verify_or_dummy(user.password_hash, password)
         if locked is not None or not ok:
