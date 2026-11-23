@@ -272,6 +272,9 @@ async def test_an_unverified_email_is_never_trusted(qs, idp, session_factory: Fa
             await sign_in(qs, s, idp, verified=False)
         with pytest.raises(SsoNotInvited):
             await sign_in(qs, s, idp, email=None)  # no email claim at all
+        _, invite = await qs.invitations.create(s)
+        with pytest.raises(SsoNotInvited):  # an invitation does not make an unverified email count
+            await sign_in(qs, s, idp, invite=invite, email="new@example.com", verified=False)
         assert (await s.execute(select(AuthIdentity))).scalars().all() == []
 
 
@@ -318,7 +321,7 @@ async def test_a_bad_or_misdirected_invitation_does_not_create_an_account(
         await sign_in(qs, s, idp, invite=bound, email="intended@example.com", sub="intended")
 
 
-async def test_allowed_domains_limit_new_links_but_not_existing_identities(
+async def test_allowed_domains_limit_links_invitations_and_later_sign_ins(
     qs, idp, session_factory: Factory
 ) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
@@ -331,7 +334,10 @@ async def test_allowed_domains_limit_new_links_but_not_existing_identities(
             await sign_in(qs, s, idp, email="bob@other.org", sub="bob")
         assert await failure_reason(s) == "domain_not_allowed"
         await sign_in(qs, s, idp, invite=invite, email="ann@example.com", sub="ann")
-        await sign_in(qs, s, idp, email="ann@moved-away.org", sub="ann")  # already linked: fine
+        await sign_in(qs, s, idp, email="ann@example.com", sub="ann")
+        with pytest.raises(SsoFailed):  # a domain list tightened later applies to known identities
+            await sign_in(qs, s, idp, email="ann@moved-away.org", sub="ann")
+        assert await failure_reason(s) == "domain_not_allowed"
 
 
 async def test_a_disabled_account_cannot_sign_in_with_sso(
@@ -515,6 +521,11 @@ async def test_the_identity_providers_key_rotation_is_followed(
         await sign_in(qs, s, idp, sub="a", email="a@example.com")
         assert idp.jwks_fetches == fetches  # the key set is cached
         idp.rotate_key()  # the provider starts signing with a new key
+        with pytest.raises(SsoFailed):  # an unknown key id cannot force a re-read every few seconds
+            await sign_in(qs, s, idp, sub="a", email="a@example.com")
+        assert idp.jwks_fetches == fetches
+        for issuer, (fetched, keys) in list(qs.sso._jwks.items()):
+            qs.sso._jwks[issuer] = (fetched - 10, keys)
         await sign_in(
             qs, s, idp, sub="a", email="a@example.com"
         )  # re-reads the key set once, then succeeds
@@ -627,6 +638,7 @@ async def test_backchannel_logout_rejects_anything_unproven(
             "an ID token (has a nonce)": idp.logout_token(sub="u1", nonce="x"),
             "no subject or session": idp.logout_token(),
             "no jti": idp.logout_token(sub="u1", jti=None),
+            "older than five minutes": idp.logout_token(sub="u1", iat=int(idp.now) - 1000),
             "unsigned": idp.make_token(
                 {
                     "iss": idp.issuer,

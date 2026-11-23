@@ -303,7 +303,10 @@ class SsoService:
         doc = await self.discovery(provider)
         for attempt in (0, 1):
             cached = self._jwks.get(provider.issuer)
-            if attempt == 1 or cached is None or time.monotonic() - cached[0] > JWKS_TTL:
+            fresh = cached is not None and time.monotonic() - cached[0] <= JWKS_TTL
+            # an unknown key id may force a re-read, but not more than once per 5 seconds
+            refetch = attempt == 1 and (cached is None or time.monotonic() - cached[0] > 5)
+            if refetch or not fresh:
                 jwks = await self._get_json(doc["jwks_uri"])
                 self._jwks[provider.issuer] = (time.monotonic(), jwks)
             keys = self._jwks[provider.issuer][1].get("keys", [])
@@ -634,6 +637,8 @@ class SsoService:
         if identity is not None:
             user = await session.get(User, identity.user_id)
             if user is not None:
+                if not self._domain_ok(provider, email or identity.email or ""):
+                    raise await self._fail(session, slug, "domain_not_allowed", ctx)
                 return user
         # a person who already has an account, and the IdP vouches for their email
         if email and verified and q.config.sso_link_by_email:
@@ -662,6 +667,8 @@ class SsoService:
                 return existing
         # a new person with a valid invitation
         if invite and email:
+            if not verified:
+                raise await self._fail(session, slug, "email_not_verified", ctx, SsoNotInvited())
             if not self._domain_ok(provider, email):
                 raise await self._fail(session, slug, "domain_not_allowed", ctx)
             try:
@@ -748,6 +755,9 @@ class SsoService:
             claims = await self._verify_jwt(
                 provider, logout_token, require=["iss", "aud", "iat", "jti", "events"]
             )
+            age = q.clock().timestamp() - float(claims["iat"])
+            if age > 300 + q.config.sso_clock_leeway:  # no exp claim, so bound how old it may be
+                raise ValueError("logout token too old")
         except (NotFound, jwt.PyJWTError, ValueError, httpx.HTTPError, SsoFailed):
             raise await self._fail(session, slug, "invalid_logout_token", ctx) from None
         events = claims.get("events")
