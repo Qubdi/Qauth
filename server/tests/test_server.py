@@ -142,3 +142,20 @@ async def test_the_workers_start_and_stop_cleanly(tmp_path) -> None:  # type: ig
     async with app.router.lifespan_context(app):
         await asyncio.sleep(0.05)  # the loops are running
     # leaving the context stopped them without hanging or raising
+
+
+async def test_no_public_schema_and_errors_still_carry_security_headers(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    app = create_app(settings(tmp_path))
+
+    @app.get("/boom")
+    async def boom() -> None:
+        raise RuntimeError("boom")
+
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=transport, base_url="http://test") as c,
+    ):
+        assert (await c.get("/openapi.json")).status_code == 404
+        crashed = await c.get("/boom")
+    assert crashed.status_code == 500 and crashed.headers["x-frame-options"] == "DENY"
