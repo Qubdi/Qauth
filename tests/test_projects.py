@@ -349,3 +349,23 @@ async def test_project_activity_includes_role_changes_in_the_project(idp) -> Non
     assert ("role.assigned", client.client_id) in events
     assert ("role.removed", client.client_id) in events
     assert all(scope in ("", client.client_id) for _, scope in events)  # not the other project's
+
+
+async def test_project_invitations_are_capped_follow_closed_signup_and_stay_in_their_project(idp) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(idp)
+    admin = await signed_in(idp)
+    client, _ = await register(idp)
+    path = f"/auth/admin/projects/{client.client_id}/invitations"
+    await idp.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
+    assert (await idp.post(path, headers=bearer(admin), json={"max_uses": 51})).status_code == 422
+    made = await idp.post(path, headers=bearer(admin), json={"max_uses": 50})
+    assert made.status_code == 201
+    # an instance invitation that merely carries the project's tag is not the project's to see
+    async with idp.factory() as s:
+        await idp.q.invitations.create(s, project=client.client_id)
+    listed = await idp.get(path, headers=bearer(admin))
+    assert [i["id"] for i in listed.json()] == [made.json()["id"]]
+    async with idp.factory() as s:
+        await idp.q.signup.update(s, mode="closed")
+    closed = await idp.post(path, headers=bearer(admin), json={})
+    assert closed.status_code == 403 and closed.json()["error"]["code"] == "signup_disabled"

@@ -86,7 +86,7 @@ Role definitions (admin, member, viewer and custom roles) are shared by the inst
 | `GET /auth/projects` | signed in: your projects, with `can_manage` and your roles there |
 | `GET`/`PATCH /auth/admin/projects/{client_id}`, `PUT .../email`, `POST .../email/test` | `qauth.settings.manage` |
 | `GET`/`POST /auth/admin/projects/{client_id}/members`, `DELETE .../members/{user_id}` and `.../mfa` | `qauth.user.manage` |
-| `GET`/`POST /auth/admin/projects/{client_id}/invitations`, `DELETE .../invitations/{id}` | `qauth.invitation.manage` |
+| `GET`/`POST /auth/admin/projects/{client_id}/invitations`, `DELETE .../invitations/{id}` | `qauth.invitation.manage` (at most 50 uses each; refused while sign-up is closed) |
 | `GET /auth/admin/projects/{client_id}/reports`, `/audit` | `qauth.audit.read` |
 
 When an app sends someone to set up or confirm its two-step, they land inside the project on **My two-step** (`/p/<client_id>/two-step`).
