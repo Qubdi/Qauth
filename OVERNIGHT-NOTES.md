@@ -142,3 +142,44 @@ New migration `0002_integrity_and_indexes` (0001 untouched). It removes rows tha
 - DB-021 skipped: `/admin/users` documents `offset` and `total`; keyset paging would break that API.
 - DB-023 fixed partly (c5d58fb): audit and throttle row counts are cached for 30 s per process; live-session count stays exact.
 - DB-024 skipped: already fixed (`PENDING_TTL` expiry in `Outbox.purge`).
+
+## Lens CLI (TypeScript client and web UI)
+
+TypeScript client tests and `tsc` could NOT be run (no node, no `node_modules`, no network; the node image has no `jose` or `typescript`). The e2e specs were not run either. UI scripts were syntax-checked with `node --check`; the Python suite passes (628 passed, 12 skipped).
+- CLI-003 fixed: reset and verify links strip the token from the address bar and history after reading it.
+- CLI-004 fixed: `safeNext` refuses control characters.
+- CLI-005 fixed: admin `run()` uses `explain()` for API errors.
+- CLI-006 fixed: a failed refresh clears the person and goes to sign-in (`setSessionLostHandler` in api.js).
+- CLI-007 fixed partly: try/catch with an error message and only http(s) addresses accepted. Same-origin cannot be required: the address is the identity provider's, on another site.
+- CLI-008 fixed partly: `redirect: "error"` and a `content-length` cap (256 KB key set, 64 KB introspection). The injected `FetchLike` has no body stream, so a server that lies about or omits the length is not capped.
+- CLI-009 fixed: `https` required except localhost; `allowInsecureHttp` option opts out (existing tests used `http://x`, changed to https).
+- CLI-011 fixed: `invalid` and `input` listeners set and clear `aria-invalid`; `field()` ties hints with `aria-describedby`.
+- CLI-012 fixed partly: spellcheck off for email, user name and code fields. The `webauthn` autofill token was not added: passkey sign-in (conditional UI) is not implemented, the token alone does nothing.
+- CLI-013 fixed: menu roles dropped (disclosure pattern with `aria-expanded`); e2e uses links.
+- CLI-014 fixed: Esc removes the step-up dialog; focus returns to the opener.
+- CLI-015 fixed: native confirm dialog (`confirmDialog`, Cancel focused first) before deleting a project (two places) or a single sign-on provider. e2e updated.
+- CLI-016 fixed: base font is `.9375rem`.
+- CLI-017 fixed: e2e waits for the delete button count instead of a timeout.
+- CLI-018 fixed (not run): four specs (hostile next, 401 refresh and lost session, step-up dialog with Esc, CSV export), placed before two-step enrollment so no recovery codes are used.
+- CLI-019 fixed (not run): axe loops over every project page and now counts moderate problems too; may reveal moderate findings on first run.
+- CLI-021 fixed: `explain(err, "mfa")` says the code did not match, used for second-step forms and the step-up dialog.
+- CLI-022 fixed: strings for invalid_code, mfa_enrollment_required, must_change_password, cannot_grant_more_than_you_hold, cannot_manage_admin, cannot_modify_self, role_exists, too_many_keys, last_sign_in_method, no_sso_provider.
+- CLI-023 fixed: account panels run inside a try/catch that shows the error.
+- CLI-024 fixed: reloads inside actions are awaited (admin, project, sessions, tokens).
+- CLI-025 fixed: `prefix` exported from api.js and used for SSO login links, `next` checks and the connection addresses. A test forbids hardcoded `/auth/` in the scripts.
+- CLI-026 fixed: step-up buttons are off while a request runs.
+- CLI-027 fixed: one module-level click listener for the switcher.
+- CLI-028 fixed: `webauthn.KeyError` with wording by DOMException name.
+- CLI-029 fixed: `GET /auth/config` gains `password_min_length` (additive); hints and the rule text use it.
+- CLI-030 fixed: account activity uses `eventName`.
+- CLI-031 fixed: new token box has `role=status`, a copy button and takes focus.
+- CLI-032 fixed: shared `copyButton` moved to dom.js, used by both invitation screens.
+- CLI-033 fixed: people list failure is shown.
+- CLI-034 fixed: radiogroups have an `aria-label`.
+- CLI-035 fixed: action columns have a visually hidden "Actions" heading (`.vh`).
+- CLI-036 fixed: `--border-strong` is `#80899f` / `#68738a` (at least 3:1 on page and card).
+- CLI-037 fixed: placeholder opacity removed (the muted colour itself passes).
+- CLI-038 fixed: hero list opacity removed (white on the gradient's lightest stop is 4.47:1, text sits on darker parts).
+- CLI-039 fixed: a failed refetch for an unknown `kid` returns the unknown-key result (401). The refetch slot stays spent on purpose, so an outage plus a flood cannot hammer qauth.
+- CLI-040 fixed (not run): tests for absent `iat`, `cacheSeconds` above 600 (now clamped to 600 in code), and no stale key set; plus one for the forged-kid outage.
+- Also fixed, outside the lens list: CLI-001 (CSV export now goes through `api()`, so it renews tokens and asks for a step-up), needed by the new CSV spec.
