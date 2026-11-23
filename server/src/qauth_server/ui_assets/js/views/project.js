@@ -2,7 +2,7 @@
 // Inside one project: its own people, sign-in settings, authenticator and numbers. Everything here
 // applies to this project only; outside it (at the QAuth level) the same kinds of screens apply to
 // QAuth itself.
-import { h, mount, field, message, stat, fmt, eventName, icon, actionsHead, copyButton } from "../dom.js";
+import { h, mount, field, message, stat, fmt, eventName, actionsHead, copyButton } from "../dom.js";
 import { api, ApiError, prefix } from "../api.js";
 import { explain } from "../strings.js";
 import { action, confirmDialog, currentProject, loadProjects, navigate, state, withStepUp } from "../shell.js";
