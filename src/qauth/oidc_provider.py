@@ -10,6 +10,7 @@ There are no refresh tokens: a product opens its own session after verifying the
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -173,7 +174,11 @@ class OidcProvider:
             raise NotFound("client_not_found")
         secret = None
         if redirect_uris is not None:
-            if not redirect_uris or not all(valid_redirect_uri(u) for u in redirect_uris):
+            if (
+                not redirect_uris
+                or len(redirect_uris) > 10
+                or not all(valid_redirect_uri(u) for u in redirect_uris)
+            ):
                 raise AuthError("invalid_redirect_uri", status=422)
             client.redirect_uris = list(redirect_uris)
         if enabled is not None:
@@ -297,6 +302,9 @@ class OidcProvider:
             sep = "&" if "?" in redirect_uri else "?"
             return AuthorizeResult("redirect", f"{redirect_uri}{sep}{urlencode(query)}")
 
+        if len(state or "") > 255 or len(params.get("nonce") or "") > 255:
+            state = None  # not echoed back: it is the oversize part
+            return back("invalid_request", "state and nonce are limited to 255 characters")
         if params.get("response_type") != "code":
             return back("unsupported_response_type")
         challenge = params.get("code_challenge", "")
@@ -570,9 +578,9 @@ class OidcProvider:
             if not rows:
                 return
             ring = await self.q.keys.ring(session)
-            for grant, client in rows:
-                now = int(self.q.clock().timestamp())
-                token = self._sign(
+            now = int(self.q.clock().timestamp())
+            tokens = [
+                self._sign(
                     ring,
                     {
                         "iss": self.q.oidc_issuer,
@@ -584,7 +592,16 @@ class OidcProvider:
                         "events": {BACKCHANNEL_EVENT: {}},
                     },
                 )
-                ok = await self._send_logout(client.backchannel_logout_uri or "", token)
+                for grant, client in rows
+            ]
+            # all clients at once, so one that is down costs the timeout once, not once each
+            sent = await asyncio.gather(
+                *(
+                    self._send_logout(client.backchannel_logout_uri or "", token)
+                    for (_, client), token in zip(rows, tokens, strict=True)
+                )
+            )
+            for (_, client), ok in zip(rows, sent, strict=True):
                 self.q.audit.write(
                     session,
                     Events.OIDC_LOGOUT_SENT,

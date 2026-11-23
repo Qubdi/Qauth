@@ -4,6 +4,7 @@ when a session is revoked). Handlers can never break the action that emitted the
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
 from collections import defaultdict
@@ -17,6 +18,8 @@ USER_DISABLED = "user.disabled"  # user_id
 USER_ENABLED = "user.enabled"  # user_id
 USER_DELETED = "user.deleted"  # user_id (the account and its data are gone)
 ROLE_CHANGED = "role.changed"  # user_id, role, scope_type, scope_id, action ("assigned"|"removed")
+
+HANDLER_TIMEOUT = 10.0  # seconds a handler may hold up the action that emitted the event
 
 Handler = Callable[..., Awaitable[None] | None]
 
@@ -47,6 +50,8 @@ class EventBus:
             try:
                 result = handler(**payload)
                 if inspect.isawaitable(result):
-                    await result
+                    await asyncio.wait_for(result, HANDLER_TIMEOUT)
+            except TimeoutError:
+                log.error("handler for %s took longer than %s s and was stopped", event, HANDLER_TIMEOUT)
             except Exception:
                 log.exception("handler for %s failed", event)

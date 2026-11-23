@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from typing import TYPE_CHECKING, Any
 
@@ -178,7 +179,7 @@ class Privacy:
         key = f"selfdelete:{user.id.hex}"
         now = q.clock()
         locked = await q.stores.throttle.check(session, key, now)
-        if locked is not None or not q.hasher.verify_or_dummy(user.password_hash, password):
+        if locked is not None or not await asyncio.to_thread(q.hasher.verify_or_dummy, user.password_hash, password):
             if locked is None:
                 await q.stores.throttle.fail(
                     session,

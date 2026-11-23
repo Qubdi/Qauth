@@ -123,6 +123,7 @@ class AuthKit:
                 await generator.aclose()
 
         q.session_factory = open_session
+        q.auth_prefix = prefix
         if q.config.public_url:
             q.oidc_issuer = f"{q.config.public_url.rstrip('/')}{prefix}/oidc"
         self.SessionDep = Annotated[AsyncSession, Depends(get_session)]
@@ -396,26 +397,37 @@ class AuthKit:
             )
             return _user_out(user)
 
-        @router.post("/register", status_code=201)
-        async def register(body: sc.RegisterIn, session: SessionDep, ctx: CtxDep) -> sc.UserOut:
-            if body.token is None:  # no invitation: only when an administrator opened sign-up
-                user = await q.signup.register(
-                    session,
-                    email=body.email,
-                    password=body.password,
-                    display_name=body.display_name,
-                    ctx=ctx,
-                )
-                return _user_out(user)
-            user = await q.accounts.register(
+        async def register_open(
+            body: sc.RegisterIn, session: AsyncSession, ctx: RequestContext
+        ) -> sc.UserOut:
+            """Sign-up without an invitation: only when an administrator opened it."""
+            user = await q.signup.register(
                 session,
-                token=body.token,
                 email=body.email,
                 password=body.password,
                 display_name=body.display_name,
                 ctx=ctx,
             )
             return _user_out(user)
+
+        async def register_invited(
+            body: sc.RegisterIn, token: str, session: AsyncSession, ctx: RequestContext
+        ) -> sc.UserOut:
+            user = await q.accounts.register(
+                session,
+                token=token,
+                email=body.email,
+                password=body.password,
+                display_name=body.display_name,
+                ctx=ctx,
+            )
+            return _user_out(user)
+
+        @router.post("/register", status_code=201)
+        async def register(body: sc.RegisterIn, session: SessionDep, ctx: CtxDep) -> sc.UserOut:
+            if body.token is None:
+                return await register_open(body, session, ctx)
+            return await register_invited(body, body.token, session, ctx)
 
         @router.post("/login")
         async def login(
@@ -652,6 +664,9 @@ class AuthKit:
                 )
             except OidcError as exc:
                 return oidc_error(exc)
+            except AuthError as exc:  # any other refusal still answers in the OAuth shape
+                kind = "server_error" if exc.status >= 500 else "invalid_request"
+                return oidc_error(OidcError(kind, exc.code, status=exc.status))
             return JSONResponse(tokens, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
 
         @router.api_route("/oidc/userinfo", methods=["GET", "POST"])
@@ -856,22 +871,24 @@ class AuthKit:
         # --- the projects a person belongs to, and their authenticator for each ---
 
         @router.get("/projects")
-        async def my_projects(principal: UserSession, session: SessionDep) -> list[dict[str, Any]]:
+        async def my_projects(principal: UserSession, session: SessionDep) -> list[sc.ProjectOut]:
             items = await q.projects.projects_of(
                 session, principal.user_id, include_all=principal.is_admin
             )
-            for item in items:
-                scope = Scope("project", item["client_id"])
-                item["can_manage"] = await q.rbac.can(
-                    session, principal, "qauth.settings.manage", scope
+            scopes = [Scope("project", item["client_id"]) for item in items]
+            can_manage = await q.rbac.can_many(session, principal, "qauth.settings.manage", scopes)
+            mine: dict[str, list[str]] = {}
+            for a in await q.rbac.list_assignments(session, user_id=principal.user_id):
+                if a.scope_type == "project":
+                    mine.setdefault(a.scope_id, []).append(a.role)
+            return [
+                sc.ProjectOut(
+                    **item,
+                    can_manage=can_manage[scope],
+                    roles=mine.get(item["client_id"], []),
                 )
-                item["roles"] = [
-                    a.role
-                    for a in await q.rbac.list_assignments(
-                        session, user_id=principal.user_id, scope=scope
-                    )
-                ]
-            return items
+                for item, scope in zip(items, scopes, strict=True)
+            ]
 
         @router.get("/projects/{client_id}/mfa")
         async def project_mfa_status(

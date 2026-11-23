@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 from typing import TYPE_CHECKING
 
@@ -38,7 +39,7 @@ class Credentials:
         sets a password (change, reset, admin reset) so they all obey the same policy."""
         q, cfg = self.q, self.q.config
         await q.check_password(new_password, user.email)
-        if user.password_hash and q.hasher.verify(user.password_hash, new_password):
+        if user.password_hash and await asyncio.to_thread(q.hasher.verify, user.password_hash, new_password):
             raise AuthError("password_unchanged", status=422)
         if cfg.password_history > 0:
             recent = (
@@ -53,7 +54,7 @@ class Credentials:
                 .scalars()
                 .all()
             )
-            if any(q.hasher.verify(old, new_password) for old in recent):
+            if any([await asyncio.to_thread(q.hasher.verify, old, new_password) for old in recent]):
                 raise WeakPassword(["recently_used"])
             if user.password_hash:
                 session.add(
@@ -61,7 +62,7 @@ class Credentials:
                         user_id=user.id, password_hash=user.password_hash, created_at=q.clock()
                     )
                 )
-        user.password_hash = q.hasher.hash(new_password)
+        user.password_hash = await asyncio.to_thread(q.hasher.hash, new_password)
         user.password_changed_at = q.clock()
         user.must_change_password = temporary
 
@@ -87,7 +88,7 @@ class Credentials:
         # checked only now: with the row locked, parallel guesses queue up and each sees the last
         locked = await q.stores.throttle.check(session, key, now)
         stored = user.password_hash
-        ok = q.hasher.verify_or_dummy(stored, current_password)
+        ok = await asyncio.to_thread(q.hasher.verify_or_dummy, stored, current_password)
         if locked is not None or not ok:
             if locked is None:
                 await q.stores.throttle.fail(

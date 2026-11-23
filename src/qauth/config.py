@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 import ipaddress
+import logging
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
+
+log = logging.getLogger("qauth.config")
 
 
 def utcnow() -> datetime:
@@ -29,6 +32,43 @@ def _check_public_url(url: str) -> None:
         raise ValueError("public_url must not carry a query or a fragment")
     if parts.scheme == "http" and host not in {"localhost", "127.0.0.1", "::1"}:
         raise ValueError("public_url must use https (http is allowed only for localhost)")
+
+
+# numbers that make no sense at zero or below (a zero lifetime or limit locks everyone out)
+_POSITIVE = (
+    "access_ttl",
+    "refresh_ttl",
+    "idle_timeout",
+    "login_attempts",
+    "login_window",
+    "account_ceiling_multiplier",
+    "lockout_seconds",
+    "known_address_days",
+    "rate_limit_per_minute",
+    "mfa_attempts",
+    "redeem_attempts",
+    "mfa_ticket_ttl",
+    "step_up_ttl",
+    "invite_ttl_days",
+    "password_min_length",
+    "verify_token_hours",
+    "reset_token_minutes",
+    "outbox_max_attempts",
+    "impersonation_ttl",
+    "oidc_code_ttl",
+    "oidc_id_token_ttl",
+    "audit_retention_days",
+)
+_NOT_NEGATIVE = (
+    "refresh_grace",
+    "refresh_grace_max_replays",
+    "last_seen_interval",
+    "mfa_grace_days",
+    "revocation_cache_ttl",
+    "redis_cooldown",
+    "password_history",
+    "sso_clock_leeway",
+)
 
 
 @dataclass
@@ -127,6 +167,29 @@ class QauthConfig:
             _check_public_url(self.public_url)
         if self.signup_mode not in {"invite_only", "open", "closed"}:
             raise ValueError("signup_mode must be 'invite_only', 'open' or 'closed'")
+        for proxy in self.trusted_proxies:
+            try:
+                network = ipaddress.ip_network(proxy, strict=False)
+            except ValueError:
+                raise ValueError(
+                    f"trusted_proxies: {proxy!r} is not an IP address or CIDR range"
+                ) from None
+            if network.prefixlen == 0:
+                log.warning(
+                    "trusted_proxies contains %s: every client may then choose its own address "
+                    "with X-Forwarded-For",
+                    proxy,
+                )
+        for name in _POSITIVE:
+            if getattr(self, name) < 1:
+                raise ValueError(f"{name} must be at least 1")
+        for name in _NOT_NEGATIVE:
+            if getattr(self, name) < 0:
+                raise ValueError(f"{name} must not be negative")
+        for name in ("session_max_age", "max_sessions", "password_max_age_days"):
+            value = getattr(self, name)
+            if value is not None and value < 1:
+                raise ValueError(f"{name} must be at least 1 (or unset)")
 
     @staticmethod
     def generate_secret() -> str:

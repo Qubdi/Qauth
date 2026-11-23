@@ -73,7 +73,9 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     q = kit.q
     SessionDep, CtxDep, UserSession = kit.SessionDep, kit.CtxDep, kit.UserSession
 
-    router = APIRouter(prefix="/admin", tags=["admin"])
+    # signed in is the floor for every admin route, so a route added without its own permission
+    # guard is still closed to strangers (each route adds the permission it needs)
+    router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(kit._current)])
     Manager = Annotated[Principal, Depends(kit.require("qauth.user.manage"))]
     manage = kit.require("qauth.user.manage")
 

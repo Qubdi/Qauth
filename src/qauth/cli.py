@@ -19,17 +19,14 @@ import getpass
 import os
 import sys
 from collections.abc import Sequence
-from datetime import timedelta
 
-from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from . import Qauth, QauthConfig
 from .audit import Actor, Events
 from .errors import AuthError
+from .maintenance import run_maintenance
 from .migrations import migrate
-from .models import KnownAddress, RefreshToken
-from .stores.db import DbEphemeralStore, DbThrottleStore
 
 CLI_ACTOR = Actor("system", "cli", "")
 
@@ -102,6 +99,14 @@ async def _command(q: Qauth, session: AsyncSession, args: argparse.Namespace) ->
         await q.mfa.admin_reset(session, user.id, actor=CLI_ACTOR)
         print(f"MFA removed for {user.email}; all their sessions ended")
     elif args.command == "rotate-keys":
+        if args.retire_old and not args.yes:
+            print(
+                "error: --retire-old also ends every access token signed with the old keys "
+                "(a browser refreshes by itself, an API client must sign in again); "
+                "add --yes to confirm",
+                file=sys.stderr,
+            )
+            return 1
         kid = await q.keys.rotate(session)
         retired: list[str] = []
         if args.retire_old:
@@ -151,29 +156,25 @@ async def _command(q: Qauth, session: AsyncSession, args: argparse.Namespace) ->
         print(f"retired {len(old)} inactive key(s); the active key {ring.active} is unchanged")
     elif args.command == "purge-audit":
         days = args.days if args.days is not None else q.config.audit_retention_days
+        if days < 1:
+            print("error: --days must be at least 1", file=sys.stderr)
+            return 1
+        if not args.yes:
+            print(
+                f"error: this deletes every audit row older than {days} days; add --yes to confirm",
+                file=sys.stderr,
+            )
+            return 1
         removed = await q.audit.purge(session, days)
         print(f"removed {removed} audit row(s) older than {days} days")
     elif args.command == "maintenance":
-        days = q.config.audit_retention_days
-        audit = await q.audit.purge(session, days)
-        ephemeral = await DbEphemeralStore().purge(session, q.clock())
-        tokens = await session.execute(
-            delete(RefreshToken).where(RefreshToken.expires_at <= q.clock())
-        )
-        idle = max(q.config.login_window, q.config.lockout_seconds) * 2
-        counters = await DbThrottleStore().purge(session, q.clock(), idle)
-        known = await session.execute(
-            delete(KnownAddress).where(
-                KnownAddress.last_success < q.clock() - timedelta(days=q.config.known_address_days)
-            )
-        )
-        outbox = await q.email.purge(session)
-        await session.commit()
+        r = await run_maintenance(q, session)
         print(
-            f"removed {outbox} sent message(s), {audit} audit row(s), {ephemeral} expired mark(s), "
-            f"{tokens.rowcount} expired refresh token(s), "  # type: ignore[attr-defined]
-            f"{counters} idle throttle counter(s), "
-            f"{known.rowcount} stale known address(es)"  # type: ignore[attr-defined]
+            f"removed {r['sent_messages']} sent message(s), {r['audit_rows']} audit row(s), "
+            f"{r['expired_marks']} expired mark(s), "
+            f"{r['expired_refresh_tokens']} expired refresh token(s), "
+            f"{r['idle_throttle_counters']} idle throttle counter(s), "
+            f"{r['stale_known_addresses']} stale known address(es)"
         )
     return 0
 
@@ -194,6 +195,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--email", required=True)
     p = sub.add_parser("rotate-keys", help="create a new signing key")
     p.add_argument("--retire-old", action="store_true", help="also remove the previous keys")
+    p.add_argument("--yes", action="store_true", help="confirm --retire-old")
     p = sub.add_parser("send-outbox", help="send queued email (run it every minute or so)")
     p.add_argument("--limit", type=int, default=50)
     p = sub.add_parser("deliver-audit", help="send new audit events to the configured sinks")
@@ -206,7 +208,8 @@ def build_parser() -> argparse.ArgumentParser:
         "retire-keys", help="remove the inactive signing keys once their tokens have expired"
     )
     p = sub.add_parser("purge-audit", help="delete audit rows past retention")
-    p.add_argument("--days", type=int)
+    p.add_argument("--days", type=int, help="keep this many days (at least 1)")
+    p.add_argument("--yes", action="store_true", help="confirm the deletion")
     sub.add_parser("maintenance", help="purge old audit rows, expired marks and refresh tokens")
     return parser
 
