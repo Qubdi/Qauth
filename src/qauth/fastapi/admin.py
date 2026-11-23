@@ -258,7 +258,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.post("/users/{user_id}/verify-email", status_code=204)
     async def mark_verified(
-        user_id: uuid.UUID, manager: Manager, session: SessionDep, ctx: CtxDep
+        user_id: uuid.UUID, manager: ManagerStepUp, session: SessionDep, ctx: CtxDep
     ) -> Response:
         user = await target_of(session, manager, user_id)
         await q.recovery.admin_mark_verified(session, user.id, actor=actor_of(manager), ctx=ctx)
@@ -882,7 +882,11 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     async def delete_role(
         name: str, manager: RoleManager, session: SessionDep, ctx: CtxDep, force: bool = False
     ) -> Response:
-        await q.rbac.delete_role(session, name, force=force, actor=actor_of(manager), ctx=ctx)
+        if force:
+            q.stepup.require(manager)  # removes the role from everyone who holds it
+        await q.rbac.delete_role(
+            session, name, force=force, granter=manager, actor=actor_of(manager), ctx=ctx
+        )
         return Response(status_code=204)
 
     # --- health and metrics (permission qauth.audit.read) ---
