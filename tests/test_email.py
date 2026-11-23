@@ -572,6 +572,24 @@ async def test_admin_reset_link_works_without_email(q, session_factory: Factory)
 # ---- changing the address ----
 
 
+async def test_guessing_the_password_at_email_change_is_throttled(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    q = make_qauth(login_attempts=3, mailer=MemoryMailer())
+    async with session_factory() as s:
+        user = await person(q, s)
+        await q.recovery.admin_mark_verified(s, user.id)
+        login = await q.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
+        principal = await q.sessions.authenticate(s, login.tokens.access_token)
+        for _ in range(3):
+            with pytest.raises(InvalidCredentials):
+                await q.recovery.request_email_change(
+                    s, principal, new_email="new@example.com", password="wrong wrong wrong"
+                )
+        with pytest.raises(InvalidCredentials):  # locked: even the right password is refused
+            await q.recovery.request_email_change(
+                s, principal, new_email="new@example.com", password=PW
+            )
+
+
 async def test_email_change_needs_the_new_address_to_confirm(qm, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
         user = await person(qm, s)

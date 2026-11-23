@@ -82,7 +82,11 @@ class ApiTokens:
         name = name.strip()
         if not name or len(name) > MAX_NAME:
             raise AuthError("invalid_name", status=422)
-        if expires_in_days is not None and not 0 < expires_in_days <= 3650:
+        longest = cfg.api_token_max_days or 3650
+        if expires_in_days is None:
+            if cfg.api_token_max_days is not None:  # a token must end; an operator may allow more
+                raise AuthError("invalid_expiry", status=422)
+        elif not 0 < expires_in_days <= min(longest, 3650):
             raise AuthError("invalid_expiry", status=422)
         granted = self._validate_scopes(scopes)
         now = q.clock()

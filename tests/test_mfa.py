@@ -84,10 +84,15 @@ async def test_enrollment_flow(q, session_factory: Factory, clock) -> None:  # t
         assert row.mfa_enabled and row.mfa_secret_enc and row.mfa_pending_enc is None
         assert start.secret not in row.mfa_secret_enc  # encrypted at rest
         assert len(codes) == 10 and len(set(codes)) == 10
-        assert all(len(c) == 13 and c[6] == "-" for c in codes)
+        assert all(len(c) == 23 and c.count("-") == 3 for c in codes)  # 80 bits
         stored = (await s.execute(select(RecoveryCode.code_hash))).scalars().all()
         assert len(stored) == 10 and not set(codes) & set(stored)  # only hashes are stored
         assert await unused_codes(s, user.id) == 10
+        # keyed, not plain SHA-256 of the code (SEC-013)
+        from qauth.tokens import hash_token
+
+        assert hash_token(codes[0].replace("-", "")) not in stored
+        assert q.mfa._hash_recovery(codes[0]) in stored
 
 
 async def test_enrollment_edge_cases(q, session_factory: Factory, clock) -> None:  # type: ignore[no-untyped-def]
@@ -285,6 +290,25 @@ async def test_recovery_code_works_once_and_is_forgiving_about_format(  # type: 
         assert events.count("mfa.recovery_code_used") == 2
 
 
+async def test_a_recovery_code_from_before_keyed_hashing_still_works_once(  # type: ignore[no-untyped-def]
+    q, session_factory: Factory, clock
+) -> None:
+    from qauth.tokens import hash_token
+
+    async with session_factory() as s:
+        user = await make_user(q, s)
+        await enroll(q, s, clock)
+        old = "0a1b2c-3d4e5f"
+        row = (await s.execute(select(RecoveryCode).where(RecoveryCode.user_id == user.id))).scalars().first()
+        row.code_hash = hash_token(old.replace("-", ""))
+        await s.commit()
+        ticket = (await q.sessions.login(s, email=EMAIL, password=PW, ctx=HOME)).mfa_ticket
+        assert (await q.mfa.complete_login(s, ticket=ticket, code=old, ctx=HOME)).status == "ok"
+        ticket2 = (await q.sessions.login(s, email=EMAIL, password=PW, ctx=HOME)).mfa_ticket
+        with pytest.raises(InvalidCredentials):
+            await q.mfa.complete_login(s, ticket=ticket2, code=old, ctx=HOME)
+
+
 async def test_regenerating_recovery_codes_kills_the_old_ones(  # type: ignore[no-untyped-def]
     q, session_factory: Factory, clock
 ) -> None:
@@ -353,6 +377,24 @@ async def test_disable_needs_password_and_code_and_ends_other_sessions(  # type:
         with pytest.raises(AuthError) as err:
             await q.mfa.disable(s, principal, password=PW, code="000000")
         assert err.value.code == "mfa_not_enabled"
+
+
+async def test_guessing_the_password_at_disable_is_throttled(  # type: ignore[no-untyped-def]
+    make_qauth, session_factory: Factory, clock
+) -> None:
+    q = make_qauth(login_attempts=3, lockout_seconds=600)
+    async with session_factory() as s:
+        await make_user(q, s)
+        principal, _, secret, _ = await enroll(q, s, clock)
+        for _ in range(3):
+            with pytest.raises(InvalidCredentials):
+                await q.mfa.disable(s, principal, password="wrong wrong wrong", code="000000")
+        clock.advance(seconds=30)
+        with pytest.raises(InvalidCredentials):  # the right password is refused while locked
+            await q.mfa.disable(s, principal, password=PW, code=code_at(secret, clock))
+        assert (await s.get(User, principal.user_id)).mfa_enabled
+        clock.advance(seconds=601)
+        await q.mfa.disable(s, principal, password=PW, code=code_at(secret, clock))
 
 
 async def test_admin_reset_removes_mfa_and_ends_sessions(  # type: ignore[no-untyped-def]

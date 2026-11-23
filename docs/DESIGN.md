@@ -93,7 +93,7 @@ Three paths. After bootstrap, `POST /register` without an invitation returns `40
 
 ## 10. MFA (QBase flow)
 
-- **TOTP** with recovery codes. Placeholder defaults: 6 digits, 30s, SHA-1, a ±1 step window, and used codes rejected for replay. Ten single-use recovery codes, stored hashed and shown once.
+- **TOTP** with recovery codes. Placeholder defaults: 6 digits, 30s, SHA-1, a ±1 step window, and used codes rejected for replay. Ten single-use recovery codes of 80 bits, stored as a keyed HMAC and shown once.
 - **Secret storage:** encrypted with the KeyRing.
 - **Login:** password verification returns a short-lived **MFA challenge ticket**. No session exists until the code is verified.
 - **Own lockout:** a separate failure counter for MFA attempts.

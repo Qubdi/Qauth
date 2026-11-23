@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
@@ -16,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .accounts import canonical_email, normalize_email
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
-from .errors import AuthError, Conflict, InvalidCredentials, NotFound
+from .errors import AuthError, Conflict, NotFound
 from .impersonation import forbid_impersonated
 from .models import EmailToken, RecoveryCode, User, WebAuthnCredential
 from .principal import Principal
@@ -376,8 +375,9 @@ class Recovery:
         user = await session.get(User, principal.user_id, with_for_update=True)
         if user is None:
             raise NotFound("user_not_found")
-        if not await asyncio.to_thread(q.hasher.verify_or_dummy, user.password_hash, password):
-            raise InvalidCredentials()
+        await q.credentials.check_current_password(
+            session, user, password, event=Events.EMAIL_CHANGED, ctx=ctx
+        )
         await q.mfa.require_code(session, user, mfa_code, ctx, principal)
         taken = await q.accounts.get_by_email(session, new_email)
         if taken is not None:

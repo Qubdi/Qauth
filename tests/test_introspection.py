@@ -76,6 +76,7 @@ async def test_everything_that_is_not_valid_looks_the_same(web) -> None:  # type
 async def test_api_tokens_are_described_with_their_scopes(web) -> None:  # type: ignore[no-untyped-def]
     await bootstrap(web)
     access = await signed_in(web)
+    await web.post("/auth/step-up", headers=bearer(access), json={"password": PW})
     created = await web.post(
         "/auth/api-tokens",
         headers=bearer(access),

@@ -210,7 +210,7 @@ class InvitationOut(BaseModel):
     max_uses: int
     uses: int
     revoked: bool
-    token: str | None = None  # shown once, at creation
+    token: str | None = None  # shown once, at creation; none when the link was emailed
 
 
 class ApiTokenIn(Body):
@@ -666,7 +666,7 @@ class SsoTestOut(BaseModel):
 
 class ProjectInvitationOut(BaseModel):
     id: str
-    token: str  # shown once
+    token: str | None  # shown once; none when the link was emailed (only the mailbox gets it)
     email: str | None
     role: str | None
 

@@ -79,7 +79,7 @@ async def test_it_guards_every_place_a_password_is_set(session_factory: Factory,
             return password.startswith("leaked")
 
     q = Qauth(
-        QauthConfig(secret_key="k" * 32, clock=clock),
+        QauthConfig(secret_key="k" * 32, clock=clock, allow_open_bootstrap=True),
         hasher=PasswordHasher(time_cost=1, memory_cost=8, parallelism=1),
         breach_checker=Leaked(),
     )

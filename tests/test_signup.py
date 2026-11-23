@@ -91,6 +91,17 @@ async def test_new_people_can_never_be_given_an_administration_role(c) -> None: 
         assert r.status_code == 422, role
 
 
+async def test_a_role_widened_after_it_was_chosen_does_not_reach_new_people(c) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(c)
+    admin = await signed_in(c)
+    c.q.registry.set_role("viewer", ["qplan.issue.create"])
+    assert (await admin_sets(c, admin, mode="open", role="viewer")).status_code == 200
+    c.q.registry.set_role("viewer", ["qplan.issue.create", "qauth.user.manage"])  # redefined later
+    assert (await c.post("/auth/register", json=join())).status_code == 201
+    async with c.factory() as s:
+        assert "viewer" not in (await s.execute(select(RoleAssignment.role))).scalars().all()
+
+
 async def test_an_invitation_does_not_work_once_sign_up_is_closed(c) -> None:  # type: ignore[no-untyped-def]
     await bootstrap(c)
     admin = await signed_in(c)

@@ -209,6 +209,7 @@ class Privacy:
         audit trail is kept but anonymized: the person's id and email become a one-way pseudonym
         and their address and browser details are blanked. Never the last active admin."""
         q = self.q
+        await q.accounts.lock_admins(session)
         user = await session.get(User, user_id, with_for_update=True)
         if user is None:
             raise NotFound("user_not_found")
