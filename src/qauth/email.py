@@ -9,7 +9,9 @@ never blocks or fails a request.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import smtplib
+import socket
 import ssl
 from dataclasses import dataclass
 from datetime import timedelta
@@ -22,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .batching import delete_batched
 from .config import RequestContext
-from .errors import AuthError
+from .errors import AuthError, Conflict
 from .models import InstanceSetting, OutboxMessage
 
 if TYPE_CHECKING:
@@ -61,6 +63,34 @@ class SmtpMailer:
         self.username, self.password = username, password
         self.security, self.timeout = security, timeout
 
+    def _addresses(self) -> list[str]:
+        """Resolve the server name once; the connection then goes to these addresses, so a
+        second DNS answer cannot redirect it (the name is kept for the TLS check)."""
+        try:
+            ipaddress.ip_address(self.host)
+        except ValueError:
+            infos = socket.getaddrinfo(self.host, self.port, type=socket.SOCK_STREAM)
+            return list(dict.fromkeys(str(info[4][0]) for info in infos))
+        return [self.host]
+
+    def _connect(self, context: ssl.SSLContext) -> smtplib.SMTP:
+        last: OSError = OSError("no address for the SMTP host")
+        for address in self._addresses():
+            client: smtplib.SMTP = (
+                smtplib.SMTP_SSL(timeout=self.timeout, context=context)
+                if self.security == "ssl"
+                else smtplib.SMTP(timeout=self.timeout)
+            )
+            client._host = self.host  # server name for the TLS check, whatever address we dial
+            try:
+                client.connect(address, self.port)
+            except OSError as exc:
+                last = exc
+                client.close()
+                continue
+            return client
+        raise last
+
     def _send_blocking(self, mail: Mail) -> None:
         message = EmailMessage()  # the stdlib class rejects header injection (newlines)
         message["From"], message["To"], message["Subject"] = self.sender, mail.to, mail.subject
@@ -68,12 +98,7 @@ class SmtpMailer:
         if self.username and self.security == "none":
             raise ValueError("refusing to send an SMTP password without encryption")
         context = ssl.create_default_context()
-        if self.security == "ssl":
-            client: smtplib.SMTP = smtplib.SMTP_SSL(
-                self.host, self.port, timeout=self.timeout, context=context
-            )
-        else:
-            client = smtplib.SMTP(self.host, self.port, timeout=self.timeout)
+        client = self._connect(context)
         with client:
             if self.security == "starttls":
                 client.starttls(context=context)
@@ -204,6 +229,12 @@ class EmailService:
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> None:
+        if key == SETTING and (
+            self.q.config.require_verified_email
+            or (await self.q.signup.settings(session))["require_verified"]
+        ):
+            # turning email off would leave people who have not verified unable to ever do so
+            raise Conflict("verified_email_required")
         row = await session.get(InstanceSetting, key)
         if row is not None and row.value.get("enabled"):
             row.value = {**row.value, "enabled": False}

@@ -219,8 +219,8 @@ class Accounts:
             reason = "used_up"
         elif inv.email is not None and inv.email != email:
             reason = "email_mismatch"
-        elif inv.email is not None and email_verified is False:
-            reason = "email_unverified"  # a bound invitation needs an email the IdP vouches for
+        elif email_verified is False:
+            reason = "email_unverified"  # an IdP sign-up needs an email the IdP vouches for
         if reason is not None:
             self.q.audit.write(
                 session,

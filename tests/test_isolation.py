@@ -222,9 +222,9 @@ async def test_administrators_manage_members_over_http(idp) -> None:  # type: ig
     assert r.status_code == 201 and r.json()[0]["email"] == "ann@example.com"
     assert r.json()[0]["roles"] == ["viewer"] and r.json()[0]["two_step"] is False
     assert (await idp.get(base, headers=bearer(admin))).json()[0]["email"] == "ann@example.com"
-    assert (
-        await idp.post(base, headers=bearer(admin), json={"email": "no@example.com"})
-    ).status_code == 404
+    unknown = await idp.post(base, headers=bearer(admin), json={"email": "no@example.com"})
+    assert unknown.status_code == 201  # the same answer as for an address that has an account
+    assert [m["email"] for m in unknown.json()] == ["ann@example.com"]  # and nothing was added
     ann = await user_of(idp)
     assert (await idp.get(f"/auth/admin/projects/{shop.client_id}", headers=bearer(admin))).json()[
         "members"

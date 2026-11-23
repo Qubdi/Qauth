@@ -236,9 +236,9 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     @router.get("/users/{user_id}/export")
     async def export_user(
         user_id: uuid.UUID, manager: ManagerStepUp, session: SessionDep
-    ) -> dict[str, Any]:
+    ) -> sc.UserExportOut:
         user = await target_of(session, manager, user_id)
-        return await q.privacy.export_user(session, user.id)
+        return sc.UserExportOut(**await q.privacy.export_user(session, user.id))
 
     @router.delete("/users/{user_id}", status_code=204)
     async def delete_user(
@@ -364,14 +364,16 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     # --- who may sign up (settings permission, step-up for changes) ---
 
     @router.get("/signup")
-    async def get_signup(_: SettingsReader, session: SessionDep) -> dict[str, Any]:
-        return {**await q.signup.settings(session), "roles": q.signup.assignable_roles()}
+    async def get_signup(_: SettingsReader, session: SessionDep) -> sc.SignupViewOut:
+        return sc.SignupViewOut(
+            **await q.signup.settings(session), roles=q.signup.assignable_roles()
+        )
 
     @router.put("/signup")
     async def put_signup(
         body: sc.SignupIO, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
-    ) -> dict[str, Any]:
-        return await q.signup.update(
+    ) -> sc.SignupSettingsOut:
+        return sc.SignupSettingsOut(**await q.signup.update(
             session,
             mode=body.mode,
             role=body.role or None,
@@ -379,6 +381,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             require_verified=body.require_verified,
             actor=actor_of(admin),
             ctx=ctx,
+            )
         )
 
     @router.get("/app-defaults")
@@ -396,8 +399,8 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     @router.get("/projects/{client_id}")
     async def get_project(
         client_id: str, _: ProjectSettingsReader, session: SessionDep
-    ) -> dict[str, Any]:
-        return await q.projects.view(session, client_id)
+    ) -> sc.ProjectViewOut:
+        return sc.ProjectViewOut(**await q.projects.view(session, client_id))
 
     @router.patch("/projects/{client_id}")
     async def patch_project(
@@ -406,8 +409,8 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         admin: ProjectSettingsWriter,
         session: SessionDep,
         ctx: CtxDep,
-    ) -> dict[str, Any]:
-        return await q.projects.update(
+    ) -> sc.ProjectViewOut:
+        return sc.ProjectViewOut(**await q.projects.update(
             session,
             client_id,
             access=body.access,
@@ -417,15 +420,15 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             email=body.email,
             actor=actor_of(admin),
             ctx=ctx,
-        )
+        ))
 
     # --- who belongs to a project (user management permission; changes need a fresh step-up) ---
 
     @router.get("/projects/{client_id}/members")
     async def project_members(
         client_id: str, _: ProjectUserReader, session: SessionDep
-    ) -> list[dict[str, Any]]:
-        return await q.projects.members(session, client_id)
+    ) -> list[sc.MemberOut]:
+        return [sc.MemberOut(**m) for m in await q.projects.members(session, client_id)]
 
     @router.post("/projects/{client_id}/members", status_code=201)
     async def add_project_member(
@@ -434,20 +437,21 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         admin: ProjectUserWriter,
         session: SessionDep,
         ctx: CtxDep,
-    ) -> list[dict[str, Any]]:
+    ) -> list[sc.MemberOut]:
+        # The answer is the same whether or not the email belongs to an account (no way to probe
+        # which addresses exist); the caller sees who is in the project in the list it gets back.
         user = await q.accounts.get_by_email(session, body.email)
-        if user is None:
-            raise NotFound("user_not_found")
-        await q.projects.add_member(
-            session,
-            client_id,
-            user.id,
-            role=body.role or None,
-            granter=admin,
-            actor=actor_of(admin),
-            ctx=ctx,
-        )
-        return await q.projects.members(session, client_id)
+        if user is not None:
+            await q.projects.add_member(
+                session,
+                client_id,
+                user.id,
+                role=body.role or None,
+                granter=admin,
+                actor=actor_of(admin),
+                ctx=ctx,
+            )
+        return [sc.MemberOut(**m) for m in await q.projects.members(session, client_id)]
 
     @router.delete("/projects/{client_id}/members/{user_id}", status_code=204)
     async def remove_project_member(
@@ -474,8 +478,8 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     @router.get("/users/{user_id}/projects")
     async def user_projects(
         user_id: uuid.UUID, _: Manager, session: SessionDep
-    ) -> list[dict[str, Any]]:
-        return await q.projects.projects_of(session, user_id)
+    ) -> list[sc.UserProjectOut]:
+        return [sc.UserProjectOut(**p) for p in await q.projects.projects_of(session, user_id)]
 
     @router.put("/projects/{client_id}/email", status_code=204)
     async def put_project_email(
@@ -555,7 +559,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         principal: ProjectInviterWriter,
         session: SessionDep,
         ctx: CtxDep,
-    ) -> dict[str, Any]:
+    ) -> sc.ProjectInvitationOut:
         if not await q.projects.exists(session, client_id):
             raise NotFound("not_found")
         scope = Scope("project", client_id)
@@ -578,7 +582,9 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             actor=actor_of(principal),
             ctx=ctx,
         )
-        return {"id": str(inv.id), "token": token, "email": inv.email, "role": inv.role}
+        return sc.ProjectInvitationOut(
+            id=str(inv.id), token=token, email=inv.email, role=inv.role
+        )
 
     @router.delete("/projects/{client_id}/invitations/{invitation_id}", status_code=204)
     async def revoke_project_invitation(
@@ -782,8 +788,10 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     @router.post("/sso-providers/{slug}/test")
     async def test_sso_provider(
         slug: str, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
-    ) -> dict[str, Any]:
-        return await q.sso.test_provider(session, slug, actor=actor_of(admin), ctx=ctx)
+    ) -> sc.SsoTestOut:
+        return sc.SsoTestOut(
+            **await q.sso.test_provider(session, slug, actor=actor_of(admin), ctx=ctx)
+        )
 
     @router.put("/password-login", status_code=204)
     async def put_password_login(

@@ -121,6 +121,31 @@ describe("introspector", () => {
     assert.equal(init?.redirect, "error");
   });
 
+  it("refuses an oversize body stream even when no length was announced, and still accepts a small one", async () => {
+    const stream = (chunks: string[]) => {
+      const enc = new TextEncoder();
+      let i = 0;
+      return {
+        getReader: () => ({
+          read: async () => (i < chunks.length ? { done: false, value: enc.encode(chunks[i++]) } : { done: true }),
+          cancel: async () => undefined,
+        }),
+      };
+    };
+    const make = (chunks: string[]) =>
+      createIntrospector({
+        url: "https://x/",
+        secret: SECRET,
+        fetch: async () => ({ status: 200, headers: { get: () => null }, body: stream(chunks), json: async () => ({ active: true }) }),
+      });
+    const big = "x".repeat(40 * 1024);
+    await assert.rejects(
+      () => make(['{"active":false,"pad":"', big, big, '"}']).introspect("t"),
+      (e: unknown) => e instanceof IntrospectionError && e.code === "bad_response",
+    );
+    assert.deepEqual(await make(['{"active":', "false}"]).introspect("t"), { active: false });
+  });
+
   it("throws bad_response on an unexpected shape", async () => {
     const intro = createIntrospector({
       url: "https://x/",

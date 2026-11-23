@@ -41,7 +41,7 @@ def test_short_email_name_is_not_a_rule() -> None:
 
 def test_min_length_is_configurable() -> None:
     assert PasswordPolicy(min_length=30).check(GOOD) == ["min_length"]
-    assert PasswordPolicy(min_length=5).check("abcde") == []
+    assert PasswordPolicy(min_length=5).check("xk3pq") == []
 
 
 def test_product_can_ban_extra_words() -> None:
@@ -126,3 +126,13 @@ def test_unknown_account_still_costs_one_verification(monkeypatch: pytest.Monkey
     assert h.verify_or_dummy(real_hash, GOOD) is True
     assert h.verify_or_dummy(real_hash, "wrong") is False
     assert len(calls) == 2
+
+
+def test_the_shipped_common_password_list_is_used() -> None:
+    from qauth.passwords import _COMMON, PasswordPolicy
+
+    assert len(_COMMON) > 5000 and all(w == w.lower() for w in _COMMON)
+    policy = PasswordPolicy()
+    for weak in ("Password2024!", "iloveyou2024", "QWERTYUIOP123", "1q2w3e4r5t6y", "ｐａｓｓｗｏｒｄ１２３４"):
+        assert "too_common" in policy.check(weak), weak
+    assert "too_common" not in policy.check("correct horse battery staple")

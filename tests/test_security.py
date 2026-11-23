@@ -579,3 +579,20 @@ async def test_T13_the_library_itself_survives_nul_too(q, session_factory: Facto
         assert total == 1 and rows  # the NUL is dropped instead of matching nothing or everything
         with pytest.raises(Exception, match="invalid_email"):
             await q.accounts.create_user(s, email="b@example.com\x00", password=PW)
+
+
+async def test_a_request_without_a_client_address_is_refused_unless_allowed(
+    make_qauth, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
+    for allowed, expected in ((False, 400), (True, 200)):
+        q = make_qauth(allow_unknown_client_address=allowed)
+        app, _ = build(q, session_factory)
+        transport = httpx.ASGITransport(app=app, client=None)  # type: ignore[arg-type]
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+            r = await c.get("/auth/config")
+            assert r.status_code == 200  # no caller identity is needed here
+            r = await c.post("/auth/login", json={"email": "who@example.com", "password": PW})
+            assert (r.status_code == 400) is (not allowed), r.text
+            if not allowed:
+                assert r.json()["error"]["code"] == "client_address_unknown"
+            assert expected
