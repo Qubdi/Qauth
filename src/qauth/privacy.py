@@ -6,7 +6,7 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import events
@@ -21,8 +21,11 @@ from .models import (
     AuthSession,
     EmailToken,
     Invitation,
+    InvitationRedemption,
     KnownAddress,
     PasswordHistory,
+    ProjectMember,
+    ProjectMfa,
     RecoveryCode,
     RefreshToken,
     RoleAssignment,
@@ -34,7 +37,7 @@ from .principal import Principal
 if TYPE_CHECKING:
     from .app import Qauth
 
-EXPORT_AUDIT_LIMIT = 2000
+EXPORT_AUDIT_PAGE = 1000  # rows read at a time; the export holds all of them
 
 
 class Privacy:
@@ -51,18 +54,23 @@ class Privacy:
         async def rows(model: Any, *where: Any) -> list[Any]:
             return list((await session.execute(select(model).where(*where))).scalars())
 
-        history = await self.q.audit.history_for_user(session, user_id, limit=200)
-        about = list(
-            (
-                await session.execute(
-                    select(AuditLog)
-                    .where(AuditLog.actor_id == str(user_id))
-                    .order_by(AuditLog.id.desc())
-                    .limit(EXPORT_AUDIT_LIMIT)
-                )
-            ).scalars()
-        )
-        by_id = {r.id: r for r in [*history, *about]}
+        # every row where the person acts or is the subject, a page at a time
+        audit_rows: list[AuditLog] = []
+        before: int | None = None
+        while True:
+            stmt = (
+                select(AuditLog)
+                .where(or_(AuditLog.actor_id == str(user_id), AuditLog.target_id == str(user_id)))
+                .order_by(AuditLog.id.desc())
+                .limit(EXPORT_AUDIT_PAGE)
+            )
+            if before is not None:
+                stmt = stmt.where(AuditLog.id < before)
+            page = list((await session.execute(stmt)).scalars())
+            audit_rows.extend(page)
+            if len(page) < EXPORT_AUDIT_PAGE:
+                break
+            before = page[-1].id
         return {
             "exported_at": self.q.clock().isoformat(),
             "profile": {
@@ -112,6 +120,18 @@ class Privacy:
                 {"provider_id": str(i.provider_id), "email": i.email}
                 for i in await rows(AuthIdentity, AuthIdentity.user_id == user_id)
             ],
+            "project_memberships": [
+                {"client_id": m.client_id, "since": m.created_at.isoformat()}
+                for m in await rows(ProjectMember, ProjectMember.user_id == user_id)
+            ],
+            "project_authenticators": [
+                {"client_id": m.client_id, "enabled": m.enabled}
+                for m in await rows(ProjectMfa, ProjectMfa.user_id == user_id)
+            ],
+            "invitations_redeemed": [
+                {"invitation_id": str(r.invitation_id), "at": r.redeemed_at.isoformat()}
+                for r in await rows(InvitationRedemption, InvitationRedemption.user_id == user_id)
+            ],
             "invitations_created": [
                 {"id": str(i.id), "role": i.role, "created_at": i.created_at.isoformat()}
                 for i in await rows(Invitation, Invitation.created_by == user_id)
@@ -122,10 +142,12 @@ class Privacy:
                     "occurred_at": r.occurred_at.isoformat(),
                     "event": r.event,
                     "outcome": r.outcome,
-                    "ip": r.ip,
-                    "user_agent": r.user_agent,
+                    "as": "actor" if r.actor_id == str(user_id) else "subject",
+                    # another person's address and browser are not this person's data
+                    "ip": r.ip if r.actor_id == str(user_id) else "",
+                    "user_agent": r.user_agent if r.actor_id == str(user_id) else "",
                 }
-                for r in sorted(by_id.values(), key=lambda r: r.id, reverse=True)
+                for r in audit_rows
             ],
         }
 
@@ -138,12 +160,21 @@ class Privacy:
         mfa_code: str | None = None,
         ctx: RequestContext = NO_CONTEXT,
     ) -> None:
-        """A person erases their own account: password (throttled) and, with MFA, a code."""
+        """A person erases their own account: password (throttled) and, with MFA, a code. An
+        account with no password (single sign-on only) proves itself with a fresh step-up, which
+        for such a person means signing in again at the identity provider."""
         forbid_impersonated(principal)
         q, cfg = self.q, self.q.config
         user = await session.get(User, principal.user_id, with_for_update=True)
         if user is None:
             raise NotFound("user_not_found")
+        if user.password_hash is None:
+            q.stepup.require(principal)
+            await q.mfa.require_code(session, user, mfa_code, ctx, principal)
+            await self.delete_user(
+                session, user.id, actor=Actor("user", str(user.id), user.email), ctx=ctx
+            )
+            return
         key = f"selfdelete:{user.id.hex}"
         now = q.clock()
         locked = await q.stores.throttle.check(session, key, now)
@@ -208,8 +239,21 @@ class Privacy:
             PasswordHistory,
             WebAuthnCredential,
             AuthIdentity,
+            ProjectMember,
+            ProjectMfa,
         ):
             await session.execute(delete(model).where(model.user_id == user_id))  # type: ignore[attr-defined]
+        await session.execute(
+            update(ProjectMember).where(ProjectMember.added_by == user_id).values(added_by=None)
+        )
+        # failed sign-ins keep only a keyed hash of the address typed; drop it for this person
+        mine = q.keyed.hash(user.email)
+        for row in (
+            await session.execute(
+                select(AuditLog).where(AuditLog.details["identifier_hash"].as_string() == mine)
+            )
+        ).scalars():
+            row.details = {k: v for k, v in row.details.items() if k != "identifier_hash"}
         await session.execute(
             update(Invitation).where(Invitation.created_by == user_id).values(created_by=None)
         )

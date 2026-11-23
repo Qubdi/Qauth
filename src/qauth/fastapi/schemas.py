@@ -371,7 +371,7 @@ class WebhookOut(BaseModel):
 
 
 class DeleteAccountIn(Body):
-    password: str = Field(max_length=2048)
+    password: str = Field(default="", max_length=2048)  # empty for a single sign-on only account
     mfa_code: str | None = Field(default=None, max_length=64)
 
 
