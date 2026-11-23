@@ -27,6 +27,9 @@ services:
   db:
     image: postgres:19
     restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]  # what the image entrypoint needs to prepare its data directory and drop to postgres
+    security_opt: ["no-new-privileges:true"]
     environment:
       POSTGRES_USER: qauth
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
@@ -42,5 +45,8 @@ services:
     image: redis:8
     profiles: [redis]
     restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [SETGID, SETUID, SETPCAP]  # the image entrypoint drops to the redis user
+    security_opt: ["no-new-privileges:true"]
 volumes:
   qauth-db:

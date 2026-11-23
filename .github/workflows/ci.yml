@@ -8,9 +8,13 @@ on:
     paths: ["src/**", "tests/**", "server/**", "pyproject.toml", "scripts/**", ".github/workflows/ci.yml"]
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       matrix:
         python: ["3.12", "3.15"]  # oldest supported and newest

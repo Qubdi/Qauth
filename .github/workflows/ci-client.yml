@@ -8,9 +8,13 @@ on:
     paths: ["clients/typescript/**", "docs/TOKEN-CONTRACT.md", "scripts/gen_ts_fixtures.py", ".github/workflows/ci-client.yml"]
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults: { run: { working-directory: clients/typescript } }
     strategy:
       matrix: { node: ["20", "22"] }
