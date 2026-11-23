@@ -81,8 +81,7 @@ function security(body, box) {
         field("again", "Repeat the new password", { type: "password", autocomplete: "new-password", required: true }),
         u.mfa_enabled ? field("pwcode", "Authenticator or recovery code", { autocomplete: "one-time-code" }) : null,
         h("p", {}, h("button", { class: "primary", type: "submit" }, "Change password")))),
-    state.config?.email ? h("div", { class: "card" }, h("h2", {}, "Email address"), emailBox(u, pwBox)) : null,
-    null);
+    state.config?.email ? h("div", { class: "card" }, h("h2", {}, "Email address"), emailBox(u)) : null);
 }
 
 function twoStep(body, box, query) {
@@ -264,13 +263,11 @@ async function tokens(body, box) {
 }
 
 async function history(body) {
-  const rows = [];
   const table = h("tbody", {});
   const more = h("p", {});
   async function load(before) {
     const page = await api(`/me/history${before ? `?before_id=${before}` : ""}`);
     page.items.forEach((r) => table.append(h("tr", {}, h("td", {}, fmt(r.occurred_at)), h("td", {}, eventName(r.event), r.outcome === "failure" ? " (failed)" : ""), h("td", { class: "hide-sm" }, r.ip))));
-    rows.push(...page.items);
     mount(more, page.next_before_id ? h("button", { type: "button", onclick: () => load(page.next_before_id) }, "Show older") : null);
   }
   mount(body, h("div", { class: "card" }, h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "What"), h("th", { class: "hide-sm" }, "Address"))), table)), more));

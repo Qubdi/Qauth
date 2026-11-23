@@ -19,7 +19,7 @@ function append(el, children) {
     el.append(child instanceof Node ? child : document.createTextNode(String(child)));
   }
 }
-export function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
+function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
 export function mount(el, ...children) { clear(el); append(el, children); }
 export const $ = (selector, root = document) => root.querySelector(selector);
 
