@@ -185,14 +185,14 @@ function drawMfa(box) {
     h("p", {}, u.mfa_enabled ? "Two-step verification is on." : "Add a second step at sign-in."),
     h("p", { class: "row" },
       h("button", { type: "button", onclick: action(out, async () => {
-        const { secret, uri } = await api("/mfa/enroll", { method: "POST" });
+        const { secret, uri } = await withStepUp(() => api("/mfa/enroll", { method: "POST" }));
         const svg = await (await api("/_ui/qr", { method: "POST", body: { uri }, raw: true })).text();
         mount(setup, h("div", { class: "card" },
           h("p", {}, "Scan this with your authenticator app, or type the secret."),
           h("div", { class: "qr" }, h("img", { alt: "QR code for your authenticator app", src: "data:image/svg+xml;utf8," + encodeURIComponent(svg) })),
           h("p", { class: "secret mono", id: "totp-secret" }, secret),
           h("form", { onsubmit: action(out, async () => {
-            const r = await api("/mfa/confirm", { method: "POST", body: { code: v("confirm-code").trim() } });
+            const r = await withStepUp(() => api("/mfa/confirm", { method: "POST", body: { code: v("confirm-code").trim() } }));
             await loadMe(); mount(setup, recoveryCodes(r.recovery_codes)); mount(out, message("ok", "Two-step verification is on."));
           }) }, field("confirm-code", "Code from the app", { autocomplete: "one-time-code", inputmode: "numeric", required: true }),
           h("p", {}, h("button", { class: "primary", type: "submit" }, "Turn it on")))));

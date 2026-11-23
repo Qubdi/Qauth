@@ -170,6 +170,7 @@ test("two-step verification: set up an authenticator app, then sign in with a co
   await expect(page).toHaveURL(/\/account$/);
   await page.goto("/account/two-step");
   await page.getByRole("button", { name: "Set up an authenticator app" }).click();
+  try { await page.getByRole("dialog").waitFor({ state: "visible", timeout: 1500 }); await confirmWithPassword(page); } catch { /* no confirmation was needed */ }
   const qr = page.getByRole("img", { name: /QR code/ });
   await expect(qr).toBeVisible();
   expect(await qr.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true); // it is really drawn, not a broken picture

@@ -819,3 +819,49 @@ def test_smtp_connects_to_the_address_it_resolved_and_keeps_the_name(monkeypatch
     monkeypatch.setattr("qauth.email.smtplib.SMTP", Fake)
     mailer._connect(None)  # type: ignore[arg-type]
     assert dialed == [("192.0.2.10", 25)]
+
+
+async def test_a_projects_smtp_server_must_be_public_on_a_mail_port(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    from qauth.email import project_key
+
+    key = project_key("proj-1")
+    base = {"sender": "noreply@example.com", "key": key}
+    async with session_factory() as s:
+        for host, port in (
+            ("127.0.0.1", 587),
+            ("localhost", 587),
+            ("10.0.0.5", 25),
+            ("smtp.example.com", 6379),  # a mail host on a port that is not a mail port
+            ("smtp.example.com", 22),
+        ):
+            with pytest.raises(AuthError) as err:
+                await q.email.configure(s, host=host, port=port, **base)
+            assert err.value.code == "invalid_smtp_settings"
+        await q.email.configure(s, host="smtp.example.com", port=587, **base)
+        # the instance's own server is the operator's choice: any port, private network allowed
+        await q.email.configure(s, host="127.0.0.1", port=1025, sender="a@example.com")
+
+
+async def test_a_projects_smtp_test_does_not_reach_private_addresses_or_echo_errors(  # type: ignore[no-untyped-def]
+    q, session_factory: Factory
+) -> None:
+    from qauth.email import project_key
+
+    key = project_key("proj-1")
+    async with session_factory() as s, TinySmtp() as smtp:
+        # saved while the name looked public, then the name moved inside (DNS rebinding)
+        s.add(
+            InstanceSetting(
+                key=key,
+                value={
+                    "host": "127.0.0.1", "port": smtp.port, "sender": "a@example.com",
+                    "username": "", "password_enc": "", "security": "none",
+                    "enabled": False, "tested_at": None,
+                },
+            )
+        )
+        await s.commit()
+        with pytest.raises(AuthError) as err:
+            await q.email.send_test(s, "ann@example.com", key=key)
+        assert err.value.code == "smtp_test_failed" and err.value.extra["reason"] == "OSError"
+    assert smtp.messages == []

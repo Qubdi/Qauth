@@ -294,7 +294,12 @@ class SsoService:
             # connect to the address that was just checked, so a second DNS answer cannot point
             # somewhere else (a replaced client factory is the caller's own transport)
             host = urlsplit(url).hostname or ""
-            addresses = await ensure_public_host(host, allow_private=self.q.config.allow_private_idp)
+            try:
+                addresses = await ensure_public_host(
+                    host, allow_private=self.q.config.allow_private_idp
+                )
+            except AuthError as exc:  # discovery-derived URLs (token, keys) land here too
+                raise ValueError("identity provider host is not a public address") from exc
             url, extra, extensions = pin_address(url, addresses)
             headers.update(extra)
         client = self.client_factory()
@@ -445,6 +450,7 @@ class SsoService:
         next_path: str | None,
         user_id: uuid.UUID | None,
         reauth: bool,
+        session_id: uuid.UUID | None = None,
     ) -> tuple[str, str]:
         provider = await self._provider(session, slug)
         try:
@@ -470,6 +476,7 @@ class SsoService:
                 "next": safe_next(next_path),
                 "purpose": purpose,
                 "uid": str(user_id) if user_id else None,
+                "sid": str(session_id) if session_id else None,
             },
         )
         params = {
@@ -524,6 +531,7 @@ class SsoService:
             next_path=next_path,
             user_id=principal.user_id,
             reauth=True,
+            session_id=principal.session_id,
         )
         # The browser is sent to this address by the UI: it must be on the origin the provider
         # was registered with, whatever the discovery document says.
@@ -740,25 +748,31 @@ class SsoService:
         ).scalar_one_or_none()
         if identity is None or str(identity.user_id) != saved.get("uid"):
             raise await self._fail(session, slug, "step_up_wrong_person", ctx)
-        auth_time = claims.get("auth_time", claims["iat"])
-        if q.clock().timestamp() - float(auth_time) > 120:  # they must have just logged in again
+        # prompt=login is only proven by auth_time; `iat` says when the token was minted, not
+        # when the person typed their password, so a provider that omits it fails closed
+        try:
+            auth_time = float(claims["auth_time"])
+        except (KeyError, TypeError, ValueError):
+            raise await self._fail(session, slug, "step_up_not_fresh", ctx) from None
+        if q.clock().timestamp() - auth_time > 120:  # they must have just logged in again
             raise await self._fail(session, slug, "step_up_not_fresh", ctx)
-        sessions = (
-            (
-                await session.execute(
-                    select(AuthSession)
-                    .where(
-                        AuthSession.user_id == identity.user_id, AuthSession.revoked_at.is_(None)
-                    )
-                    .order_by(AuthSession.last_seen_at.desc())
+        # the session that began the step-up, not whichever of their sessions was seen last
+        try:
+            began = uuid.UUID(str(saved.get("sid")))
+        except ValueError:
+            raise await self._fail(session, slug, "no_session", ctx) from None
+        auth_session = (
+            await session.execute(
+                select(AuthSession).where(
+                    AuthSession.id == began,
+                    AuthSession.user_id == identity.user_id,
+                    AuthSession.revoked_at.is_(None),
                 )
             )
-            .scalars()
-            .all()
-        )
-        if not sessions:
+        ).scalar_one_or_none()
+        if auth_session is None:
             raise await self._fail(session, slug, "no_session", ctx)
-        sessions[0].step_up_at = q.clock()
+        auth_session.step_up_at = q.clock()
         user = await session.get(User, identity.user_id)
         q.audit.write(
             session,

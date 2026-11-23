@@ -289,3 +289,28 @@ async def test_a_single_sign_on_account_erases_itself_after_a_step_up(q, session
         principal = await q.sessions.authenticate(s, pair.access_token)
         await q.privacy.delete_self(s, principal, password="", ctx=HOME)
         assert await s.get(User, user.id) is None
+
+
+async def test_erasure_clears_the_address_from_the_outbox_invitations_and_redemptions(  # type: ignore[no-untyped-def]
+    q, session_factory: Factory
+) -> None:
+    from qauth.models import InvitationRedemption, OutboxMessage
+
+    async with session_factory() as s:
+        user, _, _ = await lived_in(q, s)
+        q.email.queue(s, user.email, "Reset your password", "link")
+        q.email.queue(s, "other@example.com", "Hello", "kept")
+        inv, _ = await q.invitations.create(s, email=user.email)
+        used, _ = await q.invitations.create(s, max_uses=3)
+        s.add(
+            InvitationRedemption(invitation_id=used.id, user_id=user.id, redeemed_at=q.clock())
+        )
+        await s.commit()
+        await q.privacy.delete_user(s, user.id)
+        assert [m.to_address for m in (await s.execute(select(OutboxMessage))).scalars()] == [
+            "other@example.com"
+        ]
+        await s.refresh(inv)
+        row = inv
+        assert row.email != user.email and row.revoked_at is not None
+        assert (await s.execute(select(InvitationRedemption))).first() is None

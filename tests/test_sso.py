@@ -762,6 +762,40 @@ async def test_step_up_refuses_the_wrong_person_and_stale_logins(
             qs.stepup.require(await qs.sessions.authenticate(s, first.tokens.access_token))
 
 
+async def test_step_up_needs_auth_time_and_marks_the_session_that_began_it(
+    qs, idp, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        first, second = await sso_users(qs, s, idp)
+        principal = await qs.sessions.authenticate(s, first.tokens.access_token)
+        # a provider that leaves auth_time out cannot prove prompt=login was honoured
+        url, cookie = await qs.sso.begin_step_up(s, principal, "corp")
+        code = idp.authorize(url, sub="u1", email="u1@example.com", claims={"auth_time": None})
+        state = dict(p.split("=") for p in url.split("?")[1].split("&"))["state"]
+        with pytest.raises(SsoFailed):
+            await qs.sso.handle_callback(
+                s, "corp", code=code, state=state, state_cookie=cookie, ctx=HOME
+            )
+        assert await failure_reason(s) == "step_up_not_fresh"
+        # the second device was seen last, yet only the one that asked gets the step-up
+        url, cookie = await qs.sso.begin_step_up(s, principal, "corp")
+        code = idp.authorize(url, sub="u1", email="u1@example.com")
+        state = dict(p.split("=") for p in url.split("?")[1].split("&"))["state"]
+        await qs.sso.handle_callback(
+            s, "corp", code=code, state=state, state_cookie=cookie, ctx=HOME
+        )
+        qs.stepup.require(await qs.sessions.authenticate(s, first.tokens.access_token))
+        with pytest.raises(AuthError):
+            qs.stepup.require(await qs.sessions.authenticate(s, second.tokens.access_token))
+
+
+async def test_provider_requests_refuse_private_addresses_for_every_url(make_qauth) -> None:  # type: ignore[no-untyped-def]
+    q = make_qauth(public_url="https://app.example.com")  # allow_private_idp stays off
+    for url in ("https://127.0.0.1/jwks", "https://10.0.0.5/token", "https://localhost/jwks"):
+        with pytest.raises(ValueError, match="public"):
+            await q.sso._json_request("GET", url)
+
+
 # ---- turning password sign-in off ----
 
 
@@ -846,6 +880,5 @@ async def test_provider_requests_check_the_host_unless_the_client_is_replaced(  
     make_qauth,
 ) -> None:
     q = make_qauth(public_url="https://app.example.com")  # private providers not allowed
-    with pytest.raises(AuthError) as err:
+    with pytest.raises(ValueError, match="public"):
         await q.sso._json_request("GET", "https://localhost/.well-known/openid-configuration")
-    assert err.value.code == "webhook_url_not_allowed"
