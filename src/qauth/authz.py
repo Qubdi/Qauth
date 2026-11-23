@@ -185,6 +185,7 @@ class Rbac:
         name: str,
         *,
         force: bool = False,
+        granter: Principal | None = None,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> int:
@@ -206,6 +207,15 @@ class Rbac:
             await session.commit()
             raise Conflict("role_in_use", holders=len(holders))
         affected = [(h.user_id, h.scope_type, h.scope_id) for h in holders]
+        if force and holders and granter is not None:
+            # stripping a role from people at every scope is revoking it there: the caller must
+            # hold what the role gives at each of those scopes
+            for scope_type, scope_id in {(a[1], a[2]) for a in affected}:
+                if not await self._may_grant(
+                    session, granter, name, Scope(scope_type, scope_id), ()
+                ):
+                    await session.commit()
+                    raise Forbidden("cannot_grant_more_than_you_hold")
         await session.execute(delete(RoleAssignment).where(RoleAssignment.role == name))
         await session.delete(row)
         q.audit.write(
