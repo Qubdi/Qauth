@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { S } from "./strings.js";
 // Browser side of security keys: the API speaks base64url strings, the browser wants ArrayBuffers.
 const toBuf = (s) => { const p = s.replace(/-/g, "+").replace(/_/g, "/"); const b = atob(p + "=".repeat((4 - (p.length % 4)) % 4)); return Uint8Array.from(b, (c) => c.charCodeAt(0)).buffer; };
 const toB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -12,15 +13,22 @@ function prepare(options) {
   for (const key of ["excludeCredentials", "allowCredentials"]) if (o[key]) o[key] = o[key].map((c) => ({ ...c, id: toBuf(c.id) }));
   return o;
 }
+/** A failure from the browser's key prompt, with wording a person can act on. */
+export class KeyError extends Error {}
+async function ask(call) {
+  try { return await call(); } catch (err) {
+    throw new KeyError(S.webauthn[err?.name] || S.webauthn.default);
+  }
+}
 export async function create(options) {
-  const cred = await navigator.credentials.create({ publicKey: prepare(options) });
+  const cred = await ask(() => navigator.credentials.create({ publicKey: prepare(options) }));
   return {
     id: cred.id, rawId: toB64(cred.rawId), type: cred.type,
     response: { clientDataJSON: toB64(cred.response.clientDataJSON), attestationObject: toB64(cred.response.attestationObject), transports: cred.response.getTransports?.() || [] },
   };
 }
 export async function get(options) {
-  const cred = await navigator.credentials.get({ publicKey: prepare(options) });
+  const cred = await ask(() => navigator.credentials.get({ publicKey: prepare(options) }));
   const r = cred.response;
   return {
     id: cred.id, rawId: toB64(cred.rawId), type: cred.type,

@@ -84,9 +84,6 @@ class Passkeys:
         )
         return list(rows.scalars().all())
 
-    async def has_credentials(self, session: AsyncSession, user_id: uuid.UUID) -> bool:
-        return bool(await self.credentials(session, user_id))
-
     async def _state(self, session: AsyncSession, user: User, challenge: bytes, op: str) -> str:
         ring = await self.q.keys.ring(session)
         return self.q.keys.issue(

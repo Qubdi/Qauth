@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 import uuid
 from dataclasses import dataclass
@@ -15,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from webauthn.helpers import bytes_to_base64url
 
 from . import events
+from .accounts import canonical_email
 from .assurance import level_for
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
@@ -73,9 +75,9 @@ class Sessions:
         accounts all raise the same InvalidCredentials, and each costs one password hash."""
         q, cfg = self.q, self.q.config
         now = q.clock()
-        email_norm = email.strip().lower()
+        email_norm = canonical_email(email)
         acct = q.keyed.hash(email_norm)
-        ip_hash = q.keyed.hash(ctx.ip or "unknown")
+        ip_hash = q.keyed.hash(ctx.ip_key)
         k_rate, k_pair, k_acct = (
             f"login:rate:{ip_hash}",
             f"login:ae:{acct}:{ip_hash}",
@@ -90,26 +92,39 @@ class Sessions:
         retry_at: datetime | None = None
         if rate > cfg.rate_limit_per_minute:
             retry_at = now + timedelta(seconds=60)
-        pair_lock = await throttle.check(session, k_pair, now)
-        acct_lock = await throttle.check(session, k_acct, now)
-        if (
-            acct_lock is not None
-            and user is not None
-            and await self._is_known(session, user, ip_hash)
-        ):
-            acct_lock = None  # the owner's usual address is not locked out by strangers
-        for lock in (pair_lock, acct_lock):
-            if lock is not None:
-                retry_at = max(retry_at, lock) if retry_at else lock
+
+        async def lock_until() -> datetime | None:
+            pair_lock = await throttle.check(session, k_pair, now)
+            acct_lock = await throttle.check(session, k_acct, now)
+            if (
+                acct_lock is not None
+                and user is not None
+                and await self._is_known(session, user, ip_hash)
+            ):
+                acct_lock = None  # the owner's usual address is not locked out by strangers
+            return max((lock for lock in (pair_lock, acct_lock) if lock is not None), default=None)
+
+        locked = await lock_until()
+        if locked is not None:
+            retry_at = max(retry_at, locked) if retry_at else locked
 
         stored = user.password_hash if user is not None else None
-        valid = q.hasher.verify_or_dummy(stored, password)  # always exactly one verification
+        valid = await asyncio.to_thread(q.hasher.verify_or_dummy, stored, password)  # always exactly one verification
+        if retry_at is None:
+            # parallel guesses all pass the check above before any of them has failed, so look
+            # again now that the (slow) verification is done
+            locked = await lock_until()
+            retry_at = locked
         if not await q.sso.password_login_enabled(session):
             return await self._fail(session, email_norm, user, ctx, "password_login_disabled", None)
         if retry_at is not None:
             return await self._fail(session, email_norm, user, ctx, "locked", retry_at)
         if user is None:
-            return await self._fail(session, email_norm, None, ctx, "unknown_email", None)
+            # counted like any wrong password (on keyed hashes), so a lockout, and the Retry-After
+            # it brings, looks the same for an address with no account
+            return await self._fail(
+                session, email_norm, None, ctx, "unknown_email", None, count=True, keys=(k_pair, k_acct)
+            )
         if not valid:
             reason = "no_password" if stored is None else "bad_password"
             return await self._fail(
@@ -126,7 +141,9 @@ class Sessions:
                 cfg.require_verified_email
                 or (user.self_registered and (await q.signup.settings(session))["require_verified"])
             )
-            and await q.email.enabled(session)
+            # if email stopped working the gate stays on (nobody could verify, so they wait for an
+            # administrator); instance admins are let in, so the instance cannot lock itself out
+            and (user.is_admin is False or await q.email.enabled(session))
         ):
             await session.commit()
             raise AuthError("email_not_verified", status=403)  # only revealed after the password
@@ -134,7 +151,6 @@ class Sessions:
             changed = user.password_changed_at or user.created_at
             if now - changed > timedelta(days=cfg.password_max_age_days):
                 user.must_change_password = True
-        await throttle.reset(session, k_pair)
         new_address = not await self._is_known(session, user, ip_hash) and await self._has_history(
             session, user
         )
@@ -146,9 +162,8 @@ class Sessions:
                 f"Your account was just signed in to from a new address ({ctx.ip or 'unknown'}).",
             )
         if stored is not None and q.hasher.needs_rehash(stored):
-            user.password_hash = q.hasher.hash(password)
+            user.password_hash = await asyncio.to_thread(q.hasher.hash, password)
         user.last_login_at = now
-        await self._remember(session, user, ip_hash)
         if user.mfa_enabled:
             made = await q.passkeys.authentication_options(session, user)
             ticket = await self._mfa_ticket(
@@ -166,6 +181,7 @@ class Sessions:
                 mfa_methods=methods,
                 webauthn_options=made[0] if made else None,
             )
+        await self.sign_in_succeeded(session, user, ctx)
         pair = await self.start_session(session, user, ctx, method="password")
         await session.commit()
         return LoginResult(
@@ -174,6 +190,18 @@ class Sessions:
             must_change_password=user.must_change_password,
             mfa_enrollment_required=await q.accounts.mfa_enrollment_required(session, user),
         )
+
+    async def sign_in_succeeded(
+        self, session: AsyncSession, user: User, ctx: RequestContext
+    ) -> None:
+        """Called once every step of a sign-in has passed (after two-step verification when it is
+        on): only now is the address trusted and the address-and-account failure count cleared. A
+        password alone must not lift a lockout or mark an address as the owner's."""
+        q = self.q
+        ip_hash = q.keyed.hash(ctx.ip_key)
+        acct = q.keyed.hash(canonical_email(user.email))
+        await q.stores.throttle.reset(session, f"login:ae:{acct}:{ip_hash}")
+        await self._remember(session, user, ip_hash)
 
     async def _fail(
         self,
@@ -263,7 +291,12 @@ class Sessions:
     ) -> str:
         ring = await self.q.keys.ring(session)
         return self.q.keys.issue(
-            ring, sub=str(user.id), typ="mfa", ttl=self.q.config.mfa_ticket_ttl, claims=claims
+            ring,
+            sub=str(user.id),
+            typ="mfa",
+            ttl=self.q.config.mfa_ticket_ttl,
+            # a password reset or "sign out everywhere" raises the version and so ends the ticket
+            claims={**(claims or {}), "sv": user.session_version},
         )
 
     # ---- creating sessions ----
@@ -295,9 +328,12 @@ class Sessions:
             )
             excess = len(active) - (cfg.max_sessions - 1)
             if excess > 0:
-                await self._revoke(
-                    session, [s.id for s in active[:excess]], user.id, "max_sessions", ctx
+                # no commit here: the caller commits this together with the new session. The
+                # cache is told now; revoking an old session early is the safe direction.
+                live = await self._mark_revoked(
+                    session, [s.id for s in active[:excess]], "max_sessions", ctx, NO_ACTOR
                 )
+                await self.notify_revoked(live, user.id, "max_sessions")
         sess = AuthSession(
             user_id=user.id,
             sv=user.session_version,
@@ -389,6 +425,13 @@ class Sessions:
                 await self._revoke(session, [sess.id], user.id, "refresh_reuse", ctx)
                 raise InvalidToken()
             rt.replays += 1  # a tab restored with the old cookie: hand out a successor
+            # The earlier successor must not stay a second, unwatched chain: mark it used, so it
+            # still works inside the grace window but is caught by reuse detection afterwards.
+            await session.execute(
+                update(RefreshToken)
+                .where(RefreshToken.session_id == sess.id, RefreshToken.used_at.is_(None))
+                .values(used_at=now)
+            )
         else:
             rt.used_at = now
         sess.last_seen_at = now
@@ -418,6 +461,10 @@ class Sessions:
             return "session_version"
         if now - sess.last_seen_at > timedelta(seconds=cfg.idle_timeout):
             return "idle"
+        if cfg.session_max_age is not None and now - sess.created_at > timedelta(
+            seconds=cfg.session_max_age
+        ):
+            return "max_age"  # refreshing slides the idle window, never this one
         return None
 
     # ---- authenticating requests ----
@@ -452,6 +499,13 @@ class Sessions:
         if problem is not None:
             await self._revoke(session, [sess.id], user.id, problem, NO_CONTEXT)
             raise InvalidToken()
+        if sess.impersonator_id is not None and not await self._impersonator_active(
+            session, sess.impersonator_id, now
+        ):
+            # the admin was disabled, demoted or signed out everywhere since this support
+            # session began: it must not outlive their authority
+            await self._revoke(session, [sess.id], user.id, "impersonator_inactive", NO_CONTEXT)
+            raise InvalidToken()
         await q.stores.revocation.put(sid, CachedSession(user.id, sv, True), cfg.access_ttl)
         if await q.stores.ephemeral.claim(
             session, f"touch:{sid.hex}", ttl=cfg.last_seen_interval, now=now
@@ -459,6 +513,27 @@ class Sessions:
             sess.last_seen_at = now
             await session.commit()
         return await self.principal_for(session, user, sess)
+
+    async def _impersonator_active(
+        self, session: AsyncSession, admin_id: uuid.UUID, now: datetime
+    ) -> bool:
+        """The admin behind a support session is still an active admin with a live session of
+        their own."""
+        admin = await session.get(User, admin_id)
+        if admin is None or admin.status != "active" or not admin.is_admin:
+            return False
+        live = await session.execute(
+            select(AuthSession.id)
+            .where(
+                AuthSession.user_id == admin.id,
+                AuthSession.sv == admin.session_version,
+                AuthSession.revoked_at.is_(None),
+                AuthSession.impersonator_id.is_(None),
+                (AuthSession.expires_at.is_(None)) | (AuthSession.expires_at > now),
+            )
+            .limit(1)
+        )
+        return live.first() is not None
 
     async def principal_for(
         self, session: AsyncSession, user: User, sess: AuthSession | None

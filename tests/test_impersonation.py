@@ -82,6 +82,42 @@ async def test_an_admin_can_act_as_a_user_for_a_limited_time(
             await qi.sessions.authenticate(s, result.access_token)
 
 
+async def test_a_support_session_ends_with_the_admins_authority(qi, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        admin, ann, admin_p, _ = await people(qi, s)
+        other = await qi.accounts.create_user(
+            s, email="two@example.com", password=PW, is_admin=True, must_change_password=False
+        )
+
+        async def fresh_support_session():  # type: ignore[no-untyped-def]
+            login = await qi.sessions.login(s, email="root@example.com", password=PW, ctx=HOME)
+            p = await qi.sessions.authenticate(s, login.tokens.access_token)
+            await qi.stepup.perform(s, p, password=PW)
+            p = await qi.sessions.authenticate(s, login.tokens.access_token)
+            return (await qi.impersonation.start(s, p, ann.id, reason=REASON, ctx=HOME)).access_token
+
+        # signed out everywhere
+        token = await fresh_support_session()
+        await qi.sessions.authenticate(s, token)
+        await qi.sessions.logout_all(s, admin_p)
+        with pytest.raises(InvalidToken):
+            await qi.sessions.authenticate(s, token)
+
+        # demoted
+        token = await fresh_support_session()
+        await qi.accounts.set_admin(s, admin.id, False)
+        with pytest.raises(InvalidToken):
+            await qi.sessions.authenticate(s, token)
+        await qi.accounts.set_admin(s, admin.id, True)
+
+        # disabled
+        token = await fresh_support_session()
+        await qi.accounts.disable_user(s, admin.id)
+        with pytest.raises(InvalidToken):
+            await qi.sessions.authenticate(s, token)
+        assert other.id  # a second admin existed, so these changes were allowed
+
+
 async def test_who_may_impersonate_whom(qi, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
         admin, _ann, admin_p, _ = await people(qi, s)
@@ -158,6 +194,7 @@ async def test_account_security_actions_are_refused_while_impersonating(
             "disable MFA": qi.mfa.disable(s, p, password=PW, code="123456"),
             "recovery codes": qi.mfa.regenerate_recovery_codes(s, p, code="123456"),
             "create API token": qi.api_tokens.create(s, p, name="x", scopes=["qauth.audit.read"]),
+            "revoke API token": qi.api_tokens.revoke(s, p, __import__("uuid").uuid4()),
             "sign out everywhere": qi.sessions.logout_all(s, p),
             "revoke a device": qi.sessions.revoke_session(s, p, __import__("uuid").uuid4()),
             "delete account": qi.privacy.delete_self(s, p, password=PW),

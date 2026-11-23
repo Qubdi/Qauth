@@ -6,6 +6,7 @@ no inline script or style, so the strict content security policy holds. The UI o
 JSON API on the same origin.
 """
 
+import asyncio
 import html
 from importlib import resources
 from pathlib import Path
@@ -27,14 +28,14 @@ PAGES = {
     "/verify-email",
     "/confirm-email-change",
 }
-PAGE_PREFIXES = ("/account", "/admin", "/p")
 ASSETS = Path(str(resources.files("qauth_server") / "ui_assets"))
 NO_STORE = {"Cache-Control": "no-store"}
+MAX_URI_BYTES = 1000  # UTF-8 bytes; a level H code holds about 1270
+QR_WINDOW, QR_PER_WINDOW = 60, 20  # QR codes drawn per person per minute
 TYPES = {
     ".js": "text/javascript",
     ".css": "text/css",
     ".svg": "image/svg+xml",
-    ".ico": "image/x-icon",
 }
 
 
@@ -106,7 +107,12 @@ def install_ui(app: FastAPI, kit: Any, settings: Any) -> None:
 
     @app.get("/_ui/{path:path}", include_in_schema=False)
     async def asset(path: str) -> Response:
-        target = (ASSETS / path).resolve()
+        if "\x00" in path:
+            return Response(status_code=404)  # resolve() would raise on it
+        try:
+            target = (ASSETS / path).resolve()
+        except (OSError, ValueError):
+            return Response(status_code=404)
         if not target.is_file() or ASSETS.resolve() not in target.parents:
             return Response(status_code=404)  # no path tricks out of the asset folder
         media = TYPES.get(target.suffix)
@@ -115,9 +121,22 @@ def install_ui(app: FastAPI, kit: Any, settings: Any) -> None:
         return FileResponse(target, media_type=media, headers={"Cache-Control": "no-cache"})
 
     @app.post("/_ui/qr", include_in_schema=False)
-    async def qr_code(body: QrIn, principal: kit.UserSession) -> Response:
+    async def qr_code(body: QrIn, principal: kit.UserSession, session: kit.SessionDep) -> Response:
         """A QR code for an authenticator-app link, drawn here so no third party sees the secret."""
-        if not body.uri.startswith("otpauth://totp/"):
+        tries = await kit.q.stores.throttle.hit(
+            session, f"qr:{principal.user_id.hex}", window=QR_WINDOW, now=kit.q.clock()
+        )
+        await session.commit()
+        if tries > QR_PER_WINDOW:  # drawing costs CPU, and setting up an app needs one or two
+            return JSONResponse(
+                {"error": {"code": "rate_limited"}},
+                status_code=429,
+                headers={**NO_STORE, "Retry-After": str(QR_WINDOW)},
+            )
+        if not body.uri.startswith("otpauth://totp/") or len(body.uri.encode()) > MAX_URI_BYTES:
             return JSONResponse({"error": {"code": "invalid_request"}}, status_code=422)
-        svg = soft_qr_svg(body.uri)
+        try:
+            svg = await asyncio.to_thread(soft_qr_svg, body.uri)  # drawing is CPU work
+        except ValueError:  # does not fit in a QR code (segno's DataOverflowError)
+            return JSONResponse({"error": {"code": "invalid_request"}}, status_code=422)
         return Response(svg, media_type="image/svg+xml", headers=NO_STORE)

@@ -1,18 +1,18 @@
 # Qauth — Audit
 
-**rev** 2 · **date** 2026-11-23
+**rev** 4 · **date** 2026-11-23
 **method** static analysis · whole-tree read by 10 reviewers (pass 2 re-verified pass 1) · stdlib AST dead-code scan · no secret read · ruff, pytest, vitest, tsc, npm audit and live DB checks not run (tools absent, no throwaway Postgres)
 **scope** whole repo except `node_modules/`, `.claude/`, generated files
 
 | Lens | Open | Crit | High | Fixed | Accepted |
 |------|-----:|-----:|-----:|------:|---------:|
-| Security & secrets | 108 | 0 | 2 | 0 | 1 |
-| Repository | 24 | 0 | 0 | 0 | 0 |
-| Server | 34 | 0 | 0 | 0 | 0 |
-| Database | 24 | 0 | 0 | 0 | 1 |
-| Client | 38 | 0 | 0 | 0 | 0 |
-| Dead code | 15 | 0 | 0 | 0 | 0 |
-| **Total** | 243 | 0 | 2 | 0 | 2 |
+| Security & secrets | 33 | 0 | 2 | 72 | 4 |
+| Repository | 5 | 0 | 0 | 19 | 0 |
+| Server | 3 | 0 | 0 | 31 | 0 |
+| Database | 11 | 0 | 0 | 11 | 3 |
+| Client | 1 | 0 | 0 | 36 | 1 |
+| Dead code | 0 | 0 | 0 | 12 | 0 |
+| **Total** | 53 | 0 | 2 | 181 | 8 |
 
 ## Act first
 
@@ -46,39 +46,6 @@
 | SEC-017 | Med | Open-signup role not rechecked at register; later-widened role reaches anonymous users | `src/qauth/signup.py:61`, `src/qauth/signup.py:142` | Call _check_role inside register |
 | SEC-018 | Med | Two admins demoting each other concurrently can leave zero active admins | `src/qauth/accounts.py:420` | Lock all admin rows before counting |
 | SEC-019 | Med | No body size cap; every JSON route buffers whole body before max_length checks | `src/qauth/fastapi/kit.py:537`, `src/qauth/fastapi/kit.py:627` | Add body-size middleware; cap these reads |
-| SEC-020 | Low | Back-channel logout matches idp_sid without scoping to provider | `src/qauth/sso.py:745` | Scope the idp_sid match to the provider |
-| SEC-021 | Low | Host resolved separately from connect; DNS rebinding bypasses SSRF check | `src/qauth/sinks.py:78`, `src/qauth/oidc_provider.py:580` | Pin resolved IP in the HTTP transport |
-| SEC-022 | Low | Webhook accepts plain http and carries audit data | `src/qauth/sinks.py:88` | Require https unless allow_private |
-| SEC-023 | Low | Full webhook URL, possibly holding a token, written to audit details | `src/qauth/sinks.py:244` | Record host only |
-| SEC-024 | Low | Webhook signature covers body only; no timestamp, so replayable | `src/qauth/sinks.py:110` | Sign timestamp and delivery id with body |
-| SEC-025 | Low | SMTP security none permits cleartext login | `src/qauth/email.py:31` | Refuse authenticated SMTP without TLS |
-| SEC-026 | Low | Pending outbox rows keep reset links indefinitely; sent rows 30 days | `src/qauth/email.py:331` | Blank body on send; expire pending rows |
-| SEC-027 | Low | SSO test route lacks step-up and audit; webhook test unaudited | `src/qauth/fastapi/admin.py:633`, `src/qauth/fastapi/admin.py:769` | Add step-up to SSO test; audit both |
-| SEC-028 | Low | Project add-member answers user_not_found, revealing which emails exist | `src/qauth/fastapi/admin.py:432` | Return one generic answer |
-| SEC-029 | Low | remove_member deletes roles and MFA with no audit row or role event | `src/qauth/projects.py:324` | Audit removal and emit ROLE_CHANGED |
-| SEC-030 | Low | OIDC userinfo tokens work 10 minutes after session or membership revocation | `src/qauth/oidc_provider.py:514` | Check session and membership in userinfo |
-| SEC-031 | Low | Client X-Request-ID stored unsanitised in audit and logs | `src/qauth/fastapi/net.py:50` | Accept only hex or uuid pattern |
-| SEC-032 | Low | Refresh slides indefinitely; no absolute session lifetime | `src/qauth/sessions.py:342` | Add absolute max-age to AuthSession |
-| SEC-033 | Low | Replay inside grace window mints parallel refresh chain unseen by reuse detection | `src/qauth/sessions.py:391` | Revoke older unused successors on grace replay |
-| SEC-034 | Low | Bootstrap setup_token guesses are not rate-limited | `src/qauth/accounts.py:78` | Throttle per address before comparing |
-| SEC-035 | Low | email_taken answers enumerate accounts to signed-in and anonymous callers | `src/qauth/recovery.py:320`, `src/qauth/signup.py:141` | Reply identically; send already-registered mail |
-| SEC-036 | Low | Email change confirm leaves old reset and verify tokens valid | `src/qauth/recovery.py:343` | Retire user's other unused EmailTokens on confirm |
-| SEC-037 | Low | Admin temporary password and reset link send no notice to user | `src/qauth/credentials.py:140`, `src/qauth/recovery.py:211` | Call recovery.alert in both |
-| SEC-038 | Low | Admin reset on SSO-only account silently adds password login | `src/qauth/credentials.py:157` | Refuse when password_hash is None |
-| SEC-039 | Low | Three resets per hour per email lets strangers lock out the owner | `src/qauth/recovery.py:184` | Skip quota for ineligible or unauthenticated callers |
-| SEC-040 | Low | apitokens.revoke lacks forbid_impersonated, contrary to documented rule | `src/qauth/apitokens.py:230` | Call forbid_impersonated in revoke |
-| SEC-041 | Low | Every unknown kid forces key reload from database, unthrottled | `src/qauth/keys.py:157` | Rate-limit forced reloads to one per 5s |
-| SEC-042 | Low | Python verifier does not require iat, contrary to TOKEN-CONTRACT | `src/qauth/keys.py:172` | Add iat to required claims |
-| SEC-043 | Low | Breach-check failure log can include request URL with 5-char hash prefix | `src/qauth/breach.py:53` | Log only exception class |
-| SEC-044 | Low | Common-password list is a placeholder; no Unicode normalisation of passwords | `src/qauth/passwords.py:26` | Load real list; NFKC-normalise passwords |
-| SEC-045 | Low | Address marked known and pair throttle reset before MFA; lifts lockout | `src/qauth/sessions.py:137`, `src/qauth/sessions.py:151` | Move both to complete_login after MFA |
-| SEC-046 | Low | Each unauthenticated bad callback or token request commits an audit row | `src/qauth/sso.py:468`, `src/qauth/oidc_provider.py:366` | Throttle per IP before writing |
-| SEC-047 | Low | Recovery-code regeneration audited as MFA_ENROLLED; no distinct event | `src/qauth/mfa.py:327` | Add RECOVERY_CODES_REGENERATED event |
-| SEC-048 | Low | Project activity omits role assign and remove rows (scope_id is project) | `src/qauth/fastapi/admin.py:606` | Also query scope_type project and scope_id |
-| SEC-049 | Low | Custom-role permission cut lags 30s on other processes despite docstring | `src/qauth/authz.py:52` | Reload on each check or fix docstring |
-| SEC-050 | Low | /_ui/qr renders any otpauth URI for any session, unthrottled | `server/src/qauth_server/ui.py:117` | Rate-limit route |
-| SEC-051 | Low | /openapi.json public although docs and redoc are disabled | `server/src/qauth_server/app.py:52` | Set openapi_url=None |
-| SEC-053 | Low | Security-headers middleware does not wrap Starlette 500 responses | `server/src/qauth_server/app.py:53` | Use outer pure-ASGI header wrapper |
 | SEC-054 | High | settings.manage holder can add rogue IdP; email link logs in as any admin | `src/qauth/fastapi/admin.py:722`, `src/qauth/sso.py:609` | Limit SSO provider writes to instance admins; never email-link admins |
 | SEC-055 | Med | Bootstrap open to first anonymous caller when setup_token unset | `src/qauth/accounts.py:79`, `src/qauth/config.py:25` | Refuse bootstrap without setup_token |
 | SEC-056 | Med | Emailed bound invite also returns token to creator; redeemer gets verified email | `src/qauth/accounts.py:223`, `src/qauth/fastapi/admin.py:567` | Withhold token when emailed; verify only via mailbox |
@@ -93,48 +60,6 @@
 | SEC-065 | Med | Redis flush loses code, ticket and TOTP marks, enabling replay | `src/qauth/stores/redis_store.py:121` | Claim in Postgres or mirror mark there |
 | SEC-066 | Med | Redis fallback ignores Redis locks in outage and DB locks after | `src/qauth/stores/redis_store.py:217` | Check both stores while fallback is active |
 | SEC-067 | Med | Oversize audit details replaced wholesale, blanking identifier evidence | `src/qauth/audit.py:194` | Truncate per value; keep identifier_hash |
-| SEC-068 | Low | Failed Redis reset leaves counter; user stays locked after recovery | `src/qauth/stores/redis_store.py:226` | Retry reset or rely on TTL expiry |
-| SEC-069 | Low | IPv6 clients keyed per full address; a /64 gives unlimited keys | `src/qauth/fastapi/net.py:43` | Mask IPv6 to /64 before keying |
-| SEC-070 | Low | redact checks key names only; pattern misses otp, sig, jti | `src/qauth/audit.py:148` | Scrub values and widen key pattern |
-| SEC-071 | Low | Memory throttle and ephemeral stores never evict stale keys | `src/qauth/stores/memory.py:26` | Add TTL sweep or bounded LRU |
-| SEC-072 | Low | Idle throttle purge deletes hourly reset counters mid-window | `src/qauth/maintenance.py:29` | Derive idle from largest window used |
-| SEC-073 | Low | Export omits memberships and invitations; audit page capped | `src/qauth/privacy.py:61` | Export every user-linked table; paginate audit |
-| SEC-074 | Low | Export lists audit rows only where user is actor | `src/qauth/privacy.py:59` | Include rows targeting the user |
-| SEC-075 | Low | SSO-only users cannot self-erase; password check always fails | `src/qauth/privacy.py:150` | Allow re-auth by SSO or step-up |
-| SEC-076 | Low | Webhook failure text with full URL stored in sink state | `src/qauth/sinks.py:340` | Record exception class and status only |
-| SEC-077 | Low | Erasure leaves email in AuditLog.identifier for failed sign-ins | `src/qauth/privacy.py:217` | Blank identifier for matching email |
-| SEC-078 | Low | Access log records full URLs, including reset and SSO tokens | `server/src/qauth_server/__main__.py:21` | Set access_log False or strip queries |
-| SEC-079 | Low | Refresh, step-up and error responses lack Cache-Control no-store | `src/qauth/fastapi/kit.py:457`, `src/qauth/fastapi/kit.py:65` | Add no-store headers via middleware |
-| SEC-080 | Low | Default 422 response echoes submitted input, possibly passwords | `src/qauth/fastapi/kit.py:52` | Add handler returning codes only |
-| SEC-081 | Low | secret_key accepts 16 chars; other secrets have no minimum | `src/qauth/config.py:103` | Require 32 or more characters |
-| SEC-082 | Low | public_url unvalidated; http links possible with secure cookies | `src/qauth/config.py:102` | Require https origin when email enabled |
-| SEC-083 | Low | Missing client address shares one rate-limit key for all callers | `src/qauth/fastapi/net.py:32` | Reject empty peer; warn at startup |
-| SEC-084 | Low | Unauthenticated /config probes project client_ids and returns names | `src/qauth/fastapi/kit.py:332` | Return generic config for unknown client_id |
-| SEC-085 | Low | /me/export needs no step-up although delete_me does | `src/qauth/fastapi/kit.py:768` | Require step-up on export |
-| SEC-086 | Low | Failed refresh in parallel-tab race clears cookies and signs user out | `src/qauth/fastapi/kit.py:450` | Clear cookies only on confirmed reuse |
-| SEC-087 | Low | Step-up throttle checked before row lock; concurrent guesses pass | `src/qauth/stepup.py:66` | Re-check throttle after taking row lock |
-| SEC-088 | Low | Back-channel logout token has no exp or iat age limit | `src/qauth/sso.py:719` | Reject iat older than five minutes |
-| SEC-089 | Low | Existing SSO identity skips allowed_domains recheck after tightening | `src/qauth/sso.py:604` | Apply _domain_ok on identity login |
-| SEC-090 | Low | Invite signup accepts IdP email that is not verified | `src/qauth/sso.py:634` | Require email_verified on invite path |
-| SEC-091 | Low | Password change keeps API tokens while reset revokes them | `src/qauth/credentials.py:113` | Revoke API tokens on password change |
-| SEC-092 | Low | Password-change throttle checked before row lock; parallel guesses pass | `src/qauth/credentials.py:84` | Check throttle after taking row lock |
-| SEC-093 | Low | Login lock checks precede argon2; parallel burst exceeds attempt limit | `src/qauth/sessions.py:93` | Recheck locks after verification |
-| SEC-094 | Low | Reset on unverified pre-registered account keeps attacker's MFA and passkeys | `src/qauth/recovery.py:255` | Clear factors when account is unverified |
-| SEC-095 | Low | forgot_password timing differs for registered emails | `src/qauth/recovery.py:191` | Equalise paths; queue work after response |
-| SEC-096 | Low | MFA ticket survives password reset for its 300 second life | `src/qauth/mfa.py:263` | Bind ticket to session_version |
-| SEC-097 | Low | Email normalisation lacks NFKC; lookalike addresses make distinct accounts | `src/qauth/accounts.py:42` | NFKC-normalise or restrict to IDNA |
-| SEC-098 | Low | Email regex accepts commas and angle brackets | `src/qauth/accounts.py:37` | Reject comma, semicolon, angle brackets |
-| SEC-099 | Low | Verified-email gate silently off when SMTP is later disabled | `src/qauth/sessions.py:129` | Fail closed when require_verified is set |
-| SEC-100 | Low | delete_role force strips every holder across scopes unchecked | `src/qauth/authz.py:205` | Require may-hold and step-up before force |
-| SEC-101 | Low | SMTP host change keeps stored password; test sends it to new host | `src/qauth/email.py:158` | Clear password when host or user changes |
-| SEC-102 | Low | Project admin can disable project MFA the instance default requires | `src/qauth/projects.py:177` | Add instance MFA floor projects cannot lower |
-| SEC-103 | Low | Project invites reach 1000 uses, creating unapproved instance accounts | `src/qauth/fastapi/admin.py:563` | Cap project invite uses; honour closed signup |
-| SEC-104 | Low | Project MFA reset sends no alert and keeps old session proofs | `src/qauth/project_mfa.py:298` | Notify user; drop project proofs |
-| SEC-105 | Low | verify-email needs no step-up; user.manage marks any address verified | `src/qauth/fastapi/admin.py:254` | Require step-up; refuse admin-held accounts |
-| SEC-106 | Low | ProjectMember.added_by keeps erased user id | `src/qauth/models.py:406` | Null on erasure or add FK SET NULL |
-| SEC-107 | Low | Unknown-kid back-channel POST forces IdP JWKS refetch every request | `src/qauth/sso.py:306` | Throttle forced refetch to one per 5s |
-| SEC-108 | Low | Project invitation routes list or revoke instance invitations tagged project | `src/qauth/fastapi/admin.py:582` | Also filter scope_type and scope_id |
-| SEC-109 | Low | /health tells anonymous callers Redis is degraded | `src/qauth/fastapi/kit.py:352` | Return only ok or 503 |
 
 ### Repository
 
@@ -142,67 +67,17 @@
 |----|-----|---------|-------|-----|
 | REPO-001 | Med | CI has no dependency audit, secret scan, SAST or image scan | `.github/workflows/ci.yml:35` | Add pip-audit, npm audit, gitleaks, trivy jobs |
 | REPO-002 | Med | Release publish action pinned to mutable branch ref; other actions to tags | `.github/workflows/release.yml:35` | Pin all actions to full commit SHAs |
-| REPO-003 | Low | No coverage measurement or threshold in CI | `.github/workflows/ci.yml:36` | Add pytest-cov with fail-under |
-| REPO-004 | Low | No SECURITY.md, CODEOWNERS or dependabot.yml | `.github:1` | Add all three files |
-| REPO-005 | Low | Base images pinned by tag, not digest | `server/Dockerfile:3`, `docker-compose.yml:28` | Pin images by digest |
-| REPO-006 | Low | Release image tagged latest on every server tag | `.github/workflows/release.yml:62` | Tag latest only for stable releases |
-| REPO-007 | Low | Dockerfile.dev runs as root | `Dockerfile.dev:9` | Add non-root USER |
-| REPO-008 | Low | dockerignore omits .env*, e2e, examples, audit; inflates build context | `.dockerignore:1` | Exclude .env*, e2e, examples, audit |
-| REPO-009 | Low | Compose db and redis lack cap_drop and no-new-privileges | `docker-compose.yml:28` | Add security_opt and cap_drop |
-| REPO-010 | Low | gitignore covers .env only, not .env.* variants | `.gitignore:8` | Add .env.* with !.env.example |
-| REPO-011 | Low | UPGRADING says 0001 is still edited; changelog keeps 0.1.0 under Unreleased | `docs/UPGRADING.md:8` | Cut 0.1.0 or reword both |
-| REPO-012 | Low | PROJECTS.md names settings permission; code requires qauth.user.manage | `docs/PROJECTS.md:57`, `src/qauth/fastapi/admin.py:293` | Align doc with code |
-| REPO-013 | Low | THREAT-MODEL T5 and T8 contradicted by code; T22 overstates rebinding defence | `docs/THREAT-MODEL.md:45`, `docs/THREAT-MODEL.md:48` | Update threat model after fixing related findings |
 | REPO-014 | Med | workflow_dispatch with dry_run false publishes from any branch, skipping tag check | `.github/workflows/release.yml:17` | Require tag ref for publish steps |
 | REPO-015 | Med | npm publish uses long-lived NPM_TOKEN without protected environment | `.github/workflows/release.yml:82` | Add environment; use trusted publishing |
-| REPO-016 | Low | No timeout-minutes or concurrency on any workflow | `.github/workflows/ci.yml:12` | Add timeout-minutes and concurrency groups |
-| REPO-017 | Low | e2e installs Playwright with npm install and no lockfile | `scripts/e2e-ui.sh:22` | Commit lockfile; use npm ci |
-| REPO-018 | Low | Image installs dependencies by floor versions, no hashes | `server/Dockerfile:16` | Install from hashed constraints file |
 | REPO-019 | Med | Compose passes seven env vars; UI tells operators to set others | `docker-compose.yml:14` | Add env_file or pass optional variables |
-| REPO-020 | Low | gitignore lacks load results, client build and playwright report | `.gitignore:10` | Add those paths |
-| REPO-021 | Low | test-services.sh comment says Postgres 14, script runs 19 | `scripts/test-services.sh:3` | Fix the comment |
-| REPO-022 | Low | ERRORS.md omits holders sent with role_in_use | `docs/ERRORS.md:10` | Document holders field |
-| REPO-023 | Low | CONFIGURATION.md claims all settings are QauthConfig fields | `docs/CONFIGURATION.md:4` | Add AuthKit arguments heading |
-| REPO-024 | Low | README quickstart uses DATABASE_URL; later block uses QAUTH_DATABASE_URL | `README.md:25` | Use one name |
 
 ### Server
 
 | ID | Sev | Finding | Where | Fix |
 |----|-----|---------|-------|-----|
-| SRV-001 | Low | Admin router has no router-level auth dependency; each route repeats guard | `src/qauth/fastapi/admin.py:70` | Add dependencies=[Depends(...)] on router |
-| SRV-002 | Low | Routes return bare dict[str, Any]; no response_model filtering | `src/qauth/fastapi/admin.py:231`, `src/qauth/fastapi/kit.py:846` | Declare typed response models |
-| SRV-003 | Low | Sync argon2 verify and QR rendering run on the event loop | `src/qauth/privacy.py:150`, `server/src/qauth_server/ui.py:122` | Wrap in asyncio.to_thread |
-| SRV-004 | Low | List items and dict bodies lack length caps | `src/qauth/fastapi/schemas.py:434`, `src/qauth/fastapi/schemas.py:456` | Add per-item max lengths |
-| SRV-005 | Low | Audit fields beyond ip and user agent overflow column limits, aborting the action | `src/qauth/audit.py:206`, `src/qauth/models.py:222` | Truncate all audit fields in AuditWriter.write |
-| SRV-006 | Low | NUL byte in /_ui/ path makes resolve() raise, giving a 500 | `server/src/qauth_server/ui.py:109` | Reject paths containing NUL |
-| SRV-007 | Low | SSO callback URI hardcodes /auth though prefix is configurable | `src/qauth/sso.py:359` | Use configured kit prefix |
-| SRV-008 | Low | Project sso_providers not validated against existing provider slugs | `src/qauth/projects.py:186` | Validate slugs on save |
-| SRV-009 | Low | kit.register serves invited and open signup in one function | `src/qauth/fastapi/kit.py:388` | Split into two functions |
-| SRV-010 | Low | Inline __import__("datetime") instead of normal import | `src/qauth/mfa.py:402` | Import timedelta at top |
-| SRV-011 | Low | Impersonation stop commits revoke before audit row; not atomic | `src/qauth/impersonation.py:122` | Revoke and audit in one commit |
-| SRV-012 | Low | start_session revoke commits mid-flow despite caller-commits contract | `src/qauth/sessions.py:298` | Use non-committing revoke helper |
 | SRV-013 | Med | Outbox rows without mailer block head of queue | `src/qauth/email.py:309` | Bump next_attempt_at or filter by configured projects |
 | SRV-014 | Med | SMTP sends inside one transaction holding row locks; crash resends mail | `src/qauth/email.py:274` | Mark sending and commit per message |
 | SRV-015 | Med | Sink cursor id > last_id skips events from late-committing transactions | `src/qauth/sinks.py:328` | Lag the cursor or order by commit |
-| SRV-016 | Low | Concurrent SinkState creation raises unhandled IntegrityError | `src/qauth/sinks.py:321` | Use upsert or savepoint |
-| SRV-017 | Low | Event handler awaited inline with no timeout | `src/qauth/events.py:50` | Wrap in wait_for or schedule task |
-| SRV-018 | Low | Long IdP jti overflows String(200) ephemeral key, giving 500 | `src/qauth/models.py:161` | Hash jti before building key |
-| SRV-019 | Low | purge-audit accepts zero or negative days with no confirmation | `src/qauth/cli.py:209` | Require days >= 1 and --yes |
-| SRV-020 | Low | rotate-keys retire options act without confirmation | `src/qauth/cli.py:196` | Require --yes; warn about live tokens |
-| SRV-021 | Low | CLI maintenance duplicates run_maintenance; fixes diverge | `src/qauth/cli.py:156` | Call run_maintenance from the CLI |
-| SRV-022 | Low | Numeric settings have no bounds; zero or negative accepted | `src/qauth/config.py:35` | Validate ranges in __post_init__ |
-| SRV-023 | Low | Invalid trusted_proxies CIDR raises raw traceback; /0 accepted | `src/qauth/fastapi/kit.py:99` | Validate in settings; warn on /0 |
-| SRV-024 | Low | Oversize non-ASCII otpauth URI overflows QR capacity, giving 500 | `server/src/qauth_server/ui.py:122` | Cap UTF-8 byte length; return 422 |
-| SRV-025 | Low | /projects runs two RBAC queries per project | `src/qauth/fastapi/kit.py:846` | Batch assignments and permission checks |
-| SRV-026 | Low | OIDC token route sends non-OidcError AuthErrors in wrong envelope | `src/qauth/fastapi/kit.py:641` | Map every AuthError to OAuth error JSON |
-| SRV-027 | Low | Bad QAUTH_LOG_LEVEL raises traceback at startup | `server/src/qauth_server/app.py:24` | Validate log_level in Settings |
-| SRV-028 | Low | Logout delivery awaited serially, five seconds per client | `src/qauth/oidc_provider.py:552` | Send concurrently in background tasks |
-| SRV-029 | Low | Unbounded nonce and state embedded in code JWT and URL | `src/qauth/oidc_provider.py:335` | Cap nonce and state at 255 characters |
-| SRV-030 | Low | update_client skips redirect URI cap enforced on create | `src/qauth/oidc_provider.py:175` | Enforce ten-URI cap on update |
-| SRV-031 | Low | IdP discovery, JWKS and token responses read without size cap | `src/qauth/sso.py:282` | Stream with a 256KB limit |
-| SRV-032 | Low | Non-ASCII digits pass isdigit then raise TypeError, giving 500 | `src/qauth/project_mfa.py:76` | Match ASCII with [0-9]{6} |
-| SRV-033 | Low | Project people list hides role-only admins from project admins | `src/qauth/projects.py:356` | List role holders too |
-| SRV-034 | Low | Security-headers test never exercises 500 or CSRF failure paths | `server/tests/test_server.py:57` | Add 500-path and CSRF tests |
 
 ### Database
 
@@ -218,83 +93,18 @@
 | DB-008 | Med | Redis client has no socket or connect timeout | `src/qauth/stores/factory.py:47` | Set socket_timeout and socket_connect_timeout |
 | DB-009 | Med | ProjectMember lookup by client_id has no index | `src/qauth/models.py:404` | Add index on client_id |
 | DB-010 | Med | ProjectMfa filtered by client_id without index | `src/qauth/models.py:409` | Add index on client_id |
-| DB-011 | Low | OidcGrant joined and deleted by client_id without index | `src/qauth/models.py:383` | Add index on client_id |
-| DB-012 | Low | Member, MFA and grant client_id columns are not foreign keys | `src/qauth/models.py:404` | Add FK to oidc_clients with CASCADE |
-| DB-013 | Low | InvitationRedemption.invitation_id FK has no explicit ondelete | `src/qauth/models.py:129` | Set ondelete CASCADE; add migration |
-| DB-014 | Low | InvitationRedemption.user_id has no FK or index | `src/qauth/models.py:130` | Add FK with CASCADE and index |
-| DB-015 | Low | AuditLog filtered by actor_id and target_id without indexes | `src/qauth/audit.py:236` | Add (actor_id,id) and (target_id,id) indexes |
-| DB-016 | Low | Audit reports filter event and occurred_at with separate indexes | `src/qauth/models.py:213` | Add composite (event, occurred_at) index |
-| DB-017 | Low | JSON, not JSONB, used for details, policy and redirect_uris | `src/qauth/models.py:226` | Use JSONB variant on Postgres |
-| DB-018 | Low | Maintenance and audit purge delete in single unbatched statements | `src/qauth/maintenance.py:27`, `src/qauth/audit.py:281` | Delete in bounded batches |
-| DB-019 | Low | No partial index for active sessions per user | `src/qauth/sessions.py:289` | Add partial index WHERE revoked_at IS NULL |
-| DB-020 | Low | PasswordHistory rows never pruned | `src/qauth/credentials.py:60` | Delete rows beyond password_history |
-| DB-021 | Low | User list uses offset pagination | `src/qauth/accounts.py:520` | Use keyset pagination |
 | DB-022 | Med | No guarantee of one active signing key; two active rows possible | `src/qauth/models.py:234` | Add partial unique index WHERE active |
-| DB-023 | Low | count(*) on audit, sessions and throttle tables per health scrape | `src/qauth/ops.py:78` | Cache counts or use estimates |
-| DB-024 | Low | Pending outbox rows never purged when email is unconfigured | `src/qauth/email.py:331` | Expire stale pending rows |
 
 ### Client
 
 | ID | Sev | Finding | Where | Fix |
 |----|-----|---------|-------|-----|
-| CLI-001 | Med | CSV export uses raw fetch: step-up dialog and 401 refresh never trigger | `server/src/qauth_server/ui_assets/js/views/admin.js:123` | Use api() with raw option |
-| CLI-003 | Low | Reset and verify tokens stay in address bar and history | `server/src/qauth_server/ui_assets/js/views/public.js:118` | history.replaceState to strip token |
-| CLI-004 | Low | safeNext lets tab-prefixed path through; pushState throws, breaking navigation | `server/src/qauth_server/ui_assets/js/views/public.js:8` | Reject control characters in next |
-| CLI-005 | Low | Admin run() shows raw error code instead of explain() | `server/src/qauth_server/ui_assets/js/views/admin.js:20` | Use explain() for ApiError |
-| CLI-006 | Low | Failed refresh leaves stale state.me and does not redirect to login | `server/src/qauth_server/ui_assets/js/api.js:46` | Clear me and navigate to login |
-| CLI-007 | Low | Step-up SSO button has no error handling; redirects to server-given URL | `server/src/qauth_server/ui_assets/js/shell.js:226` | Wrap in try/catch; require same-origin URL |
-| CLI-008 | Low | JWKS and introspect responses unbounded; fetch follows redirects | `clients/typescript/src/verifier.ts:63`, `clients/typescript/src/introspect.ts:29` | Cap body size; set redirect error |
-| CLI-009 | Low | Introspect sends secret to any URL without https check | `clients/typescript/src/introspect.ts:29` | Require https except localhost |
-| CLI-011 | Low | No aria-invalid or aria-describedby on any field | `server/src/qauth_server/ui_assets/js/dom.js:31` | Add validation bridge to dom helpers |
-| CLI-012 | Low | Login inputs lack spellcheck off and passkey conditional-UI autofill | `server/src/qauth_server/ui_assets/js/views/public.js:40` | Add spellcheck=false and username webauthn token |
-| CLI-013 | Low | role=menu without arrow-key handling is an invalid ARIA menu | `server/src/qauth_server/ui_assets/js/shell.js:87` | Drop menu roles or add arrow keys |
-| CLI-014 | Low | Step-up Esc path leaves dialog in DOM; next dialog duplicates ids | `server/src/qauth_server/ui_assets/js/shell.js:231` | Remove dialog on close |
-| CLI-015 | Low | Destructive project and provider deletes fire without confirmation | `server/src/qauth_server/ui_assets/js/views/project.js:155` | Confirm via native dialog first |
-| CLI-016 | Low | Base font fixed at 15px, ignoring OS text scale | `server/src/qauth_server/ui_assets/app.css:35` | Use rem-based font size |
-| CLI-017 | Low | e2e uses waitForTimeout(300) between deletes | `e2e/tests/ui.spec.ts:483` | Wait for row count instead |
-| CLI-018 | Low | e2e lacks step-up dialog, CSV export, hostile next and 401 refresh tests | `e2e/tests/ui.spec.ts:24` | Add four specs |
-| CLI-019 | Low | axe runs once on last project page, serious and critical only | `e2e/tests/ui.spec.ts:472` | Loop axe over project pages; include moderate |
 | CLI-020 | Med | Verifier cacheSeconds unclamped; contract caps key cache at ten minutes | `clients/typescript/src/verifier.ts:38` | Clamp cacheSeconds to 600 |
-| CLI-021 | Low | Wrong authenticator code shows email and password mismatch message | `server/src/qauth_server/ui_assets/js/strings.js:5` | Add MFA and step-up specific message |
-| CLI-022 | Low | Eight ERRORS.md codes the UI can hit have no string | `server/src/qauth_server/ui_assets/js/strings.js:5` | Add strings for the eight codes |
-| CLI-023 | Low | Account panels not awaited; failing fetch leaves blank page | `server/src/qauth_server/ui_assets/js/views/account.js:27` | Wrap in run() and show explain() |
-| CLI-024 | Low | Reload after mutation is a floating promise with no error message | `server/src/qauth_server/ui_assets/js/views/admin.js:50` | await load() inside action |
-| CLI-025 | Low | Hardcoded /auth/ paths ignore configurable prefix | `server/src/qauth_server/ui_assets/js/views/project.js:147`, `server/src/qauth_server/ui_assets/js/views/public.js:45` | Build URLs from prefix meta tag |
-| CLI-026 | Low | Step-up form has no in-flight guard; double submit burns throttle | `server/src/qauth_server/ui_assets/js/shell.js:203` | Disable buttons while request runs |
-| CLI-027 | Low | switcher adds a document click listener on every render | `server/src/qauth_server/ui_assets/js/shell.js:104` | Register once at module level |
-| CLI-028 | Low | WebAuthn cancel shows raw DOMException text | `server/src/qauth_server/ui_assets/js/webauthn.js:16` | Map DOMException names to messages |
-| CLI-029 | Low | Password hint hardcodes 10 characters though minimum is configurable | `server/src/qauth_server/ui_assets/js/views/public.js:99` | Expose minimum in /config |
-| CLI-030 | Low | Account activity prints raw event codes | `server/src/qauth_server/ui_assets/js/views/account.js:267` | Use eventName |
-| CLI-031 | Low | New API token has no live region, copy button or focus move | `server/src/qauth_server/ui_assets/js/views/account.js:253` | Add role status, copy button, focus |
-| CLI-032 | Low | Copy link has no await and gives no feedback | `server/src/qauth_server/ui_assets/js/views/admin.js:94` | Reuse copyButton from admin_settings.js |
-| CLI-033 | Low | Project people list failure is swallowed silently | `server/src/qauth_server/ui_assets/js/views/admin_project.js:136` | Show the error in output |
-| CLI-034 | Low | radiogroup has no accessible name | `server/src/qauth_server/ui_assets/js/views/admin_project.js:13` | Add aria-label or fieldset legend |
-| CLI-035 | Low | Empty th cells in action columns | `server/src/qauth_server/ui_assets/js/views/admin.js:86` | Use visually hidden Actions text |
-| CLI-036 | Low | Input border contrast 1.7:1 fails WCAG 1.4.11 | `server/src/qauth_server/ui_assets/app.css:12` | Darken --border-strong to 3:1 |
-| CLI-037 | Low | Placeholder at opacity .8 is 3.97:1, below 4.5:1 | `server/src/qauth_server/ui_assets/app.css:110` | Remove opacity or darken muted |
-| CLI-038 | Low | Hero list text at opacity .92 on gradient about 4.05:1 | `server/src/qauth_server/ui_assets/app.css:366` | Drop opacity or darken gradient |
-| CLI-039 | Low | Forged-kid refetch outage gives KeySetError instead of 401; burns refetch slot | `clients/typescript/src/verifier.ts:114` | Catch refetch error; return unknown-key result |
-| CLI-040 | Low | Verifier tests miss absent iat, cache above 600, stale set | `clients/typescript/test/verifier.test.ts:109` | Add three conformance tests |
 
 ### Dead code
 
 | ID | Sev | Finding | Where | Fix |
 |----|-----|---------|-------|-----|
-| DEAD-001 | Low | PAGE_PREFIXES constant never referenced | `server/src/qauth_server/ui.py:30` | Delete constant |
-| DEAD-002 | Low | UrlOut schema never referenced | `src/qauth/fastapi/schemas.py:423` | Delete class |
-| DEAD-003 | Low | Introspection.enabled, Mfa.remaining_recovery_codes, Passkeys.has_credentials used only by tests or nothing | `src/qauth/introspection.py:25`, `src/qauth/mfa.py:303`, `src/qauth/passkeys.py:87` | Delete or wire into routes |
-| DEAD-004 | Low | Accounts.assert_not_restricted and Invitations.redemptions used only by tests | `src/qauth/accounts.py:361`, `src/qauth/accounts.py:629` | Delete or wire into routes |
-| DEAD-005 | Low | AuditWriter.query since/until parameters used only by tests | `src/qauth/audit.py:226` | Drop parameters or expose them |
-| DEAD-006 | Low | _is_secure(request) parameter unused | `src/qauth/fastapi/kit.py:222` | Drop the parameter |
-| DEAD-007 | Low | Unused icon import in project.js | `server/src/qauth_server/ui_assets/js/views/project.js:5` | Remove from import |
-| DEAD-008 | Low | rows array filled, never read | `server/src/qauth_server/ui_assets/js/views/account.js:262` | Remove rows and push |
-| DEAD-009 | Low | emailBox called with unused second argument; stray null child in security() | `server/src/qauth_server/ui_assets/js/views/account.js:81` | Drop argument and null |
-| DEAD-010 | Low | ul.tabs CSS rules have no user | `server/src/qauth_server/ui_assets/app.css:83` | Delete tabs rules |
-| DEAD-011 | Low | clear exported from dom.js but used only inside it | `server/src/qauth_server/ui_assets/js/dom.js:22` | Drop the export |
-| DEAD-013 | Low | design/qr/generate.py duplicates QR drawing in qrstyle.py | `design/qr/generate.py:12` | Import qrstyle or delete script |
-| DEAD-014 | Low | p.back CSS rule has no user | `server/src/qauth_server/ui_assets/app.css:229` | Delete rule |
-| DEAD-015 | Low | TYPES maps .ico but no .ico asset exists | `server/src/qauth_server/ui.py:37` | Remove entry |
-| DEAD-016 | Low | models docstring cites nonexistent qauth.create_all | `src/qauth/models.py:3` | Fix docstring |
 
 ---
 
@@ -302,6 +112,187 @@
 
 | ID | Lens | Finding |
 |----|------|---------|
+| SEC-020 | SEC | Back-channel logout matches idp_sid without scoping to provider |
+| SEC-021 | SEC | Host resolved separately from connect; DNS rebinding bypasses SSRF check |
+| SEC-022 | SEC | Webhook accepts plain http and carries audit data |
+| SEC-023 | SEC | Full webhook URL, possibly holding a token, written to audit details |
+| SEC-024 | SEC | Webhook signature covers body only; no timestamp, so replayable |
+| SEC-025 | SEC | SMTP security none permits cleartext login |
+| SEC-026 | SEC | Pending outbox rows keep reset links indefinitely; sent rows 30 days |
+| SEC-027 | SEC | SSO test route lacks step-up and audit; webhook test unaudited |
+| SEC-028 | SEC | Project add-member answers user_not_found, revealing which emails exist |
+| SEC-029 | SEC | remove_member deletes roles and MFA with no audit row or role event |
+| SEC-030 | SEC | OIDC userinfo tokens work 10 minutes after session or membership revocation |
+| SEC-031 | SEC | Client X-Request-ID stored unsanitised in audit and logs |
+| SEC-032 | SEC | Refresh slides indefinitely; no absolute session lifetime |
+| SEC-033 | SEC | Replay inside grace window mints parallel refresh chain unseen by reuse detection |
+| SEC-034 | SEC | Bootstrap setup_token guesses are not rate-limited |
+| SEC-035 | SEC | email_taken answers enumerate accounts to signed-in and anonymous callers |
+| SEC-036 | SEC | Email change confirm leaves old reset and verify tokens valid |
+| SEC-037 | SEC | Admin temporary password and reset link send no notice to user |
+| SEC-038 | SEC | Admin reset on SSO-only account silently adds password login |
+| SEC-039 | SEC | Three resets per hour per email lets strangers lock out the owner |
+| SEC-040 | SEC | apitokens.revoke lacks forbid_impersonated, contrary to documented rule |
+| SEC-041 | SEC | Every unknown kid forces key reload from database, unthrottled |
+| SEC-042 | SEC | Python verifier does not require iat, contrary to TOKEN-CONTRACT |
+| SEC-043 | SEC | Breach-check failure log can include request URL with 5-char hash prefix |
+| SEC-044 | SEC | Common-password list is a placeholder; no Unicode normalisation of passwords |
+| SEC-045 | SEC | Address marked known and pair throttle reset before MFA; lifts lockout |
+| SEC-046 | SEC | Each unauthenticated bad callback or token request commits an audit row |
+| SEC-047 | SEC | Recovery-code regeneration audited as MFA_ENROLLED; no distinct event |
+| SEC-048 | SEC | Project activity omits role assign and remove rows (scope_id is project) |
+| SEC-049 | SEC | Custom-role permission cut lags 30s on other processes despite docstring |
+| SEC-050 | SEC | /_ui/qr renders any otpauth URI for any session, unthrottled |
+| SEC-051 | SEC | /openapi.json public although docs and redoc are disabled |
+| SEC-053 | SEC | Security-headers middleware does not wrap Starlette 500 responses |
+| SEC-068 | SEC | Failed Redis reset leaves counter; user stays locked after recovery |
+| SEC-069 | SEC | IPv6 clients keyed per full address; a /64 gives unlimited keys |
+| SEC-070 | SEC | redact checks key names only; pattern misses otp, sig, jti |
+| SEC-071 | SEC | Memory throttle and ephemeral stores never evict stale keys |
+| SEC-072 | SEC | Idle throttle purge deletes hourly reset counters mid-window |
+| SEC-073 | SEC | Export omits memberships and invitations; audit page capped |
+| SEC-074 | SEC | Export lists audit rows only where user is actor |
+| SEC-075 | SEC | SSO-only users cannot self-erase; password check always fails |
+| SEC-076 | SEC | Webhook failure text with full URL stored in sink state |
+| SEC-077 | SEC | Erasure leaves email in AuditLog.identifier for failed sign-ins |
+| SEC-078 | SEC | Access log records full URLs, including reset and SSO tokens |
+| SEC-079 | SEC | Refresh, step-up and error responses lack Cache-Control no-store |
+| SEC-080 | SEC | Default 422 response echoes submitted input, possibly passwords |
+| SEC-081 | SEC | secret_key accepts 16 chars; other secrets have no minimum |
+| SEC-082 | SEC | public_url unvalidated; http links possible with secure cookies |
+| SEC-083 | SEC | Missing client address shares one rate-limit key for all callers |
+| SEC-085 | SEC | /me/export needs no step-up although delete_me does |
+| SEC-087 | SEC | Step-up throttle checked before row lock; concurrent guesses pass |
+| SEC-088 | SEC | Back-channel logout token has no exp or iat age limit |
+| SEC-089 | SEC | Existing SSO identity skips allowed_domains recheck after tightening |
+| SEC-090 | SEC | Invite signup accepts IdP email that is not verified |
+| SEC-091 | SEC | Password change keeps API tokens while reset revokes them |
+| SEC-092 | SEC | Password-change throttle checked before row lock; parallel guesses pass |
+| SEC-093 | SEC | Login lock checks precede argon2; parallel burst exceeds attempt limit |
+| SEC-094 | SEC | Reset on unverified pre-registered account keeps attacker's MFA and passkeys |
+| SEC-095 | SEC | forgot_password timing differs for registered emails |
+| SEC-096 | SEC | MFA ticket survives password reset for its 300 second life |
+| SEC-097 | SEC | Email normalisation lacks NFKC; lookalike addresses make distinct accounts |
+| SEC-098 | SEC | Email regex accepts commas and angle brackets |
+| SEC-099 | SEC | Verified-email gate silently off when SMTP is later disabled |
+| SEC-100 | SEC | delete_role force strips every holder across scopes unchecked |
+| SEC-101 | SEC | SMTP host change keeps stored password; test sends it to new host |
+| SEC-103 | SEC | Project invites reach 1000 uses, creating unapproved instance accounts |
+| SEC-104 | SEC | Project MFA reset sends no alert and keeps old session proofs |
+| SEC-105 | SEC | verify-email needs no step-up; user.manage marks any address verified |
+| SEC-106 | SEC | ProjectMember.added_by keeps erased user id |
+| SEC-107 | SEC | Unknown-kid back-channel POST forces IdP JWKS refetch every request |
+| SEC-108 | SEC | Project invitation routes list or revoke instance invitations tagged project |
+| SEC-109 | SEC | /health tells anonymous callers Redis is degraded |
+| REPO-003 | REPO | No coverage measurement or threshold in CI |
+| REPO-004 | REPO | No SECURITY.md, CODEOWNERS or dependabot.yml |
+| REPO-005 | REPO | Base images pinned by tag, not digest |
+| REPO-006 | REPO | Release image tagged latest on every server tag |
+| REPO-007 | REPO | Dockerfile.dev runs as root |
+| REPO-008 | REPO | dockerignore omits .env*, e2e, examples, audit; inflates build context |
+| REPO-009 | REPO | Compose db and redis lack cap_drop and no-new-privileges |
+| REPO-010 | REPO | gitignore covers .env only, not .env.* variants |
+| REPO-011 | REPO | UPGRADING says 0001 is still edited; changelog keeps 0.1.0 under Unreleased |
+| REPO-012 | REPO | PROJECTS.md names settings permission; code requires qauth.user.manage |
+| REPO-013 | REPO | THREAT-MODEL T5 and T8 contradicted by code; T22 overstates rebinding defence |
+| REPO-016 | REPO | No timeout-minutes or concurrency on any workflow |
+| REPO-017 | REPO | e2e installs Playwright with npm install and no lockfile |
+| REPO-018 | REPO | Image installs dependencies by floor versions, no hashes |
+| REPO-020 | REPO | gitignore lacks load results, client build and playwright report |
+| REPO-021 | REPO | test-services.sh comment says Postgres 14, script runs 19 |
+| REPO-022 | REPO | ERRORS.md omits holders sent with role_in_use |
+| REPO-023 | REPO | CONFIGURATION.md claims all settings are QauthConfig fields |
+| REPO-024 | REPO | README quickstart uses DATABASE_URL; later block uses QAUTH_DATABASE_URL |
+| SRV-001 | SRV | Admin router has no router-level auth dependency; each route repeats guard |
+| SRV-002 | SRV | Routes return bare dict[str, Any]; no response_model filtering |
+| SRV-003 | SRV | Sync argon2 verify and QR rendering run on the event loop |
+| SRV-004 | SRV | List items and dict bodies lack length caps |
+| SRV-005 | SRV | Audit fields beyond ip and user agent overflow column limits, aborting the action |
+| SRV-006 | SRV | NUL byte in /_ui/ path makes resolve() raise, giving a 500 |
+| SRV-007 | SRV | SSO callback URI hardcodes /auth though prefix is configurable |
+| SRV-008 | SRV | Project sso_providers not validated against existing provider slugs |
+| SRV-009 | SRV | kit.register serves invited and open signup in one function |
+| SRV-010 | SRV | Inline __import__("datetime") instead of normal import |
+| SRV-011 | SRV | Impersonation stop commits revoke before audit row; not atomic |
+| SRV-012 | SRV | start_session revoke commits mid-flow despite caller-commits contract |
+| SRV-016 | SRV | Concurrent SinkState creation raises unhandled IntegrityError |
+| SRV-017 | SRV | Event handler awaited inline with no timeout |
+| SRV-018 | SRV | Long IdP jti overflows String(200) ephemeral key, giving 500 |
+| SRV-019 | SRV | purge-audit accepts zero or negative days with no confirmation |
+| SRV-020 | SRV | rotate-keys retire options act without confirmation |
+| SRV-021 | SRV | CLI maintenance duplicates run_maintenance; fixes diverge |
+| SRV-022 | SRV | Numeric settings have no bounds; zero or negative accepted |
+| SRV-023 | SRV | Invalid trusted_proxies CIDR raises raw traceback; /0 accepted |
+| SRV-024 | SRV | Oversize non-ASCII otpauth URI overflows QR capacity, giving 500 |
+| SRV-025 | SRV | /projects runs two RBAC queries per project |
+| SRV-026 | SRV | OIDC token route sends non-OidcError AuthErrors in wrong envelope |
+| SRV-027 | SRV | Bad QAUTH_LOG_LEVEL raises traceback at startup |
+| SRV-028 | SRV | Logout delivery awaited serially, five seconds per client |
+| SRV-029 | SRV | Unbounded nonce and state embedded in code JWT and URL |
+| SRV-030 | SRV | update_client skips redirect URI cap enforced on create |
+| SRV-031 | SRV | IdP discovery, JWKS and token responses read without size cap |
+| SRV-032 | SRV | Non-ASCII digits pass isdigit then raise TypeError, giving 500 |
+| SRV-033 | SRV | Project people list hides role-only admins from project admins |
+| SRV-034 | SRV | Security-headers test never exercises 500 or CSRF failure paths |
+| DB-011 | DB | OidcGrant joined and deleted by client_id without index |
+| DB-012 | DB | Member, MFA and grant client_id columns are not foreign keys |
+| DB-013 | DB | InvitationRedemption.invitation_id FK has no explicit ondelete |
+| DB-014 | DB | InvitationRedemption.user_id has no FK or index |
+| DB-015 | DB | AuditLog filtered by actor_id and target_id without indexes |
+| DB-016 | DB | Audit reports filter event and occurred_at with separate indexes |
+| DB-018 | DB | Maintenance and audit purge delete in single unbatched statements |
+| DB-019 | DB | No partial index for active sessions per user |
+| DB-020 | DB | PasswordHistory rows never pruned |
+| DB-023 | DB | count(*) on audit, sessions and throttle tables per health scrape |
+| DB-024 | DB | Pending outbox rows never purged when email is unconfigured |
+| CLI-001 | CLI | CSV export uses raw fetch: step-up dialog and 401 refresh never trigger |
+| CLI-003 | CLI | Reset and verify tokens stay in address bar and history |
+| CLI-004 | CLI | safeNext lets tab-prefixed path through; pushState throws, breaking navigation |
+| CLI-005 | CLI | Admin run() shows raw error code instead of explain() |
+| CLI-006 | CLI | Failed refresh leaves stale state.me and does not redirect to login |
+| CLI-007 | CLI | Step-up SSO button has no error handling; redirects to server-given URL |
+| CLI-008 | CLI | JWKS and introspect responses unbounded; fetch follows redirects |
+| CLI-009 | CLI | Introspect sends secret to any URL without https check |
+| CLI-011 | CLI | No aria-invalid or aria-describedby on any field |
+| CLI-013 | CLI | role=menu without arrow-key handling is an invalid ARIA menu |
+| CLI-014 | CLI | Step-up Esc path leaves dialog in DOM; next dialog duplicates ids |
+| CLI-015 | CLI | Destructive project and provider deletes fire without confirmation |
+| CLI-016 | CLI | Base font fixed at 15px, ignoring OS text scale |
+| CLI-017 | CLI | e2e uses waitForTimeout(300) between deletes |
+| CLI-018 | CLI | e2e lacks step-up dialog, CSV export, hostile next and 401 refresh tests |
+| CLI-019 | CLI | axe runs once on last project page, serious and critical only |
+| CLI-021 | CLI | Wrong authenticator code shows email and password mismatch message |
+| CLI-022 | CLI | Eight ERRORS.md codes the UI can hit have no string |
+| CLI-023 | CLI | Account panels not awaited; failing fetch leaves blank page |
+| CLI-024 | CLI | Reload after mutation is a floating promise with no error message |
+| CLI-025 | CLI | Hardcoded /auth/ paths ignore configurable prefix |
+| CLI-026 | CLI | Step-up form has no in-flight guard; double submit burns throttle |
+| CLI-027 | CLI | switcher adds a document click listener on every render |
+| CLI-028 | CLI | WebAuthn cancel shows raw DOMException text |
+| CLI-029 | CLI | Password hint hardcodes 10 characters though minimum is configurable |
+| CLI-030 | CLI | Account activity prints raw event codes |
+| CLI-031 | CLI | New API token has no live region, copy button or focus move |
+| CLI-032 | CLI | Copy link has no await and gives no feedback |
+| CLI-033 | CLI | Project people list failure is swallowed silently |
+| CLI-034 | CLI | radiogroup has no accessible name |
+| CLI-035 | CLI | Empty th cells in action columns |
+| CLI-036 | CLI | Input border contrast 1.7:1 fails WCAG 1.4.11 |
+| CLI-037 | CLI | Placeholder at opacity .8 is 3.97:1, below 4.5:1 |
+| CLI-038 | CLI | Hero list text at opacity .92 on gradient about 4.05:1 |
+| CLI-039 | CLI | Forged-kid refetch outage gives KeySetError instead of 401; burns refetch slot |
+| CLI-040 | CLI | Verifier tests miss absent iat, cache above 600, stale set |
+| DEAD-001 | DEAD | PAGE_PREFIXES constant never referenced |
+| DEAD-002 | DEAD | UrlOut schema never referenced |
+| DEAD-003 | DEAD | Introspection.enabled, Mfa.remaining_recovery_codes, Passkeys.has_credentials used only by tests or nothing |
+| DEAD-006 | DEAD | _is_secure(request) parameter unused |
+| DEAD-007 | DEAD | Unused icon import in project.js |
+| DEAD-008 | DEAD | rows array filled, never read |
+| DEAD-009 | DEAD | emailBox called with unused second argument; stray null child in security() |
+| DEAD-010 | DEAD | ul.tabs CSS rules have no user |
+| DEAD-011 | DEAD | clear exported from dom.js but used only inside it |
+| DEAD-014 | DEAD | p.back CSS rule has no user |
+| DEAD-015 | DEAD | TYPES maps .ico but no .ico asset exists |
+| DEAD-016 | DEAD | models docstring cites nonexistent qauth.create_all |
 
 ---
 
@@ -311,6 +302,12 @@
 |----|------|---------|-----|
 | SEC-052 | SEC | Server default bind is 0.0.0.0 | Container needs 0.0.0.0; compose binds 127.0.0.1 |
 | DB-025 | DB | Initial migration 0001 edited in place across nine commits | Pre-release, documented in UPGRADING.md; freeze at first tag |
+| SEC-084 | SEC | Unauthenticated /config probes project client_ids and returns names | Project client_id is a public OIDC identifier; the sign-in page shows the project name by design |
+| SEC-086 | SEC | Failed refresh in parallel-tab race clears cookies and signs user out | Refresh grace window covers parallel tabs; reuse past it revokes the session on purpose |
+| SEC-102 | SEC | Project admin can disable project MFA the instance default requires | Instance MFA setting is a documented default that a project may opt out of |
+| DB-017 | DB | JSON, not JSONB, used for details, policy and redirect_uris | JSONB rewrite locks the audit table; no SQL query uses JSON operators |
+| DB-021 | DB | User list uses offset pagination | /admin/users documents offset and total; keyset paging would break the API |
+| CLI-012 | CLI | Login inputs lack spellcheck off and passkey conditional-UI autofill | No passkey sign-in on the login form, so the webauthn autofill token has nothing to attach to |
 
 ---
 
@@ -321,6 +318,9 @@
 | CLI-002 | JWKS refetch failure throws although stale key set is usable | Contract forbids serving key sets older than 10 minutes; throwing is correct |
 | CLI-010 | jwtVerify does not pin header typ | Contract says header typ is unused; payload typ is checked |
 | DEAD-012 | strings.js error keys not raised by any server module | Every strings.js key has a server source and an ERRORS.md row |
+| DEAD-004 | Accounts.assert_not_restricted and Invitations.redemptions used only by tests | Public service API covered by behaviour tests |
+| DEAD-005 | AuditWriter.query since/until parameters used only by tests | since/until are used by the admin route and covered by tests |
+| DEAD-013 | design/qr/generate.py duplicates QR drawing in qrstyle.py | Standalone design script, not wired to the app; not dead code |
 
 ---
 
@@ -328,5 +328,7 @@
 
 | Rev | Date | Change |
 |-----|------|--------|
+| 4 | 2026-11-23 | every remaining Low fixed except CLI-012 (accepted); 181 fixed in total; High and Med untouched |
+| 3 | 2026-11-23 | 160 fixed (Low findings), 5 accepted, 3 dropped, 12 partly fixed; High and Med untouched |
 | 2 | 2026-11-23 | 116 new, 0 fixed, 3 dropped, 2 accepted; wording and anchors corrected |
 | 1 | 2026-11-23 | first pass: 131 new, 0 fixed, 0 dropped |

@@ -4,19 +4,20 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .accounts import normalize_email
+from .accounts import canonical_email, normalize_email
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
-from .errors import AuthError, Conflict, InvalidCredentials, NotFound
+from .errors import AuthError, Conflict, NotFound
 from .impersonation import forbid_impersonated
-from .models import EmailToken, User
+from .models import EmailToken, RecoveryCode, User, WebAuthnCredential
 from .principal import Principal
 from .tokens import hash_token, new_opaque_token
 
@@ -24,6 +25,18 @@ if TYPE_CHECKING:
     from .app import Qauth
 
 VERIFY, RESET, CHANGE = "verify_email", "reset_password", "change_email"
+
+
+RESET_EMAILS_PER_ADDRESS = 10  # reset mails an hour to one address, whoever asks
+
+
+@dataclass(frozen=True)
+class ResetJob:
+    """A checked forgot-password request, waiting for its mail and token work."""
+
+    email_norm: str
+    ctx: RequestContext
+    allowed: bool
 
 
 class LinkInvalid(AuthError):
@@ -167,25 +180,50 @@ class Recovery:
     ) -> None:
         """Always the same outcome for the caller. A reset link is sent only to an active account
         that has a password. Raises `not_available` (404) when email is not set up, because then
-        an admin must reset passwords instead."""
+        an admin must reset passwords instead. Does all the work in this call; the HTTP route
+        uses `forgot_password_check` and runs `forgot_password_send` after the response."""
+        job = await self.forgot_password_check(session, email, ctx=ctx)
+        await self.forgot_password_send(session, job)
+
+    async def forgot_password_check(
+        self, session: AsyncSession, email: str, *, ctx: RequestContext = NO_CONTEXT
+    ) -> ResetJob:
+        """The part that happens before the answer: availability and the rate limits. It does
+        the same work for a registered and an unknown address (nothing here looks the account
+        up), so the answer takes the same time for both."""
         q, cfg = self.q, self.q.config
         if not await q.email.enabled(session):
             raise AuthError("not_available", status=404)
         now = q.clock()
-        ip_key = "forgot:" + q.keyed.hash(ctx.ip or "unknown")
+        ip_key = "forgot:" + q.keyed.hash(ctx.ip_key)
         if (
             await q.stores.throttle.hit(session, ip_key, window=cfg.login_window, now=now)
             > cfg.login_attempts
         ):
             await session.commit()
             raise AuthError("rate_limited", status=429, retry_after=cfg.login_window)
-        email_norm = email.strip().lower()
-        acct_key = "forgot-a:" + q.keyed.hash(email_norm)
-        too_many = await q.stores.throttle.hit(session, acct_key, window=3600, now=now) > 3
-        user = await q.accounts.get_by_email(session, email_norm)
-        token = new_opaque_token()  # generated either way, so both paths do the same work
+        email_norm = canonical_email(email)
+        # a small quota per (address, caller), so a stranger who keeps asking only uses up his
+        # own share and cannot stop the owner from getting a link; and a higher ceiling per
+        # address over all callers (only requests inside their own quota count towards it)
+        pair_key = "forgot-p:" + q.keyed.hash(f"{email_norm}|{ctx.ip_key}")
+        too_many = await q.stores.throttle.hit(session, pair_key, window=3600, now=now) > 3
+        if not too_many:
+            acct_key = "forgot-a:" + q.keyed.hash(email_norm)
+            too_many = (
+                await q.stores.throttle.hit(session, acct_key, window=3600, now=now)
+                > RESET_EMAILS_PER_ADDRESS
+            )
+        await session.commit()
+        return ResetJob(email_norm, ctx, not too_many)
+
+    async def forgot_password_send(self, session: AsyncSession, job: ResetJob) -> None:
+        """Look the account up, write the reset token and queue the mail (the slow, revealing
+        part). Runs after the answer was sent."""
+        q, cfg = self.q, self.q.config
+        user = await q.accounts.get_by_email(session, job.email_norm)
         eligible = (
-            user is not None and user.status == "active" and user.password_hash and not too_many
+            user is not None and user.status == "active" and user.password_hash and job.allowed
         )
         if eligible and user is not None:
             token = await self._new_token(
@@ -202,8 +240,8 @@ class Recovery:
         q.audit.write(
             session,
             Events.RESET_REQUESTED,
-            ctx=ctx,
-            identifier=email_norm,
+            ctx=job.ctx,
+            identifier=job.email_norm,
             details={"sent": bool(eligible)},
         )
         await session.commit()
@@ -220,6 +258,9 @@ class Recovery:
         user = await session.get(User, user_id, with_for_update=True)
         if user is None:
             raise NotFound("user_not_found")
+        if user.password_hash is None:  # an SSO-only account must not quietly gain password login
+            await session.rollback()
+            raise Conflict("no_password_account")
         token = await self._new_token(
             session, user, RESET, timedelta(minutes=self.q.config.reset_token_minutes)
         )
@@ -230,6 +271,12 @@ class Recovery:
             ctx=ctx,
             target_type="user",
             target_id=str(user.id),
+        )
+        self.alert(
+            session,
+            user,
+            "A password reset link was issued for your account",
+            "An administrator created a password reset link for your account.",
         )
         await session.commit()
         return self.link("/reset-password", token)
@@ -244,7 +291,8 @@ class Recovery:
     ) -> None:
         """Finish a reset. The rules apply, every session and API token ends, other reset links
         die, and the person is notified. Two-step verification is NOT bypassed: the next sign-in
-        still asks for a code."""
+        still asks for a code, except on an account whose email was never verified (factors set
+        before the owner arrived are removed)."""
         q = self.q
         row = await self._consume(session, token, RESET)
         user = await session.get(User, row.user_id, with_for_update=True)
@@ -273,6 +321,16 @@ class Recovery:
             session, user.id, reason="password_reset", actor=actor, ctx=ctx, commit=False
         )
         await q.stores.throttle.reset(session, f"pwchange:{user.id.hex}")
+        cleared = not user.email_verified
+        if cleared:
+            # the account was never proven to belong to anyone: whoever registered it first may
+            # have set up the authenticator or keys. The link reached the address, so it is theirs.
+            q.mfa._clear(user)
+            user.email_verified = True
+            await session.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user.id))
+            await session.execute(
+                delete(WebAuthnCredential).where(WebAuthnCredential.user_id == user.id)
+            )
         q.audit.write(
             session,
             Events.PASSWORD_CHANGED,
@@ -280,7 +338,11 @@ class Recovery:
             ctx=ctx,
             target_type="user",
             target_id=str(user.id),
-            details={"method": "reset_link", "sessions_revoked": len(revoked)},
+            details={
+                "method": "reset_link",
+                "sessions_revoked": len(revoked),
+                "factors_cleared": cleared,
+            },
         )
         self.alert(
             session,
@@ -313,11 +375,33 @@ class Recovery:
         user = await session.get(User, principal.user_id, with_for_update=True)
         if user is None:
             raise NotFound("user_not_found")
-        if not q.hasher.verify_or_dummy(user.password_hash, password):
-            raise InvalidCredentials()
+        await q.credentials.check_current_password(
+            session, user, password, event=Events.EMAIL_CHANGED, ctx=ctx
+        )
         await q.mfa.require_code(session, user, mfa_code, ctx, principal)
-        if await q.accounts.get_by_email(session, new_email) is not None:
-            raise Conflict("email_taken")
+        taken = await q.accounts.get_by_email(session, new_email)
+        if taken is not None:
+            # answer exactly as for a free address, so this cannot be used to look up who has an
+            # account; the owner of that address is told instead, and no link is ever sent
+            q.email.queue(
+                session,
+                taken.email,
+                "Someone tried to use your email address",
+                "Someone asked to move another QAuth account to this address. Nothing changed; "
+                "you can ignore this message.",
+            )
+            q.audit.write(
+                session,
+                Events.EMAIL_CHANGED,
+                outcome="failure",
+                actor=Actor("user", str(user.id), user.email),
+                ctx=ctx,
+                target_type="user",
+                target_id=str(user.id),
+                details={"reason": "email_taken"},
+            )
+            await session.commit()
+            return
         token = await self._new_token(
             session, user, CHANGE, timedelta(hours=q.config.verify_token_hours), new_email
         )
@@ -352,6 +436,12 @@ class Recovery:
         except IntegrityError:
             await session.rollback()
             raise Conflict("email_taken") from None
+        # links sent to the old address (verify, reset) must not outlive the change
+        await session.execute(
+            update(EmailToken)
+            .where(EmailToken.user_id == user.id, EmailToken.used_at.is_(None))
+            .values(used_at=q.clock())
+        )
         q.audit.write(
             session,
             Events.EMAIL_CHANGED,

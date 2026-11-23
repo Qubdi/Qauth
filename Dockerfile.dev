@@ -1,9 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Development and test image. The host does not need Python packages installed.
-FROM python:3.15-slim
+FROM python:3.15-slim@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src
 COPY server ./server
 RUN pip install --no-cache-dir -e ".[dev]" -e ./server
+# Run as an unprivileged user. scripts/*.sh override it with the host uid:gid (and HOME=/tmp), so files written
+# into the bind-mounted checkout stay owned by you.
+RUN useradd --uid 1000 --create-home dev
+USER 1000
+ENV HOME=/home/dev
 CMD ["pytest"]

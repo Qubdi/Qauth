@@ -224,3 +224,15 @@ async def test_local_cache_entries_expire() -> None:
     await cache.put(SID, ENTRY, 60)
     await asyncio.sleep(1.1)
     assert await cache.get(SID) is None
+
+
+async def test_memory_stores_drop_keys_nobody_will_read_again() -> None:
+    throttle, eph = MemoryThrottleStore(), MemoryEphemeralStore()
+    for i in range(1500):
+        await throttle.hit(None, f"k{i}", window=60, now=T0)  # type: ignore[arg-type]
+        await eph.claim(None, f"e{i}", ttl=60, now=T0)  # type: ignore[arg-type]
+    later = T0 + timedelta(days=3)
+    for i in range(1000):
+        await throttle.hit(None, f"n{i}", window=60, now=later)  # type: ignore[arg-type]
+        await eph.claim(None, f"m{i}", ttl=60, now=later)  # type: ignore[arg-type]
+    assert len(throttle._state) <= 1000 + 10 and len(eph._until) <= 1000 + 10

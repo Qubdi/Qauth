@@ -76,6 +76,8 @@ export interface SignOptions {
   iat?: number;
   exp?: number;
   kid?: string;
+  /** Leave `iat` out of the token. */
+  noIat?: boolean;
 }
 
 export async function sign(issuer: Issuer, nowMs: number, o: SignOptions = {}): Promise<string> {
@@ -89,8 +91,8 @@ export async function sign(issuer: Issuer, nowMs: number, o: SignOptions = {}): 
   const jwt = new SignJWT(claims)
     .setProtectedHeader({ alg: "EdDSA", kid: o.kid ?? issuer.kid })
     .setIssuer(o.iss ?? "qauth")
-    .setIssuedAt(o.iat ?? nowSec)
     .setExpirationTime(o.exp ?? nowSec + 600);
+  if (!o.noIat) jwt.setIssuedAt(o.iat ?? nowSec);
   if (o.sub !== null) jwt.setSubject(o.sub ?? "0194aaaa-0000-7000-8000-000000000001");
   return jwt.sign(issuer.privateKey);
 }

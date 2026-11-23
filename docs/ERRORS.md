@@ -7,7 +7,7 @@ Over HTTP every error has this shape, and the HTTP status is the one in the tabl
 {"error": {"code": "weak_password", "rules": ["min_length"]}}
 ```
 
-Only `rules` (weak passwords) and `scope` (an invalid API-token scope) ever appear besides `code`. A `401` carries `WWW-Authenticate: Bearer`. A lockout adds `Retry-After: <seconds>` to a `401 invalid_credentials`, and a throttled request returns `429 rate_limited` with the same header.
+Only `rules` (weak passwords), `scope` (an invalid API-token scope) and `holders` (how many people still hold the role, sent with `role_in_use`) ever appear besides `code`. A `401` carries `WWW-Authenticate: Bearer`. A lockout adds `Retry-After: <seconds>` to a `401 invalid_credentials`, and a throttled request returns `429 rate_limited` with the same header.
 
 In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 
@@ -33,11 +33,13 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `tokens_cannot_create_tokens` | Create tokens with a signed-in session |
 | `csrf_failed` | The `X-CSRF-Token` header did not match the CSRF cookie |
 | `cannot_grant_more_than_you_hold` | A role, invitation or admin grant would exceed the caller's own rights |
-| `cannot_manage_admin` | Only instance admins may act on instance admins |
+| `cannot_manage_admin` | Only instance admins may act on instance admins, and a project user manager may not act on someone whose project roles hold more than their own |
 | `signup_disabled` | Registration is closed, or sign-up without an invitation is not open, or the first user already exists |
 | `email_domain_not_allowed` | Open sign-up only accepts the email domains an administrator listed |
 | `aal2_required` | The session proved only one factor (for example single sign-on) and the action or app needs two. Step up with the second factor (`/auth/step-up`) |
 | `setup_token_invalid` | Bootstrap needs the configured setup token |
+| `body_too_large` | The request body is over `max_body_bytes` (answered with 413) |
+| `setup_token_required` | Bootstrap is refused because no `setup_token` is configured (set one, create the admin with the CLI, or switch `allow_open_bootstrap` on) |
 | `impersonation_disabled`, `impersonation_not_allowed`, `cannot_impersonate_admin` | Support impersonation is off, the caller is not an instance admin, or the target is an admin |
 | `not_while_impersonating` | Account-security actions are refused during an impersonation |
 | `email_not_verified` | Sign-in requires a verified email (only shown after the correct password) |
@@ -45,19 +47,20 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 
 ## Not found (404)
 
-`user_not_found`, `session_not_found`, `invitation_not_found`, `token_not_found`, `role_not_found`, `provider_not_found`, `security_key_not_found`, `client_not_found`, `not_available` (email flows when email is not set up). Someone else's session or token looks the same as one that does not exist.
+`user_not_found`, `session_not_found`, `invitation_not_found`, `token_not_found`, `role_not_found`, `provider_not_found`, `security_key_not_found`, `client_not_found`, `not_available` (email flows when email is not set up). Someone else's session or token looks the same as one that does not exist. Adding a project member by email never answers `user_not_found`: the answer is the same for an unknown address.
 
 ## Conflict (409)
 
 | Code | Meaning |
 |---|---|
-| `email_taken` | An account with that email exists |
+| `email_taken` | An account with that email exists (open sign-up answers this only when email is not set up; otherwise it answers like a new account) |
+| `no_password_account` | An administrator tried to reset the password of an account that signs in only through single sign-on (it has no password) |
 | `mfa_already_enabled`, `mfa_not_started`, `mfa_not_enabled` | MFA is in a different state than the call needs |
 | `last_admin` | The last active instance admin cannot be disabled or demoted |
 | `cannot_modify_self` | Use the account pages, not the admin endpoints, on yourself |
 | `cannot_retire_active_key` | Rotate keys first |
 | `role_exists`, `provider_exists`, `security_key_exists` | The name or key is already registered |
-| `role_in_use` | A role still has holders (`force` removes the assignments) |
+| `role_in_use` | A role still has holders (`force` removes the assignments); the body also carries `holders`, the number of assignments |
 | `no_sso_provider`, `last_sign_in_method` | Turning off password sign-in, or the last SSO provider, would lock everyone out |
 | `user_disabled`, `not_impersonating` | The target of an impersonation is disabled / you are not impersonating |
 | `too_many_keys` | At most ten security keys per person |
@@ -68,6 +71,7 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 
 | Code | Status | Meaning |
 |---|---|---|
+| `client_address_unknown` | 400 | The request carries no client address (see `allow_unknown_client_address`) |
 | `link_invalid` | 400 | A verification, reset or confirmation link that is unknown, used or expired |
 | `sso_failed` | 400 | Any problem with a single sign-on attempt (the reason is only in the audit log) |
 | `sso_not_invited` | 403 | The identity provider signed the person in, but they have no account and no invitation |
@@ -81,6 +85,7 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `invalid_report_period` | 422 | A report covers 1 to 90 days |
 | `invalid_signup_settings` | 422 | The sign-up mode, role or domain list is not acceptable (the role may not hold administration permissions) |
 | `email_not_set_up` | 409 | "Require a verified email" needs email to be set up first |
+| `verified_email_required` | 409 | Email cannot be turned off while "require a verified email" is on (turn that off first) |
 | `smtp_not_tested` | 409 | An app cannot use its own mail server until a real test message has been delivered with it |
 | `webauthn_not_configured`, `public_url_required` | 404 / 500 | Security keys or SSO need `public_url` (or explicit WebAuthn settings) |
 | (validation errors) | 422 | FastAPI's standard body for malformed requests, including NUL characters |

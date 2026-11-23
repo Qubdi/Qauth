@@ -20,6 +20,23 @@ def _reject_nul(value: object) -> None:
             _reject_nul(item)
 
 
+MAX_ITEM_CHARS = 2048  # one string inside a list; nothing legitimate is longer
+MAX_DICT_CHARS = 32768  # a free-form object (a WebAuthn credential) in total
+
+
+def _size(value: object, depth: int = 0) -> int:
+    """Characters in all strings of a nested value (keys included); too deep counts as huge."""
+    if depth > 12:
+        return MAX_DICT_CHARS + 1
+    if isinstance(value, str):
+        return len(value)
+    if isinstance(value, (list, tuple)):
+        return sum(_size(item, depth + 1) for item in value)
+    if isinstance(value, dict):
+        return sum(len(str(k)) + _size(v, depth + 1) for k, v in value.items())
+    return 8
+
+
 class Body(BaseModel):
     """Base for request bodies. A NUL character is valid JSON but breaks databases (Postgres
     refuses it, SQLite's LIKE stops at it), so no field may contain one."""
@@ -30,6 +47,18 @@ class Body(BaseModel):
             _reject_nul(value)
         return self
 
+    @model_validator(mode="after")
+    def _bounded(self) -> Body:
+        """Item and object sizes (the fields cap list lengths, this caps what is inside)."""
+        for value in self.__dict__.values():
+            if isinstance(value, list) and any(
+                isinstance(item, str) and len(item) > MAX_ITEM_CHARS for item in value
+            ):
+                raise ValueError("a list item is too long")
+            if isinstance(value, dict) and _size(value) > MAX_DICT_CHARS:
+                raise ValueError("object too large")
+        return self
+
 
 class ConfigOut(BaseModel):
     signup_mode: str
@@ -37,6 +66,7 @@ class ConfigOut(BaseModel):
     mfa_required_for_admins: bool
     email: bool
     password_reset: bool
+    password_min_length: int = 10  # for the "at least N characters" hint
     impersonation: bool = False
     oidc_provider: bool = False
     project: str | None = None  # the app named by ?client_id=, if any
@@ -180,7 +210,7 @@ class InvitationOut(BaseModel):
     max_uses: int
     uses: int
     revoked: bool
-    token: str | None = None  # shown once, at creation
+    token: str | None = None  # shown once, at creation; none when the link was emailed
 
 
 class ApiTokenIn(Body):
@@ -371,7 +401,7 @@ class WebhookOut(BaseModel):
 
 
 class DeleteAccountIn(Body):
-    password: str = Field(max_length=2048)
+    password: str = Field(default="", max_length=2048)  # empty for a single sign-on only account
     mfa_code: str | None = Field(default=None, max_length=64)
 
 
@@ -420,8 +450,14 @@ class PasswordLoginIn(Body):
     enabled: bool
 
 
-class UrlOut(BaseModel):
-    url: str
+class ProjectOut(BaseModel):
+    client_id: str
+    name: str
+    member: bool
+    two_step_required: bool
+    two_step: bool
+    can_manage: bool
+    roles: list[str]
 
 
 class WebAuthnStateOut(BaseModel):
@@ -510,3 +546,183 @@ class SignupIO(Body):
 
 class AppDefaultsIO(Body):
     mfa: str = Field(pattern="^(required|off)$")
+
+
+# ---- administration answers (typed, so nothing but these fields can leave) ----
+
+
+class ExportProfile(BaseModel):
+    id: str
+    email: str
+    display_name: str
+    status: str
+    is_admin: bool
+    email_verified: bool
+    mfa_enabled: bool
+    created_at: str
+    last_login_at: str | None
+    password_changed_at: str | None
+
+
+class ExportRole(BaseModel):
+    role: str
+    scope_type: str
+    scope_id: str
+
+
+class ExportSession(BaseModel):
+    id: str
+    created_at: str
+    last_seen_at: str
+    ip: str | None
+    user_agent: str | None
+    revoked_at: str | None
+
+
+class ExportApiToken(BaseModel):
+    id: str
+    name: str
+    scopes: list[str]
+    created_at: str
+    revoked: bool
+
+
+class ExportKey(BaseModel):
+    name: str
+    created_at: str
+
+
+class ExportProvider(BaseModel):
+    provider_id: str
+    email: str | None
+
+
+class ExportMembership(BaseModel):
+    client_id: str
+    since: str
+
+
+class ExportAuthenticator(BaseModel):
+    client_id: str
+    enabled: bool
+
+
+class ExportRedeemed(BaseModel):
+    invitation_id: str
+    at: str
+
+
+class ExportInvitation(BaseModel):
+    id: str
+    role: str | None
+    created_at: str
+
+
+class ExportAuditEvent(BaseModel):
+    id: int
+    occurred_at: str
+    event: str
+    outcome: str
+    as_: str = Field(alias="as")
+    ip: str | None
+    user_agent: str | None
+
+    model_config = {"populate_by_name": True}
+
+
+class UserExportOut(BaseModel):
+    """Everything held about one person (never a secret)."""
+
+    exported_at: str
+    profile: ExportProfile
+    roles: list[ExportRole]
+    sessions: list[ExportSession]
+    api_tokens: list[ExportApiToken]
+    security_keys: list[ExportKey]
+    sign_in_providers: list[ExportProvider]
+    project_memberships: list[ExportMembership]
+    project_authenticators: list[ExportAuthenticator]
+    invitations_redeemed: list[ExportRedeemed]
+    invitations_created: list[ExportInvitation]
+    audit_events: list[ExportAuditEvent]
+
+
+class SignupSettingsOut(BaseModel):
+    mode: str
+    role: str | None
+    domains: list[str]
+    require_verified: bool
+
+
+class SignupViewOut(SignupSettingsOut):
+    roles: list[str]
+
+
+class SsoTestOut(BaseModel):
+    issuer: str
+    keys: int
+    redirect_uri: str | None
+
+
+class ProjectInvitationOut(BaseModel):
+    id: str
+    token: str | None  # shown once; none when the link was emailed (only the mailbox gets it)
+    email: str | None
+    role: str | None
+
+
+class MemberOut(BaseModel):
+    user_id: str
+    email: str
+    display_name: str
+    status: str
+    roles: list[str]
+    two_step: bool
+    since: str
+    member: bool
+
+
+class UserProjectOut(BaseModel):
+    client_id: str
+    name: str
+    member: bool
+    two_step_required: bool
+    two_step: bool
+
+
+class ProjectProviderOut(BaseModel):
+    slug: str
+    label: str
+
+
+class ProjectSsoOut(BaseModel):
+    mode: str
+    providers: list[str]
+
+
+class ProjectViewOut(BaseModel):
+    client_id: str
+    name: str
+    redirect_uris: list[str]
+    public: bool
+    enabled: bool
+    access: str
+    members: int
+    mfa: str
+    mfa_required: bool
+    mfa_default: str
+    providers: list[ProjectProviderOut]
+    roles: list[str]
+    sso: ProjectSsoOut
+    sso_effective: list[str]
+    email: str
+    email_settings: SmtpSettingsOut
+
+
+class ProjectMfaStatusOut(BaseModel):
+    client_id: str
+    name: str
+    required: bool
+    enabled: bool
+    verified_in_this_session: bool
+    recovery_left: int

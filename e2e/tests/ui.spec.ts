@@ -6,6 +6,9 @@ import { PASSWORD, SETUP_TOKEN, signIn, totp, watchCsp } from "./helpers";
 test.describe.configure({ mode: "serial" });
 
 const ADMIN = "root@example.com";
+/** Accessibility problems of every weight but "minor" (serious, critical and moderate). */
+const axeProblems = async (page: Page) =>
+  (await new AxeBuilder({ page }).analyze()).violations.filter((v) => v.impact === "serious" || v.impact === "critical" || v.impact === "moderate").map((v) => `${v.id}: ${v.help}`);
 let inviteLink = "";
 let totpSecret = "";
 let recovery: string[] = []; // single-use codes from the enrollment screen, used for the later sign-ins
@@ -59,8 +62,7 @@ test("pages have no serious accessibility problems", async ({ page }) => {
   for (const path of ["/login", "/forgot-password"]) {
     await page.goto(path);
     await expect(page.getByRole("heading").first()).toBeVisible();
-    const results = await new AxeBuilder({ page }).analyze();
-    expect(results.violations.filter((v) => v.impact === "serious" || v.impact === "critical"), path).toEqual([]);
+    expect(await axeProblems(page), path).toEqual([]);
   }
   await signIn(page, ADMIN);
   await expect(page).toHaveURL(/\/account$/); // sign-in finished
@@ -68,8 +70,7 @@ test("pages have no serious accessibility problems", async ({ page }) => {
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await page.waitForLoadState("networkidle");
-    const results = await new AxeBuilder({ page }).analyze();
-    expect(results.violations.filter((v) => v.impact === "serious" || v.impact === "critical"), path).toEqual([]);
+    expect(await axeProblems(page), path).toEqual([]);
   }
 });
 
@@ -87,12 +88,89 @@ test("the keyboard can do everything on the sign-in page", async ({ page }) => {
   await expect(page).toHaveURL(/\/account$/);
 });
 
+// The next four run while the administrator has no second step yet, so a password is all a sign-in needs.
+
+test("a hostile next address is ignored instead of breaking navigation", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("/login?next=%2F%09%2Fevil.example"); // "/", a tab, "/evil.example": the browser reads it as //evil.example
+  await page.getByLabel("Email").fill(ADMIN);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/account$/);
+  expect(new URL(page.url()).hostname).not.toBe("evil.example");
+  expect(errors).toEqual([]);
+});
+
+test("an access token that expired is renewed quietly; a session that cannot be renewed goes to sign-in", async ({ page }) => {
+  await signIn(page, ADMIN);
+  await expect(page).toHaveURL(/\/account$/);
+  let hits = 0;
+  await page.route("**/auth/sessions", (route) => {
+    hits++;
+    if (hits === 1) return route.fulfill({ status: 401, json: { error: { code: "token_expired" } } });
+    return route.continue();
+  });
+  await page.getByRole("link", { name: "Devices" }).click();
+  await expect(page.getByRole("cell", { name: /this device/ })).toBeVisible(); // the 401 was answered with a refresh and a retry
+  expect(hits).toBe(2);
+
+  await page.unroute("**/auth/sessions");
+  await page.route("**/auth/sessions", (route) => route.fulfill({ status: 401, json: { error: { code: "token_expired" } } }));
+  await page.route("**/auth/refresh", (route) => route.fulfill({ status: 401, json: { error: { code: "invalid_token" } } }));
+  await page.getByRole("link", { name: "Overview" }).click();
+  await page.getByRole("link", { name: "Devices" }).click();
+  await expect(page).toHaveURL(/\/login\?next=/); // no stale signed-in screen
+});
+
+/** The step-up dialog, answered with the password only (no second step is set up yet). */
+async function confirmWithPassword(page: Page) {
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Password").fill(PASSWORD);
+  await dialog.getByRole("button", { name: "Confirm" }).click();
+  await expect(dialog).toBeHidden();
+}
+
+test("the confirm-it-is-you dialog: asked for, answered, cancelled with Esc and asked for again", async ({ page }) => {
+  await signIn(page, ADMIN);
+  await expect(page).toHaveURL(/\/account$/);
+  await page.goto("/admin/audit");
+  let hits = 0;
+  await page.route("**/auth/admin/audit/export*", (route) => {
+    hits++;
+    if (hits <= 2) return route.fulfill({ status: 403, json: { error: { code: "step_up_required" } } });
+    return route.continue();
+  });
+  await page.getByRole("button", { name: "Export CSV" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("dialog")).toHaveCount(0); // gone from the page, not just hidden
+  await page.getByRole("button", { name: "Export CSV" }).click();
+  await expect(page.locator("dialog")).toHaveCount(1);
+  await expect(page.locator("#su-password")).toHaveCount(1); // one set of ids, not two
+  const download = page.waitForEvent("download");
+  await confirmWithPassword(page);
+  expect((await download).suggestedFilename()).toBe("audit.csv");
+});
+
+test("the security log can be exported as CSV", async ({ page }) => {
+  await signIn(page, ADMIN);
+  await expect(page).toHaveURL(/\/account$/);
+  await page.goto("/admin/audit");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export CSV" }).click();
+  try { await page.getByRole("dialog").waitFor({ state: "visible", timeout: 1500 }); await confirmWithPassword(page); } catch { /* no confirmation was needed */ }
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("audit.csv");
+});
+
 test("two-step verification: set up an authenticator app, then sign in with a code", async ({ page }) => {
   const csp = await watchCsp(page);
   await signIn(page, ADMIN);
   await expect(page).toHaveURL(/\/account$/);
   await page.goto("/account/two-step");
   await page.getByRole("button", { name: "Set up an authenticator app" }).click();
+  try { await page.getByRole("dialog").waitFor({ state: "visible", timeout: 1500 }); await confirmWithPassword(page); } catch { /* no confirmation was needed */ }
   const qr = page.getByRole("img", { name: /QR code/ });
   await expect(qr).toBeVisible();
   expect(await qr.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true); // it is really drawn, not a broken picture
@@ -262,6 +340,7 @@ test("the settings screens: email, single sign-on, shared login, log delivery, p
   await visitor.close();
   await page.goto("/admin/settings/sso");
   await page.getByRole("button", { name: "Delete" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete provider" }).click(); // asks first
   await expect(page.getByText("None yet.")).toBeVisible();
 
   // shared login: add a product, the secret is shown once, rotate it, delete it
@@ -297,6 +376,7 @@ test("the settings screens: email, single sign-on, shared login, log delivery, p
   await expect(card("Email").getByRole("radio", { name: /No email for this app/ })).toBeChecked();
   await page.goto("/admin/settings/shared-login");
   await page.getByRole("button", { name: "Delete" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete project" }).click(); // asks first
   await expect(page.getByText("None yet.")).toBeVisible();
 
   // log delivery
@@ -330,6 +410,7 @@ test("the settings screens: email, single sign-on, shared login, log delivery, p
 });
 
 test("registration is chosen from the screen; projects are members-only with their own QR codes; reports show it", async ({ page, browser }) => {
+  test.setTimeout(120_000); // a long walk through every project page, with an accessibility scan on each
   const csp = await watchCsp(page);
   await adminSignIn(page);
   const visitor = await browser.newContext();
@@ -428,8 +509,8 @@ test("registration is chosen from the screen; projects are members-only with the
   await expect(ap).toHaveURL(/\/account$/); // signed in before going on
   await expect(ap.getByRole("heading", { name: "Your projects" })).toHaveCount(0); // not on the account page any more
   await ap.getByRole("button", { name: /QAuth/ }).first().click(); // the switcher
-  await expect(ap.getByRole("menuitem", { name: "Docs" })).toHaveCount(0);
-  await ap.getByRole("menuitem", { name: "Shop" }).click();
+  await expect(ap.locator(".menu").getByRole("link", { name: "Docs" })).toHaveCount(0);
+  await ap.locator(".menu").getByRole("link", { name: "Shop" }).click();
   await expect(ap.getByRole("heading", { level: 1, name: /Overview/ })).toBeVisible();
   await expect(ap.getByRole("link", { name: "People" })).toHaveCount(0); // she is a member, not an administrator here
   await ap.getByRole("link", { name: "My two-step" }).click();
@@ -464,13 +545,17 @@ test("registration is chosen from the screen; projects are members-only with the
   await signIn(ap2, "ann@example.com");
   await expect(ap2).toHaveURL(/\/account$/);
   await ap2.getByRole("button", { name: /QAuth/ }).first().click();
-  await ap2.getByRole("menuitem", { name: "Shop" }).click();
+  await ap2.locator(".menu").getByRole("link", { name: "Shop" }).click();
   await ap2.getByRole("link", { name: "People" }).click();
   await expect(ap2.getByRole("row", { name: /ann@example.com/ })).toBeVisible();
   await ap2.getByRole("link", { name: "Reports" }).click();
   await expect(ap2.getByText("Sign-ins", { exact: true }).first()).toBeVisible();
-  const projectPage = await new AxeBuilder({ page: ap2 }).analyze();
-  expect(projectPage.violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
+  for (const name of ["Overview", "My two-step", "People", "Invitations", "Sign-in settings", "Activity", "Reports", "Connection"]) { // every page of the project area, not just the last
+    await ap2.getByRole("navigation", { name: /sections/ }).getByRole("link", { name, exact: true }).click();
+    await expect(ap2.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(ap2.getByRole("navigation", { name: /sections/ }).getByRole("link", { name, exact: true })).toHaveAttribute("aria-current", "page"); // the page has switched
+    expect(await axeProblems(ap2), name).toEqual([]);
+  }
   await ap2.goto("/admin/settings/sign-up"); // administrating Shop is not administrating QAuth
   await expect(ap2.getByText(/only administrators/i)).toBeVisible();
   await guest2.close();
@@ -479,8 +564,9 @@ test("registration is chosen from the screen; projects are members-only with the
   await page.goto("/admin/settings/shared-login");
   for (let i = 0; i < 2; i++) {
     await page.getByRole("button", { name: "Delete" }).first().click();
+    await page.getByRole("dialog").getByRole("button", { name: "Delete project" }).click(); // asks first
     await confirmIfAsked(page);
-    await page.waitForTimeout(300);
+    await expect(page.getByRole("button", { name: "Delete" })).toHaveCount(1 - i); // the row is gone
   }
   await expect(page.getByText("None yet.")).toBeVisible();
 

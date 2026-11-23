@@ -19,6 +19,7 @@ def settings(tmp_path, **extra: str) -> Settings:  # type: ignore[no-untyped-def
             "QAUTH_COOKIE_SECURE": "false",
             "QAUTH_BACKGROUND": "false",
             "QAUTH_UI_NAME": "Acme <ID>",
+            "QAUTH_ALLOW_OPEN_BOOTSTRAP": "true",
             **extra,
         }
     )
@@ -120,6 +121,17 @@ async def test_assets_cannot_be_used_to_read_other_files(client, path: str) -> N
     )
 
 
+async def test_a_nul_byte_in_an_asset_path_is_a_404_not_a_500(client) -> None:
+    assert (await client.get("/_ui/js/%00.js")).status_code == 404
+
+
+async def test_an_oversize_non_ascii_qr_uri_is_refused_not_a_500(client) -> None:
+    headers = {"Authorization": f"Bearer {await signed_in(client)}"}
+    uri = "otpauth://totp/" + "\u00e9" * 900  # 900 characters, 1800 bytes
+    r = await client.post("/_ui/qr", json={"uri": uri}, headers=headers)
+    assert r.status_code == 422
+
+
 async def test_unknown_api_paths_are_json_not_the_shell(client) -> None:
     r = await client.get("/auth/nope")
     assert r.status_code == 404 and "application/json" in r.headers["content-type"]
@@ -145,6 +157,16 @@ async def test_the_qr_code_is_drawn_locally_and_needs_sign_in(client) -> None:
     assert (
         await client.post("/_ui/qr", json={"uri": "otpauth://totp/" + "a" * 1100}, headers=headers)
     ).status_code == 422
+
+
+async def test_the_qr_route_is_rate_limited_per_person(client) -> None:
+    uri = "otpauth://totp/Acme:ann@example.com?secret=JBSWY3DPEHPK3PXP&issuer=Acme"
+    headers = {"Authorization": f"Bearer {await signed_in(client)}"}
+    codes = [
+        (await client.post("/_ui/qr", json={"uri": uri}, headers=headers)).status_code
+        for _ in range(25)
+    ]
+    assert codes[:20] == [200] * 20 and codes[20:] == [429] * 5
 
 
 async def test_a_custom_stylesheet_can_theme_the_ui(tmp_path) -> None:  # type: ignore[no-untyped-def]
@@ -202,3 +224,12 @@ def test_every_script_has_a_licence_header_and_nothing_loads_from_elsewhere() ->
         )  # example addresses in placeholders are fine; loading is not
     for path in ASSETS.glob("*.css"):
         assert "url(http" not in path.read_text() and "@import" not in path.read_text(), path.name
+
+
+def test_the_scripts_follow_the_configured_prefix_and_use_no_half_made_menu() -> None:
+    """The API prefix comes from the page (CLI-025), and `role=menu` needs arrow-key handling the UI lacks (CLI-013)."""
+    for path in ASSETS.rglob("*.js"):
+        text = path.read_text()
+        if path.name != "api.js":
+            assert not re.search(r"[`\"']/auth/", text), path.name
+        assert 'role: "menu' not in text and "haspopup" not in text, path.name

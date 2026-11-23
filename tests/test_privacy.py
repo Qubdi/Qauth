@@ -186,13 +186,15 @@ async def test_privacy_endpoints(q, session_factory: Factory) -> None:  # type: 
         admin = await signed_in(c)
         victim = await make_user(c, "v@example.com", must_change_password=False)
         mine = await signed_in(c, "v@example.com")
-        export = await c.get("/auth/me/export", headers=bearer(mine))
-        assert export.status_code == 200 and export.json()["profile"]["email"] == "v@example.com"
+        early = await c.get("/auth/me/export", headers=bearer(mine))
+        assert early.status_code == 403 and early.json()["error"]["code"] == "step_up_required"
         assert (await c.get("/auth/me/export")).status_code == 401
 
         r = await c.request("DELETE", "/auth/me", headers=bearer(mine), json={"password": PW})
         assert r.status_code == 403 and r.json()["error"]["code"] == "step_up_required"
         await c.post("/auth/step-up", headers=bearer(mine), json={"password": PW})
+        export = await c.get("/auth/me/export", headers=bearer(mine))
+        assert export.status_code == 200 and export.json()["profile"]["email"] == "v@example.com"
         wrong = await c.request(
             "DELETE", "/auth/me", headers=bearer(mine), json={"password": "wrong wrong wrong"}
         )
@@ -217,3 +219,98 @@ async def test_privacy_endpoints(q, session_factory: Factory) -> None:  # type: 
         assert (
             await c.delete(f"/auth/admin/users/{me}", headers=bearer(admin))
         ).status_code == 409  # not yourself
+
+
+async def test_export_covers_memberships_and_rows_about_the_person(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    from qauth.audit import Actor
+    from qauth.models import OidcClient, ProjectMember
+
+    async with session_factory() as s:
+        user, _, _ = await lived_in(q, s)
+        s.add(OidcClient(client_id="c_shop", name="Shop", created_at=q.clock()))
+        await s.flush()
+        s.add(ProjectMember(user_id=user.id, client_id="c_shop", created_at=q.clock()))
+        q.audit.write(
+            s,
+            "user.disabled",
+            actor=Actor("user", "someone-else", "admin@example.com"),
+            ctx=RequestContext(ip="203.0.113.9"),
+            target_type="user",
+            target_id=str(user.id),
+        )
+        await s.commit()
+        data = await q.privacy.export_user(s, user.id)
+        assert data["project_memberships"][0]["client_id"] == "c_shop"
+        about = [e for e in data["audit_events"] if e["event"] == "user.disabled"]
+        assert about and about[0]["as"] == "subject" and about[0]["ip"] == ""  # not their address
+
+
+async def test_erasure_removes_memberships_added_by_links_and_failed_sign_in_hashes(  # type: ignore[no-untyped-def]
+    q, session_factory: Factory
+) -> None:
+    from qauth.models import OidcClient, ProjectMember
+
+    async with session_factory() as s:
+        user, _, _ = await lived_in(q, s)
+        s.add(OidcClient(client_id="c_shop", name="Shop", created_at=q.clock()))
+        await s.flush()
+        other = await q.accounts.create_user(
+            s, email="o@example.com", password=PW, must_change_password=False
+        )
+        s.add(
+            ProjectMember(
+                user_id=other.id, client_id="c_shop", created_at=q.clock(), added_by=user.id
+            )
+        )
+        await s.commit()
+        with pytest.raises(InvalidCredentials):
+            await q.sessions.login(s, email="ann@example.com", password="wrong wrong wrong", ctx=HOME)
+        mine = q.keyed.hash("ann@example.com")
+        rows = (await s.execute(select(AuditLog))).scalars().all()
+        assert any(r.details.get("identifier_hash") == mine for r in rows)
+        await q.privacy.delete_user(s, user.id)
+        rows = (await s.execute(select(AuditLog))).scalars().all()
+        assert not any(r.details.get("identifier_hash") == mine for r in rows)
+        member = (await s.execute(select(ProjectMember))).scalar_one()
+        assert member.added_by is None
+
+
+async def test_a_single_sign_on_account_erases_itself_after_a_step_up(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        user = await q.accounts.create_user(s, email="sso@example.com", password=None)
+        pair = await q.sessions.start_session(s, user, HOME, method="sso:corp")
+        await s.commit()
+        principal = await q.sessions.authenticate(s, pair.access_token)
+        with pytest.raises(Exception, match="step_up_required"):
+            await q.privacy.delete_self(s, principal, password="", ctx=HOME)
+        sess = await s.get(AuthSession, principal.session_id)
+        sess.step_up_at = q.clock()
+        await s.commit()
+        principal = await q.sessions.authenticate(s, pair.access_token)
+        await q.privacy.delete_self(s, principal, password="", ctx=HOME)
+        assert await s.get(User, user.id) is None
+
+
+async def test_erasure_clears_the_address_from_the_outbox_invitations_and_redemptions(  # type: ignore[no-untyped-def]
+    q, session_factory: Factory
+) -> None:
+    from qauth.models import InvitationRedemption, OutboxMessage
+
+    async with session_factory() as s:
+        user, _, _ = await lived_in(q, s)
+        q.email.queue(s, user.email, "Reset your password", "link")
+        q.email.queue(s, "other@example.com", "Hello", "kept")
+        inv, _ = await q.invitations.create(s, email=user.email)
+        used, _ = await q.invitations.create(s, max_uses=3)
+        s.add(
+            InvitationRedemption(invitation_id=used.id, user_id=user.id, redeemed_at=q.clock())
+        )
+        await s.commit()
+        await q.privacy.delete_user(s, user.id)
+        assert [m.to_address for m in (await s.execute(select(OutboxMessage))).scalars()] == [
+            "other@example.com"
+        ]
+        await s.refresh(inv)
+        row = inv
+        assert row.email != user.email and row.revoked_at is not None
+        assert (await s.execute(select(InvitationRedemption))).first() is None

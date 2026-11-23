@@ -177,6 +177,52 @@ async def test_another_process_sees_a_rotation(session_factory: async_sessionmak
         assert (await process_b.verify(s, token, typ="access"))["sub"] == "u"
 
 
+async def test_unknown_key_ids_cannot_force_a_reload_every_time(  # type: ignore[no-untyped-def]
+    session_factory: async_sessionmaker,
+    monkeypatch,  # type: ignore[type-arg]
+) -> None:
+    ks = store()
+    async with session_factory() as s:
+        await ks.ring(s)
+        reloads = []
+        real = ks.reload
+
+        async def counting(session):  # type: ignore[no-untyped-def]
+            reloads.append(1)
+            return await real(session)
+
+        monkeypatch.setattr(ks, "reload", counting)
+        forged = jwt.encode(
+            {"iss": "qauth-test", "sub": "u", "typ": "access", "exp": 9999999999, "iat": 1},
+            Ed25519PrivateKey.generate(),
+            algorithm="EdDSA",
+            headers={"kid": "nope"},
+        )
+        for _ in range(5):
+            with pytest.raises(InvalidToken):
+                await ks.verify(s, forged, typ="access")
+        assert len(reloads) == 1  # not one database read per forged token
+
+
+async def test_a_token_without_a_sane_iat_is_refused(session_factory: async_sessionmaker) -> None:  # type: ignore[type-arg]
+    clock = Clock()
+    ks = store(clock)
+    async with session_factory() as s:
+        ring = await ks.ring(s)
+        kid, now = ring.active, int(clock().timestamp())
+
+        def make(**over):  # type: ignore[no-untyped-def]
+            claims = {"iss": "qauth-test", "sub": "u", "typ": "access", "exp": now + 600, **over}
+            claims = {k: v for k, v in claims.items() if v is not None}
+            return jwt.encode(claims, ring.keys[kid], algorithm="EdDSA", headers={"kid": kid})
+
+        assert (await ks.verify(s, make(iat=now), typ="access"))["sub"] == "u"
+        assert (await ks.verify(s, make(iat=now + 20), typ="access"))["sub"] == "u"  # leeway
+        for bad in (make(), make(iat=now + 3600), make(iat="yesterday")):
+            with pytest.raises(InvalidToken):
+                await ks.verify(s, bad, typ="access")
+
+
 async def test_jwks_exposes_public_keys_only(session_factory: async_sessionmaker) -> None:  # type: ignore[type-arg]
     ks = store()
     async with session_factory() as s:

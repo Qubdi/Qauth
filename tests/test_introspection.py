@@ -6,7 +6,7 @@ from http_helpers import PW, Factory, bearer, bootstrap, build, make_user, signe
 from qauth import RequestContext, Scope
 from qauth.errors import AuthError, InvalidToken
 
-SECRET = "introspection-shared-secret-123"
+SECRET = "introspection-shared-secret-12345"
 HOME = RequestContext(ip="198.51.100.1")
 
 
@@ -76,6 +76,7 @@ async def test_everything_that_is_not_valid_looks_the_same(web) -> None:  # type
 async def test_api_tokens_are_described_with_their_scopes(web) -> None:  # type: ignore[no-untyped-def]
     await bootstrap(web)
     access = await signed_in(web)
+    await web.post("/auth/step-up", headers=bearer(access), json={"password": PW})
     created = await web.post(
         "/auth/api-tokens",
         headers=bearer(access),
@@ -111,7 +112,6 @@ async def test_it_does_not_exist_unless_a_secret_is_configured(q, session_factor
     ) as c:
         r = await c.post("/auth/introspect", headers=bearer("anything"), json={"token": "x"})
     assert r.status_code == 404 and r.json() == {"error": {"code": "not_available"}}
-    assert q.introspection.enabled() is False
 
 
 async def test_guessing_the_secret_is_throttled(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]

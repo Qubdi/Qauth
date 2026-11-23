@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import re
 import secrets
 import time
@@ -37,7 +38,7 @@ from .errors import AuthError, Conflict, Forbidden, InvalidToken, NotFound
 from .models import AuthIdentity, AuthSession, InstanceSetting, SsoProvider, User
 from .principal import Principal
 from .sessions import TokenPair
-from .sinks import ensure_public_host
+from .sinks import ensure_public_host, pin_address
 
 if TYPE_CHECKING:
     from .app import Qauth
@@ -46,6 +47,7 @@ ALLOWED_ALGS = ("RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "
 BACKCHANNEL_EVENT = "http://schemas.openid.net/event/backchannel-logout"
 PASSWORD_LOGIN_SETTING = "password_login"
 DISCOVERY_TTL, JWKS_TTL = 3600.0, 600.0
+MAX_IDP_RESPONSE = 256 * 1024  # bytes read from an identity provider before giving up
 _SLUG = re.compile(r"[a-z][a-z0-9-]{1,47}")
 
 
@@ -81,13 +83,19 @@ def safe_next(value: str | None) -> str:
     return value[:500]
 
 
+def _origin(url: str) -> tuple[str, str, int | None]:
+    parts = urlsplit(url)
+    return parts.scheme, (parts.hostname or "").lower(), parts.port or (443 if parts.scheme == "https" else None)
+
+
 class SsoService:
     def __init__(self, q: Qauth) -> None:
         self.q = q
         # tests replace this to talk to a fake identity provider
-        self.client_factory: Callable[[], httpx.AsyncClient] = lambda: httpx.AsyncClient(
+        self._default_factory: Callable[[], httpx.AsyncClient] = lambda: httpx.AsyncClient(
             timeout=10.0, follow_redirects=False
         )
+        self.client_factory: Callable[[], httpx.AsyncClient] = self._default_factory
         self._discovery: dict[str, tuple[float, dict[str, Any]]] = {}
         self._jwks: dict[str, tuple[float, dict[str, Any]]] = {}
 
@@ -274,17 +282,46 @@ class SsoService:
 
     # ---- talking to the identity provider ----
 
-    async def _get_json(self, url: str) -> dict[str, Any]:
+    async def _json_request(
+        self, method: str, url: str, **kwargs: Any
+    ) -> dict[str, Any]:
+        """One request to an identity provider. The body is read in pieces and refused past
+        `MAX_IDP_RESPONSE` bytes, so a hostile or broken provider cannot make us hold a huge
+        document in memory. Raises httpx.HTTPError or ValueError on any problem."""
+        headers = {"Accept": "application/json"}
+        extensions: dict[str, Any] = {}
+        if self.client_factory is self._default_factory:
+            # connect to the address that was just checked, so a second DNS answer cannot point
+            # somewhere else (a replaced client factory is the caller's own transport)
+            host = urlsplit(url).hostname or ""
+            try:
+                addresses = await ensure_public_host(
+                    host, allow_private=self.q.config.allow_private_idp
+                )
+            except AuthError as exc:  # discovery-derived URLs (token, keys) land here too
+                raise ValueError("identity provider host is not a public address") from exc
+            url, extra, extensions = pin_address(url, addresses)
+            headers.update(extra)
         client = self.client_factory()
         try:
-            response = await client.get(url, headers={"Accept": "application/json"})
-            response.raise_for_status()
-            data = response.json()
+            async with client.stream(
+                method, url, headers=headers, extensions=extensions, **kwargs
+            ) as response:
+                response.raise_for_status()
+                body = bytearray()
+                async for chunk in response.aiter_bytes():
+                    body += chunk
+                    if len(body) > MAX_IDP_RESPONSE:
+                        raise ValueError("identity provider response too large")
         finally:
             await client.aclose()
+        data = json.loads(bytes(body))
         if not isinstance(data, dict):
             raise ValueError("not a JSON object")  # noqa: TRY004  (callers catch ValueError)
         return data
+
+    async def _get_json(self, url: str) -> dict[str, Any]:
+        return await self._json_request("GET", url)
 
     async def discovery(self, provider: SsoProvider) -> dict[str, Any]:
         cached = self._discovery.get(provider.issuer)
@@ -303,7 +340,10 @@ class SsoService:
         doc = await self.discovery(provider)
         for attempt in (0, 1):
             cached = self._jwks.get(provider.issuer)
-            if attempt == 1 or cached is None or time.monotonic() - cached[0] > JWKS_TTL:
+            fresh = cached is not None and time.monotonic() - cached[0] <= JWKS_TTL
+            # an unknown key id may force a re-read, but not more than once per 5 seconds
+            refetch = attempt == 1 and (cached is None or time.monotonic() - cached[0] > 5)
+            if refetch or not fresh:
                 jwks = await self._get_json(doc["jwks_uri"])
                 self._jwks[provider.issuer] = (time.monotonic(), jwks)
             keys = self._jwks[provider.issuer][1].get("keys", [])
@@ -356,16 +396,42 @@ class SsoService:
         base = self.q.config.public_url
         if not base:
             raise AuthError("public_url_required", status=500)
-        return f"{base.rstrip('/')}/auth/sso/{slug}/callback"
+        return f"{base.rstrip('/')}{self.q.auth_prefix}/sso/{slug}/callback"
 
-    async def test_provider(self, session: AsyncSession, slug: str) -> dict[str, Any]:
+    async def test_provider(
+        self,
+        session: AsyncSession,
+        slug: str,
+        *,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> dict[str, Any]:
         """Fetch the discovery document and key set, to show an admin that the setup is right."""
         provider = await self._provider(session, slug, require_enabled=False)
         try:
             doc = await self.discovery(provider)
             jwks = await self._get_json(doc["jwks_uri"])
         except Exception as exc:
+            self.q.audit.write(
+                session,
+                Events.SSO_TESTED,
+                outcome="failure",
+                actor=actor,
+                ctx=ctx,
+                target_type="sso_provider",
+                target_id=slug,
+            )
+            await session.commit()
             raise AuthError("sso_test_failed", status=502, reason=str(exc)[:200]) from exc
+        self.q.audit.write(
+            session,
+            Events.SSO_TESTED,
+            actor=actor,
+            ctx=ctx,
+            target_type="sso_provider",
+            target_id=slug,
+        )
+        await session.commit()
         return {
             "issuer": doc["issuer"],
             "keys": len(jwks.get("keys", [])),
@@ -384,6 +450,7 @@ class SsoService:
         next_path: str | None,
         user_id: uuid.UUID | None,
         reauth: bool,
+        session_id: uuid.UUID | None = None,
     ) -> tuple[str, str]:
         provider = await self._provider(session, slug)
         try:
@@ -409,6 +476,7 @@ class SsoService:
                 "next": safe_next(next_path),
                 "purpose": purpose,
                 "uid": str(user_id) if user_id else None,
+                "sid": str(session_id) if session_id else None,
             },
         )
         params = {
@@ -455,7 +523,7 @@ class SsoService:
         """Re-authenticate an SSO user at the IdP (they have no password to re-enter)."""
         if principal.kind != "user" or principal.session_id is None:
             raise Forbidden("step_up_not_available_for_tokens")
-        return await self._begin(
+        url, cookie = await self._begin(
             session,
             slug,
             purpose="step_up",
@@ -463,7 +531,14 @@ class SsoService:
             next_path=next_path,
             user_id=principal.user_id,
             reauth=True,
+            session_id=principal.session_id,
         )
+        # The browser is sent to this address by the UI: it must be on the origin the provider
+        # was registered with, whatever the discovery document says.
+        provider = await self._provider(session, slug)
+        if _origin(url) != _origin(provider.issuer):
+            raise SsoFailed()
+        return url, cookie
 
     async def _fail(
         self,
@@ -473,15 +548,19 @@ class SsoService:
         ctx: RequestContext,
         error: AuthError | None = None,
     ) -> AuthError:
-        self.q.audit.write(
-            session,
-            Events.SSO_FAILED,
-            outcome="failure",
-            ctx=ctx,
-            target_type="sso_provider",
-            target_id=slug,
-            details={"reason": reason},
-        )
+        verdict = await self.q.unauthenticated_failure(session, "sso", ctx)
+        if verdict is not None:
+            self.q.audit.write(
+                session,
+                Events.SSO_FAILED,
+                outcome="failure",
+                ctx=ctx,
+                target_type="sso_provider",
+                target_id=slug,
+                details={
+                    "reason": reason if verdict == "record" else "further_failures_not_recorded"
+                },
+            )
         await session.commit()
         return error or SsoFailed()
 
@@ -513,9 +592,9 @@ class SsoService:
             raise await self._fail(session, slug, "provider_unavailable", ctx) from None
 
         # 1. exchange the code (with the PKCE verifier) for tokens
-        client = self.client_factory()
         try:
-            response = await client.post(
+            token_doc = await self._json_request(
+                "POST",
                 doc["token_endpoint"],
                 data={
                     "grant_type": "authorization_code",
@@ -525,14 +604,10 @@ class SsoService:
                     "client_secret": q.box.decrypt(provider.client_secret_enc),
                     "code_verifier": saved["cv"],
                 },
-                headers={"Accept": "application/json"},
             )
-            response.raise_for_status()
-            id_token = response.json().get("id_token")
+            id_token = token_doc.get("id_token")
         except (httpx.HTTPError, ValueError):
             raise await self._fail(session, slug, "token_exchange_failed", ctx) from None
-        finally:
-            await client.aclose()
         if not isinstance(id_token, str):
             raise await self._fail(session, slug, "no_id_token", ctx)
 
@@ -604,6 +679,8 @@ class SsoService:
         if identity is not None:
             user = await session.get(User, identity.user_id)
             if user is not None:
+                if not self._domain_ok(provider, email or identity.email or ""):
+                    raise await self._fail(session, slug, "domain_not_allowed", ctx)
                 return user
         # a person who already has an account, and the IdP vouches for their email
         if email and verified and q.config.sso_link_by_email:
@@ -671,25 +748,31 @@ class SsoService:
         ).scalar_one_or_none()
         if identity is None or str(identity.user_id) != saved.get("uid"):
             raise await self._fail(session, slug, "step_up_wrong_person", ctx)
-        auth_time = claims.get("auth_time", claims["iat"])
-        if q.clock().timestamp() - float(auth_time) > 120:  # they must have just logged in again
+        # prompt=login is only proven by auth_time; `iat` says when the token was minted, not
+        # when the person typed their password, so a provider that omits it fails closed
+        try:
+            auth_time = float(claims["auth_time"])
+        except (KeyError, TypeError, ValueError):
+            raise await self._fail(session, slug, "step_up_not_fresh", ctx) from None
+        if q.clock().timestamp() - auth_time > 120:  # they must have just logged in again
             raise await self._fail(session, slug, "step_up_not_fresh", ctx)
-        sessions = (
-            (
-                await session.execute(
-                    select(AuthSession)
-                    .where(
-                        AuthSession.user_id == identity.user_id, AuthSession.revoked_at.is_(None)
-                    )
-                    .order_by(AuthSession.last_seen_at.desc())
+        # the session that began the step-up, not whichever of their sessions was seen last
+        try:
+            began = uuid.UUID(str(saved.get("sid")))
+        except ValueError:
+            raise await self._fail(session, slug, "no_session", ctx) from None
+        auth_session = (
+            await session.execute(
+                select(AuthSession).where(
+                    AuthSession.id == began,
+                    AuthSession.user_id == identity.user_id,
+                    AuthSession.revoked_at.is_(None),
                 )
             )
-            .scalars()
-            .all()
-        )
-        if not sessions:
+        ).scalar_one_or_none()
+        if auth_session is None:
             raise await self._fail(session, slug, "no_session", ctx)
-        sessions[0].step_up_at = q.clock()
+        auth_session.step_up_at = q.clock()
         user = await session.get(User, identity.user_id)
         q.audit.write(
             session,
@@ -718,6 +801,9 @@ class SsoService:
             claims = await self._verify_jwt(
                 provider, logout_token, require=["iss", "aud", "iat", "jti", "events"]
             )
+            age = q.clock().timestamp() - float(claims["iat"])
+            if age > 300 + q.config.sso_clock_leeway:  # no exp claim, so bound how old it may be
+                raise ValueError("logout token too old")
         except (NotFound, jwt.PyJWTError, ValueError, httpx.HTTPError, SsoFailed):
             raise await self._fail(session, slug, "invalid_logout_token", ctx) from None
         events = claims.get("events")
@@ -727,7 +813,7 @@ class SsoService:
         if not sub and not sid:
             raise await self._fail(session, slug, "no_subject", ctx)
         if not await q.stores.ephemeral.claim(
-            session, f"idp-jti:{provider.id.hex}:{claims['jti']}", ttl=3600, now=q.clock()
+            session, f"idp-jti:{provider.id.hex}:{hashlib.sha256(str(claims['jti']).encode()).hexdigest()}", ttl=3600, now=q.clock()
         ):
             raise await self._fail(session, slug, "replayed", ctx)
         user_id: uuid.UUID | None = None
@@ -740,7 +826,10 @@ class SsoService:
                 )
             ).scalar_one_or_none()
             user_id = identity.user_id if identity else None
-        stmt = select(AuthSession.id, AuthSession.user_id).where(AuthSession.revoked_at.is_(None))
+        # only sessions this provider started: another provider could send a colliding sid
+        stmt = select(AuthSession.id, AuthSession.user_id).where(
+            AuthSession.revoked_at.is_(None), AuthSession.auth_method == f"sso:{provider.slug}"
+        )
         if sid:
             stmt = stmt.where(AuthSession.idp_sid == str(sid))
             if user_id is not None:
