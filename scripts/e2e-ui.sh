@@ -19,4 +19,4 @@ for _ in $(seq 1 40); do docker exec "$APP" python -c "import urllib.request;url
 WORK=$(mktemp -d); cp -r e2e/. "$WORK"/
 # share the server's network namespace, so the browser reaches it as http://localhost:8080 (a secure context for WebAuthn)
 docker run --rm --init --ipc=host --network "container:$APP" -v "$WORK":/work -w /work -e HOME=/tmp \
-  mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579 sh -c 'npm install --no-audit --no-fund --silent && npx playwright test "$@"' sh "$@"
+  mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579 sh -c 'npm ci --no-audit --no-fund --silent && npx playwright test "$@"' sh "$@"
