@@ -20,6 +20,23 @@ def _reject_nul(value: object) -> None:
             _reject_nul(item)
 
 
+MAX_ITEM_CHARS = 2048  # one string inside a list; nothing legitimate is longer
+MAX_DICT_CHARS = 32768  # a free-form object (a WebAuthn credential) in total
+
+
+def _size(value: object, depth: int = 0) -> int:
+    """Characters in all strings of a nested value (keys included); too deep counts as huge."""
+    if depth > 12:
+        return MAX_DICT_CHARS + 1
+    if isinstance(value, str):
+        return len(value)
+    if isinstance(value, (list, tuple)):
+        return sum(_size(item, depth + 1) for item in value)
+    if isinstance(value, dict):
+        return sum(len(str(k)) + _size(v, depth + 1) for k, v in value.items())
+    return 8
+
+
 class Body(BaseModel):
     """Base for request bodies. A NUL character is valid JSON but breaks databases (Postgres
     refuses it, SQLite's LIKE stops at it), so no field may contain one."""
@@ -28,6 +45,18 @@ class Body(BaseModel):
     def _no_nul(self) -> Body:
         for value in self.__dict__.values():
             _reject_nul(value)
+        return self
+
+    @model_validator(mode="after")
+    def _bounded(self) -> Body:
+        """Item and object sizes (the fields cap list lengths, this caps what is inside)."""
+        for value in self.__dict__.values():
+            if isinstance(value, list) and any(
+                isinstance(item, str) and len(item) > MAX_ITEM_CHARS for item in value
+            ):
+                raise ValueError("a list item is too long")
+            if isinstance(value, dict) and _size(value) > MAX_DICT_CHARS:
+                raise ValueError("object too large")
         return self
 
 
@@ -418,6 +447,16 @@ class SsoProviderOut(BaseModel):
 
 class PasswordLoginIn(Body):
     enabled: bool
+
+
+class ProjectOut(BaseModel):
+    client_id: str
+    name: str
+    member: bool
+    two_step_required: bool
+    two_step: bool
+    can_manage: bool
+    roles: list[str]
 
 
 class UrlOut(BaseModel):

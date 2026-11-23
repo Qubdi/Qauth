@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 import uuid
 from dataclasses import dataclass
@@ -108,7 +109,7 @@ class Sessions:
             retry_at = max(retry_at, locked) if retry_at else locked
 
         stored = user.password_hash if user is not None else None
-        valid = q.hasher.verify_or_dummy(stored, password)  # always exactly one verification
+        valid = await asyncio.to_thread(q.hasher.verify_or_dummy, stored, password)  # always exactly one verification
         if retry_at is None:
             # parallel guesses all pass the check above before any of them has failed, so look
             # again now that the (slow) verification is done
@@ -155,7 +156,7 @@ class Sessions:
                 f"Your account was just signed in to from a new address ({ctx.ip or 'unknown'}).",
             )
         if stored is not None and q.hasher.needs_rehash(stored):
-            user.password_hash = q.hasher.hash(password)
+            user.password_hash = await asyncio.to_thread(q.hasher.hash, password)
         user.last_login_at = now
         if user.mfa_enabled:
             made = await q.passkeys.authentication_options(session, user)
@@ -321,9 +322,12 @@ class Sessions:
             )
             excess = len(active) - (cfg.max_sessions - 1)
             if excess > 0:
-                await self._revoke(
-                    session, [s.id for s in active[:excess]], user.id, "max_sessions", ctx
+                # no commit here: the caller commits this together with the new session. The
+                # cache is told now; revoking an old session early is the safe direction.
+                live = await self._mark_revoked(
+                    session, [s.id for s in active[:excess]], "max_sessions", ctx, NO_ACTOR
                 )
+                await self.notify_revoked(live, user.id, "max_sessions")
         sess = AuthSession(
             user_id=user.id,
             sv=user.session_version,

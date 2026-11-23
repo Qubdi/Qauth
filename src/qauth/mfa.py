@@ -7,11 +7,13 @@ against QBase. They are the defaults every authenticator app supports.
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import re
 import secrets
 import uuid
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import pyotp
@@ -32,6 +34,7 @@ if TYPE_CHECKING:
 
 DIGITS, INTERVAL, DRIFT_STEPS, RECOVERY_CODES = 6, 30, 1, 10
 _NORMALIZE = re.compile(r"[\s-]")
+_CODE = re.compile(r"[0-9]{6}")  # ASCII digits only (str.isdigit accepts others)
 
 
 @dataclass(frozen=True)
@@ -123,7 +126,7 @@ class Mfa:
     def _match(self, secret: str, code: str) -> int | None:
         """The time step a TOTP code belongs to (within the allowed drift), or None."""
         code = _NORMALIZE.sub("", code)
-        if not (code.isdigit() and len(code) == DIGITS):
+        if not _CODE.fullmatch(code):
             return None
         totp = pyotp.TOTP(secret, digits=DIGITS, interval=INTERVAL)
         now = int(self.q.clock().timestamp())
@@ -181,7 +184,7 @@ class Mfa:
         if not user.mfa_enabled:
             return None
         normalized = _NORMALIZE.sub("", code)
-        if normalized.isdigit() and len(normalized) == DIGITS:
+        if _CODE.fullmatch(normalized):
             if user.mfa_secret_enc is None:
                 return None  # a security-key-only account has no authenticator app to check
             step = self._match(self.q.box.decrypt(user.mfa_secret_enc), normalized)
@@ -352,7 +355,7 @@ class Mfa:
         user = await self._user(session, principal.user_id, lock=True)
         if not user.mfa_enabled:
             raise AuthError("mfa_not_enabled", status=409)
-        if not q.hasher.verify_or_dummy(user.password_hash, password):
+        if not await asyncio.to_thread(q.hasher.verify_or_dummy, user.password_hash, password):
             await self._fail(session, user, ctx, "disable")
             raise InvalidCredentials()
         await self.require_code(session, user, code, ctx, principal)
@@ -401,9 +404,7 @@ class Mfa:
         user = await self._user(session, user_id, lock=True)
         self._clear(user)
         if user.is_admin:
-            user.mfa_grace_until = q.clock() + __import__("datetime").timedelta(
-                days=q.config.mfa_grace_days
-            )
+            user.mfa_grace_until = q.clock() + timedelta(days=q.config.mfa_grace_days)
         await session.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user.id))
         await session.execute(
             delete(WebAuthnCredential).where(WebAuthnCredential.user_id == user.id)

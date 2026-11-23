@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
@@ -387,8 +388,15 @@ class AuditSinks:
                     else (await session.execute(select(func.max(AuditLog.id)))).scalar() or 0
                 )
                 state = SinkState(name=sink.name, last_id=start, updated_at=self.q.clock())
-                session.add(state)
-                await session.flush()
+                try:
+                    async with session.begin_nested():
+                        session.add(state)
+                except IntegrityError:  # another worker created it first: take its row
+                    state = (
+                        await session.execute(
+                            select(SinkState).where(SinkState.name == sink.name).with_for_update()
+                        )
+                    ).scalar_one()
             rows = (
                 (
                     await session.execute(

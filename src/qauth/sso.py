@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import re
 import secrets
 import time
@@ -46,6 +47,7 @@ ALLOWED_ALGS = ("RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "
 BACKCHANNEL_EVENT = "http://schemas.openid.net/event/backchannel-logout"
 PASSWORD_LOGIN_SETTING = "password_login"
 DISCOVERY_TTL, JWKS_TTL = 3600.0, 600.0
+MAX_IDP_RESPONSE = 256 * 1024  # bytes read from an identity provider before giving up
 _SLUG = re.compile(r"[a-z][a-z0-9-]{1,47}")
 
 
@@ -274,17 +276,32 @@ class SsoService:
 
     # ---- talking to the identity provider ----
 
-    async def _get_json(self, url: str) -> dict[str, Any]:
+    async def _json_request(
+        self, method: str, url: str, **kwargs: Any
+    ) -> dict[str, Any]:
+        """One request to an identity provider. The body is read in pieces and refused past
+        `MAX_IDP_RESPONSE` bytes, so a hostile or broken provider cannot make us hold a huge
+        document in memory. Raises httpx.HTTPError or ValueError on any problem."""
         client = self.client_factory()
         try:
-            response = await client.get(url, headers={"Accept": "application/json"})
-            response.raise_for_status()
-            data = response.json()
+            async with client.stream(
+                method, url, headers={"Accept": "application/json"}, **kwargs
+            ) as response:
+                response.raise_for_status()
+                body = bytearray()
+                async for chunk in response.aiter_bytes():
+                    body += chunk
+                    if len(body) > MAX_IDP_RESPONSE:
+                        raise ValueError("identity provider response too large")
         finally:
             await client.aclose()
+        data = json.loads(bytes(body))
         if not isinstance(data, dict):
             raise ValueError("not a JSON object")  # noqa: TRY004  (callers catch ValueError)
         return data
+
+    async def _get_json(self, url: str) -> dict[str, Any]:
+        return await self._json_request("GET", url)
 
     async def discovery(self, provider: SsoProvider) -> dict[str, Any]:
         cached = self._discovery.get(provider.issuer)
@@ -359,7 +376,7 @@ class SsoService:
         base = self.q.config.public_url
         if not base:
             raise AuthError("public_url_required", status=500)
-        return f"{base.rstrip('/')}/auth/sso/{slug}/callback"
+        return f"{base.rstrip('/')}{self.q.auth_prefix}/sso/{slug}/callback"
 
     async def test_provider(
         self,
@@ -546,9 +563,9 @@ class SsoService:
             raise await self._fail(session, slug, "provider_unavailable", ctx) from None
 
         # 1. exchange the code (with the PKCE verifier) for tokens
-        client = self.client_factory()
         try:
-            response = await client.post(
+            token_doc = await self._json_request(
+                "POST",
                 doc["token_endpoint"],
                 data={
                     "grant_type": "authorization_code",
@@ -558,14 +575,10 @@ class SsoService:
                     "client_secret": q.box.decrypt(provider.client_secret_enc),
                     "code_verifier": saved["cv"],
                 },
-                headers={"Accept": "application/json"},
             )
-            response.raise_for_status()
-            id_token = response.json().get("id_token")
+            id_token = token_doc.get("id_token")
         except (httpx.HTTPError, ValueError):
             raise await self._fail(session, slug, "token_exchange_failed", ctx) from None
-        finally:
-            await client.aclose()
         if not isinstance(id_token, str):
             raise await self._fail(session, slug, "no_id_token", ctx)
 
@@ -765,7 +778,7 @@ class SsoService:
         if not sub and not sid:
             raise await self._fail(session, slug, "no_subject", ctx)
         if not await q.stores.ephemeral.claim(
-            session, f"idp-jti:{provider.id.hex}:{claims['jti']}", ttl=3600, now=q.clock()
+            session, f"idp-jti:{provider.id.hex}:{hashlib.sha256(str(claims['jti']).encode()).hexdigest()}", ttl=3600, now=q.clock()
         ):
             raise await self._fail(session, slug, "replayed", ctx)
         user_id: uuid.UUID | None = None

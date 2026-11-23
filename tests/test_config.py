@@ -81,3 +81,23 @@ def test_secrets_need_32_characters_and_public_url_must_be_an_https_origin() -> 
             QauthConfig(secret_key=SECRET, public_url=bad)
     for good in ("https://app.example.com", "https://app.example.com/base", "http://localhost:8000"):
         assert QauthConfig(secret_key=SECRET, public_url=good).public_url == good
+
+
+@pytest.mark.parametrize("name", ["access_ttl", "login_attempts", "lockout_seconds", "mfa_attempts"])
+def test_numbers_that_must_be_positive_are_checked(name: str) -> None:
+    with pytest.raises(ValueError, match=name):
+        QauthConfig(secret_key=SECRET, **{name: 0})
+    with pytest.raises(ValueError, match="refresh_grace"):
+        QauthConfig(secret_key=SECRET, refresh_grace=-1)
+    assert QauthConfig(secret_key=SECRET, refresh_grace=0, max_sessions=None)
+    with pytest.raises(ValueError, match="max_sessions"):
+        QauthConfig(secret_key=SECRET, max_sessions=0)
+
+
+def test_trusted_proxies_must_be_addresses_and_a_zero_prefix_warns(caplog) -> None:  # type: ignore[no-untyped-def]
+    with pytest.raises(ValueError, match="trusted_proxies"):
+        QauthConfig(secret_key=SECRET, trusted_proxies=("not-an-ip",))
+    assert QauthConfig(secret_key=SECRET, trusted_proxies=("10.0.0.0/8", "::1"))
+    with caplog.at_level("WARNING", logger="qauth.config"):
+        QauthConfig(secret_key=SECRET, trusted_proxies=("0.0.0.0/0",))
+    assert "X-Forwarded-For" in caplog.text

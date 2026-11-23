@@ -376,3 +376,9 @@ async def test_a_ticket_dies_when_the_sessions_are_reset(  # type: ignore[no-unt
         await q.sessions.revoke_user_sessions(s, user.id, "password_reset")
         with pytest.raises(InvalidCredentials):
             await q.mfa.complete_login(s, ticket=ticket, code=code_at(secret, clock))
+
+
+def test_non_ascii_digits_are_not_a_code() -> None:
+    from qauth.mfa import _CODE
+
+    assert _CODE.fullmatch("123456") and not _CODE.fullmatch("١٢٣٤٥٦")  # Arabic-Indic digits

@@ -162,3 +162,25 @@ def test_redact_catches_more_key_names_and_credential_looking_values() -> None:
     assert out["otp"] == out["jti"] == out["sig"] == out["signature"] == "[redacted]"
     assert jwt not in out["note"] and "abcdefghij" not in out["h"]
     assert redact({"design": "kept", "signup": "kept"}) == {"design": "kept", "signup": "kept"}
+
+
+def test_every_audit_field_is_cut_to_its_column() -> None:
+    class Sink:
+        def add(self, row: AuditLog) -> None:
+            self.row = row
+
+    s = Sink()
+    long = "x" * 5000
+    row = writer().write(  # type: ignore[arg-type]
+        s,
+        "e" * 100,
+        actor=Actor("user", long, long),
+        target_type=long,
+        target_id=long,
+        scope_type=long,
+        scope_id=long,
+    )
+    for column in AuditLog.__table__.columns:
+        value = getattr(row, column.name, None)
+        if isinstance(value, str) and hasattr(column.type, "length"):
+            assert len(value) <= column.type.length, column.name
