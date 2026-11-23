@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
@@ -25,6 +26,18 @@ if TYPE_CHECKING:
     from .app import Qauth
 
 VERIFY, RESET, CHANGE = "verify_email", "reset_password", "change_email"
+
+
+RESET_EMAILS_PER_ADDRESS = 10  # reset mails an hour to one address, whoever asks
+
+
+@dataclass(frozen=True)
+class ResetJob:
+    """A checked forgot-password request, waiting for its mail and token work."""
+
+    email_norm: str
+    ctx: RequestContext
+    allowed: bool
 
 
 class LinkInvalid(AuthError):
@@ -168,7 +181,17 @@ class Recovery:
     ) -> None:
         """Always the same outcome for the caller. A reset link is sent only to an active account
         that has a password. Raises `not_available` (404) when email is not set up, because then
-        an admin must reset passwords instead."""
+        an admin must reset passwords instead. Does all the work in this call; the HTTP route
+        uses `forgot_password_check` and runs `forgot_password_send` after the response."""
+        job = await self.forgot_password_check(session, email, ctx=ctx)
+        await self.forgot_password_send(session, job)
+
+    async def forgot_password_check(
+        self, session: AsyncSession, email: str, *, ctx: RequestContext = NO_CONTEXT
+    ) -> ResetJob:
+        """The part that happens before the answer: availability and the rate limits. It does
+        the same work for a registered and an unknown address (nothing here looks the account
+        up), so the answer takes the same time for both."""
         q, cfg = self.q, self.q.config
         if not await q.email.enabled(session):
             raise AuthError("not_available", status=404)
@@ -181,12 +204,27 @@ class Recovery:
             await session.commit()
             raise AuthError("rate_limited", status=429, retry_after=cfg.login_window)
         email_norm = canonical_email(email)
-        acct_key = "forgot-a:" + q.keyed.hash(email_norm)
-        too_many = await q.stores.throttle.hit(session, acct_key, window=3600, now=now) > 3
-        user = await q.accounts.get_by_email(session, email_norm)
-        token = new_opaque_token()  # generated either way, so both paths do the same work
+        # a small quota per (address, caller), so a stranger who keeps asking only uses up his
+        # own share and cannot stop the owner from getting a link; and a higher ceiling per
+        # address over all callers (only requests inside their own quota count towards it)
+        pair_key = "forgot-p:" + q.keyed.hash(f"{email_norm}|{ctx.ip_key}")
+        too_many = await q.stores.throttle.hit(session, pair_key, window=3600, now=now) > 3
+        if not too_many:
+            acct_key = "forgot-a:" + q.keyed.hash(email_norm)
+            too_many = (
+                await q.stores.throttle.hit(session, acct_key, window=3600, now=now)
+                > RESET_EMAILS_PER_ADDRESS
+            )
+        await session.commit()
+        return ResetJob(email_norm, ctx, not too_many)
+
+    async def forgot_password_send(self, session: AsyncSession, job: ResetJob) -> None:
+        """Look the account up, write the reset token and queue the mail (the slow, revealing
+        part). Runs after the answer was sent."""
+        q, cfg = self.q, self.q.config
+        user = await q.accounts.get_by_email(session, job.email_norm)
         eligible = (
-            user is not None and user.status == "active" and user.password_hash and not too_many
+            user is not None and user.status == "active" and user.password_hash and job.allowed
         )
         if eligible and user is not None:
             token = await self._new_token(
@@ -203,8 +241,8 @@ class Recovery:
         q.audit.write(
             session,
             Events.RESET_REQUESTED,
-            ctx=ctx,
-            identifier=email_norm,
+            ctx=job.ctx,
+            identifier=job.email_norm,
             details={"sent": bool(eligible)},
         )
         await session.commit()

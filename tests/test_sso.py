@@ -276,6 +276,9 @@ async def test_an_unverified_email_is_never_trusted(qs, idp, session_factory: Fa
         with pytest.raises(SsoNotInvited):  # a bound invitation needs a verified email
             await sign_in(qs, s, idp, invite=bound, email="new@example.com", verified=False)
         assert await failure_reason(s) == "invitation:invitation_invalid"
+        _, open_inv = await qs.invitations.create(s)
+        with pytest.raises(SsoNotInvited):  # and so does an invitation not tied to an address
+            await sign_in(qs, s, idp, invite=open_inv, email="other@example.com", verified=False)
         assert (await s.execute(select(AuthIdentity))).scalars().all() == []
 
 
@@ -712,6 +715,30 @@ async def test_step_up_through_the_identity_provider(
         qs.stepup.require(again)  # now fresh
 
 
+async def test_step_up_only_sends_the_browser_to_the_providers_own_origin(
+    qs, idp, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        first, _ = await sso_users(qs, s, idp)
+        principal = await qs.sessions.authenticate(s, first.tokens.access_token)
+        qs.sso._discovery.clear()
+        real = idp.handler
+
+        def elsewhere(request):  # type: ignore[no-untyped-def]
+            answer = real(request)
+            if request.url.path == "/.well-known/openid-configuration":
+                import json
+
+                doc = json.loads(answer.content)
+                doc["authorization_endpoint"] = "https://evil.example.net/authorize"
+                return httpx.Response(200, json=doc)
+            return answer
+
+        qs.sso.client_factory = lambda: httpx.AsyncClient(transport=httpx.MockTransport(elsewhere))
+        with pytest.raises(SsoFailed):
+            await qs.sso.begin_step_up(s, principal, "corp")
+
+
 async def test_step_up_refuses_the_wrong_person_and_stale_logins(
     qs, idp, session_factory: Factory
 ) -> None:  # type: ignore[no-untyped-def]
@@ -813,3 +840,12 @@ def test_the_cli_can_turn_password_login_back_on(tmp_path, monkeypatch, capsys) 
     assert asyncio.run(state()) is False
     assert main(["enable-password-login"]) == 0
     assert "on again" in capsys.readouterr().out and asyncio.run(state()) is True
+
+
+async def test_provider_requests_check_the_host_unless_the_client_is_replaced(  # type: ignore[no-untyped-def]
+    make_qauth,
+) -> None:
+    q = make_qauth(public_url="https://app.example.com")  # private providers not allowed
+    with pytest.raises(AuthError) as err:
+        await q.sso._json_request("GET", "https://localhost/.well-known/openid-configuration")
+    assert err.value.code == "webhook_url_not_allowed"

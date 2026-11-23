@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { readJson } from "./body.js";
 import { IntrospectionError } from "./errors.js";
 import type { FetchLike, Introspection } from "./types.js";
 
@@ -87,7 +88,7 @@ export function createIntrospector(options: IntrospectorOptions): Introspector {
     }
     let body: unknown;
     try {
-      body = await res.json();
+      body = await readJson(res, MAX_BODY_BYTES);
     } catch {
       throw new IntrospectionError("bad_response", "Introspection answer is not JSON", { status: 200 });
     }

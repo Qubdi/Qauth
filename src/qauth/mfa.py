@@ -17,7 +17,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import pyotp
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
@@ -305,15 +305,6 @@ class Mfa:
         for c in codes:
             session.add(RecoveryCode(user_id=user_id, code_hash=_hash_recovery(c)))
         return codes
-
-    async def remaining_recovery_codes(self, session: AsyncSession, user_id: uuid.UUID) -> int:
-        return (
-            await session.execute(
-                select(func.count())
-                .select_from(RecoveryCode)
-                .where(RecoveryCode.user_id == user_id, RecoveryCode.used_at.is_(None))
-            )
-        ).scalar_one()
 
     async def regenerate_recovery_codes(
         self,

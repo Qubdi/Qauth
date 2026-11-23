@@ -45,13 +45,13 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 
 ## Not found (404)
 
-`user_not_found`, `session_not_found`, `invitation_not_found`, `token_not_found`, `role_not_found`, `provider_not_found`, `security_key_not_found`, `client_not_found`, `not_available` (email flows when email is not set up). Someone else's session or token looks the same as one that does not exist.
+`user_not_found`, `session_not_found`, `invitation_not_found`, `token_not_found`, `role_not_found`, `provider_not_found`, `security_key_not_found`, `client_not_found`, `not_available` (email flows when email is not set up). Someone else's session or token looks the same as one that does not exist. Adding a project member by email never answers `user_not_found`: the answer is the same for an unknown address.
 
 ## Conflict (409)
 
 | Code | Meaning |
 |---|---|
-| `email_taken` | An account with that email exists |
+| `email_taken` | An account with that email exists (open sign-up answers this only when email is not set up; otherwise it answers like a new account) |
 | `no_password_account` | An administrator tried to reset the password of an account that signs in only through single sign-on (it has no password) |
 | `mfa_already_enabled`, `mfa_not_started`, `mfa_not_enabled` | MFA is in a different state than the call needs |
 | `last_admin` | The last active instance admin cannot be disabled or demoted |
@@ -69,6 +69,7 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 
 | Code | Status | Meaning |
 |---|---|---|
+| `client_address_unknown` | 400 | The request carries no client address (see `allow_unknown_client_address`) |
 | `link_invalid` | 400 | A verification, reset or confirmation link that is unknown, used or expired |
 | `sso_failed` | 400 | Any problem with a single sign-on attempt (the reason is only in the audit log) |
 | `sso_not_invited` | 403 | The identity provider signed the person in, but they have no account and no invitation |
@@ -82,6 +83,7 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `invalid_report_period` | 422 | A report covers 1 to 90 days |
 | `invalid_signup_settings` | 422 | The sign-up mode, role or domain list is not acceptable (the role may not hold administration permissions) |
 | `email_not_set_up` | 409 | "Require a verified email" needs email to be set up first |
+| `verified_email_required` | 409 | Email cannot be turned off while "require a verified email" is on (turn that off first) |
 | `smtp_not_tested` | 409 | An app cannot use its own mail server until a real test message has been delivered with it |
 | `webauthn_not_configured`, `public_url_required` | 404 / 500 | Security keys or SSO need `public_url` (or explicit WebAuthn settings) |
 | (validation errors) | 422 | FastAPI's standard body for malformed requests, including NUL characters |

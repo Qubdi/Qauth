@@ -7,6 +7,7 @@ function is defined, and these functions are built inside a class from per-insta
 
 import base64
 import hmac
+import logging
 import secrets
 import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -14,7 +15,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any
 from urllib.parse import parse_qs, quote, unquote
 
-from fastapi import APIRouter, Depends, FastAPI, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -32,6 +33,8 @@ from ..sessions import LoginResult
 from ..sso import SsoFailed
 from . import schemas as sc
 from .net import parse_networks, request_context
+
+log = logging.getLogger(__name__)
 
 CSRF_HEADER = "x-csrf-token"
 # retry_after is deliberately not here: a locked account must look like a wrong password in the
@@ -129,7 +132,9 @@ class AuthKit:
         self.SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
         def get_ctx(request: Request) -> RequestContext:
-            return request_context(request, self._trusted)
+            return request_context(
+                request, self._trusted, allow_unknown=q.config.allow_unknown_client_address
+            )
 
         self.CtxDep = Annotated[RequestContext, Depends(get_ctx)]
         bearer = HTTPBearer(auto_error=False)
@@ -694,10 +699,19 @@ class AuthKit:
 
         @router.post("/forgot-password", status_code=202)
         async def forgot_password(
-            body: sc.ForgotIn, session: SessionDep, ctx: CtxDep
+            body: sc.ForgotIn, session: SessionDep, ctx: CtxDep, background: BackgroundTasks
         ) -> sc.StatusOut:
-            await q.recovery.forgot_password(session, body.email, ctx=ctx)
-            return sc.StatusOut()  # the same answer whether or not the account exists
+            job = await q.recovery.forgot_password_check(session, body.email, ctx=ctx)
+
+            async def finish() -> None:  # the account lookup and mail run after the answer
+                try:
+                    async with q.session_factory() as later:
+                        await q.recovery.forgot_password_send(later, job)
+                except Exception:
+                    log.exception("forgot-password work failed")
+
+            background.add_task(finish)
+            return sc.StatusOut()  # the same answer, in the same time, whether or not it exists
 
         @router.post("/reset-password", status_code=204)
         async def reset_password(body: sc.ResetIn, session: SessionDep, ctx: CtxDep) -> Response:
@@ -793,11 +807,11 @@ class AuthKit:
             return sc.StatusOut()
 
         @router.get("/me/export")
-        async def export_me(principal: UserSession, session: SessionDep) -> dict[str, Any]:
+        async def export_me(principal: UserSession, session: SessionDep) -> sc.UserExportOut:
             """Everything qauth holds about the caller, as JSON."""
             forbid_impersonated(principal)
             q.stepup.require(principal)  # the export holds everything about the person
-            return await q.privacy.export_user(session, principal.user_id)
+            return sc.UserExportOut(**await q.privacy.export_user(session, principal.user_id))
 
         @router.delete("/me", status_code=204)
         async def delete_me(
@@ -894,8 +908,10 @@ class AuthKit:
         @router.get("/projects/{client_id}/mfa")
         async def project_mfa_status(
             client_id: str, principal: UserSession, session: SessionDep
-        ) -> dict[str, Any]:
-            return await q.project_mfa.status(session, principal, client_id)
+        ) -> sc.ProjectMfaStatusOut:
+            return sc.ProjectMfaStatusOut(
+                **await q.project_mfa.status(session, principal, client_id)
+            )
 
         @router.post("/projects/{client_id}/mfa/enroll")
         async def project_mfa_enroll(

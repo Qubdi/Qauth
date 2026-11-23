@@ -34,6 +34,14 @@ export type FetchLike = (
   status: number;
   /** Optional: a minimal fetch stand-in without headers is accepted (no size announcement is then checked). */
   headers?: { get(name: string): string | null };
+  /**
+   * Optional: the body as a stream (a real `Response` has one). When present it is read in pieces and
+   * refused past the size limit even if the answer announced no length; a stand-in without it is
+   * read with `json()`.
+   */
+  body?: {
+    getReader(): { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel(): Promise<unknown> | void };
+  } | null;
   json(): Promise<unknown>;
 }>;
 

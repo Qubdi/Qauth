@@ -112,6 +112,35 @@ class SignupService:
         await session.commit()
         return await self.settings(session)
 
+    async def _already_registered(
+        self, session: AsyncSession, attempt: User, ctx: RequestContext
+    ) -> User:
+        """Sign-up for an address that has an account, when email works: the caller gets the same
+        answer as for a new account (so the form cannot be used to look up who is registered),
+        and the owner of the address is told. The returned user is not stored."""
+        owner = await self.q.accounts.get_by_email(session, attempt.email)
+        if owner is not None:
+            self.q.email.queue(
+                session,
+                owner.email,
+                "Someone tried to register your email address",
+                "Someone asked to create a QAuth account with this address, which already has "
+                "one. Nothing changed. If it was you, sign in or use 'Forgot your password'; "
+                "otherwise you can ignore this message.",
+            )
+            self.q.audit.write(
+                session,
+                Events.REGISTERED,
+                outcome="failure",
+                ctx=ctx,
+                identifier=attempt.email,
+                details={"source": "open", "reason": "email_taken"},
+            )
+            await session.commit()
+        attempt.email_verified = False
+        attempt.mfa_enabled = False
+        return attempt
+
     async def register(
         self,
         session: AsyncSession,
@@ -121,7 +150,9 @@ class SignupService:
         display_name: str = "",
         ctx: RequestContext = NO_CONTEXT,
     ) -> User:
-        """Create an account without an invitation. Only when an administrator allowed it."""
+        """Create an account without an invitation. Only when an administrator allowed it. When
+        the address already has an account: `Conflict("email_taken")` if email is not set up,
+        otherwise the usual answer (a user object that is not stored) and a notice to the owner."""
         q = self.q
         cfg = await self.settings(session)
         if cfg["mode"] != "open":
@@ -138,7 +169,9 @@ class SignupService:
             await session.flush()
         except IntegrityError:
             await session.rollback()
-            raise Conflict("email_taken") from None
+            if not await q.email.enabled(session):
+                raise Conflict("email_taken") from None
+            return await self._already_registered(session, user, ctx)
         role = cfg["role"] if cfg["role"] and q.registry.has_role(cfg["role"]) else None
         if role:
             await q.rbac.sync_roles(session)

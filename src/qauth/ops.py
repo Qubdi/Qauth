@@ -23,22 +23,43 @@ if TYPE_CHECKING:
     from .app import Qauth
 
 
+BIG_TABLE_ROWS = 100_000  # from here on Postgres row counts are read from statistics
+
+
 class Ops:
     def __init__(self, q: Qauth) -> None:
         self.q = q
         self._counts: tuple[float, dict[str, int]] | None = None
 
+    async def _table_count(self, session: AsyncSession, model: Any) -> int:
+        """Rows in a big table. On Postgres a large table is estimated from the planner's
+        statistics (instant, within a few percent); a small one, or any other database, is
+        counted exactly."""
+        if session.get_bind().dialect.name == "postgresql":
+            estimate = (
+                await session.execute(
+                    text("SELECT reltuples::bigint FROM pg_class WHERE oid = to_regclass(:name)"),
+                    {"name": model.__tablename__},
+                )
+            ).scalar()
+            if estimate is not None and estimate >= BIG_TABLE_ROWS:
+                return int(estimate)
+        return (await session.execute(select(func.count()).select_from(model))).scalar_one()
+
     async def _big_counts(self, session: AsyncSession) -> dict[str, int]:
-        """Row counts of the two large tables, kept for 30 seconds: counting them is a full scan
-        and monitoring scrapes often."""
+        """Row counts of the large tables (audit, throttle, live sessions), kept for 30 seconds
+        in this process: counting them is a full scan and monitoring scrapes often."""
         if self._counts is not None and time.monotonic() - self._counts[0] < 30:
             return self._counts[1]
         counts = {
-            "throttle_rows": (
-                await session.execute(select(func.count()).select_from(ThrottleCounter))
-            ).scalar_one(),
-            "audit_rows": (
-                await session.execute(select(func.count()).select_from(AuditLog))
+            "throttle_rows": await self._table_count(session, ThrottleCounter),
+            "audit_rows": await self._table_count(session, AuditLog),
+            "sessions_active": (
+                await session.execute(
+                    select(func.count())
+                    .select_from(AuthSession)
+                    .where(AuthSession.revoked_at.is_(None))
+                )
             ).scalar_one(),
         }
         self._counts = (time.monotonic(), counts)
@@ -86,11 +107,6 @@ class Ops:
                 "oldest_pending_seconds": int((now - oldest).total_seconds()) if oldest else 0,
             },
             "users": {"active": users.get("active", 0), "disabled": users.get("disabled", 0)},
-            "sessions_active": await scalar(
-                select(func.count())
-                .select_from(AuthSession)
-                .where(AuthSession.revoked_at.is_(None))
-            ),
             "signing_key_age_days": int((now - newest_key).days) if newest_key else None,
             **await self._big_counts(session),
             "failed_sign_ins_last_hour": await scalar(

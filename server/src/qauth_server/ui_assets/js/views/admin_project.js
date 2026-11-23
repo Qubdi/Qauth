@@ -118,8 +118,8 @@ export async function projectView(body, box, clientId, notice, part = "settings"
             h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api(`/admin/projects/${clientId}/members/${m.user_id}`, { method: "DELETE" })); drawPeople(); }) }, "Remove")))))))) : h("p", { class: "empty" }, "Nobody belongs to this project yet."),
       h("form", { class: "subform", onsubmit: action(out, async () => {
         await withStepUp(() => api(`/admin/projects/${clientId}/members`, { method: "POST", body: { email: v("mem-email").trim(), role: v("mem-role") || null } }));
-        mount(out, message("ok", "Added."));
-        drawPeople();
+        await drawPeople();
+        mount(out, message("ok", "Done. If that email belongs to an account, the person is now listed."));
       }) }, h("h3", {}, "Add a person"),
       h("div", { class: "grid-2" }, field("mem-email", "Their email (they need an account here)", { type: "email", required: true }),
         h("div", {}, h("label", { for: "mem-role" }, "Role in this project"), h("select", { id: "mem-role" }, h("option", { value: "" }, "No role"), roles.map((r) => h("option", { value: r }, r))))),

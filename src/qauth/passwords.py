@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Password hashing (argon2id) and password rules.
 
-PLACEHOLDER: the rule IDs and the common-password list are qauth's own until they are checked
-against QBase's `checkPassword`. The shape (a list of broken rule IDs) is final.
+The rule IDs are qauth's own until they are checked against QBase's `checkPassword`; the shape (a
+list of broken rule IDs) is final. The common-password list is `data/common_passwords.txt`.
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ from __future__ import annotations
 import secrets
 import unicodedata
 from dataclasses import dataclass, field
+from importlib import resources
 
 from argon2 import PasswordHasher as _Argon2
 from argon2.exceptions import InvalidHashError, VerificationError
@@ -24,60 +25,13 @@ RULE_CONTAINS_EMAIL = "contains_email_name"
 RULE_TOO_COMMON = "too_common"
 RULE_ALL_SAME = "all_same_char"
 
-_COMMON = frozenset(
-    [
-        "password",
-        "password1",
-        "password12",
-        "password123",
-        "password1234",
-        "passw0rd",
-        "p@ssw0rd",
-        "p@ssword",
-        "1234567890",
-        "12345678901",
-        "123456789012",
-        "0123456789",
-        "1111111111",
-        "0000000000",
-        "1234512345",
-        "qwertyuiop",
-        "qwertyuiop1",
-        "qwerty123456",
-        "qwerty1234",
-        "qazwsxedc",
-        "asdfghjkl",
-        "asdfghjkl1",
-        "zxcvbnm123",
-        "1q2w3e4r5t",
-        "1q2w3e4r5t6y",
-        "iloveyou123",
-        "letmein123",
-        "welcome123",
-        "welcome1234",
-        "admin12345",
-        "administrator",
-        "changeme123",
-        "changeme1234",
-        "abc1234567",
-        "abcdefghij",
-        "monkey1234",
-        "dragon1234",
-        "football123",
-        "baseball123",
-        "master1234",
-        "sunshine123",
-        "princess123",
-        "trustno1234",
-        "superman123",
-        "starwars123",
-        "whatever123",
-        "passpass12",
-        "qwertyui12",
-        "11111111",
-        "00000000",
-    ]
-)
+def _load_common() -> frozenset[str]:
+    """The common-password list shipped with the package (lower-case, one per line), read once."""
+    text = resources.files("qauth").joinpath("data/common_passwords.txt").read_text("utf-8")
+    return frozenset(line.strip() for line in text.splitlines() if line.strip())
+
+
+_COMMON = _load_common()
 
 
 def normalize_password(password: str) -> str:

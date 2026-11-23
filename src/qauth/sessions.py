@@ -137,7 +137,9 @@ class Sessions:
                 cfg.require_verified_email
                 or (user.self_registered and (await q.signup.settings(session))["require_verified"])
             )
-            and await q.email.enabled(session)
+            # if email stopped working the gate stays on (nobody could verify, so they wait for an
+            # administrator); instance admins are let in, so the instance cannot lock itself out
+            and (user.is_admin is False or await q.email.enabled(session))
         ):
             await session.commit()
             raise AuthError("email_not_verified", status=403)  # only revealed after the password

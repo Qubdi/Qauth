@@ -74,7 +74,7 @@ Email is off until an admin saves SMTP settings (`PUT /auth/admin/email`) and a 
 | Setting | Default | Meaning |
 |---|---|---|
 | `public_url` | `None` | Base of the links in emails and of the SSO callback, for example `https://app.example.com`. Must be an https origin (http only for localhost), with no credentials, query or fragment. Also gives the WebAuthn origin |
-| `require_verified_email` | `False` | Refuse sign-in until the address is verified (only when email is on, so enabling SMTP later locks nobody out) |
+| `require_verified_email` | `False` | Refuse sign-in until the address is verified. If email stops working later the gate stays on (nobody can then verify, so they wait for an administrator), except for instance administrators, who are let in so the instance cannot lock itself out. Email cannot be turned off while this (or the sign-up rule) is on: `409 verified_email_required` |
 | `send_alerts` | `True` | Email "password changed", "MFA changed", "security key added", "new sign-in address", "administrator signed in as you" |
 | `verify_token_hours` | `24` | Life of verification and email-change links |
 | `reset_token_minutes` | `60` | Life of password reset links |
@@ -150,6 +150,7 @@ Install with `pip install "qubdi-qauth[redis]"`.
 | Setting | Default | Meaning |
 |---|---|---|
 | `trusted_proxies` | `()` | IP addresses or CIDR ranges whose `X-Forwarded-For` header is believed. With none, the socket address is used. Set it to exactly your proxies, or clients can choose their own address |
+| `allow_unknown_client_address` | `False` | Env `QAUTH_ALLOW_UNKNOWN_CLIENT_ADDRESS`. A request with no client address (the server listens on a unix socket and no trusted proxy forwards one) is refused with `400 client_address_unknown`, because every such caller would share one rate-limit key. Turn it on only for a unix-socket deployment you accept that for; better, put a trusted proxy in front and list it in `trusted_proxies` |
 
 ## Audit
 

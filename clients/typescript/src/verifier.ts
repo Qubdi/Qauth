@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { decodeProtectedHeader, errors, importJWK, jwtVerify } from "jose";
 import type { JWK, CryptoKey } from "jose";
+import { readJson } from "./body.js";
 import { KeySetError, TokenError } from "./errors.js";
 import type { AccessClaims, FetchLike } from "./types.js";
 
@@ -67,7 +68,7 @@ export function createVerifier(options: VerifierOptions): Verifier {
     if (Number.isFinite(announced) && announced > MAX_JWKS_BYTES) throw new KeySetError();
     let body: unknown;
     try {
-      body = await res.json();
+      body = await readJson(res, MAX_JWKS_BYTES);
     } catch {
       throw new KeySetError();
     }

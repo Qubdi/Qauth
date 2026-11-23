@@ -64,8 +64,11 @@ def authorize_params(client_id: str, **kw: str) -> dict[str, str]:
     return {k: v for k, v in params.items() if v is not None}
 
 
-async def sign_in_here(idp, email="ann@example.com"):  # type: ignore[no-untyped-def]
+async def sign_in_here(idp, email="ann@example.com", *, verified=False):  # type: ignore[no-untyped-def]
     user = await make_user(idp, email, must_change_password=False)
+    if verified:  # what the central instance vouches for in its ID tokens
+        async with idp.factory() as s:
+            await idp.q.recovery.admin_mark_verified(s, user.id)
     r = await idp.post("/auth/login", json={"email": email, "password": PW})
     assert r.status_code == 200
     return user
@@ -524,6 +527,7 @@ async def test_a_logout_here_notifies_products_that_signed_in_through_it(idp) ->
         await idp.post("/auth/refresh", headers={"X-CSRF-Token": idp.cookies.get("qauth_csrf")})
     ).json()["access_token"]
     await idp.post("/auth/logout-all", headers=bearer(me))
+    await idp.q.oidc.wait_for_logout_notices()  # delivery runs after the answer
     assert (
         len(sent) == 1 and str(sent[0].url) == "https://shop.example.com/logout"
     )  # only the client that asked
@@ -610,7 +614,7 @@ async def test_a_product_that_is_itself_a_qauth_signs_in_through_the_central_one
         )
         _, invite = await shop.invitations.create(s, role="member")
         url, state_cookie = await shop.sso.begin_login(s, "central", invite=invite)
-    await sign_in_here(idp)  # the person signs in at the central instance
+    await sign_in_here(idp, verified=True)  # the person signs in at the central instance
     r = await idp.get(
         url.replace(ISSUER_HOST, "")
     )  # the browser follows the redirect to the central authorize step
@@ -689,7 +693,7 @@ async def test_signing_out_at_the_central_instance_ends_the_shops_session(idp, m
         )
         _, invite = await shop.invitations.create(s)
         url, state_cookie = await shop.sso.begin_login(s, "central", invite=invite)
-    await sign_in_here(idp)
+    await sign_in_here(idp, verified=True)
     _, query = location(await idp.get(url.replace(ISSUER_HOST, "")))
     async with shop_factory() as s:
         result = await shop.sso.handle_callback(
@@ -703,6 +707,7 @@ async def test_signing_out_at_the_central_instance_ends_the_shops_session(idp, m
     await idp.post(
         "/auth/logout-all", headers=bearer(me)
     )  # the person signs out at the central instance
+    await idp.q.oidc.wait_for_logout_notices()
     assert len(sent) == 1
     logout_token = parse_qs(sent[0].content.decode())["logout_token"][0]
     async with shop_factory() as s:

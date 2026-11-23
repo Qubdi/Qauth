@@ -21,6 +21,16 @@ Factory = async_sessionmaker[AsyncSession]
 def code_at(secret: str, clock, offset: int = 0) -> str:  # type: ignore[no-untyped-def]
     return pyotp.TOTP(secret).at(int(clock().timestamp()) + offset * 30)
 
+async def unused_codes(s: AsyncSession, user_id) -> int:  # type: ignore[no-untyped-def]
+    """Recovery codes still unspent (what the person has left, read from the table)."""
+    return (
+        await s.execute(
+            select(func.count())
+            .select_from(RecoveryCode)
+            .where(RecoveryCode.user_id == user_id, RecoveryCode.used_at.is_(None))
+        )
+    ).scalar_one()
+
 
 async def make_user(q, s, email=EMAIL, **kw):  # type: ignore[no-untyped-def]
     return await q.accounts.create_user(
@@ -77,7 +87,7 @@ async def test_enrollment_flow(q, session_factory: Factory, clock) -> None:  # t
         assert all(len(c) == 13 and c[6] == "-" for c in codes)
         stored = (await s.execute(select(RecoveryCode.code_hash))).scalars().all()
         assert len(stored) == 10 and not set(codes) & set(stored)  # only hashes are stored
-        assert await q.mfa.remaining_recovery_codes(s, user.id) == 10
+        assert await unused_codes(s, user.id) == 10
 
 
 async def test_enrollment_edge_cases(q, session_factory: Factory, clock) -> None:  # type: ignore[no-untyped-def]
@@ -266,7 +276,7 @@ async def test_recovery_code_works_once_and_is_forgiving_about_format(  # type: 
         messy = " " + codes[0].upper().replace("-", " ") + " "
         result = await q.mfa.complete_login(s, ticket=ticket, code=messy, ctx=HOME)
         assert result.status == "ok"
-        assert await q.mfa.remaining_recovery_codes(s, user.id) == 9
+        assert await unused_codes(s, user.id) == 9
         ticket2 = (await q.sessions.login(s, email=EMAIL, password=PW, ctx=HOME)).mfa_ticket
         with pytest.raises(InvalidCredentials):
             await q.mfa.complete_login(s, ticket=ticket2, code=codes[0], ctx=HOME)  # used
@@ -335,7 +345,7 @@ async def test_disable_needs_password_and_code_and_ends_other_sessions(  # type:
         await q.mfa.disable(s, principal, password=PW, code=code_at(secret, clock))
         row = await s.get(User, user.id)
         assert not row.mfa_enabled and row.mfa_secret_enc is None
-        assert await q.mfa.remaining_recovery_codes(s, user.id) == 0
+        assert await unused_codes(s, user.id) == 0
         await q.sessions.authenticate(s, tokens.access_token)  # this session stays
         with pytest.raises(InvalidToken):
             await q.sessions.authenticate(s, other.tokens.access_token)
