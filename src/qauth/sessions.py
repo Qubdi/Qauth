@@ -75,7 +75,7 @@ class Sessions:
         now = q.clock()
         email_norm = email.strip().lower()
         acct = q.keyed.hash(email_norm)
-        ip_hash = q.keyed.hash(ctx.ip or "unknown")
+        ip_hash = q.keyed.hash(ctx.ip_key)
         k_rate, k_pair, k_acct = (
             f"login:rate:{ip_hash}",
             f"login:ae:{acct}:{ip_hash}",
@@ -181,7 +181,7 @@ class Sessions:
         on): only now is the address trusted and the address-and-account failure count cleared. A
         password alone must not lift a lockout or mark an address as the owner's."""
         q = self.q
-        ip_hash = q.keyed.hash(ctx.ip or "unknown")
+        ip_hash = q.keyed.hash(ctx.ip_key)
         acct = q.keyed.hash(user.email.strip().lower())
         await q.stores.throttle.reset(session, f"login:ae:{acct}:{ip_hash}")
         await self._remember(session, user, ip_hash)

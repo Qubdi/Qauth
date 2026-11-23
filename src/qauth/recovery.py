@@ -172,7 +172,7 @@ class Recovery:
         if not await q.email.enabled(session):
             raise AuthError("not_available", status=404)
         now = q.clock()
-        ip_key = "forgot:" + q.keyed.hash(ctx.ip or "unknown")
+        ip_key = "forgot:" + q.keyed.hash(ctx.ip_key)
         if (
             await q.stores.throttle.hit(session, ip_key, window=cfg.login_window, now=now)
             > cfg.login_attempts

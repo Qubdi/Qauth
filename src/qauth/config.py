@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -118,3 +119,17 @@ class RequestContext:
     ip: str = ""
     user_agent: str = ""
     request_id: str = ""
+
+    @property
+    def ip_key(self) -> str:
+        """The address as a rate-limit key: an IPv6 client is keyed by its /64 (one customer owns
+        a whole /64, so per-address keys would be unlimited); no address at all shares one key."""
+        try:
+            address = ipaddress.ip_address(self.ip)
+        except ValueError:
+            return self.ip or "unknown"
+        if isinstance(address, ipaddress.IPv6Address):
+            if address.ipv4_mapped is not None:
+                return str(address.ipv4_mapped)
+            return str(ipaddress.ip_network((address, 64), strict=False))
+        return str(address)
