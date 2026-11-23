@@ -94,7 +94,7 @@ def test_secrets_can_come_from_files(tmp_path) -> None:  # type: ignore[no-untyp
     [
         ({"QAUTH_DATABASE_URL": "x"}, "QAUTH_SECRET_KEY"),
         ({"QAUTH_SECRET_KEY": SECRET}, "QAUTH_DATABASE_URL"),
-        ({**BASE, "QAUTH_SECRET_KEY": "short"}, "at least 16"),
+        ({**BASE, "QAUTH_SECRET_KEY": "short"}, "at least 32"),
         ({**BASE, "QAUTH_ACCESS_TTL": "ten minutes"}, "QAUTH_ACCESS_TTL: expected a number"),
         ({**BASE, "QAUTH_COOKIE_SECURE": "maybe"}, "QAUTH_COOKIE_SECURE: expected true or false"),
         ({**BASE, "QAUTH_SIGNUP_MODE": "anyone"}, "signup_mode"),

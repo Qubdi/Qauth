@@ -69,3 +69,15 @@ async def test_utc_datetime_roundtrip_and_naive_rejected() -> None:
         with pytest.raises(Exception, match="naive datetime"):
             await conn.execute(insert(t).values(at=datetime(2030, 1, 1)))
     await engine.dispose()
+
+
+def test_secrets_need_32_characters_and_public_url_must_be_an_https_origin() -> None:
+    with pytest.raises(ValueError, match="secret_key"):
+        QauthConfig(secret_key="x" * 31)
+    with pytest.raises(ValueError, match="introspection_secret"):
+        QauthConfig(secret_key=SECRET, introspection_secret="short")
+    for bad in ("app.example.com", "http://app.example.com", "https://u:p@a.example.com", "https://a.example.com/?x=1", "ftp://a.example.com", "https://"):
+        with pytest.raises(ValueError, match="public_url"):
+            QauthConfig(secret_key=SECRET, public_url=bad)
+    for good in ("https://app.example.com", "https://app.example.com/base", "http://localhost:8000"):
+        assert QauthConfig(secret_key=SECRET, public_url=good).public_url == good

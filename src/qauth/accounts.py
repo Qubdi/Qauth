@@ -8,6 +8,7 @@ is enforced by the HTTP layer and by products through `rbac.require`.
 from __future__ import annotations
 
 import re
+import unicodedata
 import uuid
 from datetime import timedelta
 from typing import TYPE_CHECKING
@@ -34,12 +35,12 @@ from .tokens import hash_token, new_opaque_token, tokens_equal
 if TYPE_CHECKING:
     from .app import Qauth
 
-_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_EMAIL = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")  # no list or header syntax
 INVITE_PREFIX = "qi_"
 
 
 def normalize_email(email: str) -> str:
-    value = email.strip().lower()
+    value = unicodedata.normalize("NFKC", email.strip()).lower()  # fullwidth and other lookalike forms
     if len(value) > 320 or "\x00" in value or not _EMAIL.match(value):
         raise AuthError("invalid_email", status=422)
     return value
@@ -213,6 +214,8 @@ class Accounts:
             reason = "used_up"
         elif inv.email is not None and inv.email != email:
             reason = "email_mismatch"
+        elif inv.email is not None and email_verified is False:
+            reason = "email_unverified"  # a bound invitation needs an email the IdP vouches for
         if reason is not None:
             self.q.audit.write(
                 session,

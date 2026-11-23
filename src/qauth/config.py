@@ -8,10 +8,27 @@ import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+def _check_public_url(url: str) -> None:
+    """Links in emails and the SSO callback are built from this: an https origin (plain http
+    only for a machine's own loopback address, for development)."""
+    parts = urlsplit(url)
+    try:
+        host = parts.hostname
+    except ValueError:
+        host = None
+    if parts.scheme not in {"http", "https"} or not host or parts.username or parts.password:
+        raise ValueError("public_url must be an origin such as https://app.example.com")
+    if parts.query or parts.fragment:
+        raise ValueError("public_url must not carry a query or a fragment")
+    if parts.scheme == "http" and host not in {"localhost", "127.0.0.1", "::1"}:
+        raise ValueError("public_url must use https (http is allowed only for localhost)")
 
 
 @dataclass
@@ -102,8 +119,12 @@ class QauthConfig:
     clock: Callable[[], datetime] = field(default=utcnow, repr=False)
 
     def __post_init__(self) -> None:
-        if len(self.secret_key) < 16:
-            raise ValueError("secret_key must be at least 16 characters")
+        if len(self.secret_key) < 32:
+            raise ValueError("secret_key must be at least 32 characters")
+        if self.introspection_secret is not None and len(self.introspection_secret) < 32:
+            raise ValueError("introspection_secret must be at least 32 characters")
+        if self.public_url is not None:
+            _check_public_url(self.public_url)
         if self.signup_mode not in {"invite_only", "open", "closed"}:
             raise ValueError("signup_mode must be 'invite_only', 'open' or 'closed'")
 
