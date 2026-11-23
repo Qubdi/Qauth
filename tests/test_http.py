@@ -44,6 +44,7 @@ async def test_config_is_public_and_responses_are_never_cached(web) -> None:  # 
     r = await web.get("/auth/config")
     assert r.status_code == 200 and r.json()["signup_mode"] == "invite_only"
     assert r.json()["sso"] == [] and r.json()["password_login"] is True
+    assert r.json()["password_min_length"] == 10  # the sign-up hint follows the configured minimum
     assert r.headers["cache-control"] == "no-store"
 
 

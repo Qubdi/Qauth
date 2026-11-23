@@ -9,7 +9,7 @@
   --text: light-dark(#14171f, #eceff6);
   --muted: light-dark(#566074, #a2acbd);
   --border: light-dark(#dde1ec, #2b3240);
-  --border-strong: light-dark(#bfc6d6, #424b5e);
+  --border-strong: light-dark(#80899f, #68738a);  /* 3:1 against the page and card colours (WCAG 1.4.11) */
   --accent: light-dark(#4338ca, #a5a9ff);
   --accent-hover: light-dark(#3730a3, #c0c3ff);
   --accent-soft: light-dark(#eceafd, #23264a);
@@ -32,7 +32,7 @@
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0; min-height: 100dvh; background: var(--bg); color: var(--text);
-  font: 15px/1.55 var(--font); -webkit-font-smoothing: antialiased;
+  font: .9375rem/1.55 var(--font);  /* 15px at the default size, and follows the reader's text size setting */ -webkit-font-smoothing: antialiased;
   background-image: radial-gradient(60rem 28rem at 50% -12rem, var(--accent-soft), transparent);
   background-repeat: no-repeat;
 }
@@ -40,6 +40,7 @@ body {
 a { color: var(--accent); text-underline-offset: 2px; }
 a:hover { color: var(--accent-hover); }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }  /* visually hidden, still read aloud */
 .skip { position: fixed; top: 0; left: -999px; }  /* fixed: never adds scrollable area (Firefox counted the hidden live region) */
 .skip:focus { left: 8px; top: 8px; background: var(--surface); padding: 8px 12px; z-index: 20; border-radius: var(--radius-sm); box-shadow: var(--shadow-lg); }
 
@@ -107,7 +108,7 @@ textarea { min-height: 88px; resize: vertical; }
 input:focus-visible, select:focus-visible, textarea:focus-visible {
   outline: none; box-shadow: none; border-color: color-mix(in srgb, var(--text) 60%, var(--border-strong));  /* no glow: just a darker edge, so keyboard users can still see where they are */
 }
-input::placeholder, textarea::placeholder { color: var(--muted); opacity: .8; }
+input::placeholder, textarea::placeholder { color: var(--muted); }
 input[type="checkbox"], input[type="radio"] { width: 1.05rem; height: 1.05rem; min-height: 0; padding: 0; margin-right: 8px; vertical-align: -3px; }
 label:has(> input[type="checkbox"]), label:has(> input[type="radio"]) { display: flex; align-items: center; font-weight: 500; margin: 8px 0; }
 fieldset { border: 1px solid var(--border); border-radius: var(--radius); margin: 14px 0; padding: 6px 14px 10px; background: var(--surface-2); }
@@ -404,7 +405,7 @@ select option, select optgroup { background: var(--surface); color: var(--text);
 .hero-panel .mark { width: 34px; height: 34px; border-radius: 10px; background: #fff url(/_ui/logo.svg) center / 84% no-repeat; box-shadow: 0 2px 10px rgb(0 0 0 / .25); }
 .hero-title { font-size: clamp(1.8rem, 3vw, 2.6rem); line-height: 1.15; font-weight: 700; letter-spacing: -.02em; margin: 0 0 24px; max-width: 16ch; }
 .hero-copy ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
-.hero-copy li { display: flex; align-items: center; gap: 12px; font-size: 1rem; opacity: .92; }
+.hero-copy li { display: flex; align-items: center; gap: 12px; font-size: 1rem; }
 .hero-copy .icon { flex: none; width: 22px; height: 22px; padding: 3px; border-radius: 50%; background: rgb(255 255 255 / .2); }
 .hero-main { display: grid; place-items: center; padding: 32px 24px; }
 .hero-box { width: 100%; max-width: 400px; }

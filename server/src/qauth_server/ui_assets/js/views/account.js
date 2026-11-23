@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, mount, field, message, fmt, avatar } from "../dom.js";
-import { api } from "../api.js";
+import { h, mount, field, message, fmt, avatar, actionsHead, copyButton, eventName } from "../dom.js";
+import { api, ApiError, prefix } from "../api.js";
+import { explain, policy } from "../strings.js";
 import { action, loadMe, navigate, state, stepUpDialog, withStepUp } from "../shell.js";
 import * as webauthn from "../webauthn.js";
 
@@ -24,7 +25,9 @@ export async function accountView({ match, query }) {
   const panels = { "": overview, security, "two-step": twoStep, sessions, tokens, history, data };
   if (query.get("notice") === "password") mount(box, message("error", "Choose a new password before you do anything else."));
   if (query.get("notice") === "mfa") mount(box, message("error", "Two-step verification is required. Set it up below."));
-  (panels[tab] || overview)(body, box, query);
+  // the panels fill the page when their data arrives; a failing request is shown, not left as a blank page
+  const panel = panels[tab] || overview;
+  (async () => { try { await panel(body, box, query); } catch (err) { mount(box, message("error", err instanceof ApiError ? explain(err) : "Could not load this page. Reload and try again.")); } })();
   const [title, lead] = PAGES[tab] || PAGES[""];
   return { title, lead, nodes: [box, body] };
 }
@@ -74,7 +77,7 @@ function security(body, box) {
         document.querySelector("form").reset();
       }) },
         field("current", "Current password", { type: "password", autocomplete: "current-password", required: true }),
-        field("new", "New password", { type: "password", autocomplete: "new-password", required: true }, "At least 10 characters."),
+        field("new", "New password", { type: "password", autocomplete: "new-password", required: true }, `At least ${policy.minLength} characters.`),
         field("again", "Repeat the new password", { type: "password", autocomplete: "new-password", required: true }),
         u.mfa_enabled ? field("pwcode", "Authenticator or recovery code", { autocomplete: "one-time-code" }) : null,
         h("p", {}, h("button", { class: "primary", type: "submit" }, "Change password")))),
@@ -86,13 +89,13 @@ function twoStep(body, box, query) {
   const mfaBox = h("div", {});
   const keyBox = h("div", {});
   const next = query?.get("next") || "";
-  const back = next.startsWith("/auth/oidc/authorize?")
+  const back = next.startsWith(`${prefix}/oidc/authorize?`)
     ? h("div", { class: "card tone" }, h("p", {}, "Once two-step verification is on, carry on to the app you were signing in to."),
         h("a", { class: "button primary", href: next }, "Continue to the app"))  // a full page load: it is a server address
     : null;
   const me = state.me;
   const raise = me.aal < 2 && me.aal_possible === 2;
-  const toApp = next.startsWith("/auth/oidc/authorize?");
+  const toApp = next.startsWith(`${prefix}/oidc/authorize?`);
   const level = me.aal_possible === 2 ? h("div", { class: "card" }, h("h2", {}, "This sign-in"),
     h("p", {}, h("span", { class: `badge ${me.aal >= 2 ? "ok" : "warn"}` }, `Level ${me.aal >= 2 ? 2 : 1}`), " ",
       me.aal >= 2 ? "You proved two factors when you signed in." : "You signed in with one factor (for example single sign-on)."),
@@ -113,7 +116,7 @@ function twoStep(body, box, query) {
 /** One authenticator per project: its own QR code, its own codes. Used inside the project. */
 export function projectAuthenticator(p, { next = "", redraw }) {
   const focus = p.client_id;
-  const toApp = next.startsWith("/auth/oidc/authorize?");
+  const toApp = next.startsWith(`${prefix}/oidc/authorize?`);
   {
     const cid = p.client_id;
     const setup = h("div", {});
@@ -141,12 +144,12 @@ export function projectAuthenticator(p, { next = "", redraw }) {
         await api(`/projects/${cid}/mfa/verify`, { method: "POST", body: { code: document.getElementById(`pv-${cid}`).value.trim() } });
         if (focus === cid && toApp) { location.assign(next); return; }
         mount(msg, message("ok", `Confirmed for this sign-in. ${p.name} will let you in.`));
-      }) }, field(`pv-${cid}`, "Code for this project", { autocomplete: "one-time-code", required: true }),
+      }, { ctx: "mfa" }) }, field(`pv-${cid}`, "Code for this project", { autocomplete: "one-time-code", required: true }),
         h("div", {}, h("button", { class: "primary", type: "submit" }, focus === cid && toApp ? "Confirm and continue" : "Confirm for this sign-in"))),
         h("p", {}, h("button", { type: "button", class: "danger", onclick: () => mount(setup, h("form", { onsubmit: action(msg, async () => {
           await withStepUp(() => api(`/projects/${cid}/mfa/disable`, { method: "POST", body: { code: document.getElementById(`po-${cid}`).value.trim() } }));
           redraw();
-        }) }, field(`po-${cid}`, "A current code (or recovery code) for this project", { autocomplete: "one-time-code", required: true }),
+        }, { ctx: "mfa" }) }, field(`po-${cid}`, "A current code (or recovery code) for this project", { autocomplete: "one-time-code", required: true }),
         h("p", {}, h("button", { class: "danger", type: "submit" }, "Turn it off for this project")))) }, "Turn off")));
     }
     return h("div", { class: `card${focus === cid ? " tone" : ""}`, id: `project-${cid}` },
@@ -198,7 +201,7 @@ function drawMfa(box) {
       u.mfa_enabled ? h("button", { type: "button", onclick: () => mount(setup, h("form", { onsubmit: action(out, async () => {
         const r = await api("/mfa/recovery-codes", { method: "POST", body: { code: v("rc-code").trim() } });
         mount(setup, recoveryCodes(r.recovery_codes));
-      }) }, field("rc-code", "Current code", { autocomplete: "one-time-code", required: true }), h("p", {}, h("button", { type: "submit" }, "Make new recovery codes")))) }, "New recovery codes") : null,
+      }, { ctx: "mfa" }) }, field("rc-code", "Current code", { autocomplete: "one-time-code", required: true }), h("p", {}, h("button", { type: "submit" }, "Make new recovery codes")))) }, "New recovery codes") : null,
       u.mfa_enabled ? h("button", { type: "button", class: "danger", onclick: () => mount(setup, h("form", { onsubmit: action(out, async () => {
         await api("/mfa/disable", { method: "POST", body: { password: v("off-pw"), code: v("off-code").trim() } });
         await loadMe(); mount(out, message("ok", "Two-step verification is off.")); drawMfa(box);
@@ -214,7 +217,7 @@ async function drawKeys(box) {
       await withStepUp(() => api(`/webauthn/${k.id}`, { method: "DELETE" })); await loadMe(); drawKeys(box);
     }) }, "Remove"))));
   mount(box, out,
-    list.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", { class: "hide-sm" }, "Added"), h("th", {}, "Last used"), h("th", {}, ""))), h("tbody", {}, rows))) : h("p", {}, "No security keys yet."),
+    list.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", { class: "hide-sm" }, "Added"), h("th", {}, "Last used"), actionsHead())), h("tbody", {}, rows))) : h("p", {}, "No security keys yet."),
     webauthn.supported() ? h("form", { onsubmit: action(out, async () => {
       const result = await withStepUp(async () => {
         const { options, state: st } = await api("/webauthn/register-options", { method: "POST" });
@@ -230,10 +233,10 @@ async function drawKeys(box) {
 async function sessions(body, box) {
   const rows = await api("/sessions");
   mount(body, h("div", { class: "card" },
-    h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Device"), h("th", { class: "hide-sm" }, "Address"), h("th", {}, "Last active"), h("th", {}, ""))),
+    h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Device"), h("th", { class: "hide-sm" }, "Address"), h("th", {}, "Last active"), actionsHead())),
       h("tbody", {}, rows.map((s) => h("tr", {}, h("td", {}, (s.user_agent || "Unknown device").slice(0, 80), " ", s.current ? h("span", { class: "badge" }, "this device") : null),
         h("td", { class: "hide-sm" }, s.ip), h("td", {}, fmt(s.last_seen_at)),
-        h("td", {}, s.current ? null : h("button", { type: "button", onclick: action(box, async () => { await api(`/sessions/${s.id}`, { method: "DELETE" }); sessions(body, box); }) }, "Sign out"))))))),
+        h("td", {}, s.current ? null : h("button", { type: "button", onclick: action(box, async () => { await api(`/sessions/${s.id}`, { method: "DELETE" }); await sessions(body, box); }) }, "Sign out"))))))),
     h("p", {}, h("button", { type: "button", class: "danger", onclick: action(box, async () => { await api("/logout-all", { method: "POST" }); navigate("/login"); }) }, "Sign out everywhere"))));
 }
 
@@ -242,15 +245,17 @@ async function tokens(body, box) {
   const out = h("div", {});
   mount(body, out, h("div", { class: "card" },
     h("h2", {}, "Your API tokens"),
-    list.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Scopes"), h("th", { class: "hide-sm" }, "Expires"), h("th", {}, ""))),
+    list.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Scopes"), h("th", { class: "hide-sm" }, "Expires"), actionsHead())),
       h("tbody", {}, list.map((t) => h("tr", {}, h("td", {}, t.name, " ", h("span", { class: "mono" }, `${t.prefix}…`)), h("td", { class: "mono" }, t.scopes.join(", ")), h("td", { class: "hide-sm" }, fmt(t.expires_at)),
-        h("td", {}, h("button", { type: "button", class: "danger", onclick: action(box, async () => { await api(`/api-tokens/${t.id}`, { method: "DELETE" }); tokens(body, box); }) }, "Revoke"))))))) : h("p", {}, "None yet."),
+        h("td", {}, h("button", { type: "button", class: "danger", onclick: action(box, async () => { await api(`/api-tokens/${t.id}`, { method: "DELETE" }); await tokens(body, box); }) }, "Revoke"))))))) : h("p", {}, "None yet."),
     h("h2", {}, "Create a token"),
     h("form", { onsubmit: action(out, async () => {
       const scopes = v("scopes").split(",").map((s) => s.trim()).filter(Boolean);
       const t = await api("/api-tokens", { method: "POST", body: { name: v("tname"), scopes, expires_in_days: Number(v("days")) || 365 } });
       await tokens(body, box);
-      document.querySelector("main").prepend(h("div", { class: "msg ok" }, h("p", {}, h("strong", {}, "Copy this token now. It is shown only once.")), h("p", { class: "secret mono" }, t.token)));
+      const shown = h("div", { class: "msg ok", role: "status", tabindex: "-1" }, h("p", {}, h("strong", {}, "Copy this token now. It is shown only once.")), h("p", { class: "secret mono" }, t.token), copyButton(t.token, "API token"));
+      document.querySelector("main").prepend(shown);
+      shown.focus();
     }) },
       field("tname", "Name", { required: true, placeholder: "CI" }),
       field("scopes", "Permissions (comma separated)", { required: true, placeholder: "qauth.audit.read" }, "Use * for everything you may do."),
@@ -264,7 +269,7 @@ async function history(body) {
   const more = h("p", {});
   async function load(before) {
     const page = await api(`/me/history${before ? `?before_id=${before}` : ""}`);
-    page.items.forEach((r) => table.append(h("tr", {}, h("td", {}, fmt(r.occurred_at)), h("td", {}, r.event, r.outcome === "failure" ? " (failed)" : ""), h("td", { class: "hide-sm" }, r.ip))));
+    page.items.forEach((r) => table.append(h("tr", {}, h("td", {}, fmt(r.occurred_at)), h("td", {}, eventName(r.event), r.outcome === "failure" ? " (failed)" : ""), h("td", { class: "hide-sm" }, r.ip))));
     rows.push(...page.items);
     mount(more, page.next_before_id ? h("button", { type: "button", onclick: () => load(page.next_before_id) }, "Show older") : null);
   }

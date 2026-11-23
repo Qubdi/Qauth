@@ -355,6 +355,7 @@ class AuthKit:
                 mfa_required_for_admins=cfg.mfa_admins_required,
                 email=email,
                 password_reset=email,
+                password_min_length=cfg.password_min_length,
                 impersonation=cfg.impersonation_enabled,
                 oidc_provider=cfg.oidc_provider_enabled,
                 project=project_name,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, mount, field, message, fmt } from "../dom.js";
+import { h, mount, field, message, fmt, actionsHead } from "../dom.js";
 import { api, setToken } from "../api.js";
 import { action, loadMe, navigate, state, withStepUp } from "../shell.js";
 
@@ -34,7 +34,7 @@ export async function userDetail(body, box, id) {
         p.two_step ? h("span", { class: "badge ok" }, "authenticator on") : null))) : h("p", { class: "empty" }, "Not part of any project.")),
 
     h("div", { class: "card" }, h("h2", {}, "Roles"),
-      assignments.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Role"), h("th", {}, "Where"), h("th", {}, ""))),
+      assignments.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Role"), h("th", {}, "Where"), actionsHead())),
         h("tbody", {}, assignments.map((a) => h("tr", {}, h("td", {}, a.role), h("td", {}, a.scope_type === "instance" ? "everywhere" : `${a.scope_type} ${a.scope_id}`),
           h("td", {}, h("button", { type: "button", class: "danger", onclick: action(out, async () => { await api("/admin/roles/assignments", { method: "DELETE", body: a }); reload(); }) }, "Remove"))))))) : h("p", {}, "No roles."),
       h("form", { onsubmit: action(out, async () => {
