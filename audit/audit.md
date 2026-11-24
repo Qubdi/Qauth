@@ -1,18 +1,18 @@
 # Qauth — Audit
 
-**rev** 4 · **date** 2026-11-23
+**rev** 5 · **date** 2026-11-24
 **method** static analysis · whole-tree read by 10 reviewers (pass 2 re-verified pass 1) · stdlib AST dead-code scan · no secret read · ruff, pytest, vitest, tsc, npm audit and live DB checks not run (tools absent, no throwaway Postgres)
 **scope** whole repo except `node_modules/`, `.claude/`, generated files
 
 | Lens | Open | Crit | High | Fixed | Accepted |
 |------|-----:|-----:|-----:|------:|---------:|
-| Security & secrets | 33 | 0 | 2 | 72 | 4 |
-| Repository | 5 | 0 | 0 | 19 | 0 |
-| Server | 3 | 0 | 0 | 31 | 0 |
-| Database | 11 | 0 | 0 | 11 | 3 |
-| Client | 1 | 0 | 0 | 36 | 1 |
+| Security & secrets | 3 | 0 | 2 | 102 | 4 |
+| Repository | 0 | 0 | 0 | 24 | 0 |
+| Server | 0 | 0 | 0 | 34 | 0 |
+| Database | 0 | 0 | 0 | 22 | 3 |
+| Client | 0 | 0 | 0 | 37 | 1 |
 | Dead code | 0 | 0 | 0 | 12 | 0 |
-| **Total** | 53 | 0 | 2 | 181 | 8 |
+| **Total** | 3 | 0 | 2 | 231 | 8 |
 
 ## Act first
 
@@ -28,78 +28,28 @@
 | ID | Sev | Finding | Where | Fix |
 |----|-----|---------|-------|-----|
 | SEC-001 | High | SSO links by email to unverified self-registered account; attacker password survives | `src/qauth/signup.py:135`, `src/qauth/sso.py:609` | Refuse SSO link when account email is unverified; clear its password |
-| SEC-002 | Med | SSO discovery token and JWKS URLs fetched without public-host check | `src/qauth/sso.py:297`, `src/qauth/sso.py:298` | Run ensure_public_host on every discovery-derived URL |
-| SEC-003 | Med | SMTP host and port unrestricted; project settings writers probe network, errors echoed | `src/qauth/email.py:153`, `src/qauth/fastapi/admin.py:473` | Apply ensure_public_host to SMTP host; restrict ports |
-| SEC-004 | Med | Introspection uses one shared secret and returns roles of every project | `src/qauth/introspection.py:64` | Use per-project secrets; filter roles to caller's project |
-| SEC-005 | Med | SSO step-up marks the latest-seen session, not the one that began it | `src/qauth/sso.py:692` | Carry session id in state cookie and match it |
-| SEC-006 | Med | Step-up accepts iat when IdP omits auth_time, so prompt=login is not enforced | `src/qauth/sso.py:674` | Require auth_time claim for step-up |
-| SEC-007 | Med | Project user.manage holder can strip any project admin, itself included | `src/qauth/fastapi/admin.py:445`, `src/qauth/fastapi/admin.py:456` | Apply target_of admin guard on member routes |
-| SEC-008 | Med | audit.read holder can export full user list with emails and admin flag | `src/qauth/fastapi/admin.py:343`, `src/qauth/reports.py:387` | Require user.manage for the people export |
-| SEC-009 | Med | User-data, report CSV and audit exports write no audit row | `src/qauth/fastapi/admin.py:229`, `src/qauth/privacy.py:44` | Write an audit row for every export |
-| SEC-010 | Med | Erasure leaves email in outbox and invitations, and user id in redemptions | `src/qauth/privacy.py:201`, `src/qauth/models.py:105` | Delete or pseudonymise those rows on erasure |
-| SEC-011 | Med | MFA enroll and confirm need no step-up; stolen session replaces recovery codes | `src/qauth/mfa.py:62`, `src/qauth/mfa.py:78` | Require stepup.require in both enrollment calls |
-| SEC-012 | Med | API tokens may never expire and need no step-up | `src/qauth/apitokens.py:62`, `src/qauth/apitokens.py:85` | Require step-up; cap expiry |
-| SEC-013 | Med | Recovery codes are 48-bit and stored as unsalted SHA-256 | `src/qauth/mfa.py:48`, `src/qauth/mfa.py:52` | Use 80-bit codes hashed with keyed HMAC |
-| SEC-014 | Med | Password check in mfa.disable and email change is unthrottled | `src/qauth/mfa.py:353`, `src/qauth/recovery.py:316` | Apply pwchange throttle pattern from credentials.py |
-| SEC-015 | Med | Impersonation session ignores admin's later disable, demotion or session revocation | `src/qauth/sessions.py:411` | Check impersonator is active admin with live session |
-| SEC-016 | Med | Unknown emails never lock; Retry-After reveals which accounts exist | `src/qauth/sessions.py:112` | Count failures for unknown emails on keyed hash |
-| SEC-017 | Med | Open-signup role not rechecked at register; later-widened role reaches anonymous users | `src/qauth/signup.py:61`, `src/qauth/signup.py:142` | Call _check_role inside register |
-| SEC-018 | Med | Two admins demoting each other concurrently can leave zero active admins | `src/qauth/accounts.py:420` | Lock all admin rows before counting |
-| SEC-019 | Med | No body size cap; every JSON route buffers whole body before max_length checks | `src/qauth/fastapi/kit.py:537`, `src/qauth/fastapi/kit.py:627` | Add body-size middleware; cap these reads |
 | SEC-054 | High | settings.manage holder can add rogue IdP; email link logs in as any admin | `src/qauth/fastapi/admin.py:722`, `src/qauth/sso.py:609` | Limit SSO provider writes to instance admins; never email-link admins |
-| SEC-055 | Med | Bootstrap open to first anonymous caller when setup_token unset | `src/qauth/accounts.py:79`, `src/qauth/config.py:25` | Refuse bootstrap without setup_token |
-| SEC-056 | Med | Emailed bound invite also returns token to creator; redeemer gets verified email | `src/qauth/accounts.py:223`, `src/qauth/fastapi/admin.py:567` | Withhold token when emailed; verify only via mailbox |
-| SEC-057 | Med | Signup domain allow-list and role granted without proof of mailbox | `src/qauth/signup.py:131` | Grant role only after email verification |
-| SEC-058 | Med | user.manage can reset password or MFA of role-holding admins | `src/qauth/fastapi/admin.py:93` | Refuse targets holding more permissions than manager |
-| SEC-059 | Med | Admin-owned narrow-scope token can grant owner or wildcard roles | `src/qauth/authz.py:342` | Intersect granter patterns with token scopes |
-| SEC-060 | Med | Role assign, create, update and delete need no step-up | `src/qauth/fastapi/admin.py:800` | Require step-up on all role mutations |
-| SEC-061 | Med | Invitation make_admin needs no step-up and works from scoped tokens | `src/qauth/fastapi/kit.py:993` | Require step-up and user session for make_admin |
-| SEC-062 | Med | Actions while impersonating audited as target; impersonator absent | `src/qauth/fastapi/admin.py:83` | Put impersonator_id in Actor and details |
-| SEC-063 | Med | Self-erasure writes audit row re-adding user id, email and IP | `src/qauth/privacy.py:164` | Write erasure row with pseudonym and blank context |
-| SEC-064 | Med | Docs claim insert-only audit role; code updates and deletes audit rows | `src/qauth/audit.py:281`, `src/qauth/privacy.py:217` | Split maintenance role; correct docs |
-| SEC-065 | Med | Redis flush loses code, ticket and TOTP marks, enabling replay | `src/qauth/stores/redis_store.py:121` | Claim in Postgres or mirror mark there |
-| SEC-066 | Med | Redis fallback ignores Redis locks in outage and DB locks after | `src/qauth/stores/redis_store.py:217` | Check both stores while fallback is active |
-| SEC-067 | Med | Oversize audit details replaced wholesale, blanking identifier evidence | `src/qauth/audit.py:194` | Truncate per value; keep identifier_hash |
+| SEC-064 | Med | Docs claimed an insert-only audit role (docs corrected); a separate maintenance DB role is still not built | `src/qauth/audit.py:281`, `src/qauth/privacy.py:217` | Split maintenance role in the library |
 
 ### Repository
 
 | ID | Sev | Finding | Where | Fix |
 |----|-----|---------|-------|-----|
-| REPO-001 | Med | CI has no dependency audit, secret scan, SAST or image scan | `.github/workflows/ci.yml:35` | Add pip-audit, npm audit, gitleaks, trivy jobs |
-| REPO-002 | Med | Release publish action pinned to mutable branch ref; other actions to tags | `.github/workflows/release.yml:35` | Pin all actions to full commit SHAs |
-| REPO-014 | Med | workflow_dispatch with dry_run false publishes from any branch, skipping tag check | `.github/workflows/release.yml:17` | Require tag ref for publish steps |
-| REPO-015 | Med | npm publish uses long-lived NPM_TOKEN without protected environment | `.github/workflows/release.yml:82` | Add environment; use trusted publishing |
-| REPO-019 | Med | Compose passes seven env vars; UI tells operators to set others | `docker-compose.yml:14` | Add env_file or pass optional variables |
 
 ### Server
 
 | ID | Sev | Finding | Where | Fix |
 |----|-----|---------|-------|-----|
-| SRV-013 | Med | Outbox rows without mailer block head of queue | `src/qauth/email.py:309` | Bump next_attempt_at or filter by configured projects |
-| SRV-014 | Med | SMTP sends inside one transaction holding row locks; crash resends mail | `src/qauth/email.py:274` | Mark sending and commit per message |
-| SRV-015 | Med | Sink cursor id > last_id skips events from late-committing transactions | `src/qauth/sinks.py:328` | Lag the cursor or order by commit |
 
 ### Database
 
 | ID | Sev | Finding | Where | Fix |
 |----|-----|---------|-------|-----|
-| DB-001 | Med | Migration run takes no advisory lock; replicas race alembic at boot | `src/qauth/migrations/__init__.py:30` | Take pg_advisory_lock around upgrade |
-| DB-002 | Med | auto_migrate defaults true on every replica | `server/src/qauth_server/settings.py:93` | Default false; run qauth migrate at deploy |
-| DB-003 | Med | Maintenance never purges expired or revoked auth sessions | `src/qauth/maintenance.py:19` | Delete AuthSession past retention |
-| DB-004 | Med | Maintenance skips EmailToken, Invitation and ApiToken expiry cleanup | `src/qauth/maintenance.py:19` | Delete expired tokens and old invitations |
-| DB-005 | Med | Reports _sign_ins loads every audit row with JSON into memory | `src/qauth/reports.py:110` | Aggregate with GROUP BY in SQL |
-| DB-006 | Med | Reports _apps and project member list have no LIMIT | `src/qauth/reports.py:211`, `src/qauth/projects.py:355` | Paginate or cap rows |
-| DB-007 | Med | Engine has no pool size, overflow, recycle or timeouts | `server/src/qauth_server/app.py:25` | Add pool settings and connect timeout |
-| DB-008 | Med | Redis client has no socket or connect timeout | `src/qauth/stores/factory.py:47` | Set socket_timeout and socket_connect_timeout |
-| DB-009 | Med | ProjectMember lookup by client_id has no index | `src/qauth/models.py:404` | Add index on client_id |
-| DB-010 | Med | ProjectMfa filtered by client_id without index | `src/qauth/models.py:409` | Add index on client_id |
-| DB-022 | Med | No guarantee of one active signing key; two active rows possible | `src/qauth/models.py:234` | Add partial unique index WHERE active |
 
 ### Client
 
 | ID | Sev | Finding | Where | Fix |
 |----|-----|---------|-------|-----|
-| CLI-020 | Med | Verifier cacheSeconds unclamped; contract caps key cache at ten minutes | `clients/typescript/src/verifier.ts:38` | Clamp cacheSeconds to 600 |
 
 ### Dead code
 
@@ -295,6 +245,56 @@
 | DEAD-016 | DEAD | models docstring cites nonexistent qauth.create_all |
 
 ---
+| SEC-002 | SEC | SSO discovery token and JWKS URLs fetched without public-host check |
+| SEC-003 | SEC | SMTP host and port unrestricted; project settings writers probe network, errors echoed |
+| SEC-004 | SEC | Introspection uses one shared secret and returns roles of every project |
+| SEC-005 | SEC | SSO step-up marks the latest-seen session, not the one that began it |
+| SEC-006 | SEC | Step-up accepts iat when IdP omits auth_time, so prompt=login is not enforced |
+| SEC-007 | SEC | Project user.manage holder can strip any project admin, itself included |
+| SEC-008 | SEC | audit.read holder can export full user list with emails and admin flag |
+| SEC-009 | SEC | User-data, report CSV and audit exports write no audit row |
+| SEC-010 | SEC | Erasure leaves email in outbox and invitations, and user id in redemptions |
+| SEC-011 | SEC | MFA enroll and confirm need no step-up; stolen session replaces recovery codes |
+| SEC-012 | SEC | API tokens may never expire and need no step-up |
+| SEC-013 | SEC | Recovery codes are 48-bit and stored as unsalted SHA-256 |
+| SEC-014 | SEC | Password check in mfa.disable and email change is unthrottled |
+| SEC-015 | SEC | Impersonation session ignores admin's later disable, demotion or session revocation |
+| SEC-016 | SEC | Unknown emails never lock; Retry-After reveals which accounts exist |
+| SEC-017 | SEC | Open-signup role not rechecked at register; later-widened role reaches anonymous users |
+| SEC-018 | SEC | Two admins demoting each other concurrently can leave zero active admins |
+| SEC-019 | SEC | No body size cap; every JSON route buffers whole body before max_length checks |
+| SEC-055 | SEC | Bootstrap open to first anonymous caller when setup_token unset |
+| SEC-056 | SEC | Emailed bound invite also returns token to creator; redeemer gets verified email |
+| SEC-057 | SEC | Signup domain allow-list and role granted without proof of mailbox |
+| SEC-058 | SEC | user.manage can reset password or MFA of role-holding admins |
+| SEC-059 | SEC | Admin-owned narrow-scope token can grant owner or wildcard roles |
+| SEC-060 | SEC | Role assign, create, update and delete need no step-up |
+| SEC-061 | SEC | Invitation make_admin needs no step-up and works from scoped tokens |
+| SEC-062 | SEC | Actions while impersonating audited as target; impersonator absent |
+| SEC-063 | SEC | Self-erasure writes audit row re-adding user id, email and IP |
+| SEC-065 | SEC | Redis flush loses code, ticket and TOTP marks, enabling replay |
+| SEC-066 | SEC | Redis fallback ignores Redis locks in outage and DB locks after |
+| SEC-067 | SEC | Oversize audit details replaced wholesale, blanking identifier evidence |
+| REPO-001 | REPO | CI has no dependency audit, secret scan, SAST or image scan |
+| REPO-002 | REPO | Release publish action pinned to mutable branch ref; other actions to tags |
+| REPO-014 | REPO | workflow_dispatch with dry_run false publishes from any branch, skipping tag check |
+| REPO-015 | REPO | npm publish uses long-lived NPM_TOKEN without protected environment |
+| REPO-019 | REPO | Compose passes seven env vars; UI tells operators to set others |
+| SRV-013 | SRV | Outbox rows without mailer block head of queue |
+| SRV-014 | SRV | SMTP sends inside one transaction holding row locks; crash resends mail |
+| SRV-015 | SRV | Sink cursor id > last_id skips events from late-committing transactions |
+| DB-001 | DB | Migration run takes no advisory lock; replicas race alembic at boot |
+| DB-002 | DB | auto_migrate defaults true on every replica |
+| DB-003 | DB | Maintenance never purges expired or revoked auth sessions |
+| DB-004 | DB | Maintenance skips EmailToken, Invitation and ApiToken expiry cleanup |
+| DB-005 | DB | Reports _sign_ins loads every audit row with JSON into memory |
+| DB-006 | DB | Reports _apps and project member list have no LIMIT |
+| DB-007 | DB | Engine has no pool size, overflow, recycle or timeouts |
+| DB-008 | DB | Redis client has no socket or connect timeout |
+| DB-009 | DB | ProjectMember lookup by client_id has no index |
+| DB-010 | DB | ProjectMfa filtered by client_id without index |
+| DB-022 | DB | No guarantee of one active signing key; two active rows possible |
+| CLI-020 | CLI | Verifier cacheSeconds unclamped; contract caps key cache at ten minutes |
 
 ## Accepted
 
@@ -328,6 +328,7 @@
 
 | Rev | Date | Change |
 |-----|------|--------|
+| 5 | 2026-11-24 | every open Medium fixed except SEC-064 (partly: docs corrected, maintenance DB role not built); High findings SEC-001 and SEC-054 untouched |
 | 4 | 2026-11-23 | every remaining Low fixed except CLI-012 (accepted); 181 fixed in total; High and Med untouched |
 | 3 | 2026-11-23 | 160 fixed (Low findings), 5 accepted, 3 dropped, 12 partly fixed; High and Med untouched |
 | 2 | 2026-11-23 | 116 new, 0 fixed, 3 dropped, 2 accepted; wording and anchors corrected |
