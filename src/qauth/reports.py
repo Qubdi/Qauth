@@ -31,6 +31,8 @@ from .models import (
     User,
 )
 
+APPS_LIMIT = 200  # the most applications one report lists, busiest first
+
 if TYPE_CHECKING:
     from .app import Qauth
 
@@ -110,25 +112,38 @@ class ReportService:
     async def _sign_ins(
         self, session: AsyncSession, since: Any, days: int, now: Any
     ) -> dict[str, Any]:
+        # counted in SQL: one row per (day, event, method), however many sign-ins there were
+        if session.get_bind().dialect.name == "postgresql":
+            day_expr = func.to_char(func.timezone("UTC", AuditLog.occurred_at), "YYYY-MM-DD")
+        else:
+            day_expr = func.strftime("%Y-%m-%d", AuditLog.occurred_at)
+        # labelled, so GROUP BY names the output column instead of repeating the expression
+        # (with bound parameters Postgres would not see the two as the same)
+        day_col = day_expr.label("day")
+        method_col = func.coalesce(AuditLog.details["method"].as_string(), "password").label(
+            "method"
+        )
         rows = (
             await session.execute(
-                select(AuditLog.occurred_at, AuditLog.event, AuditLog.details).where(
+                select(day_col, AuditLog.event, method_col, func.count())
+                .where(
                     AuditLog.occurred_at >= since,
                     AuditLog.event.in_((Events.SIGN_IN, Events.SIGN_IN_FAILED)),
                 )
+                .group_by(day_col, AuditLog.event, method_col)
             )
         ).all()
         per_day: dict[str, list[int]] = {}
         for offset in range(days + 1):
             per_day[(since + timedelta(days=offset)).date().isoformat()] = [0, 0]
         methods: Counter[str] = Counter()
-        for when, event, details in rows:
-            day = per_day.setdefault(when.date().isoformat(), [0, 0])
+        for when, event, method, n in rows:
+            day = per_day.setdefault(str(when), [0, 0])
             if event == Events.SIGN_IN:
-                day[0] += 1
-                methods[str((details or {}).get("method", "password")).split(":")[0]] += 1
+                day[0] += int(n)
+                methods[str(method).split(":")[0]] += int(n)
             else:
-                day[1] += 1
+                day[1] += int(n)
         ok = sum(d[0] for d in per_day.values())
         failed = sum(d[1] for d in per_day.values())
         lockouts = (
@@ -208,7 +223,15 @@ class ReportService:
         }
 
     async def _apps(self, session: AsyncSession, since: Any) -> list[dict[str, Any]]:
-        names = dict((await session.execute(select(OidcClient.client_id, OidcClient.name))).all())
+        names = dict(
+            (
+                await session.execute(
+                    select(OidcClient.client_id, OidcClient.name)
+                    .order_by(OidcClient.client_id)
+                    .limit(APPS_LIMIT)
+                )
+            ).all()
+        )
         issued = dict(
             (
                 await session.execute(
@@ -240,7 +263,8 @@ class ReportService:
             }
             for cid in sorted({*names, *issued})
         ]
-        return sorted(out, key=lambda a: (-a["sign_ins"], a["name"].lower()))
+        out.sort(key=lambda a: (-a["sign_ins"], a["name"].lower()))
+        return out[:APPS_LIMIT]
 
     async def _roles(self, session: AsyncSession) -> list[dict[str, Any]]:
         rows = (

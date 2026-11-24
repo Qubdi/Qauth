@@ -46,6 +46,7 @@ services:
       QAUTH_SETUP_TOKEN: ${LOAD_SETUP_TOKEN:?run this through run.sh}
       QAUTH_PUBLIC_URL: http://localhost:8080
       QAUTH_COOKIE_SECURE: "false"
+      QAUTH_AUTO_MIGRATE: "true"
       QAUTH_REFRESH_IN_BODY: "true"
       QAUTH_LOG_LEVEL: warning
       QAUTH_REDIS_URL: ${LOAD_REDIS_URL:-}

@@ -10,13 +10,26 @@ def load(**extra: str) -> Settings:
     return Settings.from_env({**BASE, **extra})
 
 
+def test_database_pool_settings_apply_to_postgres_only() -> None:
+    from qauth_server.app import engine_options
+
+    s = load(QAUTH_DB_POOL_SIZE="3", QAUTH_DB_MAX_OVERFLOW="0", QAUTH_DB_CONNECT_TIMEOUT="4")
+    options = engine_options(s)
+    assert options["pool_size"] == 3 and options["max_overflow"] == 0
+    assert options["connect_args"] == {"timeout": 4} and options["pool_recycle"] == 1800
+    s.database_url = "sqlite+aiosqlite:///x.db"
+    assert engine_options(s) == {"pool_pre_ping": True}
+    with pytest.raises(SettingsError, match="QAUTH_DB_POOL_SIZE"):
+        load(QAUTH_DB_POOL_SIZE="0")
+
+
 def test_minimal_environment_uses_safe_defaults() -> None:
     s = load()
     assert s.config.secret_key == SECRET and s.config.signup_mode == "invite_only"
     assert s.database_url.startswith("postgresql+asyncpg://")
     assert (s.cookie_secure, s.auto_migrate, s.background, s.ui, s.port, s.prefix) == (
         True,
-        True,
+        False,  # migrations run at deploy (`qauth migrate`), not on every replica's start
         True,
         True,
         8080,

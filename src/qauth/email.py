@@ -35,6 +35,7 @@ SECURITY_MODES = ("starttls", "ssl", "none")
 # A project's own SMTP server may only be on a mail port: the settings are written by project
 # admins, and any port would turn "send a test mail" into a way to probe the network.
 PROJECT_SMTP_PORTS = frozenset({25, 465, 587, 2525})
+NO_MAILER_RETRY = timedelta(minutes=5)  # how soon a message with no mailer is looked at again
 PENDING_TTL = timedelta(days=2)  # an unsent message (a reset link, say) is dropped after this
 
 
@@ -329,24 +330,19 @@ class EmailService:
         )
 
     async def process(self, session: AsyncSession, limit: int = 20) -> tuple[int, int]:
-        """Send due messages. Returns (sent, failed this pass). Failures back off and retry."""
-        cfg, now = self.q.config, self.q.clock()
-        rows = (
-            (
-                await session.execute(
-                    select(OutboxMessage)
-                    .where(OutboxMessage.status == "pending", OutboxMessage.next_attempt_at <= now)
-                    .order_by(OutboxMessage.created_at)
-                    .limit(limit)
-                    .with_for_update(skip_locked=True)
-                )
-            )
-            .scalars()
-            .all()
+        """Send due messages. Returns (sent, failed this pass). Failures back off and retry.
+
+        Each message is claimed (marked "sending") and committed before the mailer is called, so
+        no row lock is held while a slow SMTP server answers, and a crash can leave at most the
+        one message in flight (it is queued again after `outbox_send_timeout`)."""
+        cfg = self.q.config
+        now = self.q.clock()
+        await session.execute(
+            update(OutboxMessage)
+            .where(OutboxMessage.status == "sending", OutboxMessage.next_attempt_at <= now)
+            .values(status="pending")
         )
-        if not rows:
-            await session.commit()
-            return 0, 0
+        await session.commit()
         sent = failed = 0
         mailers: dict[str | None, Mailer | None] = {}
 
@@ -367,30 +363,60 @@ class EmailService:
                     mailers[project] = None
             return mailers[project]
 
-        for row in rows:
+        for _ in range(limit):
+            now = self.q.clock()
+            row = (
+                await session.execute(
+                    select(OutboxMessage)
+                    .where(OutboxMessage.status == "pending", OutboxMessage.next_attempt_at <= now)
+                    .order_by(OutboxMessage.next_attempt_at, OutboxMessage.created_at)
+                    .limit(1)
+                    .with_for_update(skip_locked=True)
+                )
+            ).scalar_one_or_none()
+            if row is None:
+                break
             if row.project and await self.q.projects.email_mode(session, row.project) == "off":
                 row.status, row.last_error = "failed", "email is off for this project"
                 row.body = ""
                 failed += 1
+                await session.commit()
                 continue
             mailer = await mailer_for(row.project)
             if mailer is None:
+                # nothing can send it yet: look again later, so it does not sit at the head of
+                # the queue and starve the messages behind it
+                row.next_attempt_at = now + NO_MAILER_RETRY
+                await session.commit()
                 continue
+            mail = Mail(row.to_address, row.subject, row.body)
+            row_id = row.id
+            row.status = "sending"
+            row.next_attempt_at = now + timedelta(seconds=cfg.outbox_send_timeout)
+            await session.commit()  # release the row lock before the network call
+            error: Exception | None = None
             try:
-                await mailer.send(Mail(row.to_address, row.subject, row.body))
+                await mailer.send(mail)
+            except Exception as exc:  # noqa: BLE001  (any mailer failure means "retry later")
+                error = exc
+            row = await session.get(OutboxMessage, row_id, populate_existing=True)
+            if row is None:  # erased while it was being sent
+                continue
+            if error is None:
                 row.status, row.sent_at = "sent", self.q.clock()
                 row.body = ""  # the message may hold a reset link: keep it only until it is sent
                 sent += 1
-            except Exception as exc:  # noqa: BLE001  (any mailer failure means "retry later")
+            else:
                 row.attempts += 1
-                row.last_error = str(exc)[:500]
+                row.last_error = str(error)[:500]
                 failed += 1
                 if row.attempts >= cfg.outbox_max_attempts:
                     row.status, row.body = "failed", ""
                 else:
+                    row.status = "pending"
                     wait = min(60 * 2**row.attempts, 3600)
                     row.next_attempt_at = self.q.clock() + timedelta(seconds=wait)
-        await session.commit()
+            await session.commit()
         return sent, failed
 
     async def purge(self, session: AsyncSession, keep_days: int = 30) -> int:

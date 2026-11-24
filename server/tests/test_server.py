@@ -17,6 +17,7 @@ def settings(tmp_path, **extra: str) -> Settings:  # type: ignore[no-untyped-def
         "QAUTH_DATABASE_URL": f"sqlite+aiosqlite:///{tmp_path}/server.db",
         "QAUTH_COOKIE_SECURE": "false",
         "QAUTH_BACKGROUND": "false",
+        "QAUTH_AUTO_MIGRATE": "true",
         "QAUTH_UI": "false",
         "QAUTH_SETUP_TOKEN": "setup-token-123456",
         **extra,
@@ -142,7 +143,7 @@ async def test_the_workers_do_their_jobs(tmp_path) -> None:  # type: ignore[no-u
     from qauth.email import MemoryMailer
     from qauth.sinks import MemorySink
 
-    app = create_app(settings(tmp_path))
+    app = create_app(settings(tmp_path, QAUTH_SINK_COMMIT_LAG_SECONDS="0"))
     q = app.state.qauth
     q.mailer, sink = MemoryMailer(), MemorySink()
     q.sinks.add(sink)

@@ -16,6 +16,7 @@ services:
       QAUTH_SECRET_KEY: ${QAUTH_SECRET_KEY:?set QAUTH_SECRET_KEY in .env}
       QAUTH_PUBLIC_URL: ${QAUTH_PUBLIC_URL:-http://localhost:8080}
       QAUTH_SETUP_TOKEN: ${QAUTH_SETUP_TOKEN:-}
+      QAUTH_AUTO_MIGRATE: "true"  # one instance: it creates the tables itself (with replicas, run `qauth migrate` at deploy instead)
       QAUTH_COOKIE_SECURE: ${QAUTH_COOKIE_SECURE:-false}  # true behind HTTPS (the default inside the image)
       QAUTH_REDIS_URL: ${QAUTH_REDIS_URL:-}
       QAUTH_TRUSTED_PROXIES: ${QAUTH_TRUSTED_PROXIES:-}
