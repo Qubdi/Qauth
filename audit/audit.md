@@ -6,18 +6,17 @@
 
 | Lens | Open | Crit | High | Fixed | Accepted |
 |------|-----:|-----:|-----:|------:|---------:|
-| Security & secrets | 2 | 0 | 2 | 103 | 4 |
+| Security & secrets | 0 | 0 | 0 | 105 | 4 |
 | Repository | 0 | 0 | 0 | 24 | 0 |
 | Server | 0 | 0 | 0 | 34 | 0 |
 | Database | 0 | 0 | 0 | 22 | 3 |
 | Client | 0 | 0 | 0 | 37 | 1 |
 | Dead code | 0 | 0 | 0 | 12 | 0 |
-| **Total** | 2 | 0 | 2 | 232 | 8 |
+| **Total** | 0 | 0 | 0 | 234 | 8 |
 
 ## Act first
 
-- `SEC-001` — SSO links by email to unverified self-registered account; attacker password survives
-- `SEC-054` — settings.manage holder can add rogue IdP; email link logs in as any admin
+Nothing open.
 
 ---
 
@@ -27,8 +26,6 @@
 
 | ID | Sev | Finding | Where | Fix |
 |----|-----|---------|-------|-----|
-| SEC-001 | High | SSO links by email to unverified self-registered account; attacker password survives | `src/qauth/signup.py:135`, `src/qauth/sso.py:609` | Refuse SSO link when account email is unverified; clear its password |
-| SEC-054 | High | settings.manage holder can add rogue IdP; email link logs in as any admin | `src/qauth/fastapi/admin.py:722`, `src/qauth/sso.py:609` | Limit SSO provider writes to instance admins; never email-link admins |
 
 ### Repository
 
@@ -295,6 +292,8 @@
 | DB-022 | DB | No guarantee of one active signing key; two active rows possible |
 | CLI-020 | CLI | Verifier cacheSeconds unclamped; contract caps key cache at ten minutes |
 | SEC-064 | SEC | Docs claim insert-only audit role; code updates and deletes audit rows |
+| SEC-001 | SEC | SSO links by email to unverified self-registered account; attacker password survives |
+| SEC-054 | SEC | settings.manage holder can add rogue IdP; email link logs in as any admin |
 ## Accepted
 
 | ID | Lens | Finding | Why |
@@ -327,7 +326,7 @@
 
 | Rev | Date | Change |
 |-----|------|--------|
-| 5 | 2026-11-24 | every open Medium fixed (SEC-064 via optional maintenance DB role); High findings SEC-001 and SEC-054 untouched; 232 fixed |
+| 5 | 2026-11-24 | every open Medium and both High findings fixed; 234 fixed, 0 open |
 | 4 | 2026-11-23 | every remaining Low fixed except CLI-012 (accepted); 181 fixed in total; High and Med untouched |
 | 3 | 2026-11-23 | 160 fixed (Low findings), 5 accepted, 3 dropped, 12 partly fixed; High and Med untouched |
 | 2 | 2026-11-23 | 116 new, 0 fixed, 3 dropped, 2 accepted; wording and anchors corrected |

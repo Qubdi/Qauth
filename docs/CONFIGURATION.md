@@ -101,7 +101,7 @@ Providers are added by an admin (`/auth/admin/sso-providers`), not in configurat
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `sso_link_by_email` | `True` | An identity provider login links to an existing account when the provider vouches for the email |
+| `sso_link_by_email` | `True` | An identity provider login links to an existing account when the provider vouches for the email. Never for an administrator, and never for an account that signed itself up and has not verified its email (those fail with `admin_needs_linked_identity` or `account_email_unverified` in the audit log) |
 | `allow_private_idp` | `False` | Allow an identity provider (or audit webhook) on a private address |
 | `sso_clock_leeway` | `60` s | Clock difference tolerated on identity tokens |
 

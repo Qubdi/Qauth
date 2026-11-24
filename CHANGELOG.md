@@ -5,6 +5,10 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 
 ## [Unreleased]
 
+### High audit findings (SEC-001, SEC-054)
+- SSO no longer links a login to an existing account by email when that account joined through open sign-up and has not verified its address (SEC-001), or when the account is an administrator (SEC-054). Breaking for admins who relied on email linking: new `POST /auth/sso/{slug}/link` (library `sso.begin_link`) attaches a provider to the signed-in account after a fresh step-up and a fresh sign-in at the provider; or sign in with an invitation.
+- Adding, changing, deleting or testing an identity provider, and switching password sign-in off, now need an instance admin (not just `qauth.settings.manage`), plus a fresh step-up (SEC-054). New error `instance_admin_required` (403).
+
 ### Audit table can be append-only (SEC-064)
 - New optional `QAUTH_MAINTENANCE_DATABASE_URL` (library: `q.audit.maintenance_factory`). When set, account erasure's audit anonymising and the retention purge run on that second database role, so the application's role needs only INSERT and SELECT on `qauth_audit_log`. Unset, nothing changes. Grants are in docs/SERVER.md.
 

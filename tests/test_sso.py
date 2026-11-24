@@ -882,3 +882,35 @@ async def test_provider_requests_check_the_host_unless_the_client_is_replaced(  
     q = make_qauth(public_url="https://app.example.com")  # private providers not allowed
     with pytest.raises(ValueError, match="public"):
         await q.sso._json_request("GET", "https://localhost/.well-known/openid-configuration")
+
+
+async def test_an_unverified_self_registered_account_is_not_linked_by_email(
+    qs, idp, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
+    """SEC-001: whoever registered the address first, without proving the mailbox, must not get
+    the SSO login of its real owner."""
+    async with session_factory() as s:
+        await provider(qs, s)
+        squatter = await qs.accounts.create_user(s, email="ann@example.com", password=PW)
+        squatter.self_registered, squatter.email_verified = True, False
+        await s.commit()
+        with pytest.raises(SsoFailed):
+            await sign_in(qs, s, idp)
+        assert await failure_reason(s) == "account_email_unverified"
+        assert (await s.execute(select(AuthIdentity))).scalars().all() == []
+        # once the mailbox is proven the link works
+        squatter.email_verified = True
+        await s.commit()
+        result = await sign_in(qs, s, idp)
+        assert (await qs.sessions.authenticate(s, result.tokens.access_token)).user_id == squatter.id
+
+
+async def test_an_administrator_is_never_linked_by_email(qs, idp, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    """SEC-054: a provider alone must not be able to claim an admin's address."""
+    async with session_factory() as s:
+        await provider(qs, s)
+        await qs.accounts.create_user(s, email="ann@example.com", password=PW, is_admin=True)
+        with pytest.raises(SsoFailed):
+            await sign_in(qs, s, idp)
+        assert await failure_reason(s) == "admin_needs_linked_identity"
+        assert (await s.execute(select(AuthIdentity))).scalars().all() == []
