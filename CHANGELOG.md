@@ -5,6 +5,9 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 
 ## [Unreleased]
 
+### Audit table can be append-only (SEC-064)
+- New optional `QAUTH_MAINTENANCE_DATABASE_URL` (library: `q.audit.maintenance_factory`). When set, account erasure's audit anonymising and the retention purge run on that second database role, so the application's role needs only INSERT and SELECT on `qauth_audit_log`. Unset, nothing changes. Grants are in docs/SERVER.md.
+
 ### Build and CI
 - Base images (python, postgres, redis, k6, Playwright) are pinned as `tag@sha256:digest`, so dependabot still updates them. The server image installs third-party packages from a hash-locked `server/requirements.txt` (`--require-hashes`); regeneration steps are in `server/Dockerfile`.
 - Browser tests install from a committed `e2e/package-lock.json` with `npm ci`. The dev image runs as a non-root user and the test scripts run it as your own uid. CI measures coverage and fails under 90% (`COVERAGE=1 bash scripts/test.sh` locally).

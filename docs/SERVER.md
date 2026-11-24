@@ -31,6 +31,7 @@ Server-only settings:
 | `QAUTH_SECRET_KEY` | required | See the configuration reference. Keep it safe and stable |
 | `QAUTH_HOST`, `QAUTH_PORT` | `0.0.0.0`, `8080` | Listen address |
 | `QAUTH_AUTO_MIGRATE` | `false` | Create or upgrade the tables when the server starts. Off by default so that replicas do not race; run `qauth migrate` at deploy, or set `true` for a single instance (the first start of a new install needs one or the other) |
+| `QAUTH_MAINTENANCE_DATABASE_URL` (or `_FILE`) | unset | A second database role that may UPDATE and DELETE rows in `qauth_audit_log`. When set, account erasure and the retention purge run on it, so `QAUTH_DATABASE_URL` can be a role with INSERT and SELECT only on that table (see below) |
 | `QAUTH_DB_POOL_SIZE`, `QAUTH_DB_MAX_OVERFLOW` | `5`, `10` | Postgres connections kept, and extra ones allowed under load. Total per replica = both added; keep replicas x total under the database's `max_connections` |
 | `QAUTH_DB_POOL_RECYCLE`, `QAUTH_DB_POOL_TIMEOUT` | `1800`, `30` | Seconds before a connection is replaced; seconds to wait for a free one before failing |
 | `QAUTH_DB_CONNECT_TIMEOUT` | `10` | Seconds to open a new database connection |
@@ -58,3 +59,18 @@ Theme it by overriding CSS variables in your own file (`QAUTH_UI_THEME`); the de
 - **Upgrades:** run `qauth migrate` (for example `docker compose run --rm qauth qauth migrate`), then start the new image. `QAUTH_AUTO_MIGRATE` defaults to `false`; with `true` each instance migrates itself at start (fine for one instance, and replicas starting together take a database lock and wait for each other, but a migration should still run once, before the rollout).
 - **CLI:** the image contains the `qauth` command too (`docker compose exec qauth qauth create-admin --email ...`).
 - **Health and metrics:** `GET /auth/health` (public), `GET /auth/admin/metrics` (Prometheus, needs `qauth.audit.read`).
+
+## Append-only audit table
+
+By default one database role does everything, so it can also update and delete audit rows. To make the table append-only for the application:
+
+```sql
+-- the application role: write and read audit rows, never change them
+REVOKE UPDATE, DELETE, TRUNCATE ON qauth_audit_log FROM qauth_app;
+GRANT INSERT, SELECT ON qauth_audit_log TO qauth_app;
+GRANT USAGE, SELECT ON SEQUENCE qauth_audit_log_id_seq TO qauth_app;
+-- the maintenance role: SELECT, UPDATE, DELETE on that table (it needs SELECT to find rows)
+GRANT SELECT, UPDATE, DELETE ON qauth_audit_log TO qauth_maint;
+```
+
+Set `QAUTH_DATABASE_URL` to the application role and `QAUTH_MAINTENANCE_DATABASE_URL` to the maintenance role. The server then rewrites audit rows only through the second one: the erasure of an account (after the account itself is gone; if that step fails the account stays erased and the error is logged, `audit anonymising failed`) and the retention purge. Run `qauth migrate` as a role that owns the tables. Scheduled `qauth maintenance` and `qauth purge-audit` take their own database URL, so point them at the maintenance role. The audit sink and report readers only SELECT. Library users set `q.audit.maintenance_factory` to an `async_sessionmaker` on that role.

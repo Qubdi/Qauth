@@ -331,3 +331,38 @@ async def test_self_erasure_row_brings_back_no_identity(q, session_factory: Fact
         everything = str([(r.actor_id, r.actor_email, r.target_id, r.ip, r.user_agent) for r in rows])
         assert str(user.id) not in everything and "ann@example.com" not in everything
         assert HOME.ip not in everything
+
+
+async def test_with_a_maintenance_session_the_app_session_never_rewrites_audit_rows(
+    q, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
+    """SEC-064: erasure and the retention purge touch the audit table only through the maintenance
+    factory, so the application's own database role can be INSERT and SELECT only there."""
+    from sqlalchemy import event
+
+    used: list[str] = []
+
+    def maintenance():  # type: ignore[no-untyped-def]
+        used.append("maintenance")
+        return session_factory()
+
+    q.audit.maintenance_factory = maintenance
+    async with session_factory() as s:
+
+        def refuse(state):  # type: ignore[no-untyped-def]
+            for stmt in (state.statement,):
+                table = getattr(stmt, "table", None)
+                if getattr(table, "name", "") == "qauth_audit_log" and state.is_update | state.is_delete:
+                    raise AssertionError("app session rewrote an audit row")
+
+        event.listen(s.sync_session, "do_orm_execute", refuse)
+        ann, _, _ = await lived_in(q, s)
+        ann_id = str(ann.id)
+        await q.privacy.delete_user(s, ann.id, actor=__import__("qauth").audit.Actor("system", "cli"))
+        assert used == ["maintenance"]
+        rows = (await s.execute(select(AuditLog))).scalars().all()
+        everything = str([(r.actor_id, r.actor_email, r.target_id, r.ip, r.details) for r in rows])
+        assert ann_id not in everything and "ann@example.com" not in everything
+        assert any(r.actor_id.startswith("deleted:") for r in rows)
+        await q.audit.purge(s, 0)
+        assert used == ["maintenance", "maintenance"]
