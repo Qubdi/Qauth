@@ -1,9 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Security keys and passkeys (WebAuthn) as a second factor.
+"""Security keys and passkeys (WebAuthn).
 
 A key can be the only second factor, or sit beside an authenticator app. It works at sign-in and
 for step-up. For other sensitive actions a person whose only factor is a key proves themselves with
-a fresh step-up (or a recovery code). Keys never replace the password here.
+a fresh step-up (or a recovery code).
+
+A *passkey* is a key made as a discoverable credential whose holder was verified when it was made
+(fingerprint, face or device PIN). It can sign someone in by itself, without a password and without
+a second step: the device holds the key and checked it was them, which is two factors. Signing in
+needs no email typed first: the browser offers the passkeys it holds for this site and the answer
+names the person, so nothing is revealed about who has an account. Plain security keys never sign
+anyone in alone.
 """
 
 from __future__ import annotations
@@ -36,7 +43,7 @@ from .audit import realm_of as _realm_of
 from .config import RequestContext
 from .errors import AuthError, Conflict, InvalidCredentials, InvalidToken, NotFound
 from .impersonation import forbid_impersonated
-from .models import RecoveryCode, User, WebAuthnCredential
+from .models import INSTANCE_REALM_ID, RecoveryCode, User, WebAuthnCredential
 from .principal import Principal
 
 if TYPE_CHECKING:
@@ -108,10 +115,11 @@ class Passkeys:
     # ---- adding a key ----
 
     async def registration_options(
-        self, session: AsyncSession, principal: Principal
+        self, session: AsyncSession, principal: Principal, *, passkey: bool = False
     ) -> tuple[dict[str, Any], str]:
         """Options for the browser's `navigator.credentials.create()`, plus a signed state to
-        send back. Needs a fresh step-up, because a key is a way into the account."""
+        send back. Needs a fresh step-up, because a key is a way into the account. `passkey` asks
+        for a discoverable credential with the person verified, which can then sign them in."""
         import json
 
         forbid_impersonated(principal)
@@ -129,8 +137,14 @@ class Passkeys:
             user_display_name=user.display_name or user.email,
             attestation=AttestationConveyancePreference.NONE,
             authenticator_selection=AuthenticatorSelectionCriteria(
-                resident_key=ResidentKeyRequirement.DISCOURAGED,
-                user_verification=UserVerificationRequirement.PREFERRED,
+                resident_key=(
+                    ResidentKeyRequirement.REQUIRED if passkey else ResidentKeyRequirement.DISCOURAGED
+                ),
+                user_verification=(
+                    UserVerificationRequirement.REQUIRED
+                    if passkey
+                    else UserVerificationRequirement.PREFERRED
+                ),
             ),
             exclude_credentials=[
                 PublicKeyCredentialDescriptor(id=base64url_to_bytes(c.credential_id))
@@ -138,7 +152,7 @@ class Passkeys:
             ],
         )
         return json.loads(options_to_json(options)), await self._state(
-            session, user, options.challenge, "reg"
+            session, user, options.challenge, "regpk" if passkey else "reg"
         )
 
     async def register(
@@ -149,6 +163,7 @@ class Passkeys:
         state: str,
         credential: dict[str, Any],
         name: str,
+        passkey: bool = False,
         ctx: RequestContext = NO_CONTEXT,
     ) -> Registered:
         forbid_impersonated(principal)
@@ -157,14 +172,15 @@ class Passkeys:
         user = await session.get(User, principal.user_id, with_for_update=True)
         if user is None:
             raise NotFound("user_not_found")
-        challenge = await self._read_state(session, user, state, "reg")
+        # the state says what was asked for, so a plain key cannot be passed off as a passkey
+        challenge = await self._read_state(session, user, state, "regpk" if passkey else "reg")
         try:
             verified = verify_registration_response(
                 credential=credential,
                 expected_challenge=base64url_to_bytes(challenge),
                 expected_rp_id=rp_id,
                 expected_origin=origin,
-                require_user_verification=False,
+                require_user_verification=passkey,
             )
         except Exception as exc:
             await session.commit()
@@ -188,6 +204,7 @@ class Passkeys:
             sign_count=verified.sign_count,
             name=name,
             transports=[str(t) for t in credential.get("response", {}).get("transports", [])][:6],
+            passkey=passkey,
             created_at=self.q.clock(),
         )
         session.add(row)
@@ -203,13 +220,14 @@ class Passkeys:
             ctx=ctx,
             target_type="user",
             target_id=str(user.id),
-            details={"name": name},
+            details={"name": name, "passkey": passkey},
         )
         self.q.recovery.alert(
             session,
             user,
-            "A security key was added",
-            f"The security key “{name}” was added to your account.",
+            "A passkey was added" if passkey else "A security key was added",
+            f"The {'passkey' if passkey else 'security key'} “{name}” was added to your account"
+            + (", and can now sign in to it without a password." if passkey else "."),
         )
         await session.commit()
         return Registered(row.id, codes)
@@ -286,6 +304,83 @@ class Passkeys:
         except Exception as exc:
             raise InvalidCredentials() from exc
         row.sign_count, row.last_used_at = verified.new_sign_count, self.q.clock()
+
+    # ---- signing in with a passkey ----
+
+    async def login_options(
+        self, session: AsyncSession, realm_id: uuid.UUID = INSTANCE_REALM_ID
+    ) -> tuple[dict[str, Any], str]:
+        """Options for `navigator.credentials.get()` with no person named: the browser lists the
+        passkeys it holds for this site. The signed state carries the challenge and the pool the
+        sign-in is for (the same for everyone, whether or not they have an account)."""
+        import json
+
+        rp_id, _, _ = self._rp()
+        options = generate_authentication_options(
+            rp_id=rp_id, user_verification=UserVerificationRequirement.REQUIRED
+        )
+        ring = await self.q.keys.ring(session, realm_id)
+        state = self.q.keys.issue(
+            ring,
+            sub="passkey-login",
+            typ="webauthn",
+            ttl=STATE_TTL,
+            claims={"ch": bytes_to_base64url(options.challenge), "op": "pk", "rlm_": str(realm_id)},
+        )
+        return json.loads(options_to_json(options)), state
+
+    async def find_for_login(
+        self,
+        session: AsyncSession,
+        state: str,
+        credential: dict[str, Any],
+        realm_id: uuid.UUID,
+    ) -> User:
+        """Check a passkey assertion and return whose it is. Raises InvalidCredentials for anything
+        wrong, always the same way. The caller then applies the usual rules for letting someone in."""
+        rp_id, _, origin = self._rp()
+        try:
+            claims = await self.q.keys.verify(session, state, typ="webauthn")
+        except InvalidToken:
+            raise InvalidCredentials() from None
+        if claims.get("op") != "pk" or claims.get("rlm_") != str(realm_id):
+            raise InvalidCredentials()
+        if not await self.q.stores.ephemeral.claim(
+            session, f"wa-state:{claims['jti']}", ttl=STATE_TTL + 60, now=self.q.clock()
+        ):
+            raise InvalidCredentials()  # a challenge answers once
+        row = (
+            await session.execute(
+                select(WebAuthnCredential)
+                .where(
+                    WebAuthnCredential.credential_id == str(credential.get("id", "")),
+                    WebAuthnCredential.passkey.is_(True),
+                )
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        user = await session.get(User, row.user_id) if row is not None else None
+        if row is None or user is None or user.realm_id != realm_id:
+            raise InvalidCredentials()
+        handle = (credential.get("response") or {}).get("userHandle")
+        try:
+            if handle is None or base64url_to_bytes(str(handle)) != user.id.bytes:
+                raise InvalidCredentials()
+            verified = verify_authentication_response(
+                credential=credential,
+                expected_challenge=base64url_to_bytes(str(claims["ch"])),
+                expected_rp_id=rp_id,
+                expected_origin=origin,
+                credential_public_key=base64url_to_bytes(row.public_key),
+                credential_current_sign_count=row.sign_count,
+                require_user_verification=True,
+            )
+        except InvalidCredentials:
+            raise
+        except Exception as exc:
+            raise InvalidCredentials() from exc
+        row.sign_count, row.last_used_at = verified.new_sign_count, self.q.clock()
+        return user
 
     # ---- listing and removing ----
 

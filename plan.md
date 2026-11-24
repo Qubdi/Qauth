@@ -26,7 +26,7 @@ Notify an app when a person is created, disabled or deleted. This matters most i
 ### 6. Bulk invite or CSV import
 Bulk invite or CSV import into a pool, and optionally SCIM provisioning from company directories.
 
-### 7. Passwordless sign-in with passkeys
+### 7. Passwordless sign-in with passkeys — done
 Passkeys are already supported as a second factor. Using them as the main login is a natural next step.
 
 ### 8. Operations

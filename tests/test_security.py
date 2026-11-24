@@ -75,6 +75,8 @@ PUBLIC = {
     ("POST", "/auth/register"),
     ("POST", "/auth/login"),
     ("POST", "/auth/mfa/verify"),
+    ("POST", "/auth/passkey/options"),
+    ("POST", "/auth/passkey/login"),
     ("POST", "/auth/refresh"),
     ("POST", "/auth/logout"),
     ("POST", "/auth/verify-email"),

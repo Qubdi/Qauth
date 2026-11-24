@@ -46,10 +46,21 @@ export async function loginView({ query }) {
       state.config.password_reset ? h("p", { class: "forgot" }, h("a", { href: clientId ? `/forgot-password?client_id=${encodeURIComponent(clientId)}` : "/forgot-password", "data-link": true }, "Forgot your password?")) : null,
       h("p", {}, h("button", { class: "primary", type: "submit" }, "Sign in")));
   }
+  // a passkey signs in on its own: the browser lists the ones it holds for this site, nobody types an email
+  function passkeyButton() {
+    if (!state.config.passkeys || !webauthn.supported()) return null;
+    return h("p", {}, h("button", { type: "button", class: "primary", onclick: action(box, async () => {
+      const { options, state: st } = await api("/passkey/options", { method: "POST", auth: false, body: { client_id: clientId } });
+      const credential = await webauthn.get(options);
+      return signedIn(await api("/passkey/login", { method: "POST", auth: false, body: { state: st, credential, client_id: clientId } }), next);
+    }) }, "Sign in with a passkey"));
+  }
   function passwordStep() {
     const passwordsOff = state.config.password_login === false;
     const ssoButtons = sso.map((p) => h("p", {}, h("a", { class: "button", href: `${prefix}/sso/${p.slug}/login?next=${encodeURIComponent(safeNext(next))}` }, `Sign in with ${p.label}`)));
     mount(body,
+      passkeyButton(),
+      state.config.passkeys && webauthn.supported() && (!passwordsOff || state.config.password_break_glass) ? h("div", { class: "divider" }, h("span", {}, "or")) : null,
       // passwords are off here: single sign-on leads, and the app's administrators (who keep a
       // password as a way back in if the provider breaks) find it under a fold
       passwordsOff ? ssoButtons : null,

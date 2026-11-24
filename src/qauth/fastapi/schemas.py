@@ -63,6 +63,7 @@ class Body(BaseModel):
 class ConfigOut(BaseModel):
     signup_mode: str
     password_login: bool
+    passkeys: bool = False  # sign in with a passkey is available here
     password_break_glass: bool = False  # passwords are off, but this pool's administrators may still use one
     mfa_required_for_admins: bool
     email: bool
@@ -511,6 +512,17 @@ class WebAuthnRegisterIn(Body):
     state: str = Field(max_length=4096)
     credential: dict[str, Any]
     name: str = Field(default="Security key", max_length=120)
+    passkey: bool = False  # it was made as a passkey (the options asked for one)
+
+
+class PasskeyOptionsIn(Body):
+    client_id: str | None = Field(default=None, max_length=64)  # the app the person is signing in to
+
+
+class PasskeyLoginIn(Body):
+    state: str = Field(max_length=4096)
+    credential: dict[str, Any]
+    client_id: str | None = Field(default=None, max_length=64)
 
 
 class WebAuthnRegisterOut(BaseModel):
@@ -521,6 +533,7 @@ class WebAuthnRegisterOut(BaseModel):
 class WebAuthnKeyOut(BaseModel):
     id: uuid.UUID
     name: str
+    passkey: bool = False  # can sign in on its own, without a password
     created_at: datetime
     last_used_at: datetime | None
 
