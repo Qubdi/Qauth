@@ -224,6 +224,9 @@ class Accounts:
                     select(Invitation.project).where(Invitation.token_hash == hash_token(token))
                 )
             ).scalar_one_or_none()
+            pool = (await self.q.realms.of_client(session, project) if project else None) or INSTANCE_REALM_ID
+            if not await self.q.sso.password_login_enabled(session, pool):
+                raise Forbidden("password_login_disabled")  # a pool that requires single sign-on
             rules = await self.q.realms.password_rules_of_client(session, project)
             await self.q.check_password(password, email, policy=rules.policy)
 

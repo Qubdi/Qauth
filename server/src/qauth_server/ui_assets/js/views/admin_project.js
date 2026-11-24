@@ -184,6 +184,9 @@ export async function projectView(body, box, clientId, notice, part = "settings"
     mount(ssoArea, inGroup
       ? h("div", { class: "card tone" }, h("h2", {}, "Single sign-on"), h("p", { class: "hint" }, `These providers apply to everyone in the group “${p.realm.name}”, so they are the same for all of its apps.`))
       : ssoCard, manage);
+    const pw = h("div", {});
+    mount(ssoArea, ...[...ssoArea.childNodes], pw);
+    passwordLoginCard(pw, out, clientId, p, inGroup);
     return ssoProviders(manage, out, ssoBase);
   }).catch(() => mount(ssoArea, h("div", { class: "card" }, h("h2", {}, "Single sign-on"),
     h("p", { class: "hint" }, inGroup
@@ -196,6 +199,25 @@ export async function projectView(body, box, clientId, notice, part = "settings"
     h("div", { class: "card tone" }, h("p", { class: "hint" }, "Nothing here is global unless you leave it on “Follow the instance”. A choice made here applies to this project only.")),
     mfaCard,
     ssoArea, passwordCard, emailCard);
+}
+
+/** Allow passwords next to single sign-on, or require single sign-on, for this app's or group's pool.
+ * Administrators of the pool always keep a password as a way back in. */
+async function passwordLoginCard(box, out, clientId, p, inGroup) {
+  const base = `/admin/projects/${clientId}/password-login`;
+  const s = await api(base);
+  const redraw = () => passwordLoginCard(box, out, clientId, p, inGroup);
+  mount(box, h("div", { class: "card" }, h("h2", {}, "Password sign-in"),
+    inGroup ? h("p", { class: "hint" }, `This applies to the whole group “${p.realm.name}”, so it is the same for all of its apps.`) : null,
+    h("p", {}, s.enabled ? "People can sign in with a password or with single sign-on." : "People sign in with single sign-on only."),
+    h("p", { class: "hint" }, s.enabled
+      ? "Requiring single sign-on means whoever leaves your company loses access the moment you disable them at your provider, and your provider's own two-step rules apply. Administrators of this app keep a password as a way back in if the provider ever breaks. To turn this on, sign in once through one of the providers above yourself."
+      : "Administrators of this app can still sign in with a password, so a broken provider does not lock everyone out."),
+    s.enabled && !s.providers ? h("p", { class: "hint" }, "Add and turn on a provider first.") : null,
+    h("button", { type: "button", class: s.enabled ? "danger" : "primary", disabled: s.enabled && !s.providers, onclick: action(out, async () => {
+      await withStepUp(() => api(base, { method: "PUT", body: { enabled: !s.enabled } }));
+      await redraw();
+    }) }, s.enabled ? "Require single sign-on" : "Allow passwords again")));
 }
 
 /** The instance-wide default that apps follow until they choose. */

@@ -35,19 +35,28 @@ export async function loginView({ query }) {
   if (query.get("notice") === "reset") mount(box, message("ok", "Your password was changed. Sign in with it."));
   const next = query.get("next");
 
+  function passwordForm() {
+    return h("form", { class: "signin-form", onsubmit: action(box, async () => {
+      const r = await api("/login", { method: "POST", auth: false, body: { email: $v("email"), password: $v("password"), client_id: clientId } });
+      if (r.status === "mfa_required") return mfaStep(r);
+      return signedIn(r, next);
+    }) },
+      field("email", "Email", { type: "email", autocomplete: "username", required: true }),
+      passwordField(),
+      state.config.password_reset ? h("p", { class: "forgot" }, h("a", { href: clientId ? `/forgot-password?client_id=${encodeURIComponent(clientId)}` : "/forgot-password", "data-link": true }, "Forgot your password?")) : null,
+      h("p", {}, h("button", { class: "primary", type: "submit" }, "Sign in")));
+  }
   function passwordStep() {
+    const passwordsOff = state.config.password_login === false;
+    const ssoButtons = sso.map((p) => h("p", {}, h("a", { class: "button", href: `${prefix}/sso/${p.slug}/login?next=${encodeURIComponent(safeNext(next))}` }, `Sign in with ${p.label}`)));
     mount(body,
-      state.config.password_login === false ? null : h("form", { class: "signin-form", onsubmit: action(box, async () => {
-        const r = await api("/login", { method: "POST", auth: false, body: { email: $v("email"), password: $v("password"), client_id: clientId } });
-        if (r.status === "mfa_required") return mfaStep(r);
-        return signedIn(r, next);
-      }) },
-        field("email", "Email", { type: "email", autocomplete: "username", required: true }),
-        passwordField(),
-        state.config.password_reset ? h("p", { class: "forgot" }, h("a", { href: clientId ? `/forgot-password?client_id=${encodeURIComponent(clientId)}` : "/forgot-password", "data-link": true }, "Forgot your password?")) : null,
-        h("p", {}, h("button", { class: "primary", type: "submit" }, "Sign in"))),
-      sso.length ? h("div", { class: "divider" }, h("span", {}, state.config.password_login === false ? "Single sign-on" : "or")) : null,
-      sso.map((p) => h("p", {}, h("a", { class: "button", href: `${prefix}/sso/${p.slug}/login?next=${encodeURIComponent(safeNext(next))}` }, `Sign in with ${p.label}`))),
+      // passwords are off here: single sign-on leads, and the app's administrators (who keep a
+      // password as a way back in if the provider breaks) find it under a fold
+      passwordsOff ? ssoButtons : null,
+      passwordsOff && state.config.password_break_glass ? h("details", { class: "fold" }, h("summary", {}, "Administrator sign-in with a password"), passwordForm()) : null,
+      passwordsOff ? null : passwordForm(),
+      !passwordsOff && sso.length ? h("div", { class: "divider" }, h("span", {}, "or")) : null,
+      passwordsOff ? null : ssoButtons,
       state.config.signup_mode === "open" ? h("p", { class: "alt" }, "New here? ", h("a", { href: "/register", "data-link": true }, "Create an account")) : null);
   }
   function passwordField() {

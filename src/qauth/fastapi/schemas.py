@@ -63,6 +63,7 @@ class Body(BaseModel):
 class ConfigOut(BaseModel):
     signup_mode: str
     password_login: bool
+    password_break_glass: bool = False  # passwords are off, but this pool's administrators may still use one
     mfa_required_for_admins: bool
     email: bool
     password_reset: bool
@@ -482,6 +483,11 @@ class SsoProviderOut(BaseModel):
 
 class PasswordLoginIn(Body):
     enabled: bool
+
+
+class PoolPasswordLoginOut(BaseModel):
+    enabled: bool
+    providers: int  # enabled single sign-on providers of the pool
 
 
 class ProjectOut(BaseModel):
