@@ -829,7 +829,7 @@ class AuthKit:
             q.audit.write(
                 session,
                 Events.DATA_EXPORTED,
-                actor=Actor("user", str(principal.user_id), principal.email),
+                actor=Actor.of(principal),
                 ctx=ctx,
                 target_type="user",
                 target_id=str(principal.user_id),
@@ -1066,8 +1066,10 @@ class AuthKit:
             body: sc.InvitationIn, principal: Inviter, session: SessionDep, ctx: CtxDep
         ) -> sc.InvitationOut:
             scope = Scope(body.scope_type, body.scope_id)
-            if body.make_admin and not principal.is_admin:
-                raise Forbidden("cannot_grant_more_than_you_hold")
+            if body.make_admin:
+                if not principal.is_admin:
+                    raise Forbidden("cannot_grant_more_than_you_hold")
+                q.stepup.require(principal)  # minting an administrator: a person, freshly confirmed
             if body.role and not await q.rbac.may_grant(session, principal, body.role, scope):
                 raise Forbidden("cannot_grant_more_than_you_hold")
             inv, token = await q.invitations.create(
@@ -1081,7 +1083,7 @@ class AuthKit:
                 max_uses=body.max_uses,
                 project=body.project,
                 send_email=body.send_email,
-                actor=Actor("user", str(principal.user_id), principal.email),
+                actor=Actor.of(principal),
                 ctx=ctx,
             )
             # an emailed invitation reaches only its mailbox: the creator never sees the link
@@ -1094,7 +1096,7 @@ class AuthKit:
             await q.invitations.revoke(
                 session,
                 invitation_id,
-                actor=Actor("user", str(principal.user_id), principal.email),
+                actor=Actor.of(principal),
                 ctx=ctx,
             )
             return Response(status_code=204)
