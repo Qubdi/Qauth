@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Integration guide
 
-This walks through adding qauth to a FastAPI product. It matches [`examples/app.py`](../examples/app.py), which has a test that follows these steps.
+This walks through adding qauth to a FastAPI app. It matches [`examples/app.py`](../examples/app.py), which has a test that follows these steps.
 
 ## 1. Install
 
@@ -28,11 +28,11 @@ from qauth.fastapi import session_dependency
 get_session = session_dependency(engine)        # a FastAPI dependency yielding AsyncSession
 ```
 
-If you pass a session of your own that expires on commit, qauth refuses with a clear message instead of failing later in a confusing way. Share the same `engine` with your product if you like; the tables are all prefixed `qauth_`.
+If you pass a session of your own that expires on commit, qauth refuses with a clear message instead of failing later in a confusing way. Share the same `engine` with your app if you like; the tables are all prefixed `qauth_`.
 
 ## 4. Declare permissions and roles
 
-Permissions are names `product.resource.action`. Roles are bundles of permissions, shared across products (`owner`, `admin`, `member`, `viewer` exist already; add your own).
+Permissions are names `product.resource.action`. Roles are bundles of permissions, shared across apps (`owner`, `admin`, `member`, `viewer` exist already; add your own).
 
 ```python
 q.registry.register("myapp", {
@@ -45,7 +45,7 @@ q.registry.set_role("member", ["myapp.note.read", "myapp.note.create"])
 q.registry.set_role("admin",  ["myapp.*"])              # patterns: "*", "myapp.*", "myapp.note.*"
 ```
 
-`set_role` adds, so each product contributes its part of a shared role. A permission or role name with a typo raises immediately.
+`set_role` adds, so each app contributes its part of a shared role. A permission or role name with a typo raises immediately.
 
 Built-in permissions (granted to `admin` as `qauth.*`, and to everyone by being an instance admin): `qauth.user.manage`, `qauth.invitation.manage`, `qauth.role.manage`, `qauth.audit.read`, `qauth.session.manage`, `qauth.apitoken.manage`.
 
@@ -58,7 +58,7 @@ Scope("workspace", "w1")             # a workspace
 Scope("project", "p9")               # a project inside it
 ```
 
-A workspace role covers its projects when you name the parent: `kit.require("myapp.note.read", scope=project_scope, parents=lambda r: [Scope("workspace", workspace_of(r))])`. An instance-level role applies everywhere. Role changes take effect on the very next request, because permissions are read from the database on every check.
+A workspace role covers its apps when you name the parent: `kit.require("myapp.note.read", scope=project_scope, parents=lambda r: [Scope("workspace", workspace_of(r))])`. An instance-level role applies everywhere. Role changes take effect on the very next request, because permissions are read from the database on every check.
 
 ## 5. Mount the router
 
@@ -194,7 +194,7 @@ Each of these is optional and off until set up. Details per setting are in [CONF
 - [ ] Alerts exist for `auth.lockout`, `session.refresh_reuse_detected` and `password.reset_by_admin` audit events.
 - [ ] You read [THREAT-MODEL.md](THREAT-MODEL.md) section 4 (accepted risks) and each one is covered by your deployment.
 
-## 13. Testing your product
+## 13. Testing your app
 
 Give qauth a fixed clock and a cheap password hasher so tests are fast and can move time:
 

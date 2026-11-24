@@ -168,6 +168,10 @@ class OidcProvider:
             enabled=True,
             created_at=self.q.clock(),
         )
+        if realm_id is None:
+            # the defaults for new apps are copied into an app with its own people: changing them
+            # later leaves it alone (an app that joins a group follows the group's choices)
+            client.policy = {"mfa": (await self.q.projects.defaults(session))["mfa"]}
         session.add(client)
         self.q.audit.write(
             session,

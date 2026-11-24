@@ -4,7 +4,7 @@ import { api, ApiError, refresh, setSessionLostHandler, setToken } from "./api.j
 import { explain, policy } from "./strings.js";
 import * as webauthn from "./webauthn.js";
 
-export const state = { me: null, config: null, routes: [], projects: [] };
+export const state = { me: null, config: null, routes: [], projects: [], hasGroups: false };
 let firstScreen = true;
 const app = $("#app");
 const brand = document.querySelector('meta[name="qauth-name"]')?.content || "QAuth";
@@ -22,19 +22,27 @@ export async function loadMe() {
   try { state.me = await api("/me"); } catch { state.me = null; }
   // the hints on the password pages follow the rules of this person's own pool
   if (state.me?.password_rules) { policy.rules = state.me.password_rules; policy.minLength = state.me.password_rules.min_length; }
-  await loadProjects();
+  await loadApps();
+  await loadGroups();
   return state.me;
 }
+/** Whether any group exists (administrators only): groups stay out of sight until there is one. */
+export async function loadGroups() {
+  state.hasGroups = false;
+  if (!state.me?.user.is_admin) return false;
+  try { state.hasGroups = (await api("/admin/realms")).some((r) => r.kind === "group"); } catch { state.hasGroups = false; }
+  return state.hasGroups;
+}
 /** The projects this person can open (all of them for an instance administrator). */
-export async function loadProjects() {
+export async function loadApps() {
   state.projects = [];
   if (state.me) { try { state.projects = await api("/projects"); } catch { state.projects = []; } }
   return state.projects;
 }
 /** The project whose area is open (`/p/<id>/…`), or null at the QAuth level. */
-export function currentProject() {
+export function currentApp() {
   const m = location.pathname.match(/^\/p\/([A-Za-z0-9_-]+)/);
-  return m ? (state.projects.find((p) => p.client_id === m[1]) || { client_id: m[1], name: "Project", unknown: true }) : null;
+  return m ? (state.projects.find((p) => p.client_id === m[1]) || { client_id: m[1], name: "App", unknown: true }) : null;
 }
 
 export function navigate(path, { replace = false } = {}) {
@@ -75,17 +83,30 @@ const CHAPTERS = [
     { name: "Overview", icon: "home", tabs: [["/account", "Overview"]] },
     { name: "Security", icon: "lock", tabs: [["/account/security", "Password and email"], ["/account/two-step", "Two-step (2FA)"], ["/account/sessions", "Devices"], ["/account/tokens", "API tokens"]] },
     { name: "Activity and data", icon: "activity", tabs: [["/account/history", "Activity"], ["/account/data", "Your data"]] }] },
-  { label: "Administration", admin: true, items: [
+  // QAuth itself: its own people and settings (the people who run it)
+  { label: "QAuth", admin: true, items: [
     { name: "People", icon: "users", tabs: [["/admin", "Users"], ["/admin/invitations", "Invitations"], ["/admin/roles", "Roles"]] },
     { name: "Sign-in policy", icon: "shield", tabs: [["/admin/settings/sign-up", "Registration"], ["/admin/settings/password-rules", "Password rules"], ["/admin/settings/sign-in", "Password sign-in"], ["/admin/settings/sso", "Single sign-on"]] },
-    { name: "Apps and groups", icon: "grid", tabs: [["/admin/settings/shared-login", "Apps"], ["/admin/settings/groups", "Groups"]] },
     { name: "Reports and logs", icon: "chart", tabs: [["/admin/reports", "Reports"], ["/admin/audit", "Security log"], ["/admin/settings/audit-webhook", "Log delivery"]] },
     { name: "System", icon: "sliders", tabs: [["/admin/settings/email", "Email"], ["/admin/settings/keys", "Signing keys"], ["/admin/settings/health", "Health"]] }] },
+  // the apps that sign in through QAuth, and the groups of apps that share their people (shown once one exists)
+  { label: "Apps and groups", admin: true, items: [
+    { name: "Apps and groups", icon: "grid", tabs: [["/admin/settings/shared-login", "Apps"], ["/admin/settings/groups", "Groups", true], ["/admin/settings/defaults", "Defaults for new apps"]] }] },
 ];
+const tabsOf = (c) => c.tabs.filter(([, , needsGroups]) => !needsGroups || state.hasGroups || /^\/admin\/settings\/groups/.test(location.pathname));
 // pages that are not tabs themselves but belong to one: a person's page under Users, an app under Apps
 const BELONGS_TO = { "/admin": /^\/admin\/users\//, "/admin/settings/shared-login": /^\/admin\/projects\// };
 const onTab = (path, href) => path === href || (BELONGS_TO[href]?.test(path) ?? false);
 const chapterAt = (path) => CHAPTERS.flatMap((g) => g.items).find((c) => c.tabs.some(([href]) => onTab(path, href)));
+// the administrators a page is for: shown in its header, so nobody wonders who may use it
+function scopeLabel() {
+  const path = location.pathname.replace(/\/+$/, "") || "/";
+  if (/^\/admin(\/|$)/.test(path)) return "QAuth administrators";
+  const here = currentApp();
+  if (!here || here.unknown || !/^\/p\/[^/]+\/(people|invitations|settings|group|activity|reports|connection)/.test(path)) return null;
+  if (here.same_pool === false) return "QAuth administrators (setting this app up)";
+  return /\/group$/.test(path) ? "This group's administrators" : "This app's administrators";
+}
 
 function projectSidebar(p) {
   const base = `/p/${p.client_id}`;
@@ -94,26 +115,27 @@ function projectSidebar(p) {
   const groups = [{ label: p.name, items: p.same_pool === false ? [[base, "Overview", "home"]] : [[base, "Overview", "home"], [`${base}/two-step`, "My two-step", "shield"]] }];
   if (p.can_manage) groups.push({ label: "Manage", items: [
     ...(p.same_pool === false ? [] : [[`${base}/people`, "People", "users"], [`${base}/invitations`, "Invitations", "invite"]]),
-    [`${base}/settings`, "Sign-in settings", "sliders"],
+    [`${base}/settings`, "Settings", "sliders"],
+    ...(p.in_group ? [[`${base}/group`, "Group", "grid"]] : []),
     ...(p.same_pool === false ? [] : [[`${base}/activity`, "Activity", "list"], [`${base}/reports`, "Reports", "chart"]]),
     [`${base}/connection`, "Connection", "link"]] });
   return h("nav", { class: "sidebar", "aria-label": `${p.name} sections` },
     h("a", { class: "back-link", href: "/account", "data-link": true }, icon("back"), h("span", {}, "Back to QAuth")),
     groups.map((g) => h("div", { class: "side-group" }, h("p", { class: "side-label" }, g.label),
       h("ul", { role: "list" }, g.items.map(([href, label, ic]) =>
-        h("li", {}, h("a", { href, "data-link": true, "aria-current": path === href ? "page" : null }, icon(ic), h("span", {}, label))))))));
+        h("li", {}, h("a", { href, "data-link": true, "aria-current": path === href || (href.endsWith("/settings") && path.startsWith(`${href}/`)) ? "page" : null }, icon(ic), h("span", {}, label))))))));
 }
 
 function switcher() {
-  const here = currentProject();
+  const here = currentApp();
   const label = here ? here.name : brand;
   const menu = h("div", { class: "menu", hidden: true },
     h("a", { href: "/account", "data-link": true, "aria-current": here ? null : "true" }, h("span", { class: "mark", "aria-hidden": "true" }), h("span", {}, brand)),
-    h("p", { class: "side-label" }, "Projects"),
+    h("p", { class: "side-label" }, "Apps"),
     state.projects.length ? state.projects.map((p) => h("a", { href: `/p/${p.client_id}`, "data-link": true, "aria-current": here?.client_id === p.client_id ? "true" : null },
       h("span", { class: "dot", "aria-hidden": "true" }, (p.name || "?").slice(0, 1).toUpperCase()), h("span", {}, p.name)))
-      : h("p", { class: "hint menu-empty" }, "You are not part of any project yet."),
-    state.me.user.is_admin ? h("a", { class: "menu-more", href: "/admin/settings/shared-login", "data-link": true }, icon("grid"), h("span", {}, "All projects")) : null);
+      : h("p", { class: "hint menu-empty" }, "You are not part of any app yet."),
+    state.me.user.is_admin ? h("a", { class: "menu-more", href: "/admin/settings/shared-login", "data-link": true }, icon("grid"), h("span", {}, "All apps")) : null);
   const button = h("button", { type: "button", class: "switch", "aria-expanded": "false" },
     h("span", { class: "mark", "aria-hidden": "true" }), h("span", { class: "switch-name" }, label), icon("chevron"));
   const close = (focus) => { menu.hidden = true; button.setAttribute("aria-expanded", "false"); if (focus) button.focus(); };
@@ -132,7 +154,7 @@ let openSwitcher = null;
 document.addEventListener("click", (e) => { if (openSwitcher?.wrap.isConnected && !openSwitcher.wrap.contains(e.target)) openSwitcher.close(false); });
 
 function sidebar() {
-  const here_ = currentProject();
+  const here_ = currentApp();
   if (here_ && !here_.unknown) return projectSidebar(here_);
   const path = location.pathname.replace(/\/+$/, "") || "/";
   const current = chapterAt(path);
@@ -140,18 +162,18 @@ function sidebar() {
     CHAPTERS.filter((g) => !g.admin || state.me.user.is_admin).map((g) =>
       h("div", { class: "side-group" }, h("p", { class: "side-label" }, g.label),
         h("ul", { role: "list" }, g.items.map((c) =>
-          h("li", {}, h("a", { href: c.tabs[0][0], "data-link": true, "aria-current": c === current ? "page" : null }, icon(c.icon), h("span", {}, c.name))))))));
+          h("li", {}, h("a", { href: tabsOf(c)[0][0], "data-link": true, "aria-current": c === current ? "page" : null }, icon(c.icon), h("span", {}, c.name))))))));
 }
 
 /** The tabs of the current chapter, when it has more than one page. */
 function chapterTabs() {
-  const here_ = currentProject();
+  const here_ = currentApp();
   if (here_ && !here_.unknown) return null;
   const path = location.pathname.replace(/\/+$/, "") || "/";
   const chapter = chapterAt(path);
-  if (!chapter || chapter.tabs.length < 2) return null;
+  if (!chapter || tabsOf(chapter).length < 2) return null;
   return h("nav", { class: "tabs", "aria-label": `${chapter.name} pages` },
-    h("ul", { role: "list" }, chapter.tabs.map(([href, label]) =>
+    h("ul", { role: "list" }, tabsOf(chapter).map(([href, label]) =>
       h("li", {}, h("a", { href, "data-link": true, "aria-current": onTab(path, href) ? "page" : null }, label)))));
 }
 
@@ -184,7 +206,9 @@ function layout(view) {
     return;
   }
   const shell = signedIn && !view.narrow;
-  const head = h("header", { class: "page-head" }, h("h1", {}, view.title), view.lead ? h("p", { class: "lead" }, view.lead) : null);
+  const scope = signedIn && !view.narrow ? scopeLabel() : null;
+  const head = h("header", { class: "page-head" }, h("h1", {}, view.title), view.lead ? h("p", { class: "lead" }, view.lead) : null,
+    scope ? h("p", { class: "scope" }, "For ", h("strong", {}, scope)) : null);
   const main = h("main", { id: "main", tabindex: "-1", class: view.narrow ? "narrow" : "" }, head, shell ? chapterTabs() : null, view.narrow ? h("div", { class: "auth-card" }, view.nodes) : view.nodes);
   mount(app,
     h("a", { class: "skip", href: "#main" }, "Skip to content"),

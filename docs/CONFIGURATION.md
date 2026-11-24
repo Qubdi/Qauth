@@ -43,8 +43,8 @@ QauthConfig(secret_key="...", product="myapp", setup_token="...", trusted_proxie
 | Setting | Default | Meaning |
 |---|---|---|
 | `password_min_length` | `12` | Minimum length. Every password also needs a capital letter, a number and a symbol (same rules as QBase). Rules: `min_length`, `too_long`, `uppercase`, `number`, `symbol`, `contains_email_name`, `too_common`, `all_same_char` |
-| `password_require_capital`, `password_require_number`, `password_require_symbol` | `True` | A password needs a capital letter, a number, a symbol. A project can turn on any of these that the instance leaves off (never turn one off) |
-| `password_block_common` | `True` | Refuse the passwords on the shipped common list. A project can turn it on if the instance leaves it off |
+| `password_require_capital`, `password_require_number`, `password_require_symbol` | `True` | A password needs a capital letter, a number, a symbol. An app can turn on any of these that the instance leaves off (never turn one off) |
+| `password_block_common` | `True` | Refuse the passwords on the shipped common list. An app can turn it on if the instance leaves it off |
 | `login_attempts` | `10` | Failures per account and address inside `login_window` before a lockout |
 | `login_window` | `300` s | The counting window |
 | `account_ceiling_multiplier` | `5` | Failures per account across all addresses, as a multiple of `login_attempts`. The owner's usual address is exempt |
@@ -71,7 +71,7 @@ QauthConfig(secret_key="...", product="myapp", setup_token="...", trusted_proxie
 |---|---|---|
 | `api_token_max_days` | `365` | Longest life of a new API token; `expires_in_days: null` is refused while this is set. `None` allows up to 3650 days and tokens without an end (library calls only: the HTTP body takes 1 to 3650) |
 | `max_body_bytes` | `1048576` | Largest request body the auth routes read; more answers `413 body_too_large` |
-| `api_token_prefix` | `"q"` | Tokens look like `q_<prefix>_<secret>`. Change it per product if you want to tell them apart |
+| `api_token_prefix` | `"q"` | Tokens look like `q_<prefix>_<secret>`. Change it per app if you want to tell them apart |
 
 ## Email (optional)
 
@@ -118,17 +118,17 @@ Providers are added by an admin (`/auth/admin/sso-providers`), not in configurat
 | `webauthn_rp_id` | host of `public_url` | Relying party id |
 | `webauthn_origin` | origin of `public_url` | The only origin a key is accepted on |
 
-## One login for several products (provider mode)
+## One login for several apps (provider mode)
 
 See [FEDERATION.md](FEDERATION.md). Off by default.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `oidc_provider_enabled` | `False` | Make this instance an OpenID Connect provider that products sign in against |
+| `oidc_provider_enabled` | `False` | Make this instance an OpenID Connect provider that apps sign in against |
 | `oidc_code_ttl` | `60` s | Life of an authorization code |
 | `oidc_id_token_ttl` | `300` s | Life of an ID token |
-| `introspection_secret` | `None` | Shared secret (at least 32 characters) for `POST /auth/introspect`; unset means the endpoint does not exist ([TOKEN-CONTRACT.md](TOKEN-CONTRACT.md)). A project can instead use its own client id and secret (Basic auth) and then sees only its own members and roles |
-| `allow_private_smtp` | `False` | Let a project's own SMTP server be on a private address (the instance SMTP settings are not restricted). Project servers must use port 25, 465, 587 or 2525 either way |
+| `introspection_secret` | `None` | Shared secret (at least 32 characters) for `POST /auth/introspect`; unset means the endpoint does not exist ([TOKEN-CONTRACT.md](TOKEN-CONTRACT.md)). An app can instead use its own client id and secret (Basic auth) and then sees only its own members and roles |
+| `allow_private_smtp` | `False` | Let an app's own SMTP server be on a private address (the instance SMTP settings are not restricted). App servers must use port 25, 465, 587 or 2525 either way |
 
 ## Support impersonation
 
@@ -192,14 +192,14 @@ AuthKit(q, get_session, prefix="/auth", cookie_secure=True, refresh_in_body=Fals
 | `QAUTH_REDIS_URL` | Optional |
 | `QAUTH_PRODUCT` | Name recorded in audit rows (default `cli`) |
 
-## Password rules per pool of people
+## Password rules per app or group of people
 
-The `password_*` settings above (`QAUTH_PASSWORD_MIN_LENGTH`, `QAUTH_PASSWORD_REQUIRE_CAPITAL`, `QAUTH_PASSWORD_REQUIRE_NUMBER`, `QAUTH_PASSWORD_REQUIRE_SYMBOL`, `QAUTH_PASSWORD_BLOCK_COMMON`, `QAUTH_PASSWORD_HISTORY`, `QAUTH_PASSWORD_MAX_AGE_DAYS`) are **QAuth's own** rules, and the defaults. An instance administrator can change them under **Admin → Settings → Password rules** (or `GET`/`PUT`/`DELETE /auth/admin/password-rules`, instance admin and a fresh step-up): what is saved there replaces the `.env` values until it is reset (the page shows which are in use). They are: they apply to QAuth's own people (its administrators) and are what every new pool starts from. Each app (or group of apps) has its own pool of people and its own **full set of rules**, so an app does not have to follow QAuth's choices.
+The `password_*` settings above (`QAUTH_PASSWORD_MIN_LENGTH`, `QAUTH_PASSWORD_REQUIRE_CAPITAL`, `QAUTH_PASSWORD_REQUIRE_NUMBER`, `QAUTH_PASSWORD_REQUIRE_SYMBOL`, `QAUTH_PASSWORD_BLOCK_COMMON`, `QAUTH_PASSWORD_HISTORY`, `QAUTH_PASSWORD_MAX_AGE_DAYS`) are **QAuth's own** rules, and the defaults. An instance administrator can change them under **Admin → Settings → Password rules** (or `GET`/`PUT`/`DELETE /auth/admin/password-rules`, instance admin and a fresh step-up): what is saved there replaces the `.env` values until it is reset (the page shows which are in use). They are: they apply to QAuth's own people (its administrators) and are what every new app or group starts from. Each app (or group of apps) has its own people of people and its own **full set of rules**, so an app does not have to follow QAuth's choices.
 
-Under **Admin → Apps → (an app) → Password rules** you can change, for that app's pool: the minimum length (8 to 200), the capital / number / symbol / not-a-common-password rules, how often a password must be changed (days, blank for never) and how many earlier passwords cannot be reused. Each can be looser or stricter than QAuth's. The same set goes through `PATCH /auth/admin/projects/{client_id}` as `{"password": {"min_length", "capital", "number", "symbol", "common", "max_age_days", "history"}}` (a whole set, every key; a value out of range is a 422). Apps in a group share their people, so they share the rules: changing them from one app changes them for the group.
+Under **Admin → Apps → (an app) → Password rules** you can change, for that app: the minimum length (8 to 200), the capital / number / symbol / not-a-common-password rules, how often a password must be changed (days, blank for never) and how many earlier passwords cannot be reused. Each can be looser or stricter than QAuth's. The same set goes through `PATCH /auth/admin/projects/{client_id}` as `{"password": {"min_length", "capital", "number", "symbol", "common", "max_age_days", "history"}}` (a whole set, every key; a value out of range is a 422). Apps in a group share their people, so they share the rules: changing them from one app changes them for the group.
 
 - A new group or standalone app **copies QAuth's values** when it is created; later changes to QAuth's settings do not move it.
-- The rules apply when someone in that pool sets a password (change, reset, admin reset, invitation) and, for age, at sign-in. Existing passwords are not re-checked.
+- The rules apply when someone in that app or group sets a password (change, reset, admin reset, invitation) and, for age, at sign-in. Existing passwords are not re-checked.
 - `GET /auth/config?client_id=` and `GET /auth/me` return the rules that apply (`password_rules`) so a form can show the right hint.
 
 

@@ -511,6 +511,7 @@ class ProjectOut(BaseModel):
     two_step: bool
     can_manage: bool
     administrator: bool = False  # an administrator of this app
+    in_group: bool = False  # the app shares its people with the other apps of a group
     same_pool: bool = True  # false for QAuth's administrator: they set the app up but are not its people
 
 
@@ -607,6 +608,8 @@ class RealmOut(BaseModel):
     kind: str  # group | standalone
     users: int
     apps: list[RealmAppOut]
+    # a group's key settings (sso, sso_only, sign_up, two_step), for its badges; none for an app's own people
+    settings: dict[str, Any] | None = None
 
 
 class RealmIn(Body):

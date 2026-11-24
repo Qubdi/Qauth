@@ -17,15 +17,15 @@ The calls below are in a typed, dependency-free wrapper, [`examples/own-screens/
 
 ## 0. Set up QAuth for your app
 
-1. **Register the app** (Admin → Apps → Add a product, or `POST /auth/admin/oidc-clients`). You get a `client_id`. The app gets a pool of its own people, or joins a group that shares them. Invite its first administrator.
+1. **Register the app** (Admin → Apps → Add an app, or `POST /auth/admin/oidc-clients`). You get a `client_id`. The app gets its own people people, or joins a group that shares them. Invite its first administrator.
 2. **Choose where the tokens live.** A web page keeps its tokens itself; a server keeps them for the browser.
    - *Your server calls QAuth* (a backend for your screens, like QBase): nothing to configure except `QAUTH_TRUSTED_PROXIES` at QAuth, so the browser's address you forward in `X-Forwarded-For` is the one QAuth throttles by (otherwise every person looks like your server and shares one limit).
-   - *The browser calls QAuth directly:* list your page's address under **Websites that may call the API** (`PUT /auth/admin/projects/{client_id}/origins`, see [PROJECTS.md](PROJECTS.md)), and run QAuth with `QAUTH_REFRESH_IN_BODY=true` so the refresh token comes back in the answer. Without it the refresh token is an `HttpOnly` cookie that never crosses sites. There is never a wildcard and never `Allow-Credentials`.
+   - *The browser calls QAuth directly:* list your page's address under **Websites that may call the API** (`PUT /auth/admin/projects/{client_id}/origins`, see [APPS.md](APPS.md)), and run QAuth with `QAUTH_REFRESH_IN_BODY=true` so the refresh token comes back in the answer. Without it the refresh token is an `HttpOnly` cookie that never crosses sites. There is never a wildcard and never `Allow-Credentials`.
 3. **Make the mail lead to you**: under **Links in the mail** (`PUT /auth/admin/projects/{client_id}/mail-links`), tell QAuth the addresses of your verification, reset and invitation pages, each with `{token}`. They must be on an origin you registered.
 
 ## 1. What to show: `GET /auth/config?client_id=…`
 
-Public. It says what this app allows, so your forms match: `password_login` (false: the pool requires single sign-on, only its administrators may use a password), `signup_mode` (`invite_only`, `open`), `email` and `password_reset` (false: hide "forgot password"), `password_rules` (to tick a checklist as people type), `passkeys`, and `sso_providers`.
+Public. It says what this app allows, so your forms match: `password_login` (false: its people requires single sign-on, only its administrators may use a password), `signup_mode` (`invite_only`, `open`), `email` and `password_reset` (false: hide "forgot password"), `password_rules` (to tick a checklist as people type), `passkeys`, and `sso_providers`.
 
 ## 2. Sign in
 
@@ -41,7 +41,7 @@ if ("mfa_ticket" in result) {
 
 - A success is `{access_token, expires_in, refresh_token?, must_change_password, mfa_enrollment_required}`. The access token lasts `expires_in` seconds (10 minutes by default); send it as `Authorization: Bearer …`.
 - `must_change_password`: a temporary password; send the person to a change-password screen before anything else. `mfa_enrollment_required`: QAuth demands a second step and the grace period is over; only the enrollment calls work until it is set up (`POST /auth/mfa/enroll` and `/confirm`).
-- A wrong password, an unknown address, a disabled or locked account and a wrong code all answer `401 invalid_credentials`, on purpose. Show one message, and when `Retry-After` is present, wait that long. `403 email_not_verified` (when the pool requires it) means "open the link we mailed you".
+- A wrong password, an unknown address, a disabled or locked account and a wrong code all answer `401 invalid_credentials`, on purpose. Show one message, and when `Retry-After` is present, wait that long. `403 email_not_verified` (when its people requires it) means "open the link we mailed you".
 - `GET /auth/me` says who the person is (`user.id` is what your own roles and data hang on). **QAuth tells you who; what they may do in your app is yours.**
 
 ## 3. Stay signed in, sign out
@@ -71,7 +71,7 @@ A weak password is `422 weak_password` with `error.rules` listing what failed (`
 
 ## 6. Single sign-on
 
-QAuth's own SSO buttons (`/auth/sso/{slug}/login`) end on QAuth's address and set QAuth's cookie, so an app with its own screens cannot receive the result. If a pool requires SSO, send people through the redirect way (`/auth/oidc/authorize`, [FEDERATION.md](FEDERATION.md)), or run both: the app's own form for password people and a "Sign in with your company account" button that starts the OpenID Connect flow.
+QAuth's own SSO buttons (`/auth/sso/{slug}/login`) end on QAuth's address and set QAuth's cookie, so an app with its own screens cannot receive the result. If a set of people requires SSO, send people through the redirect way (`/auth/oidc/authorize`, [FEDERATION.md](FEDERATION.md)), or run both: the app's own form for password people and a "Sign in with your company account" button that starts the OpenID Connect flow.
 
 ## 7. Check the token in your own backend
 
@@ -96,4 +96,4 @@ Every failure is `{"error": {"code": …}}` with the status in [ERRORS.md](ERROR
 
 ## What QBase does, as a worked example
 
-QBase keeps its sign-in form. Its server forwards the form to `POST /auth/login` (with the browser's address in `X-Forwarded-For`), passes an `mfa_required` answer on as its own second-step screen, then opens its own session and stores QAuth's refresh token (encrypted) with it. It matches the person to its own account by `user.id`, makes the first person its administrator, keeps its projects and diagram access as its own, refreshes every five minutes to notice a sign-in that ended, and calls `/auth/logout` when the person signs out. See `docs/configuration.md` ("Signing in through QAuth") in QBase.
+QBase keeps its sign-in form. Its server forwards the form to `POST /auth/login` (with the browser's address in `X-Forwarded-For`), passes an `mfa_required` answer on as its own second-step screen, then opens its own session and stores QAuth's refresh token (encrypted) with it. It matches the person to its own account by `user.id`, makes the first person its administrator, keeps its apps and diagram access as its own, refreshes every five minutes to notice a sign-in that ended, and calls `/auth/logout` when the person signs out. See `docs/configuration.md` ("Signing in through QAuth") in QBase.

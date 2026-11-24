@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Single sign-on providers of one pool of people: QAuth's own, or an app's or group's.
+// Single sign-on providers of one app or group of people: QAuth's own, or an app's or group's.
 import { h, mount, field, message, icon, copyButton } from "../dom.js";
 import { api, prefix } from "../api.js";
 import { action, confirmDialog, loadConfig, withStepUp } from "../shell.js";
@@ -24,7 +24,7 @@ const PRESETS = [
 
 const addrRow = (label, text) => h("div", { class: "addr" }, h("span", { class: "addr-label" }, label), h("code", {}, text), copyButton(text));
 
-/** Connect, test, turn off and remove the single sign-on providers of one pool. `base` is the list
+/** Connect, test, turn off and remove the single sign-on providers of one app or group. `base` is the list
  * address: "/admin/sso-providers" for QAuth's own people, `/admin/projects/<id>/sso-providers` for
  * an app's or group's. */
 export async function ssoProviders(c, out, base, { instance = false } = {}) {

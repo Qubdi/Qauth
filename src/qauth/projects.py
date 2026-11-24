@@ -695,6 +695,15 @@ class ProjectService:
                 await session.execute(select(ProjectMfa).where(ProjectMfa.user_id == user_id))
             ).scalars()
         }
+        groups = set(
+            (
+                await session.execute(
+                    select(Realm.id).where(
+                        Realm.kind == "group", Realm.id.in_({c.realm_id for c in clients})
+                    )
+                )
+            ).scalars()
+        )
         out = []
         for c in clients:
             if await self.members_only(session, c) and c.client_id not in member_of and not include_all:
@@ -705,6 +714,7 @@ class ProjectService:
                     "name": c.name,
                     "member": c.client_id in member_of,
                     "administrator": c.client_id in mine and mine[c.client_id].is_admin,
+                    "in_group": c.realm_id in groups,
                     "same_pool": c.realm_id == realm_id,  # false: QAuth's administrator, setting it up
                     "two_step_required": await self.mfa_required(session, c),
                     "two_step": bool(mfa.get(c.client_id)),
