@@ -6,11 +6,12 @@ import { api, ApiError } from "../api.js";
 import { explain } from "../strings.js";
 import { action, state, withStepUp } from "../shell.js";
 import { ssoProviders } from "./sso_providers.js";
+import { keysCard } from "./admin_settings.js";  // (a cycle with that file, used only inside functions)
 
 const v = (id) => document.getElementById(id)?.value ?? "";
 
 /** A group of radio buttons; `current` is the saved value. Returns the element and a reader. */
-const GROUP_NAMES = { mfa: "Two-step verification", sso: "Single sign-on", email: "Email", access: "Who can open this project", "dflt-mfa": "Default two-step verification", "signup-mode": "Who can create an account" };
+const GROUP_NAMES = { mfa: "Two-step verification", sso: "Single sign-on", email: "Email", access: "Who can open this app", "dflt-mfa": "Default two-step verification", "signup-mode": "Who can create an account" };
 export function choices(name, current, options) {
   const box = h("div", { class: "choices", role: "radiogroup", "aria-label": GROUP_NAMES[name] || name }, options.map(([value, title, text, extra]) =>
     h("label", { class: "choice" },
@@ -19,8 +20,42 @@ export function choices(name, current, options) {
   return { box, value: () => box.querySelector("input:checked")?.value };
 }
 
-/** One project's people ("people") or its sign-in settings ("settings"). */
-export async function projectView(body, box, clientId, notice, part = "settings") {
+/** The pages of an app's settings: a few common choices on each, the rest under "More options". */
+export const SETTINGS_TABS = [["", "Sign-in", "sign-in"], ["/people", "People", "access"], ["/email", "Email", "email"], ["/advanced", "Advanced", "advanced"]];
+
+export function settingsTabs(clientId, part) {
+  const base = `/p/${clientId}/settings`;
+  return h("nav", { class: "tabs", "aria-label": "Settings pages" }, h("ul", { role: "list" }, SETTINGS_TABS.map(([sub, label, id]) =>
+    h("li", {}, h("a", { href: base + sub, "data-link": true, "aria-current": part === id ? "page" : null }, label)))));
+}
+
+/** The less common choices of a page, folded away so the page opens with what most people need. */
+const more = (...nodes) => h("details", { class: "more" }, h("summary", {}, "More options"), ...nodes);
+
+/** How long the activity log is kept. It belongs to the app's people (a group's log is shared). */
+function retentionCard(cid, p, out) {
+  const box = h("div", {});
+  const draw = async () => {
+    const r = await api(`/admin/projects/${cid}/audit-retention`);
+    const grp = p.realm?.kind === "group" ? " The log is the group's, so this applies to all of its apps." : "";
+    mount(box, h("form", { class: "row end", onsubmit: action(out, async () => {
+      await withStepUp(() => api(`/admin/projects/${cid}/audit-retention`, { method: "PUT", body: { days: Number(document.getElementById("keep-days").value) } }));
+      await draw();
+    }) },
+      field("keep-days", "Keep the activity log for (days)", { type: "number", min: "30", max: "3650", value: String(r.days), required: true },
+        `${r.custom ? "Chosen for this log." : `The default is ${r.default_days} days.`} Between 30 days and 10 years. Older entries are deleted.${grp}`),
+      h("p", {}, h("button", { type: "submit" }, "Save")),
+      r.custom ? h("p", {}, h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api(`/admin/projects/${cid}/audit-retention`, { method: "PUT", body: { days: null } })); await draw(); }) }, "Use the default")) : null));
+  };
+  draw().catch((err) => mount(box, message("error", err instanceof ApiError ? explain(err) : "Could not load this setting.")));
+  return h("div", { class: "card" }, h("h2", {}, "Activity log"), box);
+}
+
+/** One app's people ("people"), one of its settings pages ("sign-in", "people", "email", "advanced"), or its
+ * group's page ("group"). What a group decides is edited on the group's page only; on its apps it is a short
+ * summary with a link. */
+export async function projectView(body, box, clientId, notice, part = "sign-in") {
+  if (part === "settings") part = "sign-in";
   const out = h("div", {});
   mount(body, out);
   const redraw = (text) => projectView(body, box, clientId, text, part);
@@ -31,7 +66,7 @@ export async function projectView(body, box, clientId, notice, part = "settings"
   }
   const ssoBase = `/admin/projects/${clientId}/sso-providers`;
   const providers = await api(ssoBase).catch(() => p.providers.map((x) => ({ ...x, enabled: true })));
-  // like the password rules, these choices belong to the pool: in a group they are the group's and
+  // like the password rules, these choices belong to its people: in a group they are the group's and
   // every app in it follows them; only an app with its own people chooses for itself
   const groupNote = p.policy_scope === "group"
     ? h("p", { class: "hint" }, `This choice applies to the whole group “${p.realm.name}”, so it is the same for all of its apps.`) : null;
@@ -51,15 +86,15 @@ export async function projectView(body, box, clientId, notice, part = "settings"
     }) }, "Save for this app")));
   const mfaCard = h("div", { class: "card" },
     h("h2", {}, "Two-step verification (2FA)"),
-    h("p", { class: "hint" }, "Each person sets up an authenticator for this project only, with its own QR code."),
+    h("p", { class: "hint" }, "Each person sets up an authenticator for this app only, with its own QR code."),
     groupNote,
     h("p", { class: "hint" }, "Now: ", pill(p.mfa_required ? "required" : "not required", p.mfa_required ? "ok" : ""), " for this app."),
     mfa.box,
     h("p", {}, h("button", { type: "button", class: "primary", onclick: action(out, async () => {
       await withStepUp(() => api(`/admin/projects/${clientId}`, { method: "PATCH", body: { mfa: mfa.value() } }));
       await redraw("Two-step verification choice saved.");
-    }) }, "Save"),
-    extraBox("extra-mfa", "Also require it for this app only", "The group's other apps keep the group's choice. This app asks for two-step on top of it.", p.extra?.mfa, p.group_asks_mfa, "extra_mfa", "Saved: this app now asks for two-step by itself.")));
+    }) }, "Save")));
+  const mfaExtra = extraBox("extra-mfa", "Also require it for this app only", "The group's other apps keep the group's choice. This app asks for two-step on top of it.", p.extra?.mfa, p.group_asks_mfa, "extra_mfa", "Saved: this app now asks for two-step by itself.");
 
   // ---- single sign-on ----
   const pickBox = h("div", { class: "pick" }, providers.length
@@ -80,7 +115,7 @@ export async function projectView(body, box, clientId, notice, part = "settings"
     }) }, "Save")));
 
   // ---- password rules ----
-  // The rules of this app's pool: a full set, started from the instance's, free to be looser or stricter.
+  // The rules of this app: a full set, started from the instance's, free to be looser or stricter.
   const pw = p.password, base = p.password_instance;
   const num = (id) => (v(id).trim() === "" ? null : Number(v(id)));
   const tick = (id, label, text, checked) => h("label", { class: "choice" },
@@ -172,7 +207,7 @@ export async function projectView(body, box, clientId, notice, part = "settings"
 
   // ---- who can open it ----
   const access = choices("access", p.access, [
-    ["members", "Only people I add", "Nobody can open this project unless they were added to it (or invited to it). Belonging to another project gives no access here."],
+    ["members", "Only people I add", "Nobody can open this app unless they were added to it (or invited to it). Belonging to another app gives no access here."],
     ["everyone", "Everyone on this instance", "Any signed-in person can open it. Two-step still applies."]]);
   const peopleBox = h("div", {});
   const drawPeople = async () => {
@@ -185,58 +220,103 @@ export async function projectView(body, box, clientId, notice, part = "settings"
           h("td", {}, m.two_step ? h("span", { class: "badge ok" }, "on") : h("span", { class: "badge off" }, "off")),
           h("td", {}, h("div", { class: "row" },
             h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api(`/admin/projects/${clientId}/members/${m.user_id}/administrator`, { method: "PUT", body: { administrator: !m.administrator } })); drawPeople(); }) }, m.administrator ? "Remove as administrator" : "Make administrator"),
-            m.two_step ? h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api(`/admin/projects/${clientId}/members/${m.user_id}/mfa`, { method: "DELETE" })); mount(out, message("ok", "Their authenticator for this project was cleared. They can set up a new one.")); drawPeople(); }) }, "Reset two-step") : null,
-            h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api(`/admin/projects/${clientId}/members/${m.user_id}`, { method: "DELETE" })); drawPeople(); }) }, "Remove")))))))) : h("p", { class: "empty" }, "Nobody belongs to this project yet."),
+            m.two_step ? h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api(`/admin/projects/${clientId}/members/${m.user_id}/mfa`, { method: "DELETE" })); mount(out, message("ok", "Their authenticator for this app was cleared. They can set up a new one.")); drawPeople(); }) }, "Reset two-step") : null,
+            h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api(`/admin/projects/${clientId}/members/${m.user_id}`, { method: "DELETE" })); drawPeople(); }) }, "Remove")))))))) : h("p", { class: "empty" }, "Nobody belongs to this app yet."),
       h("form", { class: "subform", onsubmit: action(out, async () => {
         await withStepUp(() => api(`/admin/projects/${clientId}/members`, { method: "POST", body: { email: v("mem-email").trim(), administrator: document.getElementById("mem-admin").checked } }));
         await drawPeople();
         mount(out, message("ok", "Done. If that email belongs to an account, the person is now listed."));
       }) }, h("h3", {}, "Add a person"),
       h("div", { class: "grid-2" }, field("mem-email", "Their email (they need an account here)", { type: "email", required: true }),
-        h("label", { class: "check" }, h("input", { type: "checkbox", id: "mem-admin" }), " Administrator of this project")),
-      h("p", { class: "hint" }, "Administrators manage this project's settings and people. What a person may do inside the app is decided by the app itself."),
-      h("p", {}, h("button", { type: "submit" }, "Add to this project"))));
+        h("label", { class: "check" }, h("input", { type: "checkbox", id: "mem-admin" }), " Administrator of this app")),
+      h("p", { class: "hint" }, "Administrators manage this app's settings and people. What a person may do inside the app is decided by the app itself."),
+      h("p", {}, h("button", { type: "submit" }, "Add to this app"))));
   };
-  const peopleCard = h("div", { class: "card" }, h("h2", {}, "People"),
-    h("p", { class: "hint" }, "Who may open this project."),
+  const accessCard = h("div", { class: "card" }, h("h2", {}, "Who can open this app"),
     groupNote,
     access.box,
     h("p", {}, h("button", { type: "button", class: "primary", onclick: action(out, async () => {
       await withStepUp(() => api(`/admin/projects/${clientId}`, { method: "PATCH", body: { access: access.value() } }));
       await redraw("Access saved.");
-    }) }, "Save access")),
-    extraBox("extra-members", "Only people added to this app", "The group's other apps keep the group's choice. Only people added to this app can open it.", p.extra?.members_only, p.group_asks_members_only, "extra_members_only", "Saved: only people added to this app can open it."),
+    }) }, "Save access")));
+  const accessExtra = extraBox("extra-members", "Only people added to this app", "The group's other apps keep the group's choice. Only people added to this app can open it.", p.extra?.members_only, p.group_asks_members_only, "extra_members_only", "Saved: only people added to this app can open it.");
+  const membersCard = h("div", { class: "card" }, h("h2", {}, "People"),
+    h("p", { class: "hint" }, "Who belongs to this app. Who may open it, and how people join, are under ", h("a", { href: `/p/${clientId}/settings/people`, "data-link": true }, "Settings → People"), "."),
     peopleBox);
-  if (part === "people") drawPeople().catch((err) => mount(out, message("error", err instanceof ApiError ? explain(err) : "Could not load the people list.")));
+  if (part === "people") {
+    drawPeople().catch((err) => mount(out, message("error", err instanceof ApiError ? explain(err) : "Could not load the people list.")));
+    if (notice) mount(out, message("ok", notice));
+    mount(body, out, membersCard);
+    return;
+  }
 
-  // single sign-on providers of this app's pool: only its own administrators set them up
-  const ssoArea = h("div", {});
-  // like the password rules: in a group the providers belong to the group and every app in it uses
-  // them; only an app with its own people chooses for itself which of its providers it takes
+  // ---- what sits in each box (single sign-on, passwords and sign-up are asked for one by one) ----
   const inGroup = p.realm.kind === "group";
-  api(ssoBase).then(() => {
-    const manage = h("div", {});
-    mount(ssoArea, inGroup
-      ? h("div", { class: "card tone" }, h("h2", {}, "Single sign-on"), h("p", { class: "hint" }, `These providers apply to everyone in the group “${p.realm.name}”, so they are the same for all of its apps.`))
-      : ssoCard, manage);
-    const pw = h("div", {});
-    const su = h("div", {});
-    const dm = h("div", {});
-    mount(ssoArea, ...[...ssoArea.childNodes], pw, su, dm);
-    passwordLoginCard(pw, out, clientId, p, inGroup);
-    signupCard(su, out, clientId, p, inGroup).then(() => domainsCard(dm, out, clientId));
-    return ssoProviders(manage, out, ssoBase);
-  }).catch(() => mount(ssoArea, h("div", { class: "card" }, h("h2", {}, "Single sign-on"),
-    h("p", { class: "hint" }, inGroup
+  const onGroupPage = part === "group";
+  const groupHref = `/p/${clientId}/group`;
+  // a choice of the group: editable on the group's own page, a short summary (with a link) on its apps
+  const groupOr = (card, title, text, extra) => !inGroup || onGroupPage ? [card, onGroupPage ? null : extra]
+    : [h("div", { class: "card tone" }, h("h2", {}, title),
+        h("p", {}, `Set by the group “${p.realm.name}”. ${text}`),
+        h("p", { class: "hint" }, h("a", { href: groupHref, "data-link": true }, "Change it on the group's page")),
+        extra || null)];
+  const ssoBox = h("div", {}), pwBox = h("div", {}), signBox = h("div", {}), domBox = h("div", {});
+  const providersAreDeniedNote = (text) => mount(ssoBox, h("div", { class: "card" }, h("h2", {}, "Single sign-on"), h("p", { class: "hint" }, text)));
+  const needsSso = ["sign-in", "access", "group"].includes(part);
+  if (needsSso) {
+    api(ssoBase).then(() => {
+      const manage = h("div", {});
+      if (!inGroup || onGroupPage) {
+        mount(ssoBox, inGroup ? h("div", { class: "card tone" }, h("h2", {}, "Single sign-on"), h("p", { class: "hint" }, "These providers apply to everyone in the group, so they are the same for all of its apps.")) : ssoCard, manage);
+        ssoProviders(manage, out, ssoBase);
+      } else {
+        mount(ssoBox, h("div", { class: "card tone" }, h("h2", {}, "Single sign-on"),
+          h("p", {}, `Set by the group “${p.realm.name}”. People can sign in with: ${p.sso_effective.length ? p.sso_effective.join(", ") : "no single sign-on provider"}.`),
+          h("p", { class: "hint" }, h("a", { href: groupHref, "data-link": true }, "Change it on the group's page"))));
+      }
+      if (part !== "access") passwordLoginCard(pwBox, out, clientId, p, inGroup, onGroupPage, groupHref);
+      if (part !== "sign-in") signupCard(signBox, out, clientId, p, inGroup, onGroupPage, groupHref).then((editable) => (editable === false ? null : domainsCard(domBox, out, clientId)));
+    }).catch(() => providersAreDeniedNote(inGroup
       ? `Single sign-on for the group “${p.realm.name}” is set up by the administrators of its people. QAuth's own providers sign in QAuth's own people only.`
-      : "Single sign-on for this app's people is set up by the app's own administrators. QAuth's own providers sign in QAuth's own people only."))));
+      : "Single sign-on for this app's people is set up by the app's own administrators. QAuth's own providers sign in QAuth's own people only."));
+  }
+  const wantsAdvanced = part === "advanced" || part === "group";
+  const keys = wantsAdvanced ? keysCard(`/admin/projects/${clientId}/keys`) : null;
+  const events = h("div", { class: "card" }, h("h2", {}, "People events"),
+    p.lifecycle_uri ? h("p", {}, "The app is told when a person is created, disabled, enabled or deleted. ", eventsBadgesNode(p.events)) : h("p", { class: "hint" }, "Not sent. The app is not told when someone is created, disabled or deleted. A QAuth administrator sets the address under Connection."));
 
   if (notice) mount(out, message("ok", notice));
-  if (part === "people") { mount(body, out, peopleCard); return; }
-  mount(body, out,
-    h("div", { class: "card tone" }, h("p", { class: "hint" }, "Nothing here is global unless you leave it on “Follow the instance”. A choice made here applies to this project only.")),
-    mfaCard,
-    ssoArea, passwordCard, emailCard, mailLinksCard, originsCard);
+  const mfaParts = groupOr(mfaCard, "Two-step verification (2FA)", `Two-step is ${p.group_asks_mfa ? "required" : "not required"} for its apps.`, mfaExtra);
+  const accessParts = groupOr(accessCard, "Who can open this app", `${p.group_asks_members_only ? "Only people added to an app can open it" : "Everyone in the group can open its apps"}.`, accessExtra);
+  const emailParts = groupOr(emailCard, "Email", `Mail is sent ${p.email === "off" ? "by none of its apps" : p.email === "own" ? "from the group's own mail server" : "with the instance's mail server"}.`);
+  const rulesParts = groupOr(passwordCard, "Password rules", `Passwords need at least ${p.password.min_length} characters.`);
+  const keysParts = wantsAdvanced ? groupOr(keys, "Signing keys", "Its apps sign people in with the group's keys.") : [];
+  const retentionParts = wantsAdvanced ? groupOr(retentionCard(clientId, p, out), "Activity log", "Its apps share the group's log.") : [];
+  const cards = {
+    "sign-in": [mfaParts, more(ssoBox, pwBox)],
+    access: [accessParts, more(signBox, domBox)],
+    email: [emailParts, more(mailLinksCard)],
+    advanced: [rulesParts, keysParts, retentionParts, originsCard, events],
+    group: [groupHeader(p, clientId), mfaParts, accessParts, ssoBox, pwBox, signBox, domBox, emailParts, rulesParts, keysParts, retentionParts],
+  }[part];
+  const intro = part === "group" ? null
+    : h("div", { class: "card tone" }, h("p", { class: "hint" }, "A choice made here applies to this app only."));
+  mount(body, out, part === "group" ? null : settingsTabs(clientId, part), intro, ...cards.flat());
+}
+
+/** The top of a group's page: who is in it, which apps, and a way to open each. */
+function groupHeader(p, clientId) {
+  const g = p.realm;
+  return h("div", { class: "card" }, h("h2", {}, g.name),
+    h("p", { class: "hint" }, `${g.users} ${g.users === 1 ? "person" : "people"} share one sign-in across ${g.apps.length} ${g.apps.length === 1 ? "app" : "apps"}. Everything below applies to all of them.`),
+    h("ul", { class: "app-list", role: "list" }, g.apps.map((a) => h("li", { class: "app-item" },
+      h("div", { class: "app-main" }, h("strong", {}, a.name), a.client_id === clientId ? h("span", { class: "hint" }, " (you are here)") : null),
+      h("div", { class: "row app-actions" }, h("a", { class: "button", href: `/p/${a.client_id}`, "data-link": true }, "Open"))))));
+}
+
+function eventsBadgesNode(e) {
+  const n = (k) => e?.[k] || 0;
+  return h("span", { class: "hint" }, `${n("pending")} waiting, ${n("done")} delivered, ${n("failed")} failed`);
 }
 
 /** The company email domains this pool lists (for sign-up and for providers). A domain rule counts
@@ -264,10 +344,16 @@ async function domainsCard(box, out, clientId) {
 
 /** Let people join without an invitation: anyone, or only those with an email address from the
  * listed domains. They are members only once they have verified the address. */
-async function signupCard(box, out, clientId, p, inGroup) {
+async function signupCard(box, out, clientId, p, inGroup, onGroupPage = false, groupHref = "") {
   const base = `/admin/projects/${clientId}/signup`;
   const s = await api(base);
-  const redraw = () => signupCard(box, out, clientId, p, inGroup);
+  const redraw = () => signupCard(box, out, clientId, p, inGroup, onGroupPage, groupHref);
+  if (inGroup && !onGroupPage) {  // a choice of the group: only a summary here
+    mount(box, h("div", { class: "card tone" }, h("h2", {}, "Sign-up"),
+      h("p", {}, `Set by the group “${p.realm.name}”. ${s.mode === "open" ? "People can join without an invitation" + (s.domains.length ? `, with an email address from ${s.domains.join(", ")}` : "") : "People join by invitation only"}.`),
+      h("p", { class: "hint" }, h("a", { href: groupHref, "data-link": true }, "Change it on the group's page"))));
+    return false;
+  }
   const mode = choices("signup-mode", s.mode, [
     ["invite_only", "Invitation only", "Only people with an invitation link can create an account. This is the safest choice."],
     ["open", "Anyone with the right email address", "People create their own account on this app's sign-in page. They can do nothing until they have clicked the link we email them, so the address has to be theirs."]]);
@@ -286,11 +372,17 @@ async function signupCard(box, out, clientId, p, inGroup) {
 }
 
 /** Allow passwords next to single sign-on, or require single sign-on, for this app's or group's pool.
- * Administrators of the pool always keep a password as a way back in. */
-async function passwordLoginCard(box, out, clientId, p, inGroup) {
+ * Administrators of its people always keep a password as a way back in. */
+async function passwordLoginCard(box, out, clientId, p, inGroup, onGroupPage = false, groupHref = "") {
   const base = `/admin/projects/${clientId}/password-login`;
   const s = await api(base);
-  const redraw = () => passwordLoginCard(box, out, clientId, p, inGroup);
+  const redraw = () => passwordLoginCard(box, out, clientId, p, inGroup, onGroupPage, groupHref);
+  if (inGroup && !onGroupPage) {  // a choice of the group: only a summary here
+    mount(box, h("div", { class: "card tone" }, h("h2", {}, "Password sign-in"),
+      h("p", {}, `Set by the group “${p.realm.name}”. ${s.enabled ? "People can sign in with a password or with single sign-on" : "People sign in with single sign-on only"}.`),
+      h("p", { class: "hint" }, h("a", { href: groupHref, "data-link": true }, "Change it on the group's page"))));
+    return;
+  }
   mount(box, h("div", { class: "card" }, h("h2", {}, "Password sign-in"),
     inGroup ? h("p", { class: "hint" }, `This applies to the whole group “${p.realm.name}”, so it is the same for all of its apps.`) : null,
     h("p", {}, s.enabled ? "People can sign in with a password or with single sign-on." : "People sign in with single sign-on only."),
@@ -308,11 +400,11 @@ async function passwordLoginCard(box, out, clientId, p, inGroup) {
 export async function defaultsCard(out, redraw) {
   const d = await api("/admin/app-defaults");
   const mfa = choices("dflt-mfa", d.mfa, [
-    ["off", "Not required", "Apps accept people without two-step verification unless an app asks for it."],
-    ["required", "Required", "Apps ask for it unless an app has chosen otherwise."]]);
+    ["off", "Not required", "New apps accept people without two-step verification."],
+    ["required", "Required", "New apps ask for it from the start."]]);
   return h("div", { class: "card" },
-    h("h2", {}, "Defaults for all apps"),
-    h("p", { class: "hint" }, "Two-step verification. Any app can choose differently on its own page."),
+    h("h2", {}, "Two-step verification for new apps"),
+    h("p", { class: "hint" }, "A new app starts with this choice as its own. It is copied when the app is made, so changing it later does not change apps that already exist. Any app can choose differently on its own page."),
     mfa.box,
     h("p", {}, h("button", { type: "button", onclick: action(out, async () => {
       await withStepUp(() => api("/admin/app-defaults", { method: "PUT", body: { mfa: mfa.value() } }));

@@ -26,11 +26,11 @@ Legend: [ ] not started, [~] in progress, [x] done (with commit), [-] skipped (r
 - [x] 8. Guide for building your own sign-in screens
 
 ### So it is understandable
-- [ ] 9. One vocabulary
-- [ ] 10. One page per group
-- [ ] 11. Split the long settings page into tabs
-- [ ] 12. Show which administrator a page is for
-- [ ] 13. Show only the layers a person needs
+- [x] 9. One vocabulary
+- [x] 10. One page per group
+- [x] 11. Split the long settings page into tabs
+- [x] 12. Show which administrator a page is for
+- [x] 13. Show only the layers a person needs
 
 ## Change log
 Add one line per commit: item, commit hash, what changed, test result.
@@ -45,3 +45,4 @@ Add one line per commit: item, commit hash, what changed, test result.
 | 6 | 1351644 | Per-app mail link templates (PUT .../mail-links), UI card, migration 0013 | pytest 794 passed |
 | 7 | 9dc15cd | Per-app allowed origins, OriginsMiddleware, PUT .../origins, UI card, migration 0014; live check in QBase tools | pytest 798 passed; live 35 checks |
 | 8 | 6344fca | docs/OWN-SCREENS.md + examples/own-screens/qauth-screens.ts (type-checked, run against a real QAuth) | typecheck ok; live run ok |
+| 9-13 | 67b2815 | Items 9 to 13 in one commit (they change the same screens): vocabulary (screens, errors, docs; PROJECTS.md -> APPS.md), group page with summaries on its apps and badges on the Groups list, settings tabs with a More options fold and a setup checklist, scope label and Connection tab, side panel QAuth / Apps and groups, groups hidden until one exists, Defaults for new apps copied into new apps and groups | pytest 798 passed; browser 23 passed (updated for the new screens, plus a group-page check) |

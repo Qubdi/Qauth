@@ -5,6 +5,13 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 
 ## [Unreleased]
 
+### Understandable screens: one vocabulary, a page per group, tabs, who a page is for
+- **One vocabulary.** The screens, their error texts and the docs say "app" for something that signs people in and "group" for apps that share their people; "pool", "realm", "project" and "product" are gone from what people read (internal names, URLs and API fields keep theirs). The Apps page opens with a short explanation: an app has its own people, or is in a group that shares them. `docs/PROJECTS.md` is now `docs/APPS.md`.
+- **One page per group** (`/p/{client_id}/group`, opened from the Groups list or an app's side panel): its apps, its people count and every setting that applies to it, edited there only. On an app in the group the same cards are a short read-only summary ("Set by the group “Suite”") with a link. The Groups list shows each group's key settings as badges (`settings` in `GET /auth/admin/realms`).
+- **The settings page is split** into Sign-in, People, Email and Advanced tabs (`/p/{client_id}/settings[/people|/email|/advanced]`). Each opens with the few common choices and a "More options" fold; signing keys and the activity log's retention moved to Advanced; a new app shows a setup checklist on its Overview.
+- **Who a page is for.** Every page's header says it ("QAuth administrators", "This app's administrators", "This group's administrators"). QAuth-only items (secrets, redirect addresses, people events, moving an app, deleting it) are on the app's Connection tab and are not shown at all to an app's own administrators.
+- **Only the layers a person needs.** A QAuth administrator's side panel has "QAuth" (its own people and settings) and "Apps and groups"; groups stay out of sight until one exists (an app starts with its own people and offers "Share people with other apps? Create a group"). The instance defaults are one page, "Defaults for new apps", copied into new apps and groups when they are made: changing it later does not change apps that exist (a behaviour change: a new app used to follow the instance default live). `GET /auth/projects` now says `in_group`.
+
 ### A guide for building your own sign-in screens
 - `docs/OWN-SCREENS.md` explains how an app uses `/auth/login`, `/auth/register`, the email flows, two-step and tokens from its own interface, what only the redirect way can do (passkeys, single sign-on), and how the allowed origins, mail links and refresh-in-body settings fit in. `examples/own-screens/qauth-screens.ts` is a typed, dependency-free wrapper of those calls; it is type-checked and was run against a real server.
 
