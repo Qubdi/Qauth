@@ -68,17 +68,24 @@ async function stopImpersonating() {
   navigate(state.me ? "/admin" : "/login");
 }
 
-// The sections of the signed-in area. `admin: true` entries are only drawn for administrators.
-const SIDEBAR = [
+// The signed-in area, in a few logical chapters. Each chapter is one entry in the side panel; the
+// pages that belong together are tabs inside it. `admin: true` groups are drawn for administrators only.
+const CHAPTERS = [
   { label: "Your account", items: [
-    ["/account", "Overview", "home"], ["/account/security", "Security", "lock"], ["/account/two-step", "Two-step (2FA)", "shield"], ["/account/sessions", "Devices", "monitor"],
-    ["/account/tokens", "API tokens", "terminal"], ["/account/history", "Activity", "activity"], ["/account/data", "Your data", "download"]] },
-  { label: "People", admin: true, items: [["/admin", "Users", "users"], ["/admin/invitations", "Invitations", "invite"], ["/admin/settings/sign-up", "Registration", "key"], ["/admin/settings/password-rules", "Password rules", "shield"], ["/admin/roles", "Roles", "lock"]] },
-  { label: "Connections", admin: true, items: [
-    ["/admin/settings/sso", "Single sign-on", "link"], ["/admin/settings/shared-login", "Apps", "grid"], ["/admin/settings/audit-webhook", "Log delivery", "send"]] },
-  { label: "System", admin: true, items: [
-    ["/admin/reports", "Reports", "chart"], ["/admin/audit", "Security log", "list"], ["/admin/settings/email", "Email", "mail"], ["/admin/settings/sign-in", "Password sign-in", "key"], ["/admin/settings/health", "Health", "heart"]] },
+    { name: "Overview", icon: "home", tabs: [["/account", "Overview"]] },
+    { name: "Security", icon: "lock", tabs: [["/account/security", "Password and email"], ["/account/two-step", "Two-step (2FA)"], ["/account/sessions", "Devices"], ["/account/tokens", "API tokens"]] },
+    { name: "Activity and data", icon: "activity", tabs: [["/account/history", "Activity"], ["/account/data", "Your data"]] }] },
+  { label: "Administration", admin: true, items: [
+    { name: "People", icon: "users", tabs: [["/admin", "Users"], ["/admin/invitations", "Invitations"], ["/admin/roles", "Roles"]] },
+    { name: "Sign-in policy", icon: "shield", tabs: [["/admin/settings/sign-up", "Registration"], ["/admin/settings/password-rules", "Password rules"], ["/admin/settings/sign-in", "Password sign-in"], ["/admin/settings/sso", "Single sign-on"]] },
+    { name: "Apps and groups", icon: "grid", tabs: [["/admin/settings/shared-login", "Apps"], ["/admin/settings/groups", "Groups"]] },
+    { name: "Reports and logs", icon: "chart", tabs: [["/admin/reports", "Reports"], ["/admin/audit", "Security log"], ["/admin/settings/audit-webhook", "Log delivery"]] },
+    { name: "System", icon: "sliders", tabs: [["/admin/settings/email", "Email"], ["/admin/settings/health", "Health"]] }] },
 ];
+// pages that are not tabs themselves but belong to one: a person's page under Users, an app under Apps
+const BELONGS_TO = { "/admin": /^\/admin\/users\//, "/admin/settings/shared-login": /^\/admin\/projects\// };
+const onTab = (path, href) => path === href || (BELONGS_TO[href]?.test(path) ?? false);
+const chapterAt = (path) => CHAPTERS.flatMap((g) => g.items).find((c) => c.tabs.some(([href]) => onTab(path, href)));
 
 function projectSidebar(p) {
   const base = `/p/${p.client_id}`;
@@ -128,13 +135,24 @@ function sidebar() {
   const here_ = currentProject();
   if (here_ && !here_.unknown) return projectSidebar(here_);
   const path = location.pathname.replace(/\/+$/, "") || "/";
-  const here = (href) => path === href || (href === "/admin" && path.startsWith("/admin/users"))
-    || (href === "/admin/settings/shared-login" && path.startsWith("/admin/projects"));
+  const current = chapterAt(path);
   return h("nav", { class: "sidebar", "aria-label": "Sections" },
-    SIDEBAR.filter((g) => !g.admin || state.me.user.is_admin).map((g) =>
+    CHAPTERS.filter((g) => !g.admin || state.me.user.is_admin).map((g) =>
       h("div", { class: "side-group" }, h("p", { class: "side-label" }, g.label),
-        h("ul", { role: "list" }, g.items.map(([href, label, ic]) =>
-          h("li", {}, h("a", { href, "data-link": true, "aria-current": here(href) ? "page" : null }, icon(ic), h("span", {}, label))))))));
+        h("ul", { role: "list" }, g.items.map((c) =>
+          h("li", {}, h("a", { href: c.tabs[0][0], "data-link": true, "aria-current": c === current ? "page" : null }, icon(c.icon), h("span", {}, c.name))))))));
+}
+
+/** The tabs of the current chapter, when it has more than one page. */
+function chapterTabs() {
+  const here_ = currentProject();
+  if (here_ && !here_.unknown) return null;
+  const path = location.pathname.replace(/\/+$/, "") || "/";
+  const chapter = chapterAt(path);
+  if (!chapter || chapter.tabs.length < 2) return null;
+  return h("nav", { class: "tabs", "aria-label": `${chapter.name} pages` },
+    h("ul", { role: "list" }, chapter.tabs.map(([href, label]) =>
+      h("li", {}, h("a", { href, "data-link": true, "aria-current": onTab(path, href) ? "page" : null }, label)))));
 }
 
 function layout(view) {
@@ -167,7 +185,7 @@ function layout(view) {
   }
   const shell = signedIn && !view.narrow;
   const head = h("header", { class: "page-head" }, h("h1", {}, view.title), view.lead ? h("p", { class: "lead" }, view.lead) : null);
-  const main = h("main", { id: "main", tabindex: "-1", class: view.narrow ? "narrow" : "" }, head, view.narrow ? h("div", { class: "auth-card" }, view.nodes) : view.nodes);
+  const main = h("main", { id: "main", tabindex: "-1", class: view.narrow ? "narrow" : "" }, head, shell ? chapterTabs() : null, view.narrow ? h("div", { class: "auth-card" }, view.nodes) : view.nodes);
   mount(app,
     h("a", { class: "skip", href: "#main" }, "Skip to content"),
     banner,
