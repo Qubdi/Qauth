@@ -9,6 +9,15 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 - Base images (python, postgres, redis, k6, Playwright) are pinned as `tag@sha256:digest`, so dependabot still updates them. The server image installs third-party packages from a hash-locked `server/requirements.txt` (`--require-hashes`); regeneration steps are in `server/Dockerfile`.
 - Browser tests install from a committed `e2e/package-lock.json` with `npm ci`. The dev image runs as a non-root user and the test scripts run it as your own uid. CI measures coverage and fails under 90% (`COVERAGE=1 bash scripts/test.sh` locally).
 
+### Database, server and delivery (Medium audit findings)
+- **Breaking:** `QAUTH_AUTO_MIGRATE` now defaults to `false`; run `qauth migrate` at deploy or set it to `true` on a single instance. The shipped Compose file and test scripts set it (DB-002). `qauth.migrations.upgrade` takes a Postgres advisory lock, so concurrent migrators take turns (DB-001).
+- New migration `0003`: at most one signing key can be active (partial unique index; extra active keys in an old database are made inactive, newest kept). Two processes rotating at once no longer leave two active keys (DB-022).
+- `qauth maintenance` also deletes dead sessions, used or expired email tokens, expired or revoked API tokens and spent invitations after `expired_retention_days` (default 30) (DB-003, DB-004).
+- The sign-in report counts in SQL instead of loading every audit row; the application report lists at most 200 applications; the project member list is paged (`limit` up to 1000, default 500, and `offset`) (DB-005, DB-006).
+- Server: Postgres pool settings and a connect timeout (`QAUTH_DB_POOL_SIZE`, `_MAX_OVERFLOW`, `_POOL_RECYCLE`, `_POOL_TIMEOUT`, `_CONNECT_TIMEOUT`); Redis connect and command timeout (`redis_timeout`, default 2 s) (DB-007, DB-008).
+- Outbound mail: each message is claimed and committed before SMTP is called, so no row lock is held during a send and a crash can repeat at most the one message in flight (`outbox_send_timeout`); messages with no mailer are retried every five minutes instead of blocking the queue (SRV-013, SRV-014).
+- Audit sinks only send events older than `sink_commit_lag_seconds` (default 10), so the id cursor cannot skip an event whose transaction committed late (SRV-015).
+
 ### Security (Medium audit findings, SEC-002 to SEC-011)
 - Identity provider requests (discovery, token, keys) refuse private addresses; a refusal now fails the sign-in cleanly instead of answering 422 (SEC-002).
 - A project's own SMTP server must be on port 25, 465, 587 or 2525 and on a public address (checked again at every connection); setting `allow_private_smtp` lifts the address rule. Its test error no longer shows what the server said. The instance SMTP settings are unchanged (SEC-003).

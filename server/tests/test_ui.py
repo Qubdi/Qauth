@@ -18,6 +18,7 @@ def settings(tmp_path, **extra: str) -> Settings:  # type: ignore[no-untyped-def
             "QAUTH_DATABASE_URL": f"sqlite+aiosqlite:///{tmp_path}/ui.db",
             "QAUTH_COOKIE_SECURE": "false",
             "QAUTH_BACKGROUND": "false",
+            "QAUTH_AUTO_MIGRATE": "true",
             "QAUTH_UI_NAME": "Acme <ID>",
             "QAUTH_ALLOW_OPEN_BOOTSTRAP": "true",
             **extra,

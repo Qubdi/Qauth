@@ -30,7 +30,10 @@ Server-only settings:
 | `QAUTH_DATABASE_URL` | required | `postgresql+asyncpg://user:pass@host/db` |
 | `QAUTH_SECRET_KEY` | required | See the configuration reference. Keep it safe and stable |
 | `QAUTH_HOST`, `QAUTH_PORT` | `0.0.0.0`, `8080` | Listen address |
-| `QAUTH_AUTO_MIGRATE` | `true` | Create or upgrade the tables when the server starts |
+| `QAUTH_AUTO_MIGRATE` | `false` | Create or upgrade the tables when the server starts. Off by default so that replicas do not race; run `qauth migrate` at deploy, or set `true` for a single instance (the first start of a new install needs one or the other) |
+| `QAUTH_DB_POOL_SIZE`, `QAUTH_DB_MAX_OVERFLOW` | `5`, `10` | Postgres connections kept, and extra ones allowed under load. Total per replica = both added; keep replicas x total under the database's `max_connections` |
+| `QAUTH_DB_POOL_RECYCLE`, `QAUTH_DB_POOL_TIMEOUT` | `1800`, `30` | Seconds before a connection is replaced; seconds to wait for a free one before failing |
+| `QAUTH_DB_CONNECT_TIMEOUT` | `10` | Seconds to open a new database connection |
 | `QAUTH_BACKGROUND` | `true` | Send queued email, deliver audit events and tidy up inside the server. Safe with several replicas |
 | `QAUTH_COOKIE_SECURE` | `true` | Set `false` only for plain-http development |
 | `QAUTH_UI` | `true` | Serve the web UI |
@@ -52,6 +55,6 @@ Theme it by overriding CSS variables in your own file (`QAUTH_UI_THEME`); the de
 ## Operations
 
 - **Backups:** the Postgres database. Redis, if used, holds nothing that must survive.
-- **Upgrades:** pull the new image and restart; with `QAUTH_AUTO_MIGRATE=true` it migrates itself. For a rolling deploy with several replicas, run `qauth migrate` once first and set `QAUTH_AUTO_MIGRATE=false`.
+- **Upgrades:** run `qauth migrate` (for example `docker compose run --rm qauth qauth migrate`), then start the new image. `QAUTH_AUTO_MIGRATE` defaults to `false`; with `true` each instance migrates itself at start (fine for one instance, and replicas starting together take a database lock and wait for each other, but a migration should still run once, before the rollout).
 - **CLI:** the image contains the `qauth` command too (`docker compose exec qauth qauth create-admin --email ...`).
 - **Health and metrics:** `GET /auth/health` (public), `GET /auth/admin/metrics` (Prometheus, needs `qauth.audit.read`).

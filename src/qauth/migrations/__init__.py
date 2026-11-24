@@ -12,10 +12,13 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Connection
+from sqlalchemy import Connection, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 _DIR = Path(__file__).parent
+
+# "qauth" as a number: every process that migrates takes this lock first
+_LOCK_KEY = 0x7161757468
 
 
 def _config(connection: Connection) -> Config:
@@ -26,7 +29,12 @@ def _config(connection: Connection) -> Config:
 
 
 def upgrade(connection: Connection, revision: str = "head") -> None:
-    """Bring the qauth tables to `revision` using an open synchronous connection."""
+    """Bring the qauth tables to `revision` using an open synchronous connection.
+
+    On Postgres a transaction-level advisory lock makes replicas that start together take turns:
+    the second one waits, then finds nothing left to do. The lock ends with the transaction."""
+    if connection.dialect.name == "postgresql":
+        connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _LOCK_KEY})
     command.upgrade(_config(connection), revision)
 
 
