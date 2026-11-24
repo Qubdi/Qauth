@@ -8,6 +8,10 @@ services:
       dockerfile: server/Dockerfile
     image: qauth-server:local
     restart: unless-stopped
+    # Any other QAUTH_* setting the UI or docs mention (SMTP, SSO, limits...) can go in .env; the values below win.
+    env_file:
+      - path: .env
+        required: false
     depends_on:
       db:
         condition: service_healthy
