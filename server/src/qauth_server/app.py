@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -20,10 +21,25 @@ from .headers import SecurityHeadersMiddleware
 from .settings import Settings
 
 
+def engine_options(settings: Settings) -> dict[str, Any]:
+    """Pool and timeout settings. They only apply to Postgres: SQLite (tests, tiny setups) has
+    its own pool rules and no network to wait on."""
+    options: dict[str, Any] = {"pool_pre_ping": True}
+    if settings.database_url.startswith("postgresql"):
+        options.update(
+            pool_size=settings.db_pool_size,
+            max_overflow=settings.db_max_overflow,
+            pool_recycle=settings.db_pool_recycle,
+            pool_timeout=settings.db_pool_timeout,
+            connect_args={"timeout": settings.db_connect_timeout},  # asyncpg, seconds
+        )
+    return options
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     logging.basicConfig(level=settings.log_level.upper())
-    engine = create_async_engine(settings.database_url, pool_pre_ping=True)
+    engine = create_async_engine(settings.database_url, **engine_options(settings))
     factory = async_sessionmaker(engine, expire_on_commit=False)
     q = Qauth(settings.config)
 

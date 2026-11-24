@@ -490,9 +490,14 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.get("/projects/{client_id}/members")
     async def project_members(
-        client_id: str, _: ProjectUserReader, session: SessionDep
+        client_id: str,
+        _: ProjectUserReader,
+        session: SessionDep,
+        limit: Annotated[int, Query(ge=1, le=1000)] = 500,
+        offset: Annotated[int, Query(ge=0)] = 0,
     ) -> list[sc.MemberOut]:
-        return [sc.MemberOut(**m) for m in await q.projects.members(session, client_id)]
+        found = await q.projects.members(session, client_id, limit=limit, offset=offset)
+        return [sc.MemberOut(**m) for m in found]
 
     @router.post("/projects/{client_id}/members", status_code=201)
     async def add_project_member(

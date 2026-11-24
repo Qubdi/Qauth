@@ -84,6 +84,7 @@ def make_qauth(clock: FakeClock):  # type: ignore[no-untyped-def]
         )
         if overrides.get("setup_token") is None:
             overrides.setdefault("allow_open_bootstrap", True)  # most tests start from a bare setup
+        overrides.setdefault("sink_commit_lag_seconds", 0)  # tests deliver what they just wrote
         config = QauthConfig(secret_key="k" * 32, product="test", clock=clock, **overrides)
         return Qauth(
             config,
