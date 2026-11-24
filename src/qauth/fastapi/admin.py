@@ -928,6 +928,37 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     InstanceAdminReader = Annotated[Principal, Depends(instance_admin_reader)]
 
+    # QAuth's own password rules: the server settings until an administrator saves others here
+
+    async def instance_rules_out(session: Any) -> sc.InstancePasswordRulesOut:
+        return sc.InstancePasswordRulesOut(
+            rules=sc.PasswordRulesOut(**(await q.realms.instance_rules(session)).as_dict()),
+            defaults=sc.PasswordRulesOut(**q.realms.env_rules().as_dict()),
+            customised=await q.realms.instance_rules_customised(session),
+        )
+
+    @router.get("/password-rules")
+    async def get_password_rules(
+        _: SettingsReader, session: SessionDep
+    ) -> sc.InstancePasswordRulesOut:
+        return await instance_rules_out(session)
+
+    @router.put("/password-rules")
+    async def put_password_rules(
+        body: sc.PasswordChoiceIn, admin: IdpWriter, session: SessionDep, ctx: CtxDep
+    ) -> sc.InstancePasswordRulesOut:
+        await q.realms.set_instance_rules(
+            session, body.model_dump(), actor=actor_of(admin), ctx=ctx
+        )
+        return await instance_rules_out(session)
+
+    @router.delete("/password-rules")
+    async def reset_password_rules(
+        admin: IdpWriter, session: SessionDep, ctx: CtxDep
+    ) -> sc.InstancePasswordRulesOut:
+        await q.realms.reset_instance_rules(session, actor=actor_of(admin), ctx=ctx)
+        return await instance_rules_out(session)
+
     @router.get("/realms")
     async def list_realms(_: InstanceAdminReader, session: SessionDep) -> list[sc.RealmOut]:
         return [sc.RealmOut(**r) for r in await q.realms.list(session)]
