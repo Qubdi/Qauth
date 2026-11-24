@@ -262,6 +262,7 @@ class SsoService:
         except IntegrityError:
             await session.rollback()
             raise Conflict("provider_exists") from None
+        await self.q.domains.track(session, realm_id, provider.allowed_domains)
         self.q.audit.write(
             session,
             Events.SSO_PROVIDER,
@@ -302,6 +303,7 @@ class SsoService:
             provider.scopes = scopes[:300]
         if allowed_domains is not None:
             provider.allowed_domains = [d.lower().strip() for d in allowed_domains if d.strip()]
+            await self.q.domains.track(session, realm_id, provider.allowed_domains)
         if enabled is not None:
             if not enabled and not await self.password_login_enabled(session, realm_id):
                 others = [
@@ -794,10 +796,15 @@ class SsoService:
         await session.commit()
         return SsoResult("login", safe_next(saved.get("next")), pair)
 
-    def _domain_ok(self, provider: SsoProvider, email: str) -> bool:
-        if not provider.allowed_domains:
+    async def _domain_ok(self, session: AsyncSession, provider: SsoProvider, email: str) -> bool:
+        """An address from a domain the provider accepts. For an app's or group's provider only a
+        domain whose ownership was proved counts (see domains.py): a list with none accepts nobody."""
+        allowed = await self.q.domains.effective(
+            session, provider.realm_id, list(provider.allowed_domains or [])
+        )
+        if allowed is None:
             return True
-        return bool(email) and email.rsplit("@", 1)[-1] in provider.allowed_domains
+        return bool(email) and email.rsplit("@", 1)[-1] in allowed
 
     async def _resolve_user(
         self,
@@ -822,14 +829,14 @@ class SsoService:
         if identity is not None:
             user = await session.get(User, identity.user_id)
             if user is not None:
-                if not self._domain_ok(provider, email or identity.email or ""):
+                if not await self._domain_ok(session, provider, email or identity.email or ""):
                     raise await self._fail(session, slug, "domain_not_allowed", ctx)
                 return user
         # a person who already has an account, and the IdP vouches for their email
         if email and verified and q.config.sso_link_by_email:
             existing = await q.accounts.get_by_email(session, email, provider.realm_id)
             if existing is not None:
-                if not self._domain_ok(provider, email):
+                if not await self._domain_ok(session, provider, email):
                     raise await self._fail(session, slug, "domain_not_allowed", ctx)
                 # SEC-001: someone may have registered this address first, with a password they
                 # know, without ever proving the mailbox; linking would hand them the SSO login
@@ -862,7 +869,7 @@ class SsoService:
                 return existing
         # a new person with a valid invitation
         if invite and email:
-            if not self._domain_ok(provider, email):
+            if not await self._domain_ok(session, provider, email):
                 raise await self._fail(session, slug, "domain_not_allowed", ctx)
             # an invitation puts the person in its app's pool: it must be this provider's pool
             project = (
@@ -926,7 +933,7 @@ class SsoService:
             raise await self._fail(session, slug, "no_session", ctx)
         if user.realm_id != provider.realm_id:  # a provider links only its own pool's people
             raise await self._fail(session, slug, "no_session", ctx)
-        if not self._domain_ok(provider, email):
+        if not await self._domain_ok(session, provider, email):
             raise await self._fail(session, slug, "domain_not_allowed", ctx)
         taken = (
             await session.execute(

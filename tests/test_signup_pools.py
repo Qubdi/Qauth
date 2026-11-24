@@ -65,6 +65,22 @@ async def test_people_join_a_group_with_a_company_address_once_it_is_verified(id
     assert (await cfg(two.client_id)).json()["signup_mode"] == "open"
     assert (await cfg(None)).json()["signup_mode"] != "open"
 
+    # a domain counts only once its owner has proved it with a DNS record
+    unproved = await idp.post("/auth/register", json=body)
+    assert unproved.status_code == 403 and unproved.json()["error"]["code"] == "email_domain_not_allowed"
+    shown = (await idp.get(f"/auth/admin/projects/{one.client_id}/domains", headers=bearer(boss))).json()
+    assert [(d["domain"], d["verified"]) for d in shown] == [("acme.com", False)]
+
+    async def dns(name):  # type: ignore[no-untyped-def]
+        return [shown[0]["record_value"]] if name == shown[0]["record_name"] else []
+
+    idp.q.domains.lookup = dns
+    await idp.post("/auth/step-up", headers=bearer(boss), json={"password": PW})
+    done = await idp.post(
+        f"/auth/admin/projects/{one.client_id}/domains/acme.com/verify", headers=bearer(boss)
+    )
+    assert done.status_code == 200 and done.json()["verified"] is True
+
     wrong = await idp.post("/auth/register", json={**body, "email": "eve@other.com"})
     assert wrong.status_code == 403 and wrong.json()["error"]["code"] == "email_domain_not_allowed"
     made = await idp.post("/auth/register", json=body)

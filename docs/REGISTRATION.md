@@ -12,7 +12,7 @@ Who may create an account is an administrator's choice, made in the web UI (**Pe
 ## Open sign-up options
 
 - **No role.** Open sign-up gives nobody a role: QAuth only says who the person is, and an app decides what they may do. The first administrator is always created locally. In a group or an app's pool, a person becomes a member of the pool's apps once they have opened their verification link.
-- **Email domains** (optional). When listed, only those domains may sign up (`403 email_domain_not_allowed`).
+- **Email domains** (optional). When listed, only those domains may sign up (`403 email_domain_not_allowed`). For a group or an app a domain counts only once its ownership is proved (see "Domain ownership" in [PROJECTS.md](PROJECTS.md)): a list with no verified domain lets nobody in. QAuth's own sign-up list is not checked this way.
 - **Require a verified email.** People who signed themselves up cannot sign in until they open the link (`403 email_not_verified`). It needs email to be set up first (`409 email_not_set_up`); invited people and accounts made by an administrator are not held back. Turning email off is refused while this rule is on (`409 verified_email_required`), and if email breaks anyway the rule stays on for self-registered people; instance administrators are still let in.
 
 `GET /auth/config` reports the effective `signup_mode`, so the sign-in page shows or hides "Create an account".

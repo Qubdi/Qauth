@@ -160,6 +160,8 @@ class QauthConfig:
     impersonation_ttl: int = 1800  # hard limit in seconds; no refresh
 
     sso_link_by_email: bool = True  # link an IdP login to an existing account by verified email
+    dns_servers: tuple[str, ...] = ()  # resolvers for domain ownership checks (default: the system's)
+    domain_recheck_hours: int = 24  # how often a verified email domain is checked again
     allow_private_idp: bool = False  # let an identity provider live on a private address
     allow_private_smtp: bool = False  # let a project's own SMTP server be on a private address
     sso_clock_leeway: int = 60  # seconds of clock difference tolerated on identity tokens

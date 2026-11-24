@@ -794,6 +794,18 @@ class PoolSignupOut(BaseModel):
     email_ready: bool  # sign-up can only be opened when email works for this app
 
 
+class DomainOut(BaseModel):
+    """A company email domain the pool lists, and whether its ownership is proved."""
+
+    domain: str
+    verified: bool
+    verified_at: str | None
+    checked_at: str | None
+    used_for: list[str]  # "sign-up" and/or "provider:<slug>"
+    record_name: str  # publish a TXT record here ...
+    record_value: str  # ... with this value
+
+
 class SsoTestOut(BaseModel):
     issuer: str
     keys: int

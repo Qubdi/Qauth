@@ -139,7 +139,7 @@ async def test_break_glass_starts_a_pool_and_resets_a_password_and_is_audited(id
     shop = await app_in(idp, "Shop")
     root = await signed_in(idp)
     base = f"/auth/admin/projects/{shop.client_id}"
-    body = {"email": "boss@shop.example.com", "role": "admin"}
+    body = {"email": "boss@shop.example.com"}
     assert (await idp.post(f"{base}/first-admin", headers=bearer(root), json=body)).status_code == 403
     await idp.post("/auth/step-up", headers=bearer(root), json={"password": PW})
     inv = await idp.post(f"{base}/first-admin", headers=bearer(root), json=body)
@@ -282,7 +282,7 @@ async def test_an_invited_person_is_told_which_app_to_sign_in_to(idp) -> None:  
     inv = await idp.post(
         f"/auth/admin/projects/{shop.client_id}/first-admin",
         headers=bearer(root),
-        json={"email": "boss@shop.example.com", "role": "admin"},
+        json={"email": "boss@shop.example.com"},
     )
     r = await idp.post(
         "/auth/register",

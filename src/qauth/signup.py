@@ -102,6 +102,7 @@ class SignupService:
             session.add(InstanceSetting(key=f"{POOL_KEY}{realm_id}", value=value))
         else:
             row.value = value
+        await self.q.domains.track(session, realm_id, clean)  # each gets a value to publish in DNS
         self.q.audit.write(
             session,
             Events.SIGNUP_SETTINGS,
@@ -136,7 +137,9 @@ class SignupService:
             raise Forbidden("signup_disabled")
         await q.accounts._rate_limit_redemptions(session, ctx)
         email = normalize_email(email)
-        if cfg["domains"] and email.rpartition("@")[2] not in cfg["domains"]:
+        # a listed domain counts only once its owner has proved it (see domains.py)
+        allowed = await q.domains.effective(session, realm_id, cfg["domains"])
+        if allowed is not None and email.rpartition("@")[2] not in allowed:
             raise Forbidden("email_domain_not_allowed")
         rules = await q.realms.password_rules(session, realm_id)
         await q.check_password(password, email, policy=rules.policy)

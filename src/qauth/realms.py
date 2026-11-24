@@ -11,13 +11,13 @@ import uuid
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError, Conflict, NotFound
-from .models import INSTANCE_REALM_ID, InstanceSetting, OidcClient, Realm, User
+from .models import INSTANCE_REALM_ID, InstanceSetting, OidcClient, PoolDomain, Realm, User
 from .passwords import PasswordPolicy
 
 if TYPE_CHECKING:
@@ -381,6 +381,7 @@ class RealmService:
         ).scalar_one()
         if used:
             raise Conflict("realm_has_apps")
+        await session.execute(delete(PoolDomain).where(PoolDomain.realm_id == realm.id))
         await session.delete(realm)
         self.q.audit.write(
             session, Events.REALM_CHANGED, actor=actor, ctx=ctx, target_type="realm",

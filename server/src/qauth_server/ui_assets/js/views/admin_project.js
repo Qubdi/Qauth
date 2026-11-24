@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // One app's own choices. Each of two-step verification, single sign-on and email either follows
 // the instance setting (the default) or is decided for this app alone.
-import { h, mount, field, message, pill } from "../dom.js";
+import { h, mount, field, message, pill, copyButton } from "../dom.js";
 import { api, ApiError } from "../api.js";
 import { explain } from "../strings.js";
 import { action, state, withStepUp } from "../shell.js";
@@ -186,9 +186,10 @@ export async function projectView(body, box, clientId, notice, part = "settings"
       : ssoCard, manage);
     const pw = h("div", {});
     const su = h("div", {});
-    mount(ssoArea, ...[...ssoArea.childNodes], pw, su);
+    const dm = h("div", {});
+    mount(ssoArea, ...[...ssoArea.childNodes], pw, su, dm);
     passwordLoginCard(pw, out, clientId, p, inGroup);
-    signupCard(su, out, clientId, p, inGroup);
+    signupCard(su, out, clientId, p, inGroup).then(() => domainsCard(dm, out, clientId));
     return ssoProviders(manage, out, ssoBase);
   }).catch(() => mount(ssoArea, h("div", { class: "card" }, h("h2", {}, "Single sign-on"),
     h("p", { class: "hint" }, inGroup
@@ -201,6 +202,29 @@ export async function projectView(body, box, clientId, notice, part = "settings"
     h("div", { class: "card tone" }, h("p", { class: "hint" }, "Nothing here is global unless you leave it on “Follow the instance”. A choice made here applies to this project only.")),
     mfaCard,
     ssoArea, passwordCard, emailCard);
+}
+
+/** The company email domains this pool lists (for sign-up and for providers). A domain rule counts
+ * only once its owner has proved the domain with a DNS TXT record. */
+async function domainsCard(box, out, clientId) {
+  const base = `/admin/projects/${clientId}/domains`;
+  const list = await api(base);
+  if (!list.length) { mount(box); return; }
+  const redraw = () => domainsCard(box, out, clientId);
+  mount(box, h("div", { class: "card" }, h("h2", {}, "Email domains"),
+    h("p", { class: "hint" }, "A domain you list for sign-up or for a provider only counts once you have proved you own it. Until then it is kept but does nothing: nobody can join or sign in through it."),
+    list.map((d) => h("div", { class: "subform" },
+      h("h3", {}, d.domain, " ", d.verified ? h("span", { class: "badge ok" }, "verified") : h("span", { class: "badge warn" }, "not verified")),
+      h("p", { class: "hint" }, "Used for: ", d.used_for.join(", ")),
+      d.verified ? h("p", { class: "hint" }, "It is checked again from time to time; the activity log says if it stops being verified.") : h("div", {},
+        h("p", { class: "hint" }, "Publish this as a TXT record, then check:"),
+        h("p", {}, h("span", { class: "hint" }, "Name "), h("code", { class: "mono" }, d.record_name), " ", copyButton(d.record_name, "record name")),
+        h("p", {}, h("span", { class: "hint" }, "Value "), h("code", { class: "mono" }, d.record_value), " ", copyButton(d.record_value, "record value"))),
+      d.verified ? null : h("p", {}, h("button", { type: "button", class: "primary", onclick: action(out, async () => {
+        try { await withStepUp(() => api(`${base}/${encodeURIComponent(d.domain)}/verify`, { method: "POST" })); mount(out, message("ok", `${d.domain} is verified.`)); }
+        catch (e) { if (e instanceof ApiError && e.code === "domain_not_verified") mount(out, message("error", "The record was not found yet. DNS changes can take a while; try again in a few minutes.")); else throw e; }
+        await redraw();
+      }) }, "Check now"))))));
 }
 
 /** Let people join without an invitation: anyone, or only those with an email address from the

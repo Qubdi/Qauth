@@ -548,6 +548,26 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         )
         return await pool_signup_out(session, client_id)
 
+    @router.get("/projects/{client_id}/domains")
+    async def project_domains(
+        client_id: str, _: ProjectSsoReader, session: SessionDep
+    ) -> list[sc.DomainOut]:
+        """The email domains this app's pool lists (for sign-up and for providers), each with
+        whether its ownership is proved and the DNS record to publish. A domain rule counts only
+        for verified domains."""
+        realm = await realm_of_app(session, client_id)
+        return [sc.DomainOut(**d) for d in await q.domains.status(session, realm)]
+
+    @router.post("/projects/{client_id}/domains/{domain}/verify")
+    async def verify_project_domain(
+        client_id: str, domain: str, admin: ProjectSsoWriter, session: SessionDep, ctx: CtxDep
+    ) -> sc.DomainOut:
+        """Look for the DNS record now. `409 domain_not_verified` if it is not there (yet)."""
+        realm = await realm_of_app(session, client_id)
+        return sc.DomainOut(
+            **await q.domains.verify(session, realm, domain, actor=actor_of(admin), ctx=ctx)
+        )
+
     @router.get("/app-defaults")
     async def get_app_defaults(_: SettingsReader, session: SessionDep) -> sc.AppDefaultsIO:
         return sc.AppDefaultsIO(**await q.projects.defaults(session))
