@@ -98,5 +98,6 @@ async def run_maintenance(q: Qauth, session: AsyncSession) -> dict[str, int]:
             and_(Invitation.uses >= Invitation.max_uses, Invitation.created_at < old),
         ),
     )
+    removed.update(await q.key_rotation.run_due(session))
     await session.commit()
     return removed

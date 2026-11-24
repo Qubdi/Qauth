@@ -80,7 +80,7 @@ const CHAPTERS = [
     { name: "Sign-in policy", icon: "shield", tabs: [["/admin/settings/sign-up", "Registration"], ["/admin/settings/password-rules", "Password rules"], ["/admin/settings/sign-in", "Password sign-in"], ["/admin/settings/sso", "Single sign-on"]] },
     { name: "Apps and groups", icon: "grid", tabs: [["/admin/settings/shared-login", "Apps"], ["/admin/settings/groups", "Groups"]] },
     { name: "Reports and logs", icon: "chart", tabs: [["/admin/reports", "Reports"], ["/admin/audit", "Security log"], ["/admin/settings/audit-webhook", "Log delivery"]] },
-    { name: "System", icon: "sliders", tabs: [["/admin/settings/email", "Email"], ["/admin/settings/health", "Health"]] }] },
+    { name: "System", icon: "sliders", tabs: [["/admin/settings/email", "Email"], ["/admin/settings/keys", "Signing keys"], ["/admin/settings/health", "Health"]] }] },
 ];
 // pages that are not tabs themselves but belong to one: a person's page under Users, an app under Apps
 const BELONGS_TO = { "/admin": /^\/admin\/users\//, "/admin/settings/shared-login": /^\/admin\/projects\// };

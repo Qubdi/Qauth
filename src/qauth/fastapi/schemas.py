@@ -411,6 +411,23 @@ class WebhookIn(Body):
     enabled: bool = True
 
 
+class SigningKeyOut(BaseModel):
+    kid: str
+    active: bool
+    created_at: datetime
+
+
+class KeysOut(BaseModel):
+    rotate_every_days: int | None = None
+    next_rotation: datetime | None = None
+    grace_seconds: int
+    keys: list[SigningKeyOut]
+
+
+class KeyScheduleIn(Body):
+    rotate_every_days: int | None = Field(default=None, ge=7, le=730)  # none: by hand only
+
+
 class WebhookOut(BaseModel):
     url: str | None = None
     enabled: bool = False

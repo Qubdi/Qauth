@@ -5,7 +5,7 @@ import { api, ApiError, prefix } from "../api.js";
 import { explain } from "../strings.js";
 import { action, confirmDialog, loadConfig, state, withStepUp } from "../shell.js";
 
-const SECTIONS = [["sign-up", "Registration"], ["password-rules", "Password rules"], ["email", "Email"], ["sso", "Single sign-on"], ["shared-login", "Apps"], ["groups", "Groups"], ["audit-webhook", "Log delivery"], ["sign-in", "Password sign-in"], ["health", "Health"]];
+const SECTIONS = [["sign-up", "Registration"], ["password-rules", "Password rules"], ["email", "Email"], ["sso", "Single sign-on"], ["shared-login", "Apps"], ["groups", "Groups"], ["audit-webhook", "Log delivery"], ["keys", "Signing keys"], ["sign-in", "Password sign-in"], ["health", "Health"]];
 export const settingsTitle = (slug) => (SECTIONS.find(([s2]) => s2 === (slug || "email")) || SECTIONS[0])[1];
 const v = (id) => document.getElementById(id).value;
 const lines = (id) => v(id).split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
@@ -15,7 +15,7 @@ export async function settingsView(body, box, section) {
   const out = h("div", {});
   const content = h("div", {});
   mount(body, out, content);
-  const draw = { "sign-up": signUp, "password-rules": passwordRules, email, sso, "shared-login": sharedLogin, groups: groupsPage, "audit-webhook": webhook, "sign-in": signIn, health }[section] || email;
+  const draw = { "sign-up": signUp, "password-rules": passwordRules, email, sso, "shared-login": sharedLogin, groups: groupsPage, "audit-webhook": webhook, keys: (c, o) => mount(c, keysCard("/admin/keys")), "sign-in": signIn, health }[section] || email;
   try { await draw(content, out); } catch (err) { mount(out, message("error", err instanceof ApiError ? explain(err) : "Could not load this page.")); }
 }
 
@@ -218,6 +218,43 @@ async function sharedLogin(c, out) {
     field("oc-logout", "Logout notification address (optional)", { type: "url" }),
     h("p", {}, h("label", {}, h("input", { type: "checkbox", id: "oc-public" }), " This product cannot keep a secret (mobile or browser app)")),
     h("p", {}, h("button", { class: "primary", type: "submit" }, "Add product")))));
+}
+
+/** The signing keys of one pool, its automatic rotation and a "rotate now" button. `base` is the
+ * keys address: "/admin/keys" for QAuth's own, `/admin/projects/<id>/keys` for an app's pool. */
+export function keysCard(base) {
+  const card = h("div", { class: "card" });
+  const out = h("div", {});
+  const draw = async () => {
+    const k = await api(base);
+    const active = k.keys.find((x) => x.active);
+    const days = [30, 90, 180, 365];
+    const current = k.rotate_every_days;
+    mount(card, h("h2", {}, "Signing keys"),
+      h("p", { class: "hint" }, "Sign-in tokens are signed with the newest key. Rotating makes a new one; the old one stays published for a while so tokens already issued keep working, then it is retired."),
+      out,
+      h("p", {}, active ? `Signing now with a key made ${fmt(active.created_at)}.` : "No key yet."),
+      h("p", { class: "hint" }, k.rotate_every_days ? `Rotates by itself every ${k.rotate_every_days} days. Next: ${fmt(k.next_rotation)}.` : "Rotated by hand only."),
+      h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Key", "Made", "State"].map((t) => h("th", {}, t)))),
+        h("tbody", {}, k.keys.map((x) => h("tr", {}, h("td", { class: "mono" }, x.kid), h("td", {}, fmt(x.created_at)), h("td", {}, x.active ? h("span", { class: "badge ok" }, "signing") : h("span", { class: "badge" }, "still published"))))))),
+      h("form", { class: "row end", onsubmit: action(out, async () => {
+        const raw = v("kr-days");
+        await withStepUp(() => api(`${base}/schedule`, { method: "PUT", body: { rotate_every_days: raw === "" ? null : Number(raw) } }));
+        await draw(); mount(out, message("ok", "Saved."));
+      }) },
+        h("div", {}, h("label", { for: "kr-days" }, "Rotate by itself"), h("select", { id: "kr-days" },
+          h("option", { value: "", selected: current == null }, "Never (by hand)"),
+          (days.includes(current) || current == null ? days : [...days, current].sort((a, b) => a - b)).map((n) => h("option", { value: String(n), selected: n === current }, `Every ${n} days`)))),
+        h("p", {}, h("button", { type: "submit" }, "Save")),
+        h("p", {}, h("button", { type: "button", class: "danger", onclick: action(out, async () => {
+          if (!(await confirmDialog("Rotate the signing key now?", "A new key signs from now on. The old key keeps working for a day or more, so signed-in people are not affected.", "Rotate now"))) return;
+          await withStepUp(() => api(`${base}/rotate`, { method: "POST" }));
+          await draw(); mount(out, message("ok", "A new signing key is in use."));
+        }) }, "Rotate now"))));
+  };
+  mount(card, out);
+  draw().catch((err) => mount(out, message("error", err instanceof ApiError ? explain(err) : "Could not load the keys.")));
+  return card;
 }
 
 async function webhook(c, out) {
