@@ -5,6 +5,9 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 
 ## [Unreleased]
 
+### Rotate the server secret
+- `qauth rotate-secret` changes `QAUTH_SECRET_KEY` without losing what it protects. Start the servers with the new key and `QAUTH_SECRET_KEY_PREVIOUS` set to the old one, run `qauth rotate-secret --check` and then `--yes`: every signing key, single sign-on provider secret, mail and log-delivery password and authenticator secret is re-encrypted under the new key in one transaction (all or nothing; a value neither key opens stops it before anything is written). Rolling back is the same run with the two keys swapped. Keyed hashes cannot be re-keyed (unused recovery codes, failed-sign-in identifiers in the log, lockout counters): they are looked up under both keys while the previous key is set and the command says so. New setting `secret_key_previous`; the run is recorded as `secret.rotated`. See "Rotating the secret key" in `docs/CONFIGURATION.md`.
+
 ### Email domains must be proved
 - A company email domain listed for self sign-up or as a provider's allowed domains (`acme.com`) now counts only after its owner proves it with a DNS TXT record at `_qauth-challenge.<domain>` (value `qauth-verification=<token>`). QAuth shows each domain as verified or not verified, with the record to publish, under the app's Sign-in settings (`GET /auth/admin/projects/{client_id}/domains`, `POST …/domains/{domain}/verify`). Unverified domains are kept but do nothing; a list with no verified domain accepts nobody. Verified domains are re-checked (`domain_recheck_hours`, default 24; `qauth recheck-domains`), and the log says (`domain.unverified`) when one stops being verified. New settings `dns_servers` and `domain_recheck_hours`; new migration `0011_pool_domains`. After upgrading, verify the domains you already use: until then sign-up by domain refuses everyone and a provider's domain list accepts nobody. QAuth's own pool is not affected.
 

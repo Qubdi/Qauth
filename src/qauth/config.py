@@ -80,6 +80,9 @@ class QauthConfig:
     # `secret_key` encrypts MFA secrets and signing keys at rest and keys the failed-login hashes.
     # Keep it stable and secret. Losing it makes MFA secrets and stored keys unreadable.
     secret_key: str
+    # While rotating `secret_key` (see docs/CONFIGURATION.md, "Rotating the secret key"): the key it
+    # replaces. Values written under either can be read; new ones are written under `secret_key`.
+    secret_key_previous: str | None = None
     issuer: str = "qauth"
     product: str = "app"
 
@@ -190,6 +193,11 @@ class QauthConfig:
     def __post_init__(self) -> None:
         if len(self.secret_key) < 32:
             raise ValueError("secret_key must be at least 32 characters")
+        if self.secret_key_previous is not None:
+            if len(self.secret_key_previous) < 32:
+                raise ValueError("secret_key_previous must be at least 32 characters")
+            if self.secret_key_previous == self.secret_key:
+                raise ValueError("secret_key_previous must differ from secret_key")
         if self.introspection_secret is not None and len(self.introspection_secret) < 32:
             raise ValueError("introspection_secret must be at least 32 characters")
         if self.public_url is not None:

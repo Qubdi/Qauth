@@ -12,6 +12,7 @@ QauthConfig(secret_key="...", product="myapp", setup_token="...", trusted_proxie
 | Setting | Default | Meaning |
 |---|---|---|
 | `secret_key` | required, at least 32 characters | Encrypts MFA secrets and signing keys at rest and keys the failed-login hashes. Keep it stable and secret. Losing it makes stored MFA secrets and keys unreadable (people must re-enroll, new keys are created). Generate one with `QauthConfig.generate_secret()` |
+| `secret_key_previous` | `None` | Only while [rotating `secret_key`](#rotating-the-secret-key): the key it replaces. Values written under either can be read; new ones use `secret_key` |
 | `issuer` | `"qauth"` | The `iss` claim of access tokens |
 | `product` | `"app"` | Name recorded in every audit row |
 
@@ -200,3 +201,23 @@ Under **Admin → Apps → (an app) → Password rules** you can change, for tha
 - A new group or standalone app **copies QAuth's values** when it is created; later changes to QAuth's settings do not move it.
 - The rules apply when someone in that pool sets a password (change, reset, admin reset, invitation) and, for age, at sign-in. Existing passwords are not re-checked.
 - `GET /auth/config?client_id=` and `GET /auth/me` return the rules that apply (`password_rules`) so a form can show the right hint.
+
+
+## Rotating the secret key
+
+`secret_key` encrypts the stored signing keys, single sign-on provider secrets, mail and log-delivery passwords and authenticator secrets, and keys the hashes of recovery codes and of failed-sign-in identifiers. Change it when it may have leaked (incident response) or on a schedule. Do it this way, which needs no downtime:
+
+1. **Back up the database.**
+2. Set the new key and keep the old one: `QAUTH_SECRET_KEY=<new>` and `QAUTH_SECRET_KEY_PREVIOUS=<old>` (both at least 32 characters). Restart every server (and anything that runs `qauth`). From now on new values are written under the new key and values under either key can be read, so servers on the old and the new setting can run side by side during the restart.
+3. Look first: `qauth rotate-secret --check` counts what would change and writes nothing. If it reports values "could not be read with either key", one of the two keys is wrong: stop and fix that.
+4. Run `qauth rotate-secret --yes`. It re-encrypts everything stored under the old key under the new one in **one transaction**: all of it or none of it. A value that neither key opens stops the run with nothing written (`--skip-unreadable` leaves those values as they are and does the rest). Running it again is harmless; it finds nothing left to do.
+5. Remove `QAUTH_SECRET_KEY_PREVIOUS` and restart, once the next point is settled.
+
+**What cannot be carried over.** A keyed hash cannot be re-keyed without the value it was made from. These keep their old-key hash and are looked up under both keys while `QAUTH_SECRET_KEY_PREVIOUS` is set; after you remove it they stop matching:
+- **Unused recovery codes.** People's old recovery codes stop working once the previous key is gone; ask people to make new ones (Security page) before you remove it, or keep the previous key set for a few weeks.
+- **Failed-sign-in identifiers in the audit log.** Only used to find and drop a person's rows when their account is erased; rows older than the rotation are not found by that after the previous key is gone.
+- **Lockout and rate-limit counters.** Short-lived; they start again.
+
+**Rolling back.** Run the same steps with the two keys swapped (`QAUTH_SECRET_KEY=<old>`, `QAUTH_SECRET_KEY_PREVIOUS=<new>`, then `qauth rotate-secret --yes`). Nothing is lost as long as both keys are still known: that is why you keep the previous key until you are sure. If you restore the database from the backup instead, use the key that was current when the backup was taken.
+
+The run is recorded in the audit log (`secret.rotated`), with counts only.
