@@ -4,7 +4,7 @@ Planned features, in the order I'd do them. They come from gaps seen while build
 
 ## Do next
 
-### 1. Audit view for each pool's own admins (small)
+### 1. Audit view for each pool's own admins (small) — done
 Audit rows are tagged per pool now, but a pool admin only sees events about their app. Add a "pool activity" page (sign-ins, failures, lockouts, role changes) so they get what QAuth admins have for their own people.
 
 ### 2. Key rotation in the UI, automatic and per pool (small to medium)
