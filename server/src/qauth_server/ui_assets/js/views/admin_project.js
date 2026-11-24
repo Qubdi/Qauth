@@ -41,6 +41,14 @@ export async function projectView(body, box, clientId, notice, part = "settings"
     ["inherit", "Follow the instance setting", `Currently ${defaultWord} for apps that have not chosen.`],
     ["required", "Required for this app", "People set up an authenticator for this app and enter its code when they sign in to it."],
     ["off", "Not required for this app", "People can open it without two-step verification."]]);
+  // an app of a group may ask for more than its group, for itself only (never less)
+  const extraBox = (id, label, text, asked, groupAsks, key, saved) => p.policy_scope !== "group" ? null : h("div", { class: "subform" },
+    h("label", { class: "check" }, h("input", { type: "checkbox", id, checked: groupAsks || asked, disabled: groupAsks }), ` ${label}`),
+    h("p", { class: "hint" }, groupAsks ? `The group “${p.realm.name}” already asks for this, so it applies here too.` : text),
+    groupAsks ? null : h("p", {}, h("button", { type: "button", onclick: action(out, async () => {
+      await withStepUp(() => api(`/admin/projects/${clientId}`, { method: "PATCH", body: { [key]: document.getElementById(id).checked } }));
+      await redraw(saved);
+    }) }, "Save for this app")));
   const mfaCard = h("div", { class: "card" },
     h("h2", {}, "Two-step verification (2FA)"),
     h("p", { class: "hint" }, "Each person sets up an authenticator for this project only, with its own QR code."),
@@ -50,7 +58,8 @@ export async function projectView(body, box, clientId, notice, part = "settings"
     h("p", {}, h("button", { type: "button", class: "primary", onclick: action(out, async () => {
       await withStepUp(() => api(`/admin/projects/${clientId}`, { method: "PATCH", body: { mfa: mfa.value() } }));
       await redraw("Two-step verification choice saved.");
-    }) }, "Save")));
+    }) }, "Save"),
+    extraBox("extra-mfa", "Also require it for this app only", "The group's other apps keep the group's choice. This app asks for two-step on top of it.", p.extra?.mfa, p.group_asks_mfa, "extra_mfa", "Saved: this app now asks for two-step by itself.")));
 
   // ---- single sign-on ----
   const pickBox = h("div", { class: "pick" }, providers.length
@@ -171,6 +180,7 @@ export async function projectView(body, box, clientId, notice, part = "settings"
       await withStepUp(() => api(`/admin/projects/${clientId}`, { method: "PATCH", body: { access: access.value() } }));
       await redraw("Access saved.");
     }) }, "Save access")),
+    extraBox("extra-members", "Only people added to this app", "The group's other apps keep the group's choice. Only people added to this app can open it.", p.extra?.members_only, p.group_asks_members_only, "extra_members_only", "Saved: only people added to this app can open it."),
     peopleBox);
   if (part === "people") drawPeople().catch((err) => mount(out, message("error", err instanceof ApiError ? explain(err) : "Could not load the people list.")));
 

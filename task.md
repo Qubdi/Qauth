@@ -17,7 +17,7 @@ Legend: [ ] not started, [~] in progress, [x] done (with commit), [-] skipped (r
 - [x] 1. Remove roles for apps and groups (administrator flag, migration, changelog, docs)
 - [x] 2. Domain ownership proof (DNS TXT)
 - [x] 3. Server secret rotation (`qauth rotate-secret`)
-- [ ] 4. One app in a group can ask for more than the group
+- [x] 4. One app in a group can ask for more than the group
 
 ### So your own apps can use it (tested in QBase)
 - [ ] 5. OIDC provider: refresh tokens, `offline_access`, logout, revocation; connect QBase
@@ -40,3 +40,4 @@ Add one line per commit: item, commit hash, what changed, test result.
 | 1 | 91fc3d3 | Administrator flag replaces app/group roles; no roles claim/scope; migration 0010; UI, docs, changelog | pytest 755 passed; browser 23 passed |
 | 2 | 13249e4 | DNS TXT proof for pool email domains; verify endpoint, UI card, recheck job, migration 0011 | pytest 764 passed; browser 23 passed |
 | 3 | b8cc429 | qauth rotate-secret, secret_key_previous, dual-key hash lookup, procedure + rollback docs | pytest 771 passed |
+| 4 | f398da9 | Per-app extra two-step / members-only for apps in a group; API, UI checkbox, docs | pytest 774 passed; browser 23 passed |

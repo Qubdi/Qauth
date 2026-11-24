@@ -585,7 +585,7 @@ class OidcProvider:
         client = await self._client(session, str(claims.get("aud", "")))
         if client is None or not client.enabled:
             raise InvalidToken()
-        if (await self.q.projects.policy_of(session, client))["access"] == "members" and not (
+        if await self.q.projects.members_only(session, client) and not (
             await self.q.projects.is_member(session, user.id, client.client_id)
         ):
             raise InvalidToken()

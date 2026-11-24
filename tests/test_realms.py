@@ -302,3 +302,78 @@ async def test_an_app_sign_in_page_offers_no_providers_and_names_the_app(idp) ->
     shop = await app_in(idp, "Shop")
     body = (await idp.get("/auth/config", params={"client_id": shop.client_id})).json()
     assert body["project"] == "Shop" and body["sso_providers"] == [] and body["setup"] is False
+
+
+async def test_an_app_in_a_group_can_ask_for_more_than_its_group_but_never_less(idp) -> None:  # type: ignore[no-untyped-def]
+    realm = await group(idp)
+    qbase, qfin = await app_in(idp, "QBase", realm), await app_in(idp, "QFin", realm)  # access "everyone"
+    solo = await app_in(idp, "Solo")  # an app with its own people
+    q = idp.q
+    async with idp.factory() as s:
+
+        async def fresh(c):  # type: ignore[no-untyped-def]
+            return await q.oidc._client(s, c.client_id)
+
+        views = {c.client_id: await q.projects.view(s, c.client_id) for c in (qbase, qfin)}
+        assert views[qfin.client_id]["extra"] == {"mfa": False, "members_only": False}
+        assert not await q.projects.mfa_required(s, await fresh(qfin)) and not await q.projects.members_only(s, await fresh(qfin))
+        # QFin asks for two-step and for members only, for itself
+        view = await q.projects.update(s, qfin.client_id, extra_mfa=True, extra_members_only=True)
+        assert view["extra"] == {"mfa": True, "members_only": True}
+        assert view["mfa_required"] is True and view["group_asks_mfa"] is False
+        assert view["access"] == "everyone" and view["mfa"] == "inherit"  # the group's own choice is untouched
+        # QBase, in the same group, is unaffected
+        assert not await q.projects.mfa_required(s, await fresh(qbase))
+        assert not await q.projects.members_only(s, await fresh(qbase))
+        base = await q.projects.view(s, qbase.client_id)
+        assert base["extra"] == {"mfa": False, "members_only": False} and base["access"] == "everyone"
+        # the group then asks for the same: effective is "either asks", and the app's own stays on record
+        await q.projects.update(s, qbase.client_id, mfa="required", access="members")
+        again = await q.projects.view(s, qfin.client_id)
+        assert again["group_asks_mfa"] is True and again["group_asks_members_only"] is True
+        assert again["mfa_required"] and again["extra"]["mfa"] is True
+        # the group turns it off again: QFin still asks, QBase no longer does
+        await q.projects.update(s, qbase.client_id, mfa="off", access="everyone")
+        assert await q.projects.mfa_required(s, await fresh(qfin)) and not await q.projects.mfa_required(s, await fresh(qbase))
+        assert await q.projects.members_only(s, await fresh(qfin)) and not await q.projects.members_only(s, await fresh(qbase))
+        # an app with its own people has its own choices: the extras are not for it
+        with pytest.raises(AuthError):
+            await q.projects.update(s, solo.client_id, extra_mfa=True)
+        assert (await q.projects.view(s, solo.client_id))["extra"] == {"mfa": False, "members_only": False}
+        # and lowering is not possible: switching the extra off leaves the group's choice alone
+        await q.projects.update(s, qbase.client_id, mfa="required")
+        await q.projects.update(s, qfin.client_id, extra_mfa=False)
+        assert await q.projects.mfa_required(s, await fresh(qfin))  # the group still asks
+
+
+async def test_members_only_for_one_app_of_a_group_keeps_a_non_member_out_of_that_app_only(idp) -> None:  # type: ignore[no-untyped-def]
+    realm = await group(idp)
+    qbase, qfin = await app_in(idp, "QBase", realm), await app_in(idp, "QFin", realm)
+    ann = await person(idp, "ann@example.com", realm)
+    async with idp.factory() as s:
+        await idp.q.projects.update(s, qfin.client_id, extra_members_only=True)
+        await idp.q.projects.add_member(s, qbase.client_id, ann.id)
+    await idp.post("/auth/login", json={"email": "ann@example.com", "password": PW, "client_id": qbase.client_id})
+    assert "code" in (await opens(idp, qbase))[1]
+    assert (await opens(idp, qfin))[1].get("error_description") == "not_a_member"
+    async with idp.factory() as s:
+        listed = await idp.q.projects.projects_of(s, ann.id)
+    assert [p["name"] for p in listed] == ["QBase"]  # QFin is not offered to her either
+    async with idp.factory() as s:
+        await idp.q.projects.add_member(s, qfin.client_id, ann.id)
+    assert "code" in (await opens(idp, qfin))[1]
+
+
+async def test_the_extras_are_set_by_the_app_administrators_over_http(idp) -> None:  # type: ignore[no-untyped-def]
+    from test_key_rotation import pool_boss
+
+    await bootstrap(idp)
+    realm = await group(idp)
+    qfin = await app_in(idp, "QFin", realm)
+    _, boss = await pool_boss(idp, qfin)
+    r = await idp.patch(
+        f"/auth/admin/projects/{qfin.client_id}",
+        headers=bearer(boss),
+        json={"extra_mfa": True},
+    )
+    assert r.status_code == 200 and r.json()["extra"]["mfa"] is True and r.json()["mfa_required"] is True

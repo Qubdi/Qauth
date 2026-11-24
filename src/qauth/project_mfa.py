@@ -68,8 +68,7 @@ class ProjectMfaService:
         return user
 
     async def _must_belong(self, session: AsyncSession, user: User, client: OidcClient) -> None:
-        policy = await self.q.projects.policy_of(session, client)
-        if policy["access"] == "members" and not await self.q.projects.is_member(
+        if await self.q.projects.members_only(session, client) and not await self.q.projects.is_member(
             session, user.id, client.client_id
         ):
             raise NotFound("not_found")  # does not reveal projects the person is not part of
