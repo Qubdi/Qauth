@@ -25,7 +25,7 @@ services:
       QAUTH_REDIS_URL: ${QAUTH_REDIS_URL:-}
       QAUTH_TRUSTED_PROXIES: ${QAUTH_TRUSTED_PROXIES:-}
     ports:
-      - "${QAUTH_BIND_ADDRESS:-127.0.0.1}:${QAUTH_PORT:-8080}:8080"
+      - "${HOST_BIND_ADDRESS:-127.0.0.1}:${HOST_PORT:-8080}:8080"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
