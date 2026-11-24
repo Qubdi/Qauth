@@ -2,7 +2,8 @@
 """Assurance levels: how strongly a session proved who the person is.
 
     aal1  one factor: a password, or a single sign-on provider
-    aal2  two factors: a password plus a code or a security key
+    aal2  two factors: a password plus a code or a security key, or a passkey (something the person
+          has, unlocked by something they are or know: the device checked it was them)
 
 The level belongs to the session and is never higher than what was actually proved. A session
 at aal1 for someone who has two-step verification set up can be raised with a step-up that
@@ -19,13 +20,15 @@ _SECOND_FACTORS = {"totp": "otp", "recovery": "otp", "webauthn": "hwk"}
 
 def level_for(method: str) -> int:
     """The level a sign-in method earns. `password+totp` has two factors; `sso:x` has one."""
-    return AAL2 if method.startswith("password+") else AAL1
+    return AAL2 if method.startswith("password+") or method == "passkey" else AAL1
 
 
 def amr_for(method: str, aal: int = AAL1) -> list[str]:
     """RFC 8176 authentication method references for the ID token."""
     if method.startswith("sso:"):
         refs = ["fed"]
+    elif method == "passkey":
+        return ["pop", "mfa"]  # a key the person holds, and the device's own check of who they are
     else:
         refs = ["pwd"]
     if method.startswith("password+"):

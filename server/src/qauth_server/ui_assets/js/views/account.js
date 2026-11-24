@@ -211,22 +211,29 @@ function drawMfa(box) {
 async function drawKeys(box) {
   const out = h("div", {});
   const list = await api("/webauthn");
-  const rows = list.map((k) => h("tr", {}, h("td", {}, k.name), h("td", { class: "hide-sm" }, fmt(k.created_at)), h("td", {}, fmt(k.last_used_at)),
+  // `passkey`: made to sign in on its own (the device checks who is holding it); else a second step
+  const add = (e, passkey) => action(out, async () => {
+    const result = await withStepUp(async () => {
+      const { options, state: st } = await api(`/webauthn/register-options${passkey ? "?passkey=true" : ""}`, { method: "POST" });
+      const credential = await webauthn.create(options);
+      return api("/webauthn/register", { method: "POST", body: { state: st, credential, name: v("key-name") || (passkey ? "Passkey" : "Security key"), passkey } });
+    });
+    await loadMe(); await drawKeys(box);
+    if (result.recovery_codes) box.prepend(recoveryCodes(result.recovery_codes));
+  })(e);
+  const rows = list.map((k) => h("tr", {}, h("td", {}, k.name, " ", k.passkey ? h("span", { class: "badge ok" }, "passkey") : null), h("td", { class: "hide-sm" }, fmt(k.created_at)), h("td", {}, fmt(k.last_used_at)),
     h("td", {}, h("button", { type: "button", class: "danger", onclick: action(out, async () => {
       await withStepUp(() => api(`/webauthn/${k.id}`, { method: "DELETE" })); await loadMe(); drawKeys(box);
     }) }, "Remove"))));
   mount(box, out,
-    list.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", { class: "hide-sm" }, "Added"), h("th", {}, "Last used"), actionsHead())), h("tbody", {}, rows))) : h("p", {}, "No security keys yet."),
-    webauthn.supported() ? h("form", { onsubmit: action(out, async () => {
-      const result = await withStepUp(async () => {
-        const { options, state: st } = await api("/webauthn/register-options", { method: "POST" });
-        const credential = await webauthn.create(options);
-        return api("/webauthn/register", { method: "POST", body: { state: st, credential, name: v("key-name") || "Security key" } });
-      });
-      await loadMe(); await drawKeys(box);
-      if (result.recovery_codes) box.prepend(recoveryCodes(result.recovery_codes));
-    }) }, field("key-name", "Name for the new key", { placeholder: "Laptop" }), h("p", {}, h("button", { type: "submit" }, "Add a security key")))
-      : h("p", { class: "hint" }, "This browser cannot use security keys."));
+    list.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", { class: "hide-sm" }, "Added"), h("th", {}, "Last used"), actionsHead())), h("tbody", {}, rows))) : h("p", {}, "No passkeys or security keys yet."),
+    webauthn.supported() ? h("form", { onsubmit: (e) => add(e, false) },
+      field("key-name", "Name for the new passkey or key", { placeholder: "Laptop" }),
+      h("p", { class: "row" },
+        state.config?.passkeys ? h("button", { type: "button", class: "primary", onclick: (e) => add(e, true) }, "Add a passkey") : null,
+        h("button", { type: "submit" }, "Add a security key")),
+      h("p", { class: "hint" }, "A passkey (your device's fingerprint, face or PIN) signs you in on its own, without a password. A security key is a second step after your password."))
+      : h("p", { class: "hint" }, "This browser cannot use passkeys or security keys."));
 }
 
 async function sessions(body, box) {

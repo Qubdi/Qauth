@@ -203,6 +203,71 @@ class Sessions:
             mfa_enrollment_required=await q.accounts.mfa_enrollment_required(session, user),
         )
 
+    async def passkey_login(
+        self,
+        session: AsyncSession,
+        *,
+        state: str,
+        credential: dict[str, Any],
+        ctx: RequestContext = NO_CONTEXT,
+        realm_id: uuid.UUID = INSTANCE_REALM_ID,
+    ) -> LoginResult:
+        """Sign in with a passkey alone: no password, and no second step, because the device held
+        the key and checked it was the person (two factors). Every refusal is the same
+        `InvalidCredentials`, so nothing says whether an account exists."""
+        q, cfg = self.q, self.q.config
+        now = q.clock()
+        ip_hash = q.keyed.hash(ctx.ip_key)
+        rate = await q.stores.throttle.hit(session, f"login:rate:{ip_hash}", window=60, now=now)
+        await session.commit()
+
+        async def refuse(reason: str, user: User | None = None) -> Any:
+            if await q.unauthenticated_failure(session, "passkey", ctx) is not None:
+                q.audit.write(
+                    session,
+                    Events.SIGN_IN_FAILED,
+                    outcome="failure",
+                    ctx=ctx,
+                    realm_id=realm_id,
+                    target_type="user",
+                    target_id=str(user.id) if user else "",
+                    details={"reason": reason, "method": "passkey"},
+                )
+            await session.commit()
+            raise InvalidCredentials()
+
+        if rate > cfg.rate_limit_per_minute:
+            raise InvalidCredentials(retry_after=60)
+        try:
+            user = await q.passkeys.find_for_login(session, state, credential, realm_id)
+        except InvalidCredentials:
+            return await refuse("bad_passkey")
+        if user.status != "active":
+            return await refuse("disabled", user)
+        if not await q.sso.password_allowed(session, realm_id, user):
+            return await refuse("password_login_disabled", user)  # the pool requires single sign-on
+        if not user.email_verified and (
+            cfg.require_verified_email
+            or (user.self_registered and user.realm_id != INSTANCE_REALM_ID)
+            or (user.self_registered and (await q.signup.settings(session))["require_verified"])
+        ):
+            await session.commit()
+            raise AuthError("email_not_verified", status=403)
+        if not await self._is_known(session, user, ip_hash) and await self._has_history(
+            session, user
+        ):
+            q.recovery.alert(
+                session,
+                user,
+                "New sign-in to your account",
+                f"Your account was just signed in to from a new address ({ctx.ip or 'unknown'}).",
+            )
+        user.last_login_at = now
+        await self.sign_in_succeeded(session, user, ctx)
+        pair = await self.start_session(session, user, ctx, method="passkey")
+        await session.commit()
+        return LoginResult("ok", tokens=pair)
+
     async def sign_in_succeeded(
         self, session: AsyncSession, user: User, ctx: RequestContext
     ) -> None:
