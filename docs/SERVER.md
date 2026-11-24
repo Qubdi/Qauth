@@ -29,6 +29,7 @@ Server-only settings:
 |---|---|---|
 | `QAUTH_DATABASE_URL` | required | `postgresql+asyncpg://user:pass@host/db` |
 | `QAUTH_SECRET_KEY` | required | See the configuration reference. Keep it safe and stable |
+| `QAUTH_SECRET_KEY_PREVIOUS` | unset | Only while rotating the secret key: the key being replaced. See "Rotating the secret key" in [CONFIGURATION.md](CONFIGURATION.md) |
 | `QAUTH_HOST`, `QAUTH_PORT` | `0.0.0.0`, `8080` | Listen address |
 | `QAUTH_AUTO_MIGRATE` | `false` | Create or upgrade the tables when the server starts. Off by default so that replicas do not race; run `qauth migrate` at deploy, or set `true` for a single instance (the first start of a new install needs one or the other) |
 | `QAUTH_MAINTENANCE_DATABASE_URL` (or `_FILE`) | unset | A second database role that may UPDATE and DELETE rows in `qauth_audit_log`. When set, account erasure and the retention purge run on it, so `QAUTH_DATABASE_URL` can be a role with INSERT and SELECT only on that table (see below) |

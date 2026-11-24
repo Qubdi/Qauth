@@ -255,7 +255,7 @@ class Privacy:
         )
         # the audit rows are anonymised below (failed sign-ins keep a keyed hash of the address
         # typed, which is dropped for this person too)
-        mine = q.keyed.hash(user.email)
+        mine = q.keyed.hashes(user.email)  # under the previous secret key too, while it is rotated
         separate = q.audit.maintenance_factory is not None
         if not separate:
             await q.audit.anonymise(session, user_id, pseudonym, mine)

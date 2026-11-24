@@ -83,6 +83,7 @@ class Events:
     SINK_TESTED = "audit.sink_tested"
     SSO_TESTED = "sso.provider_tested"
     KEY_ROTATED = "key.rotated"
+    SECRET_ROTATED = "secret.rotated"
     KEY_RETIRED = "key.retired"
     AUDIT_RETENTION = "audit.retention_changed"
     KEY_SCHEDULE = "key.schedule_changed"
@@ -429,13 +430,18 @@ class AuditWriter:
         return await delete_batched(session, AuditLog, AuditLog.id, *where)
 
     async def anonymise(
-        self, session: AsyncSession, user_id: uuid.UUID, pseudonym: str, identifier_hash: str
+        self,
+        session: AsyncSession,
+        user_id: uuid.UUID,
+        pseudonym: str,
+        identifier_hash: str | list[str],
     ) -> None:
         """Account erasure: swap a person's id for the pseudonym, blank their address and
         browser, and drop the failed-sign-in identifier hash of their email. Needs UPDATE, and is
         safe to run twice. Does not commit."""
+        wanted = [identifier_hash] if isinstance(identifier_hash, str) else identifier_hash
         stmt = select(AuditLog).where(
-            AuditLog.details["identifier_hash"].as_string() == identifier_hash
+            AuditLog.details["identifier_hash"].as_string().in_(wanted)
         )
         for row in (await session.execute(stmt)).scalars():
             row.details = {k: v for k, v in row.details.items() if k != "identifier_hash"}
