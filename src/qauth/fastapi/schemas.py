@@ -665,6 +665,9 @@ class ProjectPolicyIn(Body):
     sso: SsoChoiceIn | None = None
     email: str | None = Field(default=None, pattern="^(inherit|own|off)$")
     password: PasswordChoiceIn | None = None
+    # an app in a group, for this app only and on top of its group (never lower than the group)
+    extra_mfa: bool | None = None
+    extra_members_only: bool | None = None
 
 
 class SignupIO(Body):
@@ -859,6 +862,9 @@ class ProjectViewOut(BaseModel):
     mfa: str
     mfa_required: bool
     mfa_default: str
+    extra: dict[str, bool] = Field(default_factory=dict)  # this app only: mfa, members_only
+    group_asks_mfa: bool = False  # the group (or the app's own choice) already requires it
+    group_asks_members_only: bool = False
     providers: list[ProjectProviderOut]
     sso: ProjectSsoOut
     sso_effective: list[str]

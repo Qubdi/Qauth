@@ -603,6 +603,8 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             sso_providers=body.sso.providers if body.sso else None,
             email=body.email,
             password=body.password.model_dump() if body.password else None,
+            extra_mfa=body.extra_mfa,
+            extra_members_only=body.extra_members_only,
             actor=actor_of(admin),
             ctx=ctx,
         ))
