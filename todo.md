@@ -39,6 +39,13 @@ A per-app list of origins that may call the API from a browser (CORS). Check how
 ### 8. A guide for building your own sign-in screens (small)
 How to use `/auth/login`, `/auth/register`, `/auth/passkey/*`, SSO redirects and the email flows from an app's own interface, with the TypeScript client.
 
+### Two ways to integrate: keep both complete
+QAuth supports two ways for an app to use it, and both stay supported:
+- **OpenID Connect (redirect):** the app sends people to QAuth's sign-in pages and gets them back signed in. Gives single sign-on across apps, keeps passwords inside QAuth, and works with ready-made apps. Default for the Employees group and for apps such as OpenMetaData.
+- **REST API (the app's own screens):** the app shows its own forms and calls `/auth/*` with a `client_id`. Gives full control of the look, but no shared session between apps, and the app builds the two-step, SSO and reset screens itself.
+
+The rule: whatever one way can do, the other should be able to do, so neither is left half-built. The exception that cannot be fixed in QAuth is passkeys: the browser only lets them work on QAuth's own website address, so an app on another address cannot use them through the REST API. Single sign-on across apps is the other difference: it exists only in the redirect way (REST apps share accounts, not sessions). When any item above changes tokens, claims, events or errors (for example removing roles in item 1), change both ways together and update both sets of docs.
+
 ## So it is understandable
 
 The model (apps, groups, settings that follow people) is sound but has many concepts at once. Vocabulary and the group page first (most clarity for the least work), then the rest.
