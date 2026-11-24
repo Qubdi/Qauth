@@ -16,6 +16,7 @@ from .models import (
     EmailToken,
     Invitation,
     KnownAddress,
+    OidcRefreshToken,
     RefreshToken,
 )
 from .stores.db import DbEphemeralStore, DbThrottleStore
@@ -63,6 +64,9 @@ async def run_maintenance(q: Qauth, session: AsyncSession) -> dict[str, int]:
         session, now - timedelta(days=cfg.known_address_days)
     )
     removed["sent_messages"] = await q.email.purge(session)
+    removed["expired_oidc_refresh_tokens"] = await delete_batched(
+        session, OidcRefreshToken, OidcRefreshToken.id, OidcRefreshToken.expires_at <= now
+    )
     # what has been dead for a while: sessions (their refresh tokens and grants go with them),
     # email tokens, API tokens and invitations (their redemptions go with them)
     old = now - timedelta(days=cfg.expired_retention_days)

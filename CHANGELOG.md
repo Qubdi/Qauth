@@ -5,6 +5,12 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 
 ## [Unreleased]
 
+### OpenID Connect for real apps: refresh tokens, logout and revocation
+- **Refresh tokens.** A client registered with the `offline_access` scope that asks for it gets a refresh token (`grant_type=refresh_token` at the token endpoint). It is bound to the sign-in it came from, lives while that session does (using it is activity), is replaced on every use, and a spent token used again after the grace window withdraws everything the app holds for that sign-in. The app's own rules (members only, two-step) are checked again at each refresh. Existing clients have no `offline_access` and get none. New setting `oidc_refresh_ttl` (30 days); expired tokens are removed by the housekeeping job.
+- **RP-initiated logout.** `GET/POST /auth/oidc/logout` (`end_session_endpoint`) takes the app's `id_token_hint`, ends that sign-in (and the browser's, if it is the same person) and sends the browser to one of the client's registered `post_logout_redirect_uris` with `state`.
+- **Revocation.** `POST /auth/oidc/revoke` (RFC 7009) withdraws a refresh token and all the app holds for that sign-in. Access tokens are not withdrawn individually (`unsupported_token_type`).
+- Discovery now lists `refresh_token`, `offline_access`, `revocation_endpoint` and `end_session_endpoint`. Clients can be given `post_logout_redirect_uris`, and `scopes` can be changed afterwards (`PATCH /auth/admin/oidc-clients/{client_id}`); the Connection page shows and edits both. New migration `0012_oidc_refresh_and_logout`. See `docs/FEDERATION.md`.
+
 ### One app of a group can ask for more than its group
 - Two-step verification and "who may open it" are the group's choices. An app in a group can now raise them for itself only, never lower them (`extra_mfa`, `extra_members_only` on `PATCH /auth/admin/projects/{client_id}`; `extra`, `group_asks_mfa` and `group_asks_members_only` in the view). The app's own choice is kept apart from the group's, so a finance app can require two-step while the group's other apps do not. Two-step is required if the group or the app asks; access is members-only if either does. Not available for an app with its own people. The Sign-in settings page shows a checkbox under the group's choice, disabled with a note when the group already asks.
 

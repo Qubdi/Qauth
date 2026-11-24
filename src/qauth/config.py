@@ -59,6 +59,7 @@ _POSITIVE = (
     "impersonation_ttl",
     "oidc_code_ttl",
     "oidc_id_token_ttl",
+    "oidc_refresh_ttl",
     "audit_retention_days",
     "expired_retention_days",
 )
@@ -182,6 +183,7 @@ class QauthConfig:
     oidc_provider_enabled: bool = False
     oidc_code_ttl: int = 60  # seconds an authorization code lives
     oidc_id_token_ttl: int = 300
+    oidc_refresh_ttl: int = 30 * 86400  # an app's refresh token lives this long after its last use
 
     audit_retention_days: int = 365
     # how long a dead session, used or expired email token, API token or invitation is kept

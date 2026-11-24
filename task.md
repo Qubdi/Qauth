@@ -20,7 +20,7 @@ Legend: [ ] not started, [~] in progress, [x] done (with commit), [-] skipped (r
 - [x] 4. One app in a group can ask for more than the group
 
 ### So your own apps can use it (tested in QBase)
-- [ ] 5. OIDC provider: refresh tokens, `offline_access`, logout, revocation; connect QBase
+- [~] 5. OIDC provider: refresh tokens, `offline_access`, logout, revocation; connect QBase (QAuth side done; QBase branch in progress)
 - [ ] 6. Mail links that point to the app
 - [ ] 7. Allowed origins per app (CORS)
 - [ ] 8. Guide for building your own sign-in screens
@@ -41,3 +41,4 @@ Add one line per commit: item, commit hash, what changed, test result.
 | 2 | 13249e4 | DNS TXT proof for pool email domains; verify endpoint, UI card, recheck job, migration 0011 | pytest 764 passed; browser 23 passed |
 | 3 | b8cc429 | qauth rotate-secret, secret_key_previous, dual-key hash lookup, procedure + rollback docs | pytest 771 passed |
 | 4 | f398da9 | Per-app extra two-step / members-only for apps in a group; API, UI checkbox, docs | pytest 774 passed; browser 23 passed |
+| 5a | 69b58ad | OIDC provider: offline_access refresh tokens, end_session_endpoint, revocation_endpoint, client post-logout addresses, migration 0012 (QAuth side) | pytest 790 passed; browser 23 passed |
