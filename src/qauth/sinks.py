@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError
-from .models import AuditLog, InstanceSetting, SinkState
+from .models import INSTANCE_REALM_ID, AuditLog, InstanceSetting, SinkState
 
 if TYPE_CHECKING:
     from .app import Qauth
@@ -406,7 +406,10 @@ class AuditSinks:
                 (
                     await session.execute(
                         select(AuditLog)
-                        .where(AuditLog.id > state.last_id)
+                        .where(
+                            AuditLog.id > state.last_id,
+                            AuditLog.realm_id == INSTANCE_REALM_ID,  # an app's people stay out
+                        )
                         .order_by(AuditLog.id)
                         .limit(batch)
                     )

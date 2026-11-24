@@ -121,18 +121,26 @@ async def token(idp, client, secret, code, **kw):  # type: ignore[no-untyped-def
     return await idp.post("/auth/oidc/token", data=form)
 
 
+def issuer_for(realm_id):  # type: ignore[no-untyped-def]
+    """The issuer a pool's tokens carry (QAuth's own pool uses the plain one)."""
+    from qauth.models import INSTANCE_REALM_ID
+
+    return ISSUER if realm_id == INSTANCE_REALM_ID else f"{ISSUER}/realms/{realm_id}"
+
+
 def verify_id_token(idp, token_str: str, client_id: str) -> dict:  # type: ignore[no-untyped-def,type-arg]
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-    ring = idp.q.keys._ring
-    key = ring.keys[jwt.get_unverified_header(token_str)["kid"]].public_key()
+    kid = jwt.get_unverified_header(token_str)["kid"]
+    realm_id = idp.q.keys._kid_realm[kid]  # the pool whose key signed it
+    key = idp.q.keys._rings[realm_id].keys[kid].public_key()
     assert isinstance(key, Ed25519PublicKey)
     return jwt.decode(
         token_str,
         key,
         algorithms=["EdDSA"],
         audience=client_id,
-        issuer=ISSUER,
+        issuer=issuer_for(realm_id),  # each pool is its own issuer
         options={"verify_exp": False, "verify_iat": False},
     )
 
@@ -256,7 +264,7 @@ async def test_the_whole_flow_gives_a_verifiable_id_token_with_roles(idp) -> Non
     claims = verify_id_token(idp, body["id_token"], client.client_id)
     assert (
         claims["sub"] == str(user.id)
-        and claims["iss"] == ISSUER
+        and claims["iss"] == issuer_for(client.realm_id)
         and claims["aud"] == client.client_id
     )
     assert (
@@ -554,7 +562,7 @@ async def test_a_logout_here_notifies_products_that_signed_in_through_it(idp) ->
     )  # only the client that asked
     form = parse_qs(sent[0].content.decode())["logout_token"][0]
     claims = jwt.decode(form, options={"verify_signature": False})
-    assert claims["aud"] == client.client_id and claims["iss"] == ISSUER and "nonce" not in claims
+    assert claims["aud"] == client.client_id and claims["iss"] == issuer_for(client.realm_id) and "nonce" not in claims
     assert (
         "http://schemas.openid.net/event/backchannel-logout" in claims["events"]
         and claims["sid"]
@@ -628,7 +636,7 @@ async def test_a_product_that_is_itself_a_qauth_signs_in_through_the_central_one
             s,
             slug="central",
             label="Company login",
-            issuer=ISSUER,
+            issuer=issuer_for(client.realm_id),  # the app's pool is its own issuer
             client_id=client.client_id,
             client_secret=secret,
             scopes="openid email profile roles",
@@ -707,7 +715,7 @@ async def test_signing_out_at_the_central_instance_ends_the_shops_session(idp, m
             s,
             slug="central",
             label="Company",
-            issuer=ISSUER,
+            issuer=issuer_for(client.realm_id),
             client_id=client.client_id,
             client_secret=secret,
             scopes="openid email",

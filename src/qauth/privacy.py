@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import events
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
+from .audit import realm_of as _realm_of
 from .config import RequestContext
 from .errors import InvalidCredentials, NotFound
 from .impersonation import forbid_impersonated
@@ -177,7 +178,7 @@ class Privacy:
             q.stepup.require(principal)
             await q.mfa.require_code(session, user, mfa_code, ctx, principal)
             await self.delete_user(
-                session, user.id, actor=Actor("user", str(user.id), user.email), ctx=ctx
+                session, user.id, actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)), ctx=ctx
             )
             return
         key = f"selfdelete:{user.id.hex}"
@@ -197,7 +198,7 @@ class Privacy:
             raise InvalidCredentials()
         await q.mfa.require_code(session, user, mfa_code, ctx, principal)
         await self.delete_user(
-            session, user.id, actor=Actor("user", str(user.id), user.email), ctx=ctx
+            session, user.id, actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)), ctx=ctx
         )
 
     async def delete_user(

@@ -19,6 +19,7 @@ from . import events
 from .accounts import canonical_email
 from .assurance import level_for
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
+from .audit import realm_of as _realm_of
 from .config import RequestContext
 from .errors import AuthError, InvalidCredentials, InvalidToken, NotFound
 from .impersonation import forbid_impersonated
@@ -54,7 +55,7 @@ class LoginResult:
 
 
 def _user_actor(user: User) -> Actor:
-    return Actor("user", str(user.id), user.email)
+    return Actor("user", str(user.id), user.email, realm_id=_realm_of(user))
 
 
 class Sessions:
@@ -118,23 +119,30 @@ class Sessions:
             locked = await lock_until()
             retry_at = locked
         if not await q.sso.password_login_enabled(session):
-            return await self._fail(session, email_norm, user, ctx, "password_login_disabled", None)
+            return await self._fail(
+                session, email_norm, user, ctx, "password_login_disabled", None, realm_id=realm_id
+            )
         if retry_at is not None:
-            return await self._fail(session, email_norm, user, ctx, "locked", retry_at)
+            return await self._fail(
+                session, email_norm, user, ctx, "locked", retry_at, realm_id=realm_id
+            )
         if user is None:
             # counted like any wrong password (on keyed hashes), so a lockout, and the Retry-After
             # it brings, looks the same for an address with no account
             return await self._fail(
-                session, email_norm, None, ctx, "unknown_email", None, count=True, keys=(k_pair, k_acct)
+                session, email_norm, None, ctx, "unknown_email", None, count=True,
+                keys=(k_pair, k_acct), realm_id=realm_id,
             )
         if not valid:
             reason = "no_password" if stored is None else "bad_password"
             return await self._fail(
-                session, email_norm, user, ctx, reason, None, count=True, keys=(k_pair, k_acct)
+                session, email_norm, user, ctx, reason, None, count=True,
+                keys=(k_pair, k_acct), realm_id=realm_id,
             )
         if user.status != "active":
             return await self._fail(
-                session, email_norm, user, ctx, "disabled", None, count=True, keys=(k_pair, k_acct)
+                session, email_norm, user, ctx, "disabled", None, count=True,
+                keys=(k_pair, k_acct), realm_id=realm_id,
             )
 
         if (
@@ -217,6 +225,7 @@ class Sessions:
         *,
         count: bool = False,
         keys: tuple[str, str] = ("", ""),
+        realm_id: uuid.UUID = INSTANCE_REALM_ID,
     ) -> Any:
         q, cfg = self.q, self.q.config
         now = q.clock()
@@ -245,6 +254,7 @@ class Sessions:
                         Events.LOCKOUT,
                         outcome="failure",
                         ctx=ctx,
+                        realm_id=realm_id,
                         identifier=email,
                         target_type="user",
                         target_id=str(user.id) if user else "",
@@ -254,6 +264,7 @@ class Sessions:
             Events.SIGN_IN_FAILED,
             outcome="failure",
             ctx=ctx,
+            realm_id=realm_id,
             identifier=email,
             target_type="user",
             target_id=str(user.id) if user else "",
@@ -292,7 +303,7 @@ class Sessions:
     async def _mfa_ticket(
         self, session: AsyncSession, user: User, claims: dict[str, Any] | None = None
     ) -> str:
-        ring = await self.q.keys.ring(session)
+        ring = await self.q.keys.ring(session, user.realm_id)
         return self.q.keys.issue(
             ring,
             sub=str(user.id),
@@ -365,7 +376,7 @@ class Sessions:
     async def _issue(self, session: AsyncSession, user: User, sess: AuthSession) -> TokenPair:
         q, cfg = self.q, self.q.config
         now = q.clock()
-        ring = await q.keys.ring(session)
+        ring = await q.keys.ring(session, user.realm_id)
         access = q.keys.issue(
             ring,
             sub=str(user.id),

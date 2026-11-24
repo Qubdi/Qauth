@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .assurance import AAL2
 from .audit import NO_CONTEXT, Actor, Events
+from .audit import realm_of as _realm_of
 from .config import RequestContext
 from .errors import AuthError, Forbidden, InvalidCredentials, InvalidToken
 from .impersonation import forbid_impersonated
@@ -70,7 +71,7 @@ class StepUp:
             raise InvalidToken()
         # checked only now: with the row locked, parallel guesses queue up and each sees the last
         locked = await q.stores.throttle.check(session, key, now)
-        actor = Actor("user", str(user.id), user.email)
+        actor = Actor("user", str(user.id), user.email, realm_id=_realm_of(user))
         ok = await asyncio.to_thread(q.hasher.verify_or_dummy, user.password_hash, password)
         if locked is not None or not ok:
             if locked is None:

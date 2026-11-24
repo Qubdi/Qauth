@@ -45,7 +45,9 @@ QAuth keeps **separate pools of people**. Nothing is shared between pools unless
 - **Break-glass, both audited and needing a fresh step-up** (instance administrator): `POST /auth/admin/projects/{client_id}/first-admin` with `{"email", "role"}` invites the first administrator of an app's pool, who then manages the pool's people; `POST /auth/admin/projects/{client_id}/reset-password` with `{"email"}` sets a temporary password for a person who lost theirs. Nothing else about the people is visible.
 - **Moving an app** into a group, out of one, or between groups is allowed only while the pool it leaves has **no people** (`409 realm_has_users`). A group can be deleted only when it has no apps and no people.
 - **Deleting an app** that has its own pool erases that pool and its people. Deleting an app of a group leaves the group and its people.
-- Not shared per pool yet: single sign-on providers (QAuth's own pool only), the signing keys and issuer, and the audit log. See `plan.md`.
+- **Each pool signs with its own keys.** A pool's tokens are signed by that pool's key and carry `rlm` (the pool); QAuth refuses a token whose key and pool disagree. An app uses *its pool's* addresses, shown on its Connection tab: issuer `…/auth/oidc/realms/{realm_id}`, discovery `…/auth/oidc/realms/{realm_id}/.well-known/openid-configuration`, key set `…/auth/jwks/{realm_id}` (QAuth's own pool keeps `…/auth/oidc` and `…/auth/jwks`). An app that verifies tokens with another pool's key set rejects them. `qauth rotate-keys` rotates every pool's key together.
+- **The audit log is per pool.** Every row names the pool it is about. QAuth's administrators read only QAuth's own rows (the audit page, exports, reports and log delivery), including the break-glass actions they took for an app; an app's activity page shows its pool's rows and those break-glass actions.
+- Not shared per pool yet: single sign-on providers (QAuth's own pool only). See `plan.md`.
 
 ## Membership: projects are independent
 

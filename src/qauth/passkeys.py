@@ -32,6 +32,7 @@ from webauthn.helpers.structs import (
 )
 
 from .audit import NO_CONTEXT, Actor, Events
+from .audit import realm_of as _realm_of
 from .config import RequestContext
 from .errors import AuthError, Conflict, InvalidCredentials, InvalidToken, NotFound
 from .impersonation import forbid_impersonated
@@ -85,7 +86,7 @@ class Passkeys:
         return list(rows.scalars().all())
 
     async def _state(self, session: AsyncSession, user: User, challenge: bytes, op: str) -> str:
-        ring = await self.q.keys.ring(session)
+        ring = await self.q.keys.ring(session, user.realm_id)
         return self.q.keys.issue(
             ring,
             sub=str(user.id),
@@ -198,7 +199,7 @@ class Passkeys:
         self.q.audit.write(
             session,
             Events.PASSKEY_ADDED,
-            actor=Actor("user", str(user.id), user.email),
+            actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)),
             ctx=ctx,
             target_type="user",
             target_id=str(user.id),
@@ -312,7 +313,7 @@ class Passkeys:
         self.q.audit.write(
             session,
             Events.PASSKEY_REMOVED,
-            actor=Actor("user", str(user.id), user.email),
+            actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)),
             ctx=ctx,
             target_type="user",
             target_id=str(user.id),

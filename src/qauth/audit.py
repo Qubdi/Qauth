@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .batching import delete_batched
 from .config import RequestContext
 from .crypto import KeyedHasher
-from .models import AuditLog
+from .models import INSTANCE_REALM_ID, AuditLog
 
 
 class Events:
@@ -155,13 +155,26 @@ class Actor:
     id: str = ""
     email: str = ""
     impersonator_id: str = ""  # an admin acting as this user: kept in the row's details
+    realm_id: str = ""  # the pool the person belongs to ("" is QAuth's own)
 
     @classmethod
     def of(cls, principal: Any) -> Actor:
         """The person behind a request. While an administrator is impersonating, the row names
         the user acted as and also the administrator."""
         imp = getattr(principal, "impersonator_id", None)
-        return cls("user", str(principal.user_id), principal.email, str(imp) if imp else "")
+        realm = getattr(principal, "realm_id", None)
+        return cls(
+            "user",
+            str(principal.user_id),
+            principal.email,
+            str(imp) if imp else "",
+            "" if realm in (None, INSTANCE_REALM_ID) else str(realm),
+        )
+
+
+def realm_of(user: Any) -> str:
+    """The pool a person belongs to, for an audit actor ("" is QAuth's own)."""
+    return "" if user.realm_id == INSTANCE_REALM_ID else str(user.realm_id)
 
 
 NO_ACTOR = Actor()
@@ -229,9 +242,14 @@ class AuditWriter:
         scope_id: str = "",
         details: dict[str, Any] | None = None,
         identifier: str | None = None,
+        realm_id: uuid.UUID | None = None,
     ) -> AuditLog:
         """Add a row to `session`. The caller commits, so the row lives or dies with the action.
-        `identifier` (for example a login email) is stored only as a keyed hash."""
+        `identifier` (for example a login email) is stored only as a keyed hash. `realm_id` is the
+        pool the event is about; without it, the actor's pool, else QAuth's own. QAuth's
+        administrators see only rows of QAuth's own pool."""
+        if realm_id is None:
+            realm_id = uuid.UUID(actor.realm_id) if actor.realm_id else INSTANCE_REALM_ID
         clean = redact(details or {})
         if actor.impersonator_id:
             clean["impersonator_id"] = actor.impersonator_id
@@ -243,6 +261,7 @@ class AuditWriter:
             if len(str(clean)) > _MAX_DETAILS_CHARS:  # still too big: keep only the evidence
                 clean = {k: clean[k] for k in _KEEP_KEYS if k in clean} | {"truncated": True}
         row = AuditLog(
+            realm_id=realm_id,
             occurred_at=self._clock(),
             event=event[:64],
             outcome=outcome[:16],
@@ -277,11 +296,26 @@ class AuditWriter:
         project: str | None = None,
         before_id: int | None = None,
         limit: int = 100,
+        realm_id: uuid.UUID = INSTANCE_REALM_ID,
     ) -> list[AuditLog]:
-        """Newest first. Page with `before_id` (the smallest id of the previous page). `project`
+        """Rows of one pool (QAuth's own by default). Newest first. Page with `before_id` (the smallest id of the previous page). `project`
         (a client_id) gives everything about that project: rows that target it, and role rows
         whose scope is it (those target the person)."""
-        stmt = select(AuditLog).order_by(AuditLog.id.desc()).limit(max(1, min(limit, 1000)))
+        in_pool = AuditLog.realm_id == realm_id
+        if project is not None:  # what QAuth's administrators did for this app is visible to it
+            in_pool = or_(
+                in_pool,
+                and_(
+                    AuditLog.target_id == project,
+                    AuditLog.event.in_((Events.REALM_FIRST_ADMIN, Events.REALM_PASSWORD_RESET)),
+                ),
+            )
+        stmt = (
+            select(AuditLog)
+            .where(in_pool)
+            .order_by(AuditLog.id.desc())
+            .limit(max(1, min(limit, 1000)))
+        )
         for column, value in (
             (AuditLog.event, event),
             (AuditLog.outcome, outcome),

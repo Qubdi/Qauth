@@ -59,6 +59,8 @@ async def dump_database(factory: Factory) -> str:
 PUBLIC = {
     ("GET", "/auth/config"),
     ("GET", "/auth/jwks"),
+    ("GET", "/auth/jwks/{realm_id}"),
+    ("GET", "/auth/oidc/realms/{realm_id}/.well-known/openid-configuration"),
     ("GET", "/auth/health"),
     ("POST", "/auth/introspect"),
     ("GET", "/auth/oidc/.well-known/openid-configuration"),
