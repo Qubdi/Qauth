@@ -132,6 +132,20 @@ PUT /auth/admin/projects/{client_id}/mail-links    (the app's administrators; ne
 - The app's page takes the token from the link and calls the same API as QAuth's own page: `POST /auth/verify-email`, `/auth/reset-password`, `/auth/register` (with the invitation `token`) and `/auth/confirm-email-change`.
 - Which app: an invitation uses the app it was made for, a reset the app the person asked from (`client_id` on `POST /auth/forgot-password`), and the other mail the oldest app of the person's pool that has a link for it. People of QAuth itself, and apps without a template, keep QAuth's pages. New migration `0013_app_mail_links`.
 
+## Allowed origins (calling the API from a browser)
+
+Until now nothing answered CORS, so a web page on another address could not call QAuth. An app whose sign-in screens are such a page lists its origins:
+
+```
+PUT /auth/admin/projects/{client_id}/origins    (the app's administrators; fresh step-up)
+{"origins": ["https://app.example.com", "http://localhost:3000"]}
+```
+
+- An origin is scheme and host (and port) only: `https`, or `http` for `localhost`. No path, no wildcard. At most 20 per app.
+- A browser request from a listed origin (of any enabled app) gets `Access-Control-Allow-Origin` for exactly that origin, `Vary: Origin`, and a preflight (`OPTIONS`) is answered for the methods and the headers `Authorization`, `Content-Type`. Any other origin gets no CORS headers (a preflight from it is `403 origin_not_allowed`), so its page cannot read the answers.
+- **Never a wildcard and never credentials**: cookies do not cross origins here. Such a page keeps its tokens itself: the deployment returns the refresh token in the body (`QAUTH_REFRESH_IN_BODY=true`), and the page sends the access token as `Authorization: Bearer`. QAuth's own pages (same origin) and requests without `Origin` (servers, curl) are untouched.
+- Only under the API prefix (`/auth`). A change shows in every process within about ten seconds. A turned-off app's origins stop counting. Passkeys still work only on QAuth's own address (see the todo on the two ways to integrate). New migration `0014_app_allowed_origins`; embedding products add `qauth.fastapi.cors.OriginsMiddleware` themselves (the server does).
+
 ## Domain ownership
 
 A group's or app's administrator can list company email domains (`acme.com`) for self sign-up and as the domains a single sign-on provider accepts. Nothing proves they own the domain, so a domain rule only counts for **verified** domains:

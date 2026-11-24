@@ -672,6 +672,10 @@ class MailLinksIO(Body):
     email_change: str | None = Field(default=None, max_length=500)
 
 
+class OriginsIO(Body):
+    origins: list[str] = Field(default_factory=list, max_length=20)
+
+
 class ProjectPolicyIn(Body):
     access: str | None = Field(default=None, pattern="^(members|everyone)$")
     mfa: str | None = Field(default=None, pattern="^(inherit|required|off)$")
@@ -870,6 +874,7 @@ class ProjectViewOut(BaseModel):
     redirect_uris: list[str]
     post_logout_redirect_uris: list[str] = Field(default_factory=list)
     mail_links: dict[str, str] = Field(default_factory=dict)
+    allowed_origins: list[str] = Field(default_factory=list)
     scopes: list[str] = Field(default_factory=list)
     public: bool
     enabled: bool

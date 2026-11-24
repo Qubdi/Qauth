@@ -548,6 +548,21 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         )
         return await pool_signup_out(session, client_id)
 
+    @router.put("/projects/{client_id}/origins")
+    async def put_origins(
+        client_id: str,
+        body: sc.OriginsIO,
+        admin: ProjectSettingsWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> sc.OriginsIO:
+        """The websites whose pages may call this API from a browser for this app (CORS): exact
+        origins such as `https://app.example.com`. Replaces the list."""
+        origins = await q.projects.set_origins(
+            session, client_id, body.origins, actor=actor_of(admin), ctx=ctx
+        )
+        return sc.OriginsIO(origins=origins)
+
     @router.put("/projects/{client_id}/mail-links")
     async def put_mail_links(
         client_id: str,

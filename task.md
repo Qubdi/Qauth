@@ -22,7 +22,7 @@ Legend: [ ] not started, [~] in progress, [x] done (with commit), [-] skipped (r
 ### So your own apps can use it (tested in QBase)
 - [x] 5. OIDC provider: refresh tokens, `offline_access`, logout, revocation; connect QBase (QBase branch `integration/qauth`: sign-in through QAuth's REST API; live OIDC check against a real server)
 - [x] 6. Mail links that point to the app
-- [ ] 7. Allowed origins per app (CORS)
+- [x] 7. Allowed origins per app (CORS)
 - [ ] 8. Guide for building your own sign-in screens
 
 ### So it is understandable
@@ -43,3 +43,4 @@ Add one line per commit: item, commit hash, what changed, test result.
 | 4 | f398da9 | Per-app extra two-step / members-only for apps in a group; API, UI checkbox, docs | pytest 774 passed; browser 23 passed |
 | 5a | 69b58ad | OIDC provider: offline_access refresh tokens, end_session_endpoint, revocation_endpoint, client post-logout addresses, migration 0012 (QAuth side) | pytest 790 passed; browser 23 passed |
 | 6 | 1351644 | Per-app mail link templates (PUT .../mail-links), UI card, migration 0013 | pytest 794 passed |
+| 7 | 9dc15cd | Per-app allowed origins, OriginsMiddleware, PUT .../origins, UI card, migration 0014; live check in QBase tools | pytest 798 passed; live 35 checks |
