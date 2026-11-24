@@ -68,7 +68,7 @@ class ProjectMfaService:
         return user
 
     async def _must_belong(self, session: AsyncSession, user: User, client: OidcClient) -> None:
-        policy = self.q.projects.normalized(client.policy)
+        policy = await self.q.projects.policy_of(session, client)
         if policy["access"] == "members" and not await self.q.projects.is_member(
             session, user.id, client.client_id
         ):

@@ -354,9 +354,14 @@ class AuthKit:
             project = await q.oidc._client(session, client_id) if client_id else None
             if project is not None and project.enabled:
                 project_name = project.name
-                # single sign-on providers belong to QAuth's own pool: a login through one lands
-                # there, so it could not open an app whose people live in another pool
-                providers = []
+                # a provider belongs to one pool: an app offers its own pool's providers (those
+                # its settings allow), never QAuth's own
+                allowed = await q.projects.allowed_providers(session, project)
+                providers = [
+                    p
+                    for p in await q.sso.public_providers(session, project.realm_id)
+                    if allowed is None or p["slug"] in allowed
+                ]
             email = await q.email.enabled(session, project=project.client_id if project else None)
             rules = await q.realms.password_rules_of_client(
                 session, project.client_id if project else None

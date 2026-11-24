@@ -164,7 +164,7 @@ class EmailService:
             if mode == "off":
                 return False
             if mode == "own":
-                data = await self.settings(session, project_key(project))
+                data = await self.settings(session, await self.q.projects.email_key(session, project))
                 return bool(data and data.get("enabled"))
         if self.q.mailer is not None:
             return True
@@ -172,7 +172,7 @@ class EmailService:
         return bool(data and data.get("enabled"))
 
     async def enabled_own(self, session: AsyncSession, client_id: str) -> bool:
-        data = await self.settings(session, project_key(client_id))
+        data = await self.settings(session, await self.q.projects.email_key(session, client_id))
         return bool(data and data.get("enabled"))
 
     async def configure(
@@ -355,7 +355,10 @@ class EmailService:
                     )
                     if mode == "own":
                         mailers[project] = self._mailer(
-                            await self.settings(session, project_key(project or "")), own=True
+                            await self.settings(
+                                session, await self.q.projects.email_key(session, project or "")
+                            ),
+                            own=True,
                         )
                     else:
                         mailers[project] = self._mailer(await self.settings(session))

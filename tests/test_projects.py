@@ -10,7 +10,15 @@ from sqlalchemy import select
 
 from http_helpers import PW, Factory, bearer, bootstrap, build, csrf, signed_in
 from qauth.errors import AuthError
-from qauth.models import AuditLog, AuthSession, InstanceSetting, OutboxMessage, SsoProvider, User
+from qauth.models import (
+    INSTANCE_REALM_ID,
+    AuditLog,
+    AuthSession,
+    InstanceSetting,
+    OutboxMessage,
+    SsoProvider,
+    User,
+)
 from test_isolation import project_admin
 from test_mfa import code_at
 from test_oidc_provider import ISSUER_HOST, authorize_params, location, register, sign_in_here
@@ -59,11 +67,30 @@ async def test_projects_follow_the_instance_default_until_they_choose(idp) -> No
     url, query = await authorize(idp, client)
     assert url.endswith(f"/p/{client.client_id}/two-step") and query["notice"] == "app_mfa"
     assert query["next"].startswith("/auth/oidc/authorize?")  # and they come back afterwards
-    # this project opts out; another one still follows the instance
+    # the choice belongs to the group, so an app opting out lets the whole group's apps in
     other, _ = await register(idp, name="Wiki")
+    assert (await authorize(idp, other))[0].endswith(f"/p/{other.client_id}/two-step")
     await update(idp, client, mfa="off")
     assert (await authorize(idp, client))[0].endswith("/callback")
-    assert (await authorize(idp, other))[0].endswith(f"/p/{other.client_id}/two-step")
+    assert (await authorize(idp, other))[0].endswith("/callback")
+
+
+async def test_only_apps_with_their_own_people_have_choices_of_their_own(idp) -> None:  # type: ignore[no-untyped-def]
+    one, _ = await register(idp, name="One", realm_id=None)
+    two, _ = await register(idp, name="Two", realm_id=None)
+    a, _ = await register(idp, name="A")  # these two share a group
+    b, _ = await register(idp, name="B")
+    async with idp.factory() as s:
+        await idp.q.projects.update(s, one.client_id, mfa="required", access="everyone")
+        await idp.q.projects.update(s, a.client_id, mfa="required", access="everyone")
+        views = {
+            c.client_id: await idp.q.projects.view(s, c.client_id) for c in (one, two, a, b)
+        }
+    assert [views[c.client_id]["mfa"] for c in (one, two)] == ["required", "inherit"]
+    assert views[one.client_id]["policy_scope"] == views[two.client_id]["policy_scope"] == "app"
+    # a group has one set of choices: B has them without having been touched
+    assert views[a.client_id]["policy_scope"] == views[b.client_id]["policy_scope"] == "group"
+    assert views[b.client_id]["mfa"] == "required" and views[b.client_id]["access"] == "everyone"
 
 
 async def test_a_project_can_demand_two_step_when_the_instance_does_not(idp) -> None:  # type: ignore[no-untyped-def]
@@ -119,11 +146,12 @@ async def enroll_project(idp, access, client_id):  # type: ignore[no-untyped-def
 # ---- single sign-on ----
 
 
-async def add_providers(idp, *slugs):  # type: ignore[no-untyped-def]
+async def add_providers(idp, *slugs, realm_id=INSTANCE_REALM_ID):  # type: ignore[no-untyped-def]
     async with idp.factory() as s:
         for slug in slugs:
             s.add(
                 SsoProvider(
+                    realm_id=realm_id,
                     slug=slug,
                     label=slug.title(),
                     issuer=f"https://{slug}.example.com",
@@ -145,8 +173,9 @@ async def via(idp, method):  # type: ignore[no-untyped-def]
 
 
 async def test_a_project_chooses_which_single_sign_on_providers_it_takes(idp) -> None:  # type: ignore[no-untyped-def]
-    client, _ = await register(idp)
-    await add_providers(idp, "google", "okta")
+    client, _ = await register(idp, realm_id=None)  # its own people: it chooses for itself
+    idp.group_realm = client.realm_id
+    await add_providers(idp, "google", "okta", realm_id=client.realm_id)
     await sign_in_here(idp)
     await via(idp, "sso:okta")
     assert (await authorize(idp, client))[0].endswith("/callback")  # inherit: everything on
@@ -164,16 +193,22 @@ async def test_a_project_chooses_which_single_sign_on_providers_it_takes(idp) ->
     assert (await authorize(idp, client))[0].endswith("/callback")
 
 
-async def test_the_sign_in_page_of_an_app_offers_no_single_sign_on(idp) -> None:  # type: ignore[no-untyped-def]
-    """Providers sign people in to QAuth's own pool, so an app's sign-in page does not list them."""
-    client, _ = await register(idp)
-    await add_providers(idp, "google", "okta")
+async def test_the_sign_in_page_of_an_app_offers_its_own_pools_providers_only(idp) -> None:  # type: ignore[no-untyped-def]
+    """A provider signs people in to one pool: an app's page lists its pool's providers (as its
+    settings allow), never QAuth's own, and QAuth's page never lists an app's."""
+    client, _ = await register(idp, realm_id=None)
+    await add_providers(idp, "google", "okta")  # QAuth's own pool
+    await add_providers(idp, "acme", "other", realm_id=client.realm_id)
 
     async def shown(**params):  # type: ignore[no-untyped-def]
         body = (await idp.get("/auth/config", params=params)).json()
         return sorted(p["slug"] for p in body["sso_providers"]), body["project"]
 
     assert await shown() == (["google", "okta"], None)  # QAuth's own sign-in page
+    assert await shown(client_id=client.client_id) == (["acme", "other"], "Shop")
+    await update(idp, client, sso_mode="selected", sso_providers=["acme"])
+    assert await shown(client_id=client.client_id) == (["acme"], "Shop")
+    await update(idp, client, sso_mode="none")
     assert await shown(client_id=client.client_id) == ([], "Shop")
     assert await shown(client_id="c_unknown") == (["google", "okta"], None)
 
@@ -230,14 +265,12 @@ async def _record(sent, mail):  # type: ignore[no-untyped-def]
 
 
 async def test_a_project_can_use_its_own_smtp_but_only_after_a_real_test(idp, smtp) -> None:  # type: ignore[no-untyped-def]
-    from qauth.email import project_key
-
     client, _ = await register(idp)
     with pytest.raises(AuthError) as err:
         await update(idp, client, email="own")  # nothing configured or tested yet
     assert err.value.code == "smtp_not_tested"
     async with idp.factory() as s:
-        key = project_key(client.client_id)
+        key = await idp.q.projects.email_key(s, client.client_id)  # the group's, as the app is in one
         await idp.q.email.configure(
             s, host="smtp.shop.example", port=587, sender="no-reply@shop.example", key=key
         )

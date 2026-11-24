@@ -390,6 +390,7 @@ class SsoProvider(Base):
     __tablename__ = "qauth_sso_providers"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
+    realm_id: Mapped[uuid.UUID] = mapped_column(Uuid, default=INSTANCE_REALM_ID)  # whose people sign in through it
     slug: Mapped[str] = mapped_column(String(48), unique=True)
     label: Mapped[str] = mapped_column(String(100))
     issuer: Mapped[str] = mapped_column(String(500))
@@ -399,6 +400,8 @@ class SsoProvider(Base):
     allowed_domains: Mapped[list[str]] = mapped_column(JSON, default=list)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+    __table_args__ = (Index("ix_qauth_sso_providers_realm", "realm_id"),)
 
 
 class AuthIdentity(Base):

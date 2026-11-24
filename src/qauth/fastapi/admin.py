@@ -412,6 +412,10 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         Principal, in_project("qauth.invitation.manage", True, pool=True)
     ]
     ProjectAuditor = Annotated[Principal, in_project("qauth.audit.read", pool=True)]
+    # an identity provider decides who may sign in as whom, so only the pool's own administrators
+    # set one up: QAuth's administrators could otherwise sign in as anyone in an app's pool
+    ProjectSsoReader = Annotated[Principal, in_project("qauth.settings.manage", pool=True)]
+    ProjectSsoWriter = Annotated[Principal, in_project("qauth.settings.manage", True, pool=True)]
 
     @router.get("/email")
     async def get_email_settings(_: SettingsReader, session: SessionDep) -> sc.SmtpSettingsOut:
@@ -679,8 +683,6 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         session: SessionDep,
         ctx: CtxDep,
     ) -> Response:
-        from ..email import project_key
-
         if not await q.projects.exists(session, client_id):
             raise NotFound("not_found")
         await q.email.configure(
@@ -691,7 +693,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             username=body.username,
             password=body.password,
             security=body.security,
-            key=project_key(client_id),
+            key=await q.projects.email_key(session, client_id),
             actor=actor_of(admin),
             ctx=ctx,
         )
@@ -705,12 +707,14 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         session: SessionDep,
         ctx: CtxDep,
     ) -> Response:
-        from ..email import project_key
-
         if not await q.projects.exists(session, client_id):
             raise NotFound("not_found")
         await q.email.send_test(
-            session, body.to, key=project_key(client_id), actor=actor_of(admin), ctx=ctx
+            session,
+            body.to,
+            key=await q.projects.email_key(session, client_id),
+            actor=actor_of(admin),
+            ctx=ctx,
         )
         return Response(status_code=204)
 
@@ -1163,6 +1167,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             scopes=body.scopes,
             allowed_domains=body.allowed_domains,
             enabled=body.enabled,
+            realm_id=INSTANCE_REALM_ID,
             actor=actor_of(admin),
             ctx=ctx,
         )
@@ -1172,7 +1177,9 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     async def delete_sso_provider(
         slug: str, admin: IdpWriter, session: SessionDep, ctx: CtxDep
     ) -> Response:
-        await q.sso.delete_provider(session, slug, actor=actor_of(admin), ctx=ctx)
+        await q.sso.delete_provider(
+            session, slug, realm_id=INSTANCE_REALM_ID, actor=actor_of(admin), ctx=ctx
+        )
         return Response(status_code=204)
 
     @router.post("/sso-providers/{slug}/test")
@@ -1181,6 +1188,92 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     ) -> sc.SsoTestOut:
         return sc.SsoTestOut(
             **await q.sso.test_provider(session, slug, actor=actor_of(admin), ctx=ctx)
+        )
+
+    async def realm_of_app(session: Any, client_id: str) -> uuid.UUID:
+        realm = await q.realms.of_client(session, client_id)
+        assert realm is not None  # the guard has checked the app exists
+        return realm
+
+    @router.get("/projects/{client_id}/sso-providers")
+    async def list_project_sso_providers(
+        client_id: str, _: ProjectSsoReader, session: SessionDep
+    ) -> list[sc.SsoProviderOut]:
+        realm = await realm_of_app(session, client_id)
+        return [provider_out(p) for p in await q.sso.list_providers(session, realm)]
+
+    @router.post("/projects/{client_id}/sso-providers", status_code=201)
+    async def create_project_sso_provider(
+        client_id: str,
+        body: sc.SsoProviderIn,
+        admin: ProjectSsoWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> sc.SsoProviderOut:
+        provider = await q.sso.create_provider(
+            session,
+            slug=body.slug,
+            label=body.label,
+            issuer=body.issuer,
+            client_id=body.client_id,
+            client_secret=body.client_secret,
+            scopes=body.scopes,
+            allowed_domains=body.allowed_domains,
+            enabled=body.enabled,
+            realm_id=await realm_of_app(session, client_id),
+            actor=actor_of(admin),
+            ctx=ctx,
+        )
+        return provider_out(provider)
+
+    @router.patch("/projects/{client_id}/sso-providers/{slug}")
+    async def update_project_sso_provider(
+        client_id: str,
+        slug: str,
+        body: sc.SsoProviderPatchIn,
+        admin: ProjectSsoWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> sc.SsoProviderOut:
+        provider = await q.sso.update_provider(
+            session,
+            slug,
+            label=body.label,
+            client_secret=body.client_secret,
+            scopes=body.scopes,
+            allowed_domains=body.allowed_domains,
+            enabled=body.enabled,
+            realm_id=await realm_of_app(session, client_id),
+            actor=actor_of(admin),
+            ctx=ctx,
+        )
+        return provider_out(provider)
+
+    @router.delete("/projects/{client_id}/sso-providers/{slug}", status_code=204)
+    async def delete_project_sso_provider(
+        client_id: str, slug: str, admin: ProjectSsoWriter, session: SessionDep, ctx: CtxDep
+    ) -> Response:
+        await q.sso.delete_provider(
+            session,
+            slug,
+            realm_id=await realm_of_app(session, client_id),
+            actor=actor_of(admin),
+            ctx=ctx,
+        )
+        return Response(status_code=204)
+
+    @router.post("/projects/{client_id}/sso-providers/{slug}/test")
+    async def test_project_sso_provider(
+        client_id: str, slug: str, admin: ProjectSsoWriter, session: SessionDep, ctx: CtxDep
+    ) -> sc.SsoTestOut:
+        return sc.SsoTestOut(
+            **await q.sso.test_provider(
+                session,
+                slug,
+                realm_id=await realm_of_app(session, client_id),
+                actor=actor_of(admin),
+                ctx=ctx,
+            )
         )
 
     @router.put("/password-login", status_code=204)
