@@ -52,6 +52,8 @@ class Events:
     OIDC_CLIENT = "oidc.client_changed"
     OIDC_TOKEN = "oidc.token_issued"
     OIDC_FAILED = "oidc.token_failed"
+    OIDC_REFRESH_REUSE = "oidc.refresh_reuse"
+    OIDC_REVOKED = "oidc.token_revoked"
     OIDC_LOGOUT_SENT = "oidc.logout_sent"
     SSO_FAILED = "auth.sso_failed"
     SSO_LINKED = "auth.sso_linked"
@@ -126,7 +128,12 @@ CATEGORIES: dict[str, tuple[str, ...]] = {
         Events.OIDC_TOKEN,
         Events.OIDC_FAILED,
     ),
-    "lockouts": (Events.LOCKOUT, Events.REFRESH_REUSE, Events.MFA_FAILED),
+    "lockouts": (
+        Events.LOCKOUT,
+        Events.REFRESH_REUSE,
+        Events.OIDC_REFRESH_REUSE,
+        Events.MFA_FAILED,
+    ),
     "roles": (
         Events.ROLE_ASSIGNED,
         Events.ROLE_REMOVED,

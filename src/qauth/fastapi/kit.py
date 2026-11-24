@@ -724,6 +724,8 @@ class AuthKit:
                     "authorization_endpoint": f"{base}/oidc/authorize",
                     "token_endpoint": f"{base}/oidc/token",
                     "userinfo_endpoint": f"{base}/oidc/userinfo",
+                    "revocation_endpoint": f"{base}/oidc/revoke",
+                    "end_session_endpoint": f"{base}/oidc/logout",
                     "jwks_uri": f"{base}/jwks",
                 },
             )
@@ -740,6 +742,8 @@ class AuthKit:
                     "authorization_endpoint": f"{base}/oidc/authorize",
                     "token_endpoint": f"{base}/oidc/token",
                     "userinfo_endpoint": f"{base}/oidc/userinfo",
+                    "revocation_endpoint": f"{base}/oidc/revoke",
+                    "end_session_endpoint": f"{base}/oidc/logout",
                     "jwks_uri": f"{base}/jwks/{realm_id}",
                 },
             )
@@ -778,8 +782,8 @@ class AuthKit:
                 result.url, status_code=302, headers={"Cache-Control": "no-store"}
             )
 
-        @router.post("/oidc/token")
-        async def oidc_token(request: Request, session: SessionDep, ctx: CtxDep) -> Response:
+        async def oidc_form(request: Request) -> tuple[dict[str, str], tuple[str, str] | None]:
+            """The form a client posts to the token or revocation endpoint, and its Basic login."""
             form = {
                 k: v[0]
                 for k, v in parse_qs((await read_capped(request, q.config.max_body_bytes)).decode(errors="replace")).items()
@@ -791,8 +795,13 @@ class AuthKit:
                     user, _, secret = base64.b64decode(header[6:]).decode().partition(":")
                     basic = (unquote(user), unquote(secret))
                 except ValueError:
-                    return oidc_error(OidcError("invalid_client", status=401))
+                    raise OidcError("invalid_client", status=401) from None
+            return form, basic
+
+        @router.post("/oidc/token")
+        async def oidc_token(request: Request, session: SessionDep, ctx: CtxDep) -> Response:
             try:
+                form, basic = await oidc_form(request)
                 tokens = await q.oidc.exchange(
                     session, form, basic=basic, issuer=q.oidc_issuer, ctx=ctx
                 )
@@ -802,6 +811,49 @@ class AuthKit:
                 kind = "server_error" if exc.status >= 500 else "invalid_request"
                 return oidc_error(OidcError(kind, exc.code, status=exc.status))
             return JSONResponse(tokens, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+
+        @router.post("/oidc/revoke")
+        async def oidc_revoke(request: Request, session: SessionDep, ctx: CtxDep) -> Response:
+            """An app withdraws one of its refresh tokens (RFC 7009). `200` with no body, also for
+            a token that is not known."""
+            try:
+                form, basic = await oidc_form(request)
+                await q.oidc.revoke(session, form, basic=basic, ctx=ctx)
+            except OidcError as exc:
+                return oidc_error(exc)
+            except AuthError as exc:
+                kind = "server_error" if exc.status >= 500 else "invalid_request"
+                return oidc_error(OidcError(kind, exc.code, status=exc.status))
+            return Response(status_code=200, headers={"Cache-Control": "no-store"})
+
+        @router.api_route("/oidc/logout", methods=["GET", "POST"])
+        async def oidc_logout(request: Request, session: SessionDep, ctx: CtxDep) -> Response:
+            """RP-initiated logout: an app sends the browser here with its `id_token_hint` to sign
+            the person out. Then the browser goes back to the app's registered address."""
+            if request.method == "POST":
+                params = {
+                    k: v[0]
+                    for k, v in parse_qs((await read_capped(request, q.config.max_body_bytes)).decode(errors="replace")).items()
+                }
+            else:
+                params = dict(request.query_params)
+            refresh_name, _ = kit._names(request)
+            cookie = request.cookies.get(refresh_name)
+            browser = await q.sessions.peek_refresh(session, cookie) if cookie else None
+            try:
+                target = await q.oidc.end_session(session, params, browser=browser, ctx=ctx)
+            except OidcError as exc:
+                return oidc_error(exc)
+            except AuthError as exc:
+                kind = "server_error" if exc.status >= 500 else "invalid_request"
+                return oidc_error(OidcError(kind, exc.code, status=exc.status))
+            reply = RedirectResponse(
+                target or site("/login?notice=signed_out"),
+                status_code=302,
+                headers={"Cache-Control": "no-store"},
+            )
+            kit._clear_cookies(request, reply)
+            return reply
 
         @router.api_route("/oidc/userinfo", methods=["GET", "POST"])
         async def oidc_userinfo(request: Request, session: SessionDep) -> Response:
