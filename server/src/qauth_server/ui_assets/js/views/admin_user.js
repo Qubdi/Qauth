@@ -27,11 +27,11 @@ export async function userDetail(body, box, id) {
       h("form", { onsubmit: action(out, async () => { await api(`/admin/users/${id}`, { method: "PATCH", body: { display_name: v("dn") } }); mount(out, message("ok", "Saved.")); reload(); }) },
         field("dn", "Name", { value: u.display_name }), h("p", {}, h("button", { type: "submit" }, "Save name")))),
 
-    h("div", { class: "card" }, h("h2", {}, "Projects"),
-      h("p", { class: "hint" }, "Where this person can sign in. Add or remove people on each project's page."),
+    h("div", { class: "card" }, h("h2", {}, "Apps"),
+      h("p", { class: "hint" }, "Where this person can sign in. Add or remove people on each app's page."),
       projects.length ? h("ul", { class: "plain" }, projects.map((p) => h("li", {}, h("a", { href: `/p/${p.client_id}`, "data-link": true }, p.name), " ",
         p.member ? h("span", { class: "badge" }, "member") : h("span", { class: "badge off" }, "open to everyone"), " ",
-        p.two_step ? h("span", { class: "badge ok" }, "authenticator on") : null))) : h("p", { class: "empty" }, "Not part of any project.")),
+        p.two_step ? h("span", { class: "badge ok" }, "authenticator on") : null))) : h("p", { class: "empty" }, "Not part of any app.")),
 
     h("div", { class: "card" }, h("h2", {}, "Roles"),
       assignments.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Role"), h("th", {}, "Where"), actionsHead())),

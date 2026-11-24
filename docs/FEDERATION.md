@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# One login for several products (optional)
+# One login for several apps (optional)
 
-By default every product has its own accounts. If you want people to sign in once and reach several products, make **one** qauth instance the central one and have the others sign in through it. This is off unless you turn it on, and nothing is shared otherwise.
+By default every app has its own accounts. If you want people to sign in once and reach several apps, make **one** qauth instance the central one and have the others sign in through it. This is off unless you turn it on, and nothing is shared otherwise.
 
 ```
    browser ── product A ─┐
@@ -9,7 +9,7 @@ By default every product has its own accounts. If you want people to sign in onc
    browser ── product C ─┘     one set of accounts, MFA, security log
 ```
 
-Each product keeps its **own** sessions, its own roles and its own data. The central instance only proves who the person is (it never says what they may do: that is the product's own business, keyed on `sub`).
+Each app keeps its **own** sessions, its own roles and its own data. The central instance only proves who the person is (it never says what they may do: that is the app's own business, keyed on `sub`).
 
 ## Turn it on at the central instance
 
@@ -18,7 +18,7 @@ QAUTH_OIDC_PROVIDER_ENABLED=true
 QAUTH_PUBLIC_URL=https://id.example.com
 ```
 
-Register each product (administration, needs a fresh step-up; the secret is shown once):
+Register each app (administration, needs a fresh step-up; the secret is shown once):
 
 ```bash
 curl -X POST https://id.example.com/auth/admin/oidc-clients -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
@@ -30,9 +30,9 @@ curl -X POST https://id.example.com/auth/admin/oidc-clients -H "Authorization: B
 - Redirect addresses must match **exactly** and be `https` (or `http://localhost` for development).
 - PKCE (S256) is required for every client. A client with `"public": true` has no secret and relies on PKCE alone (for apps that cannot keep a secret).
 
-## Connect a product
+## Connect an app
 
-**If the product is a qauth too**, add the central instance as a single sign-on provider (see [INTEGRATION.md](INTEGRATION.md)):
+**If the app is a qauth too**, add the central instance as a single sign-on provider (see [INTEGRATION.md](INTEGRATION.md)):
 
 ```bash
 curl -X POST https://shop.example.com/auth/admin/sso-providers ... \
@@ -40,11 +40,11 @@ curl -X POST https://shop.example.com/auth/admin/sso-providers ... \
        "client_id": "<client id>", "client_secret": "<secret>", "scopes": "openid email profile"}'
 ```
 
-**Any other product** uses a standard OpenID Connect library. Discovery is at `https://id.example.com/auth/oidc/.well-known/openid-configuration`. Things to know: ID tokens are signed with **EdDSA** (Ed25519), so the library must support it (Authlib, `openid-client` 5+ and `jose` do); and the product verifies the ID token, then opens its own session. A product that wants to stay signed in past the short access token asks for `offline_access` (see "Staying signed in").
+**Any other app** uses a standard OpenID Connect library. Discovery is at `https://id.example.com/auth/oidc/.well-known/openid-configuration`. Things to know: ID tokens are signed with **EdDSA** (Ed25519), so the library must support it (Authlib, `openid-client` 5+ and `jose` do); and the app verifies the ID token, then opens its own session. An app that wants to stay signed in past the short access token asks for `offline_access` (see "Staying signed in").
 
-## What the product receives
+## What the app receives
 
-The ID token has `iss`, `sub` (the person's id), `aud`, `iat`, `exp`, `auth_time`, `nonce`, and `sid`. With scope `email`: `email`, `email_verified`. With `profile`: `name`. There is no `roles` claim: the product decides what a person may do in its own world, keyed on `sub`. (The `roles` scope was removed; asking for it is ignored.) `GET /auth/oidc/userinfo` returns the same claims for the access token.
+The ID token has `iss`, `sub` (the person's id), `aud`, `iat`, `exp`, `auth_time`, `nonce`, and `sid`. With scope `email`: `email`, `email_verified`. With `profile`: `name`. There is no `roles` claim: the app decides what a person may do in its own world, keyed on `sub`. (The `roles` scope was removed; asking for it is ignored.) `GET /auth/oidc/userinfo` returns the same claims for the access token.
 
 ## Staying signed in: refresh tokens
 
@@ -78,13 +78,13 @@ GET /auth/oidc/logout?id_token_hint=<the ID token>&post_logout_redirect_uri=http
 
 ## Signing out
 
-When someone signs out at the central instance (or their session ends), it sends an OpenID Connect **back-channel logout** to every product that signed them in and registered a `backchannel_logout_uri`. A product that is a qauth ends the matching sessions automatically. Delivery is best effort and recorded in the security log; products should also keep their own sessions short.
+When someone signs out at the central instance (or their session ends), it sends an OpenID Connect **back-channel logout** to every app that signed them in and registered a `backchannel_logout_uri`. An app that is a qauth ends the matching sessions automatically. Delivery is best effort and recorded in the security log; apps should also keep their own sessions short.
 
 ## Telling an app about its people
 
-An app that keeps its own data about a person (roles, files, settings keyed on `sub`) needs to know when that person is **created**, can **no longer sign in** (disabled), can sign in **again** (enabled) or is **gone** (deleted). Give the app a `lifecycle_uri` (administration: when registering it, or `PATCH /auth/admin/oidc-clients/{client_id}` with `{"lifecycle_uri": "https://shop.example.com/qauth/events"}`; `""` turns it off). Every app in a pool is told about the people of that pool; QAuth's own people have no apps to tell.
+An app that keeps its own data about a person (roles, files, settings keyed on `sub`) needs to know when that person is **created**, can **no longer sign in** (disabled), can sign in **again** (enabled) or is **gone** (deleted). Give the app a `lifecycle_uri` (administration: when registering it, or `PATCH /auth/admin/oidc-clients/{client_id}` with `{"lifecycle_uri": "https://shop.example.com/qauth/events"}`; `""` turns it off). Every app in a set of people is told about the people of that app; QAuth's own people have no apps to tell.
 
-Each event is a signed Security Event Token (RFC 8417), pushed as in RFC 8935: the request body is the token, `Content-Type: application/secevent+jwt`, and any `2xx` answer means "received". Verify it like an ID token: EdDSA, `iss` is the pool's issuer, `aud` is your client id, and the key is in the pool's key set (`/auth/jwks/{realm_id}`). `jti` is unique per event, so a repeat can be ignored.
+Each event is a signed Security Event Token (RFC 8417), pushed as in RFC 8935: the request body is the token, `Content-Type: application/secevent+jwt`, and any `2xx` answer means "received". Verify it like an ID token: EdDSA, `iss` is its people's issuer, `aud` is your client id, and the key is in its people's key set (`/auth/jwks/{realm_id}`). `jti` is unique per event, so a repeat can be ignored.
 
 ```json
 {"iss": "https://id.example.com/auth/oidc/realms/<realm>", "aud": "<client id>", "iat": 1760000000, "jti": "…",
@@ -99,6 +99,6 @@ Delivery is reliable, not instant: events are queued in the same transaction as 
 
 ## Safety notes
 
-- The central instance is the single point of trust: whoever controls it can sign in as anyone at every product. Protect it accordingly (MFA for administrators, an external review, backups).
-- Each product keeps its own accounts, and a person's account there is created only if they were invited or already have one (qauth products stay invite-only).
-- If the central instance is down, people cannot start a new sign-in at any product, but existing product sessions keep working until they end.
+- The central instance is the single point of trust: whoever controls it can sign in as anyone at every app. Protect it accordingly (MFA for administrators, an external review, backups).
+- Each app keeps its own accounts, and a person's account there is created only if they were invited or already have one (qauth apps stay invite-only).
+- If the central instance is down, people cannot start a new sign-in at any app, but existing app sessions keep working until they end.

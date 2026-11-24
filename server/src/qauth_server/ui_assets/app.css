@@ -465,3 +465,13 @@ ol.steps li { align-content: start; }                                          /
 .empty { margin-bottom: 16px; }
 .card .empty, .card > .empty:last-child { margin-bottom: 0; }
 .card > .hint + .empty, .card > h2 + .empty { margin-bottom: 14px; }
+
+/* who a page is for, and the fold of less common choices */
+.scope { margin: 0.25rem 0 0; font-size: 0.85rem; color: var(--muted, #5b6573); }
+.scope strong { color: inherit; font-weight: 600; }
+details.more { margin: 1rem 0; }
+details.more > summary { cursor: pointer; font-weight: 600; padding: 0.5rem 0; }
+details.more > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+details.more[open] > summary { margin-bottom: 0.5rem; }
+.checklist ul, ul.checklist { list-style: none; margin: 0; padding: 0; }
+.checklist li { padding: 0.35rem 0; }

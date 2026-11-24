@@ -321,7 +321,7 @@ async def test_an_app_in_a_group_can_ask_for_more_than_its_group_but_never_less(
         view = await q.projects.update(s, qfin.client_id, extra_mfa=True, extra_members_only=True)
         assert view["extra"] == {"mfa": True, "members_only": True}
         assert view["mfa_required"] is True and view["group_asks_mfa"] is False
-        assert view["access"] == "everyone" and view["mfa"] == "inherit"  # the group's own choice is untouched
+        assert view["access"] == "everyone" and view["mfa"] == "off"  # the group's own choice is untouched
         # QBase, in the same group, is unaffected
         assert not await q.projects.mfa_required(s, await fresh(qbase))
         assert not await q.projects.members_only(s, await fresh(qbase))

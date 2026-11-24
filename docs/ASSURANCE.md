@@ -17,7 +17,7 @@ The level is stored on the session (`auth_sessions.aal`) and is never higher tha
 ## Asking for a level
 
 - **Your routes:** `Depends(kit.require_aal(2))`. A person with no two-step set up gets `403 mfa_enrollment_required`; one who has it but is at `aal1` gets `403 aal2_required`, which a client answers with a step-up.
-- **Apps that sign in here (OpenID Connect):** an app set to *Required* two-step ([PROJECTS.md](PROJECTS.md)) is let in only at `aal2`. Someone at `aal1` is sent to the two-step page to confirm and then continues; an app that asked with `prompt=none` gets `access_denied` / `aal2_required`.
+- **Apps that sign in here (OpenID Connect):** an app set to *Required* two-step ([APPS.md](APPS.md)) is let in only at `aal2`. Someone at `aal1` is sent to the two-step page to confirm and then continues; an app that asked with `prompt=none` gets `access_denied` / `aal2_required`.
 - **Reading it:** `GET /auth/me` returns `aal` (this session) and `aal_possible` (2 once two-step is set up). `Principal.aal` is available in handlers. ID tokens carry `acr` (`aal1` or `aal2`) and `amr` (RFC 8176: `pwd`, `otp`, `hwk`, `fed`, `mfa`), and discovery lists `acr_values_supported`.
 
 ## Limits
