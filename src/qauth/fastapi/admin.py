@@ -7,7 +7,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import AfterValidator
 
-from ..audit import Actor, Events, audit_to_csv
+from ..audit import CATEGORIES, Actor, Events, audit_to_csv
 from ..authz import Scope
 from ..config import RequestContext
 from ..errors import AuthError, Conflict, Forbidden, NotFound
@@ -801,24 +801,88 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     ) -> dict[str, Any]:
         return await q.reports.project(session, client_id, days)
 
+    _CATEGORY = "^(" + "|".join(CATEGORIES) + ")$"
+
+    async def project_audit_rows(
+        session: Any,
+        client_id: str,
+        *,
+        event: str | None,
+        outcome: str | None,
+        category: str | None,
+        before_id: int | None,
+        limit: int,
+    ) -> list[AuditLog]:
+        return await fetch_audit(
+            session,
+            project=client_id,
+            realm_id=await q.realms.of_client(session, client_id),
+            event=event,
+            events=CATEGORIES[category] if category else None,
+            outcome=outcome,
+            before_id=before_id,
+            limit=limit,
+        )
+
     @router.get("/projects/{client_id}/audit")
     async def project_audit(
         client_id: str,
         _: ProjectAuditor,
         session: SessionDep,
+        event: Annotated[Text | None, Query(max_length=64)] = None,
+        outcome: Annotated[str | None, Query(pattern="^(success|failure)$")] = None,
+        category: Annotated[str | None, Query(pattern=_CATEGORY)] = None,
         before_id: Annotated[int | None, Query(ge=1)] = None,
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
     ) -> sc.AuditPage:
-        rows = await fetch_audit(
+        rows = await project_audit_rows(
             session,
-            project=client_id,
-            realm_id=await q.realms.of_client(session, client_id),
+            client_id,
+            event=event,
+            outcome=outcome,
+            category=category,
             before_id=before_id,
             limit=limit,
         )
         return sc.AuditPage(
             items=[_audit_out(r) for r in rows],
             next_before_id=rows[-1].id if len(rows) == limit else None,
+        )
+
+    @router.get("/projects/{client_id}/audit/export")
+    async def export_project_audit(
+        client_id: str,
+        principal: ProjectAuditor,
+        session: SessionDep,
+        ctx: CtxDep,
+        event: Annotated[Text | None, Query(max_length=64)] = None,
+        outcome: Annotated[str | None, Query(pattern="^(success|failure)$")] = None,
+        category: Annotated[str | None, Query(pattern=_CATEGORY)] = None,
+    ) -> Response:
+        collected: list[AuditLog] = []
+        before: int | None = None
+        while len(collected) < MAX_EXPORT_ROWS:
+            rows = await project_audit_rows(
+                session,
+                client_id,
+                event=event,
+                outcome=outcome,
+                category=category,
+                before_id=before,
+                limit=200,
+            )
+            collected += rows
+            if len(rows) < 200:
+                break
+            before = rows[-1].id
+        collected = collected[:MAX_EXPORT_ROWS]
+        await record_export(
+            session, principal, ctx, "audit", format="csv", rows=len(collected), project=client_id
+        )
+        return Response(
+            audit_to_csv(collected),
+            media_type="text/csv",
+            headers={"Content-Disposition": 'attachment; filename="activity.csv"'},
         )
 
     # --- audit webhook (settings permission, step-up for changes) ---

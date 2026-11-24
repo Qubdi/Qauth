@@ -109,6 +109,46 @@ _HISTORY_EVENTS = (
     Events.STEP_UP,
 )
 
+# The groups a pool's administrators filter their activity by.
+CATEGORIES: dict[str, tuple[str, ...]] = {
+    "sign_ins": (
+        Events.SIGN_IN,
+        Events.SIGN_IN_FAILED,
+        Events.LOGOUT,
+        Events.SSO_FAILED,
+        Events.SSO_LINKED,
+        Events.OIDC_TOKEN,
+        Events.OIDC_FAILED,
+    ),
+    "lockouts": (Events.LOCKOUT, Events.REFRESH_REUSE, Events.MFA_FAILED),
+    "roles": (
+        Events.ROLE_ASSIGNED,
+        Events.ROLE_REMOVED,
+        Events.ROLE_DEFINED,
+        Events.ROLE_DELETED,
+        Events.PROJECT_MEMBER,
+        Events.ADMIN_CHANGED,
+    ),
+    "people": (
+        Events.REGISTERED,
+        Events.CREATED_BY_ADMIN,
+        Events.DISABLED,
+        Events.ENABLED,
+        Events.USER_DELETED,
+        Events.USER_UPDATED,
+        Events.INVITATION_CREATED,
+        Events.INVITATION_REDEEMED,
+        Events.INVITATION_REVOKED,
+        Events.PASSWORD_CHANGED,
+        Events.PASSWORD_RESET_BY_ADMIN,
+        Events.REALM_PASSWORD_RESET,
+        Events.REALM_FIRST_ADMIN,
+        Events.MFA_ENROLLED,
+        Events.MFA_DISABLED,
+        Events.MFA_RESET,
+    ),
+}
+
 _CSV_COLUMNS = (
     "id",
     "occurred_at",
@@ -286,6 +326,7 @@ class AuditWriter:
         session: AsyncSession,
         *,
         event: str | None = None,
+        events: tuple[str, ...] | None = None,
         outcome: str | None = None,
         actor_id: str | None = None,
         target_id: str | None = None,
@@ -299,8 +340,8 @@ class AuditWriter:
         realm_id: uuid.UUID = INSTANCE_REALM_ID,
     ) -> list[AuditLog]:
         """Rows of one pool (QAuth's own by default). Newest first. Page with `before_id` (the smallest id of the previous page). `project`
-        (a client_id) gives everything about that project: rows that target it, and role rows
-        whose scope is it (those target the person)."""
+        (a client_id of an app in that pool) adds what QAuth's administrators did for that app,
+        which is recorded in their own pool; the pool's own rows are all included."""
         in_pool = AuditLog.realm_id == realm_id
         if project is not None:  # what QAuth's administrators did for this app is visible to it
             in_pool = or_(
@@ -326,13 +367,12 @@ class AuditWriter:
         ):
             if value is not None:
                 stmt = stmt.where(column == value)
-        if project is not None:
+        if project is not None:  # another app's own role rows are not this app's to read
             stmt = stmt.where(
-                or_(
-                    AuditLog.target_id == project,
-                    and_(AuditLog.scope_type == "project", AuditLog.scope_id == project),
-                )
+                or_(AuditLog.scope_type != "project", AuditLog.scope_id == project)
             )
+        if events is not None:
+            stmt = stmt.where(AuditLog.event.in_(events))
         if since is not None:
             stmt = stmt.where(AuditLog.occurred_at >= since)
         if until is not None:
