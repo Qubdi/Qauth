@@ -5,6 +5,9 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 
 ## [Unreleased]
 
+### Mail links that point to the app
+- A per-app setting says where the links in verification, password reset, invitation and email-change mail lead (`PUT /auth/admin/projects/{client_id}/mail-links`; `mail_links` in the app's view, and a "Links in the mail" card on its Sign-in settings). An app with its own sign-in screens is no longer sent to QAuth's pages. A template holds `{token}` once and must stay on an origin the app registered. Without one nothing changes. `POST /auth/forgot-password` with a `client_id` uses that app's reset page. New migration `0013_app_mail_links`. See `docs/PROJECTS.md`.
+
 ### OpenID Connect for real apps: refresh tokens, logout and revocation
 - **Refresh tokens.** A client registered with the `offline_access` scope that asks for it gets a refresh token (`grant_type=refresh_token` at the token endpoint). It is bound to the sign-in it came from, lives while that session does (using it is activity), is replaced on every use, and a spent token used again after the grace window withdraws everything the app holds for that sign-in. The app's own rules (members only, two-step) are checked again at each refresh. Existing clients have no `offline_access` and get none. New setting `oidc_refresh_ttl` (30 days); expired tokens are removed by the housekeeping job.
 - **RP-initiated logout.** `GET/POST /auth/oidc/logout` (`end_session_endpoint`) takes the app's `id_token_hint`, ends that sign-in (and the browser's, if it is the same person) and sends the browser to one of the client's registered `post_logout_redirect_uris` with `state`.

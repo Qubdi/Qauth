@@ -116,6 +116,22 @@ QAuth's own roles (owner, admin, custom roles) are for the people who run QAuth 
 When an app sends someone to set up or confirm its two-step, they land inside the project on **My two-step** (`/p/<client_id>/two-step`).
 
 
+## Mail links that point to the app
+
+The mail QAuth sends to an app's people (verify your address, reset your password, an invitation, confirm a new address) carries a link. By default it leads to QAuth's own pages (`/verify-email`, `/reset-password`, `/register`, `/confirm-email-change`). An app that built its own sign-in screens (the REST way, see [INTEGRATION.md](INTEGRATION.md)) says where those links should lead instead:
+
+```
+PUT /auth/admin/projects/{client_id}/mail-links    (the app's administrators; needs a fresh step-up)
+{"verify": "https://app.example.com/verify-email?token={token}",
+ "reset": "https://app.example.com/reset-password?token={token}",
+ "invite": "https://app.example.com/join?invite={token}",
+ "email_change": "https://app.example.com/confirm-email?token={token}"}
+```
+
+- Each template holds `{token}` exactly once, is `https` (or `http://localhost`), and must stay on an origin the app has registered (a redirect address or a post-logout address), so a link in QAuth's mail can never lead somewhere the app did not choose. The set is replaced as a whole; a kind left out or empty goes back to QAuth's page. The view (`GET /auth/admin/projects/{client_id}`) shows `mail_links`.
+- The app's page takes the token from the link and calls the same API as QAuth's own page: `POST /auth/verify-email`, `/auth/reset-password`, `/auth/register` (with the invitation `token`) and `/auth/confirm-email-change`.
+- Which app: an invitation uses the app it was made for, a reset the app the person asked from (`client_id` on `POST /auth/forgot-password`), and the other mail the oldest app of the person's pool that has a link for it. People of QAuth itself, and apps without a template, keep QAuth's pages. New migration `0013_app_mail_links`.
+
 ## Domain ownership
 
 A group's or app's administrator can list company email domains (`acme.com`) for self sign-up and as the domains a single sign-on provider accepts. Nothing proves they own the domain, so a domain rule only counts for **verified** domains:

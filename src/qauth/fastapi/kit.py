@@ -886,6 +886,7 @@ class AuthKit:
                 body.email,
                 ctx=ctx,
                 realm_id=await q.realms.for_sign_in(session, body.client_id),
+                client_id=body.client_id,
             )
 
             async def finish() -> None:  # the account lookup and mail run after the answer

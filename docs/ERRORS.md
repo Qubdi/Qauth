@@ -93,6 +93,7 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `not_a_member` | — | Given to an app as `access_denied` / `not_a_member` when a members-only project is opened by someone who was not added to it |
 | `invalid_report_period` | 422 | A report covers 1 to 90 days |
 | `unsupported_token_type` | 400 | (OAuth shape) An access token cannot be revoked on its own |
+| `invalid_mail_link` | 422 | A mail link template needs `{token}` once, an https address, and an origin the app registered |
 | `domain_not_verified` | 409 | The DNS record proving an email domain was not found (yet) |
 | `dns_unavailable` | 503 | The DNS lookup could not be made; try again |
 | `invalid_domain` | 422 | Not a domain name |

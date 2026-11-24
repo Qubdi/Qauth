@@ -39,6 +39,7 @@ class ResetJob:
     ctx: RequestContext
     allowed: bool
     realm_id: uuid.UUID = INSTANCE_REALM_ID
+    client_id: str | None = None  # the app the person asked from: its reset page
 
 
 class LinkInvalid(AuthError):
@@ -57,6 +58,26 @@ class Recovery:
     def link(self, path: str, token: str, param: str = "token") -> str:
         base = (self.q.config.public_url or "").rstrip("/")
         return f"{base}{path}?{param}={token}"
+
+    async def mail_link(
+        self,
+        session: AsyncSession,
+        kind: str,
+        token: str,
+        path: str,
+        param: str = "token",
+        *,
+        user: User | None = None,
+        client_id: str | None = None,
+        realm_id: uuid.UUID | None = None,
+    ) -> str:
+        """The link a mail carries: into the app's own screens when the app said where (see
+        `ProjectService.set_mail_links`), else QAuth's own page."""
+        realm = realm_id if realm_id is not None else (user.realm_id if user is not None else None)
+        own = await self.q.projects.mail_link(
+            session, kind, token, client_id=client_id, realm_id=realm
+        )
+        return own or self.link(path, token, param)
 
     def alert(self, session: AsyncSession, user: User, subject: str, text: str) -> None:
         """Queue a security notice (no commit). Quietly does nothing when alerts are off or the
@@ -134,7 +155,8 @@ class Recovery:
             session,
             user.email,
             "Verify your email address",
-            f"Open this link to verify your email address:\n\n{self.link('/verify-email', token)}",
+            "Open this link to verify your email address:\n\n"
+            + await self.mail_link(session, "verify", token, "/verify-email", user=user),
             project=project,
         )
         await session.commit()
@@ -208,6 +230,7 @@ class Recovery:
         *,
         ctx: RequestContext = NO_CONTEXT,
         realm_id: uuid.UUID = INSTANCE_REALM_ID,
+        client_id: str | None = None,
     ) -> ResetJob:
         """The part that happens before the answer: availability and the rate limits. It does
         the same work for a registered and an unknown address (nothing here looks the account
@@ -237,7 +260,7 @@ class Recovery:
                 > RESET_EMAILS_PER_ADDRESS
             )
         await session.commit()
-        return ResetJob(email_norm, ctx, not too_many, realm_id)
+        return ResetJob(email_norm, ctx, not too_many, realm_id, client_id)
 
     async def forgot_password_send(self, session: AsyncSession, job: ResetJob) -> None:
         """Look the account up, write the reset token and queue the mail (the slow, revealing
@@ -251,12 +274,15 @@ class Recovery:
             token = await self._new_token(
                 session, user, RESET, timedelta(minutes=cfg.reset_token_minutes)
             )
+            link = await self.mail_link(
+                session, "reset", token, "/reset-password", user=user, client_id=job.client_id
+            )
             q.email.queue(
                 session,
                 user.email,
                 "Reset your password",
                 f"Open this link to choose a new password (it works once and expires in "
-                f"{cfg.reset_token_minutes} minutes):\n\n{self.link('/reset-password', token)}\n\n"
+                f"{cfg.reset_token_minutes} minutes):\n\n{link}\n\n"
                 "If you did not ask for this, ignore this message.",
             )
         q.audit.write(
@@ -302,7 +328,7 @@ class Recovery:
             "An administrator created a password reset link for your account.",
         )
         await session.commit()
-        return self.link("/reset-password", token)
+        return await self.mail_link(session, "reset", token, "/reset-password", user=user)
 
     async def reset_password(
         self,
@@ -433,8 +459,8 @@ class Recovery:
             session,
             new_email,
             "Confirm your new email address",
-            f"Open this link to confirm this address for your account:\n\n"
-            f"{self.link('/confirm-email-change', token)}",
+            "Open this link to confirm this address for your account:\n\n"
+            + await self.mail_link(session, "email_change", token, "/confirm-email-change", user=user),
         )
         self.alert(
             session,
