@@ -147,9 +147,10 @@ class Sessions:
         ):
             await session.commit()
             raise AuthError("email_not_verified", status=403)  # only revealed after the password
-        if cfg.password_max_age_days is not None and stored is not None:
+        if stored is not None:
+            max_age = (await q.projects.password_rules(session, user_id=user.id)).max_age_days
             changed = user.password_changed_at or user.created_at
-            if now - changed > timedelta(days=cfg.password_max_age_days):
+            if max_age is not None and now - changed > timedelta(days=max_age):
                 user.must_change_password = True
         new_address = not await self._is_known(session, user, ip_hash) and await self._has_history(
             session, user

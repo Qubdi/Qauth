@@ -493,6 +493,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             sso_mode=body.sso.mode if body.sso else None,
             sso_providers=body.sso.providers if body.sso else None,
             email=body.email,
+            password=body.password.model_dump() if body.password else None,
             actor=actor_of(admin),
             ctx=ctx,
         ))

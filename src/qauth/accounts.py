@@ -161,7 +161,8 @@ class Accounts:
         person must choose their own at first sign-in. Without a password only SSO can sign in."""
         email = normalize_email(email)
         if password is not None:
-            await self.q.check_password(password, email)
+            rules = await self.q.projects.password_rules(session)
+            await self.q.check_password(password, email, policy=rules.policy)
         user = self._new_user(
             email,
             password,
@@ -212,9 +213,14 @@ class Accounts:
         await self._rate_limit_redemptions(session, ctx)
         email = normalize_email(email)
         if password is not None:
-            await self.q.check_password(
-                password, email
-            )  # a weak password never burns an invitation
+            # a weak password never burns an invitation; the invitation's project adds its demands
+            project = (
+                await session.execute(
+                    select(Invitation.project).where(Invitation.token_hash == hash_token(token))
+                )
+            ).scalar_one_or_none()
+            rules = await self.q.projects.password_rules(session, client_id=project)
+            await self.q.check_password(password, email, policy=rules.policy)
 
         inv = (
             await session.execute(

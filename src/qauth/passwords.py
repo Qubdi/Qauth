@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import secrets
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from importlib import resources
 
 from argon2 import PasswordHasher as _Argon2
@@ -78,6 +78,10 @@ def normalize_password(password: str) -> str:
 class PasswordPolicy:
     min_length: int = 12
     max_length: int = MAX_PASSWORD_LENGTH
+    require_capital: bool = True
+    require_number: bool = True
+    require_symbol: bool = True
+    block_common: bool = True
     extra_common: frozenset[str] = field(default_factory=frozenset)  # product-specific bans
 
     def check(self, password: str, email: str = "") -> list[str]:
@@ -94,17 +98,39 @@ class PasswordPolicy:
         local = address.split("@")[0]
         if address and (address in lowered or (len(local) >= MIN_LOCAL_PART and local in lowered)):
             broken.append(RULE_CONTAINS_EMAIL)
-        if not _has_capital(password):
+        if self.require_capital and not _has_capital(password):
             broken.append(RULE_UPPERCASE)
-        if not _has_number(password):
+        if self.require_number and not _has_number(password):
             broken.append(RULE_NUMBER)
-        if not _has_symbol(password):
+        if self.require_symbol and not _has_symbol(password):
             broken.append(RULE_SYMBOL)
-        if lowered in _COMMON or lowered in {c.lower() for c in self.extra_common}:
+        if (self.block_common and lowered in _COMMON) or lowered in {
+            c.lower() for c in self.extra_common
+        }:
             broken.append(RULE_TOO_COMMON)
         if len(password) > 1 and len(set(password)) == 1:
             broken.append(RULE_ALL_SAME)
         return broken
+
+    def tightened(
+        self,
+        *,
+        min_length: int | None = None,
+        capital: bool = False,
+        number: bool = False,
+        symbol: bool = False,
+        common: bool = False,
+    ) -> PasswordPolicy:
+        """This policy with a project's extra demands added. It can only get stricter: a longer
+        minimum, a switch turned on, never a rule dropped."""
+        return replace(
+            self,
+            min_length=max(self.min_length, min_length or 0),
+            require_capital=self.require_capital or capital,
+            require_number=self.require_number or number,
+            require_symbol=self.require_symbol or symbol,
+            block_common=self.block_common or common,
+        )
 
     def assert_ok(self, password: str, email: str = "") -> None:
         broken = self.check(password, email)

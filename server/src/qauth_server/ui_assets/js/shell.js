@@ -14,6 +14,8 @@ export function route(pattern, handler) { state.routes.push({ pattern, handler }
 export async function loadConfig() {
   try { state.config = await api("/config", { auth: false }); } catch { state.config = { sso_providers: [] }; }
   if (Number.isInteger(state.config.password_min_length)) policy.minLength = state.config.password_min_length;
+  policy.rules = state.config.password_rules || null;
+  if (policy.rules && Number.isInteger(policy.rules.min_length)) policy.minLength = policy.rules.min_length;
   return state.config;
 }
 export async function loadMe() {
