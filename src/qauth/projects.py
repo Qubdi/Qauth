@@ -160,6 +160,9 @@ class ProjectService:
             "mfa": policy["mfa"],
             "mfa_required": await self.mfa_required(session, client),
             "mfa_default": defaults["mfa"],
+            "extra": await self._extras(session, client),  # this app only, on top of its group
+            "group_asks_mfa": await self.group_mfa_required(session, client),
+            "group_asks_members_only": policy["access"] == "members",
             "providers": [
                 {"slug": x["slug"], "label": x["label"]}
                 for x in await self.q.sso.public_providers(session, client.realm_id)
@@ -189,11 +192,16 @@ class ProjectService:
         sso_providers: list[str] | None = None,
         email: str | None = None,
         password: dict[str, Any] | None = None,
+        extra_mfa: bool | None = None,
+        extra_members_only: bool | None = None,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> dict[str, Any]:
         client = await self._client(session, client_id)
         in_group = await self._in_group(session, client)
+        if (extra_mfa is not None or extra_members_only is not None) and not in_group:
+            # an app with its own people already has its own choices
+            raise AuthError("invalid_project_policy", status=422, reason="only for apps in a group")
         policy = await self.policy_of(session, client)
         if access is not None:
             if access not in ACCESS_CHOICES:
@@ -229,6 +237,14 @@ class ProjectService:
                 session, client.realm_id, password, actor=actor, ctx=ctx
             )
             client = await self._client(session, client_id)
+        extras = self.extras_of(client)
+        if extra_mfa is not None:
+            extras["mfa"] = extra_mfa
+        if extra_members_only is not None:
+            extras["members_only"] = extra_members_only
+        if in_group and (extra_mfa is not None or extra_members_only is not None):
+            # this app only: stored on the app, never in the group's own choices
+            client.policy = {**(client.policy or {}), "extra": extras}
         if in_group:  # shared by every app of the group
             key = f"{POOL_POLICY}{client.realm_id}"
             row = await session.get(InstanceSetting, key)
@@ -246,18 +262,45 @@ class ProjectService:
             realm_id=client.realm_id,
             target_type="oidc_client",
             target_id=client.client_id,
-            details={"name": client.name, **policy},
+            details={"name": client.name, **policy, **({"extra": extras} if in_group else {})},
         )
         await session.commit()
         return await self.view(session, client_id)
 
     # ---- what applies when someone signs in to a project ----
 
-    async def mfa_required(self, session: AsyncSession, client: OidcClient) -> bool:
+    @staticmethod
+    def extras_of(client: OidcClient) -> dict[str, bool]:
+        """What one app of a group asks for on top of its group: it may raise the group's choices,
+        never lower them. Kept on the app, apart from the group's own choices, so the group's other
+        apps are unaffected. (An app with its own people has no extras: its choices are its own.)"""
+        extra = (client.policy or {}).get("extra") or {}
+        return {"mfa": bool(extra.get("mfa")), "members_only": bool(extra.get("members_only"))}
+
+    async def _extras(self, session: AsyncSession, client: OidcClient) -> dict[str, bool]:
+        if not await self._in_group(session, client):
+            return {"mfa": False, "members_only": False}
+        return self.extras_of(client)
+
+    async def group_mfa_required(self, session: AsyncSession, client: OidcClient) -> bool:
+        """Whether two-step is required by the app's own choice (a standalone app) or its group's,
+        leaving out what this one app asks for on top."""
         choice = (await self.policy_of(session, client))["mfa"]
         if choice == "inherit":
             return (await self.defaults(session))["mfa"] == "required"
         return choice == "required"
+
+    async def mfa_required(self, session: AsyncSession, client: OidcClient) -> bool:
+        """Required if the group (or the app itself, when it has its own people) asks for it, or
+        this app asks for it for itself."""
+        return await self.group_mfa_required(session, client) or (await self._extras(session, client))["mfa"]
+
+    async def members_only(self, session: AsyncSession, client: OidcClient) -> bool:
+        """Only people added to the app may open it: the choice of its pool says so, or this app
+        asks for it for itself."""
+        if (await self.policy_of(session, client))["access"] == "members":
+            return True
+        return (await self._extras(session, client))["members_only"]
 
     async def _in_group(self, session: AsyncSession, client: OidcClient) -> bool:
         realm = await session.get(Realm, client.realm_id)
@@ -292,7 +335,7 @@ class ProjectService:
         Someone from another pool is never let in, whatever the project's access setting says."""
         if user.realm_id != client.realm_id:
             return "not_a_member"
-        if (await self.policy_of(session, client))["access"] == "members" and not await self.is_member(
+        if await self.members_only(session, client) and not await self.is_member(
             session, user.id, client.client_id
         ):
             return "not_a_member"
@@ -483,8 +526,7 @@ class ProjectService:
         }
         out = []
         for c in clients:
-            policy = await self.policy_of(session, c)
-            if policy["access"] == "members" and c.client_id not in member_of and not include_all:
+            if await self.members_only(session, c) and c.client_id not in member_of and not include_all:
                 continue
             out.append(
                 {

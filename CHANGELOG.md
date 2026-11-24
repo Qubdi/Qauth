@@ -5,6 +5,9 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 
 ## [Unreleased]
 
+### One app of a group can ask for more than its group
+- Two-step verification and "who may open it" are the group's choices. An app in a group can now raise them for itself only, never lower them (`extra_mfa`, `extra_members_only` on `PATCH /auth/admin/projects/{client_id}`; `extra`, `group_asks_mfa` and `group_asks_members_only` in the view). The app's own choice is kept apart from the group's, so a finance app can require two-step while the group's other apps do not. Two-step is required if the group or the app asks; access is members-only if either does. Not available for an app with its own people. The Sign-in settings page shows a checkbox under the group's choice, disabled with a note when the group already asks.
+
 ### Rotate the server secret
 - `qauth rotate-secret` changes `QAUTH_SECRET_KEY` without losing what it protects. Start the servers with the new key and `QAUTH_SECRET_KEY_PREVIOUS` set to the old one, run `qauth rotate-secret --check` and then `--yes`: every signing key, single sign-on provider secret, mail and log-delivery password and authenticator secret is re-encrypted under the new key in one transaction (all or nothing; a value neither key opens stops it before anything is written). Rolling back is the same run with the two keys swapped. Keyed hashes cannot be re-keyed (unused recovery codes, failed-sign-in identifiers in the log, lockout counters): they are looked up under both keys while the previous key is set and the command says so. New setting `secret_key_previous`; the run is recorded as `secret.rotated`. See "Rotating the secret key" in `docs/CONFIGURATION.md`.
 
