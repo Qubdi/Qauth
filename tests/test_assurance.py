@@ -81,7 +81,10 @@ async def test_a_second_factor_at_sign_in_gives_aal2(idp) -> None:  # type: igno
     totp = await enroll(idp, access)
     idp.cookies.clear()
     first = (
-        await idp.post("/auth/login", json={"email": "ann@example.com", "password": PW})
+        await idp.post(
+            "/auth/login",
+            json={"email": "ann@example.com", "password": PW, "client_id": idp.last_client},
+        )
     ).json()
     assert "ticket" in first or "mfa_ticket" in first
     ticket = first.get("ticket") or first["mfa_ticket"]

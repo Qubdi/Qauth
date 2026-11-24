@@ -38,7 +38,7 @@ class Credentials:
         """Set a new password: rules, history, timestamp. No commit. Used by every path that
         sets a password (change, reset, admin reset) so they all obey the same policy."""
         q = self.q
-        rules = await q.projects.password_rules(session, user_id=user.id)  # instance + projects
+        rules = await q.realms.password_rules(session, user.realm_id)  # this person's pool
         history = rules.history
         await q.check_password(new_password, user.email, policy=rules.policy)
         if user.password_hash and await asyncio.to_thread(q.hasher.verify, user.password_hash, new_password):

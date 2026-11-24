@@ -11,6 +11,7 @@ from sqlalchemy import select
 from http_helpers import PW, Factory, bearer, bootstrap, build, csrf, signed_in
 from qauth.errors import AuthError
 from qauth.models import AuditLog, AuthSession, InstanceSetting, OutboxMessage, SsoProvider, User
+from test_isolation import project_admin
 from test_mfa import code_at
 from test_oidc_provider import ISSUER_HOST, authorize_params, location, register, sign_in_here
 
@@ -81,7 +82,10 @@ async def test_a_project_can_demand_two_step_when_the_instance_does_not(idp) -> 
     assert (await authorize(idp, client))[0].endswith("/callback")
     # a new sign-in has not passed it yet, even though the account has an authenticator
     idp.cookies.clear()
-    await idp.post("/auth/login", json={"email": "ann@example.com", "password": PW})
+    await idp.post(
+        "/auth/login",
+        json={"email": "ann@example.com", "password": PW, "client_id": client.client_id},
+    )
     url, query = await authorize(idp, client)
     assert query["notice"] == "app_aal"
     idp.q.clock.advance(seconds=60)
@@ -160,7 +164,8 @@ async def test_a_project_chooses_which_single_sign_on_providers_it_takes(idp) ->
     assert (await authorize(idp, client))[0].endswith("/callback")
 
 
-async def test_the_sign_in_page_shows_only_what_the_project_accepts(idp) -> None:  # type: ignore[no-untyped-def]
+async def test_the_sign_in_page_of_an_app_offers_no_single_sign_on(idp) -> None:  # type: ignore[no-untyped-def]
+    """Providers sign people in to QAuth's own pool, so an app's sign-in page does not list them."""
     client, _ = await register(idp)
     await add_providers(idp, "google", "okta")
 
@@ -168,13 +173,8 @@ async def test_the_sign_in_page_shows_only_what_the_project_accepts(idp) -> None
         body = (await idp.get("/auth/config", params=params)).json()
         return sorted(p["slug"] for p in body["sso_providers"]), body["project"]
 
-    assert await shown() == (["google", "okta"], None)
-    assert await shown(client_id=client.client_id) == (["google", "okta"], "Shop")
-    await update(idp, client, sso_mode="selected", sso_providers=["okta"])
-    assert await shown(client_id=client.client_id) == (["okta"], "Shop")
-    await update(idp, client, sso_mode="none")
+    assert await shown() == (["google", "okta"], None)  # QAuth's own sign-in page
     assert await shown(client_id=client.client_id) == ([], "Shop")
-    assert (await shown())[0] == ["google", "okta"]  # the instance itself is unchanged
     assert await shown(client_id="c_unknown") == (["google", "okta"], None)
 
 
@@ -371,12 +371,17 @@ async def test_project_activity_includes_role_changes_in_the_project(idp) -> Non
     assert all(scope in ("", client.client_id) for _, scope in events)  # not the other project's
 
 
-async def test_project_invitations_are_capped_follow_closed_signup_and_stay_in_their_project(idp) -> None:  # type: ignore[no-untyped-def]
+async def test_project_invitations_are_capped_and_stay_in_their_project(idp) -> None:  # type: ignore[no-untyped-def]
     await bootstrap(idp)
-    admin = await signed_in(idp)
+    root = await signed_in(idp)
     client, _ = await register(idp)
+    _, admin = await project_admin(idp, client)
     path = f"/auth/admin/projects/{client.client_id}/invitations"
     await idp.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
+    await idp.post("/auth/step-up", headers=bearer(root), json={"password": PW})
+    # QAuth's own administrators cannot see or make invitations for an app's people
+    assert (await idp.get(path, headers=bearer(root))).status_code == 403
+    assert (await idp.post(path, headers=bearer(root), json={})).status_code == 403
     assert (await idp.post(path, headers=bearer(admin), json={"max_uses": 51})).status_code == 422
     made = await idp.post(path, headers=bearer(admin), json={"max_uses": 50})
     assert made.status_code == 201
@@ -385,10 +390,10 @@ async def test_project_invitations_are_capped_follow_closed_signup_and_stay_in_t
         await idp.q.invitations.create(s, project=client.client_id)
     listed = await idp.get(path, headers=bearer(admin))
     assert [i["id"] for i in listed.json()] == [made.json()["id"]]
+    # closing sign-up on the instance is about QAuth's own people, not an app's
     async with idp.factory() as s:
         await idp.q.signup.update(s, mode="closed")
-    closed = await idp.post(path, headers=bearer(admin), json={})
-    assert closed.status_code == 403 and closed.json()["error"]["code"] == "signup_disabled"
+    assert (await idp.post(path, headers=bearer(admin), json={})).status_code == 201
 
 
 async def test_a_project_introspects_only_its_own_people_and_roles(idp) -> None:  # type: ignore[no-untyped-def]

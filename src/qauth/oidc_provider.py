@@ -40,6 +40,7 @@ from .models import (
     OidcGrant,
     ProjectMember,
     ProjectMfa,
+    Realm,
     RoleAssignment,
     User,
 )
@@ -109,11 +110,13 @@ class OidcProvider:
         scopes: list[str] | None = None,
         public: bool = False,
         backchannel_logout_uri: str | None = None,
+        realm_id: uuid.UUID | None = None,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> tuple[OidcClient, str | None]:
         """Register a product. Returns the client and its secret (shown once; None for a public
-        client, which relies on PKCE alone)."""
+        client, which relies on PKCE alone). `realm_id` puts it in a group (its people are shared
+        with the group's other apps); without it the app gets a pool of its own."""
         self._require_enabled()
         if not name.strip() or not redirect_uris or len(redirect_uris) > 10:
             raise AuthError("invalid_client_settings", status=422)
@@ -128,8 +131,16 @@ class OidcProvider:
             host = urlsplit(backchannel_logout_uri).hostname or ""
             await ensure_public_host(host, allow_private=self.q.config.allow_private_webhooks)
         secret = None if public else new_opaque_token(32)
+        if realm_id is None:
+            realm = self.q.realms.new_standalone(session, name)
+            await session.flush()  # the pool row must exist before the app that points at it
+        else:
+            realm = await self.q.realms.get(session, realm_id)
+            if realm.kind != "group":
+                raise AuthError("invalid_realm", status=422)
         client = OidcClient(
             client_id="c_" + secrets.token_hex(12),
+            realm_id=realm.id,
             name=name.strip()[:120],
             secret_hash=hash_token(secret) if secret else None,
             redirect_uris=list(redirect_uris),
@@ -242,7 +253,19 @@ class OidcProvider:
             target_id=client_id,
             details={"action": "deleted"},
         )
+        realm_id = client.realm_id
         await session.commit()
+        # An app's own pool goes with it, people included (they could not be used anywhere else).
+        # A group stays: its other apps and its people are still there.
+        realm = await session.get(Realm, realm_id)
+        if realm is not None and realm.kind == "standalone":
+            ids = list(
+                (await session.execute(select(User.id).where(User.realm_id == realm_id))).scalars()
+            )
+            for user_id in ids:
+                await self.q.privacy.delete_user(session, user_id, actor=actor, ctx=ctx)
+            await session.delete(realm)
+            await session.commit()
 
     # ---- discovery ----
 
@@ -330,6 +353,11 @@ class OidcProvider:
                 return back("login_required")
             return AuthorizeResult("login")
         user, sess = who
+        if user.realm_id != client.realm_id:
+            # signed in, but as someone from another pool: sign in as one of this app's people
+            if params.get("prompt") == "none":
+                return back("login_required")
+            return AuthorizeResult("login")
         # The project's own choices (two-step verification, which single sign-on providers it takes)
         problem = await self.q.projects.check_sign_in(
             session, client, user, sess.auth_method, sess.proofs

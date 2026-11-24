@@ -127,13 +127,29 @@ async function sharedLogin(c, out) {
     mount(c, h("div", { class: "card" }, h("h2", {}, "Shared login"), h("p", {}, "This lets other products sign people in through this one. It is off. To turn it on set ", h("code", {}, "QAUTH_OIDC_PROVIDER_ENABLED=true"), " and restart."))); return;
   }
   const list = await api("/admin/oidc-clients");
+  const realms = await api("/admin/realms").catch(() => []);
+  const groups = realms.filter((r) => r.kind === "group");
+  const poolOf = (k) => { const r = realms.find((x) => x.id === k.realm_id); return !r ? "" : r.kind === "group" ? `Group: ${r.name}` : "Its own people"; };
   const redraw = () => sharedLogin(c, out);
   const secretBox = (title, c2) => mount(out, h("div", { class: "msg ok" }, h("p", {}, h("strong", {}, `${title} Copy the secret now. It is shown only once.`)), h("p", { class: "secret mono" }, c2.client_secret || "(this client has no secret: it relies on PKCE)"), h("p", { class: "mono" }, `Client ID: ${c2.client_id}`)));
-  mount(c, await defaultsCard(out, redraw), h("div", { class: "card" }, h("h2", {}, "Apps that sign in here"),
+  const groupsCard = h("div", { class: "card" }, h("h2", {}, "Groups"),
+    h("p", { class: "hint" }, "Apps in a group share their people and one sign-in. An app outside any group has its own people, who cannot be seen or used by any other app. People never move between groups: an app can join or leave a group only while it has no people."),
+    groups.length ? h("ul", { class: "app-list", role: "list" }, groups.map((g) => h("li", { class: "app-item" },
+      h("div", { class: "app-main" }, h("strong", {}, g.name), h("div", { class: "hint" }, `${g.users} ${g.users === 1 ? "person" : "people"} · `, g.apps.length ? g.apps.map((a) => a.name).join(", ") : "no apps yet")),
+      h("div", { class: "row app-actions" },
+        h("form", { class: "row", onsubmit: action(out, async (e) => { await withStepUp(() => api(`/admin/realms/${g.id}`, { method: "PATCH", body: { name: e.target.elements.name.value.trim() } })); redraw(); }) },
+          h("input", { name: "name", value: g.name, required: true, maxlength: 120, "aria-label": `Name of ${g.name}` }),
+          h("button", { type: "submit" }, "Rename")),
+        h("button", { type: "button", class: "danger", onclick: action(out, async () => { if (!(await confirmDialog(`Delete ${g.name}?`, "Only a group with no apps and no people can be deleted.", "Delete group"))) return; await withStepUp(() => api(`/admin/realms/${g.id}`, { method: "DELETE" })); redraw(); }) }, "Delete"))))) : h("p", { class: "empty" }, "No groups. Every app has its own people."),
+    h("form", { class: "row end", onsubmit: action(out, async () => { await withStepUp(() => api("/admin/realms", { method: "POST", body: { name: v("rg-name") } })); redraw(); }) },
+      field("rg-name", "New group", { required: true, maxlength: 120, placeholder: "For example: Company suite" }),
+      h("p", {}, h("button", { type: "submit" }, "Create group"))));
+  mount(c, await defaultsCard(out, redraw), groupsCard, h("div", { class: "card" }, h("h2", {}, "Apps that sign in here"),
     h("p", { class: "hint" }, "Discovery address for the product: ", h("span", { class: "mono" }, `${location.origin}${prefix}/oidc/.well-known/openid-configuration`)),
     list.length ? h("ul", { class: "app-list", role: "list" }, list.map((k) => h("li", { class: "app-item" },
       h("div", { class: "app-main" },
         h("strong", {}, k.name), " ", k.enabled ? null : h("span", { class: "badge off" }, "off"),
+        h("div", { class: "hint" }, poolOf(k)),
         h("div", { class: "hint mono" }, k.client_id),
         h("div", { class: "hint mono" }, k.redirect_uris.join(", "))),
       h("div", { class: "row app-actions" },
@@ -143,12 +159,16 @@ async function sharedLogin(c, out) {
         h("button", { type: "button", class: "danger", onclick: action(out, async () => { if (!(await confirmDialog(`Delete ${k.name}?`, "Its people, settings and sign-in connection are removed. This cannot be undone.", "Delete project"))) return; await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "DELETE" })); redraw(); }) }, "Delete"))))) : h("p", { class: "empty" }, "None yet. Add a product below."),
     h("form", { onsubmit: action(out, async () => {
       const scopes = ["openid", ...["profile", "email", "roles"].filter((s2) => document.getElementById(`sc-${s2}`).checked)];
-      const r = await withStepUp(() => api("/admin/oidc-clients", { method: "POST", body: { name: v("oc-name"), redirect_uris: lines("oc-uris"), scopes, public: document.getElementById("oc-public").checked, backchannel_logout_uri: v("oc-logout") || null } }));
+      const r = await withStepUp(() => api("/admin/oidc-clients", { method: "POST", body: { name: v("oc-name"), redirect_uris: lines("oc-uris"), scopes, public: document.getElementById("oc-public").checked, backchannel_logout_uri: v("oc-logout") || null, realm_id: v("oc-realm") || null } }));
       secretBox("Product added.", r); redraw();
     }) }, h("h2", {}, "Add a product"),
     field("oc-name", "Name", { required: true }),
     h("div", {}, h("label", { for: "oc-uris" }, "Redirect addresses (one per line)"), h("textarea", { id: "oc-uris", rows: "3", required: true, class: "mono" }), h("p", { class: "hint" }, "Exact addresses, https (or http://localhost for development).")),
     h("fieldset", {}, h("legend", {}, "What it may learn"), ["profile", "email", "roles"].map((s2) => h("label", {}, h("input", { type: "checkbox", id: `sc-${s2}`, checked: s2 !== "roles" }), ` ${s2} `))),
+    h("div", {}, h("label", { for: "oc-realm" }, "Its people"), h("select", { id: "oc-realm" },
+      h("option", { value: "" }, "Its own people (recommended)"),
+      groups.map((g) => h("option", { value: g.id }, `Shared with the group “${g.name}”`))),
+      h("p", { class: "hint" }, "With its own people, nobody else can see or use its accounts. Choose a group to share one sign-in with that group's other apps.")),
     field("oc-logout", "Logout notification address (optional)", { type: "url" }),
     h("p", {}, h("label", {}, h("input", { type: "checkbox", id: "oc-public" }), " This product cannot keep a secret (mobile or browser app)")),
     h("p", {}, h("button", { class: "primary", type: "submit" }, "Add product")))));

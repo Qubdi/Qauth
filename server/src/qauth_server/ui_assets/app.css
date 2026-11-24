@@ -78,6 +78,7 @@ p { margin: 0 0 12px; }
 }
 .auth-card > :last-child, .auth-card > div > :last-child { margin-bottom: 0; }
 .auth-card > div:empty { display: none; }
+.auth-card > div > .msg:last-child { margin-bottom: 16px; }  /* keep the gap above the form: the rule above would remove it */
 .auth-card .button { width: 100%; margin-top: 4px; }
 .auth-card form > p:has(> button.primary:only-child) button { width: 100%; }
 

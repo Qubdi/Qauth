@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .audit import Events, _csv_safe
 from .errors import AuthError
 from .models import (
+    INSTANCE_REALM_ID,
     AuditLog,
     AuthSession,
     Invitation,
@@ -57,7 +58,11 @@ class ReportService:
 
     async def _count(self, session: AsyncSession, *where: Any) -> int:
         return (
-            await session.execute(select(func.count()).select_from(User).where(*where))
+            await session.execute(
+                select(func.count())
+                .select_from(User)
+                .where(User.realm_id == INSTANCE_REALM_ID, *where)  # QAuth's own people only
+            )
         ).scalar_one()
 
     # ---- the overview ----
@@ -408,7 +413,14 @@ class ReportService:
                 "last_sign_in",
             ]
             users = (
-                (await session.execute(select(User).order_by(User.created_at).limit(MAX_ROWS)))
+                (
+                    await session.execute(
+                        select(User)
+                        .where(User.realm_id == INSTANCE_REALM_ID)
+                        .order_by(User.created_at)
+                        .limit(MAX_ROWS)
+                    )
+                )
                 .scalars()
                 .all()
             )

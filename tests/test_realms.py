@@ -1,0 +1,304 @@
+# SPDX-License-Identifier: Apache-2.0
+"""User pools: the people of one app or group cannot be read, used or signed in from another."""
+
+import httpx
+import pytest
+from sqlalchemy import select
+
+from http_helpers import PW, Factory, bearer, bootstrap, build, login, make_user, signed_in
+from qauth.errors import AuthError, Conflict
+from qauth.models import AuditLog, Realm, User
+from test_oidc_provider import ISSUER_HOST, REDIRECT, authorize_params, location
+
+
+@pytest.fixture
+async def idp(make_qauth, session_factory: Factory):  # type: ignore[no-untyped-def]
+    q = make_qauth(oidc_provider_enabled=True, public_url=ISSUER_HOST)
+    app, kit = build(q, session_factory)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ISSUER_HOST) as c:
+        c.q, c.factory, c.kit = q, session_factory, kit  # type: ignore[attr-defined]
+        yield c
+
+
+async def app_in(idp, name, realm_id=None):  # type: ignore[no-untyped-def]
+    async with idp.factory() as s:
+        client, _ = await idp.q.oidc.create_client(
+            s, name=name, redirect_uris=[REDIRECT], scopes=["openid", "email"], realm_id=realm_id
+        )
+        await idp.q.projects.update(s, client.client_id, access="everyone")
+        return client
+
+
+async def group(idp, name="Suite"):  # type: ignore[no-untyped-def]
+    async with idp.factory() as s:
+        return (await idp.q.realms.create_group(s, name)).id
+
+
+async def person(idp, email, realm_id, **kw):  # type: ignore[no-untyped-def]
+    return await make_user(idp, email, realm_id=realm_id, must_change_password=False, **kw)
+
+
+async def opens(idp, client):  # type: ignore[no-untyped-def]
+    r = await idp.get(
+        "/auth/oidc/authorize", params=authorize_params(client.client_id, scope="openid email")
+    )
+    return location(r)
+
+
+async def test_the_same_email_in_two_pools_is_two_people(idp) -> None:  # type: ignore[no-untyped-def]
+    shop, docs = await app_in(idp, "Shop"), await app_in(idp, "Docs")  # a pool each
+    a = await person(idp, "ann@example.com", shop.realm_id)
+    b = await person(idp, "ann@example.com", docs.realm_id)
+    c = await make_user(idp, "ann@example.com")  # QAuth's own pool
+    assert len({a.id, b.id, c.id}) == 3
+    async with idp.factory() as s:
+        with pytest.raises(Conflict):  # but not twice in one pool
+            await idp.q.accounts.create_user(
+                s, email="ann@example.com", password=PW, realm_id=shop.realm_id
+            )
+
+
+async def test_signing_in_only_looks_in_one_pool(idp) -> None:  # type: ignore[no-untyped-def]
+    shop, docs = await app_in(idp, "Shop"), await app_in(idp, "Docs")
+    await person(idp, "ann@example.com", shop.realm_id)
+    assert (await login(idp, "ann@example.com", client_id=shop.client_id)).status_code == 200
+    idp.cookies.clear()
+    for client_id in (docs.client_id, None, "c_nothing"):  # another app, QAuth itself, no such app
+        r = await login(idp, "ann@example.com", client_id=client_id)
+        assert r.status_code == 401 and r.json()["error"]["code"] == "invalid_credentials"
+
+
+async def test_an_app_never_signs_in_someone_from_another_pool(idp) -> None:  # type: ignore[no-untyped-def]
+    shop, docs = await app_in(idp, "Shop"), await app_in(idp, "Docs")
+    await person(idp, "ann@example.com", shop.realm_id)
+    await login(idp, "ann@example.com", client_id=shop.client_id)
+    assert "code" in (await opens(idp, shop))[1]
+    url, query = await opens(idp, docs)  # signed in, but as one of Shop's people
+    assert url.endswith("/login") and query["client_id"] == docs.client_id
+
+
+async def test_apps_in_a_group_share_their_people(idp) -> None:  # type: ignore[no-untyped-def]
+    realm = await group(idp)
+    shop, docs = await app_in(idp, "Shop", realm), await app_in(idp, "Docs", realm)
+    assert shop.realm_id == docs.realm_id == realm
+    await person(idp, "ann@example.com", realm)
+    await login(idp, "ann@example.com", client_id=shop.client_id)
+    assert "code" in (await opens(idp, shop))[1]
+    assert "code" in (await opens(idp, docs))[1]  # one login, both apps
+
+
+async def test_only_people_of_the_pool_can_be_members(idp) -> None:  # type: ignore[no-untyped-def]
+    shop, docs = await app_in(idp, "Shop"), await app_in(idp, "Docs")
+    stranger = await person(idp, "ann@example.com", docs.realm_id)
+    async with idp.factory() as s:
+        with pytest.raises(AuthError) as err:
+            await idp.q.projects.add_member(s, shop.client_id, stranger.id)
+        assert err.value.status == 404
+
+
+async def test_only_qauth_people_can_be_administrators(idp) -> None:  # type: ignore[no-untyped-def]
+    shop = await app_in(idp, "Shop")
+    async with idp.factory() as s:
+        with pytest.raises(AuthError) as err:
+            await idp.q.accounts.create_user(
+                s, email="boss@example.com", password=PW, is_admin=True, realm_id=shop.realm_id
+            )
+        assert err.value.code == "admin_only_in_instance"
+
+
+async def test_qauth_administrators_cannot_read_an_apps_people(idp) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(idp)
+    shop = await app_in(idp, "Shop")
+    ann = await person(idp, "ann@example.com", shop.realm_id)
+    root = await signed_in(idp)
+    await idp.post("/auth/step-up", headers=bearer(root), json={"password": PW})
+    base = f"/auth/admin/projects/{shop.client_id}"
+    for path in (f"{base}/members", f"{base}/invitations", f"{base}/audit", f"{base}/reports"):
+        r = await idp.get(path, headers=bearer(root))
+        assert r.status_code == 403 and r.json()["error"]["code"] == "pool_private", path
+    # what they can still do: set the app up
+    assert (await idp.get(base, headers=bearer(root))).status_code == 200
+    # the user list and every action on a person are about QAuth's own people only
+    listed = (await idp.get("/auth/admin/users", headers=bearer(root))).json()
+    assert [u["email"] for u in listed["items"]] == ["root@example.com"]
+    for verb, path in (
+        ("get", f"/auth/admin/users/{ann.id}"),
+        ("post", f"/auth/admin/users/{ann.id}/disable"),
+        ("post", f"/auth/admin/users/{ann.id}/temporary-password"),
+        ("get", f"/auth/admin/users/{ann.id}/export"),
+        ("delete", f"/auth/admin/users/{ann.id}"),
+    ):
+        r = await getattr(idp, verb)(path, headers=bearer(root))
+        assert r.status_code == 404, path
+    async with idp.factory() as s:
+        assert (await s.get(User, ann.id)).status == "active"
+
+
+async def test_break_glass_starts_a_pool_and_resets_a_password_and_is_audited(idp) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(idp)
+    shop = await app_in(idp, "Shop")
+    root = await signed_in(idp)
+    base = f"/auth/admin/projects/{shop.client_id}"
+    body = {"email": "boss@shop.example.com", "role": "admin"}
+    assert (await idp.post(f"{base}/first-admin", headers=bearer(root), json=body)).status_code == 403
+    await idp.post("/auth/step-up", headers=bearer(root), json={"password": PW})
+    inv = await idp.post(f"{base}/first-admin", headers=bearer(root), json=body)
+    assert inv.status_code == 201 and inv.json()["token"]
+    # the invited person joins the app's pool and then runs it
+    r = await idp.post(
+        "/auth/register",
+        json={"token": inv.json()["token"], "email": "boss@shop.example.com", "password": PW},
+    )
+    assert r.status_code == 201, r.text
+    boss = await signed_in(idp, "boss@shop.example.com", shop.client_id)
+    await idp.post("/auth/step-up", headers=bearer(boss), json={"password": PW})
+    members = await idp.get(f"{base}/members", headers=bearer(boss))
+    assert [m["email"] for m in members.json()] == ["boss@shop.example.com"]
+    # a lost password: QAuth's administrator resets it without seeing anyone
+    miss = await idp.post(f"{base}/reset-password", headers=bearer(root), json={"email": "no@x.com"})
+    assert miss.status_code == 404
+    reset = await idp.post(
+        f"{base}/reset-password", headers=bearer(root), json={"email": "boss@shop.example.com"}
+    )
+    assert reset.status_code == 200 and reset.json()["temporary_password"]
+    async with idp.factory() as s:
+        events = set((await s.execute(select(AuditLog.event))).scalars())
+    assert {"realm.first_admin_invited", "realm.password_reset"} <= events
+
+
+async def test_an_app_moves_only_while_its_pool_is_empty(idp) -> None:  # type: ignore[no-untyped-def]
+    shop = await app_in(idp, "Shop")
+    realm = await group(idp)
+    async with idp.factory() as s:
+        before = shop.realm_id
+        moved = await idp.q.realms.move_client(s, shop.client_id, realm)
+        assert moved.realm_id == realm
+        assert await s.get(Realm, before) is None  # its own empty pool is gone
+    await person(idp, "ann@example.com", realm)
+    async with idp.factory() as s:
+        for target in (None, await group(idp, "Other")):
+            with pytest.raises(Conflict) as err:
+                await idp.q.realms.move_client(s, shop.client_id, target)
+            assert err.value.code == "realm_has_users"
+    # a group with people cannot be deleted, and neither can one that still has apps
+    async with idp.factory() as s:
+        with pytest.raises(Conflict):
+            await idp.q.realms.delete_group(s, realm)
+    full = await group(idp, "Busy")
+    await app_in(idp, "Busy app", full)
+    async with idp.factory() as s:
+        with pytest.raises(Conflict) as err:
+            await idp.q.realms.delete_group(s, full)
+        assert err.value.code == "realm_has_apps"
+    empty = await group(idp, "Empty")
+    async with idp.factory() as s:
+        await idp.q.realms.delete_group(s, empty)
+        assert await s.get(Realm, empty) is None
+
+
+async def test_leaving_a_group_when_empty_gives_the_app_its_own_pool(idp) -> None:  # type: ignore[no-untyped-def]
+    realm = await group(idp)
+    shop = await app_in(idp, "Shop", realm)
+    async with idp.factory() as s:
+        moved = await idp.q.realms.move_client(s, shop.client_id, None)
+        own = await s.get(Realm, moved.realm_id)
+        assert own is not None and own.kind == "standalone" and moved.realm_id != realm
+        await idp.q.realms.delete_group(s, realm)  # the app left, so the group is empty
+        assert await s.get(Realm, realm) is None
+
+
+async def test_deleting_an_app_takes_its_own_pool_and_people_with_it(idp) -> None:  # type: ignore[no-untyped-def]
+    own, shared = await app_in(idp, "Own"), await group(idp)
+    kept = await app_in(idp, "Kept", shared)
+    gone_user = await person(idp, "ann@example.com", own.realm_id)
+    keep_user = await person(idp, "bob@example.com", shared)
+    async with idp.factory() as s:
+        await idp.q.oidc.delete_client(s, own.client_id)
+        assert await s.get(User, gone_user.id) is None and await s.get(Realm, own.realm_id) is None
+        await idp.q.oidc.delete_client(s, kept.client_id)  # a group stays, with its people
+        assert await s.get(User, keep_user.id) is not None and await s.get(Realm, shared) is not None
+
+
+# ---- the admin API for pools ----
+
+
+async def test_groups_are_managed_over_http_and_show_head_counts_only(idp) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(idp)
+    root = await signed_in(idp)
+    assert (await idp.get("/auth/admin/realms", headers=bearer(root))).json() == []
+    assert (await idp.post("/auth/admin/realms", headers=bearer(root), json={"name": "Suite"})).status_code == 403
+    await idp.post("/auth/step-up", headers=bearer(root), json={"password": PW})
+    made = await idp.post("/auth/admin/realms", headers=bearer(root), json={"name": "Suite"})
+    assert made.status_code == 201 and made.json()["kind"] == "group" and made.json()["users"] == 0
+    gid = made.json()["id"]
+    body = {"name": "Shop", "redirect_uris": [REDIRECT], "realm_id": gid}
+    shop = await idp.post("/auth/admin/oidc-clients", headers=bearer(root), json=body)
+    assert shop.status_code == 201 and shop.json()["realm_id"] == gid
+    alone = await idp.post(
+        "/auth/admin/oidc-clients", headers=bearer(root), json={**body, "name": "Docs", "realm_id": None}
+    )
+    assert alone.json()["realm_id"] != gid  # its own pool
+    await person(idp, "ann@example.com", uuid_of(gid))
+    listed = {r["name"]: r for r in (await idp.get("/auth/admin/realms", headers=bearer(root))).json()}
+    assert listed["Suite"]["users"] == 1 and [a["name"] for a in listed["Suite"]["apps"]] == ["Shop"]
+    assert "ann@example.com" not in (await idp.get("/auth/admin/realms", headers=bearer(root))).text
+    renamed = await idp.patch(f"/auth/admin/realms/{gid}", headers=bearer(root), json={"name": "Company"})
+    assert renamed.json()["name"] == "Company"
+    busy = await idp.delete(f"/auth/admin/realms/{gid}", headers=bearer(root))
+    assert busy.status_code == 409
+    # a person who is not an instance administrator sees none of this
+    await make_user(idp, "plain@example.com", must_change_password=False)
+    plain = await signed_in(idp, "plain@example.com")
+    assert (await idp.get("/auth/admin/realms", headers=bearer(plain))).status_code == 403
+
+
+def uuid_of(text):  # type: ignore[no-untyped-def]
+    import uuid
+
+    return uuid.UUID(text)
+
+
+async def test_an_app_is_moved_over_http_only_while_empty(idp) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(idp)
+    root = await signed_in(idp)
+    await idp.post("/auth/step-up", headers=bearer(root), json={"password": PW})
+    gid = (await idp.post("/auth/admin/realms", headers=bearer(root), json={"name": "Suite"})).json()["id"]
+    shop = await app_in(idp, "Shop")
+    base = f"/auth/admin/projects/{shop.client_id}"
+    view = (await idp.get(base, headers=bearer(root))).json()
+    assert view["realm"]["kind"] == "standalone" and view["realm"]["users"] == 0
+    moved = await idp.put(f"{base}/realm", headers=bearer(root), json={"realm_id": gid})
+    assert moved.status_code == 200 and moved.json()["realm"]["id"] == gid
+    await person(idp, "ann@example.com", uuid_of(gid))
+    refused = await idp.put(f"{base}/realm", headers=bearer(root), json={"realm_id": None})
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "realm_has_users"
+
+
+async def test_an_invited_person_is_told_which_app_to_sign_in_to(idp) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(idp)
+    shop = await app_in(idp, "Shop")
+    root = await signed_in(idp)
+    await idp.post("/auth/step-up", headers=bearer(root), json={"password": PW})
+    inv = await idp.post(
+        f"/auth/admin/projects/{shop.client_id}/first-admin",
+        headers=bearer(root),
+        json={"email": "boss@shop.example.com", "role": "admin"},
+    )
+    r = await idp.post(
+        "/auth/register",
+        json={"token": inv.json()["token"], "email": "boss@shop.example.com", "password": PW},
+    )
+    assert r.status_code == 201 and r.json()["client_id"] == shop.client_id
+    # an ordinary invitation to QAuth itself names no app
+    async with idp.factory() as s:
+        _, token = await idp.q.invitations.create(s, role="viewer")
+    plain = await idp.post(
+        "/auth/register", json={"token": token, "email": "p@example.com", "password": PW}
+    )
+    assert plain.json()["client_id"] is None
+
+
+async def test_an_app_sign_in_page_offers_no_providers_and_names_the_app(idp) -> None:  # type: ignore[no-untyped-def]
+    shop = await app_in(idp, "Shop")
+    body = (await idp.get("/auth/config", params={"client_id": shop.client_id})).json()
+    assert body["project"] == "Shop" and body["sso_providers"] == [] and body["setup"] is False

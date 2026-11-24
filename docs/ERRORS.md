@@ -34,6 +34,10 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `csrf_failed` | The `X-CSRF-Token` header did not match the CSRF cookie |
 | `cannot_grant_more_than_you_hold` | A role, invitation or admin grant would exceed the caller's own rights |
 | `instance_admin_required` | Changing identity providers or the password-login switch needs an instance administrator |
+| `pool_private` | QAuth's administrators may not read an app's people (members, invitations, activity, reports); only a person of that app's pool may |
+| `realm_has_users` | 409: the pool still has people, so the app cannot move out of it (or the group be deleted) |
+| `realm_has_apps` | 409: a group that still has apps cannot be deleted |
+| `admin_only_in_instance` | 422: only QAuth's own people can be administrators of QAuth |
 | `cannot_manage_admin` | Only instance admins may act on instance admins, and a user manager may not reset the MFA or password of, or make a reset link for, someone whose roles hold more than their own, and a project user manager may not act on someone whose project roles hold more than their own |
 | `signup_disabled` | Registration is closed, or sign-up without an invitation is not open, or the first user already exists |
 | `email_domain_not_allowed` | Open sign-up only accepts the email domains an administrator listed |

@@ -21,11 +21,13 @@ async function signedIn(result, next) {
 }
 
 export async function loginView({ query }) {
-  await loadConfig();
-  if (state.me) return navigate("/account", { replace: true });
+  // an app sent the person here: they sign in among that app's people, not QAuth's own
+  const clientId = query.get("client_id") || undefined;
+  await loadConfig(clientId);
+  if (state.me && !clientId) return navigate("/account", { replace: true });
   const box = h("div", {});
   const body = h("div", {});
-  if (state.config.setup) return setupView(box, body);
+  if (state.config.setup && !clientId) return setupView(box, body);
   const sso = state.config.sso_providers || [];
   if (query.get("error")) mount(box, message("error", explain({ code: query.get("error"), extra: {} })));
   if (query.get("notice") === "registered") mount(box, message("ok", "Your account is ready. Sign in."));
@@ -36,13 +38,13 @@ export async function loginView({ query }) {
   function passwordStep() {
     mount(body,
       state.config.password_login === false ? null : h("form", { class: "signin-form", onsubmit: action(box, async () => {
-        const r = await api("/login", { method: "POST", auth: false, body: { email: $v("email"), password: $v("password") } });
+        const r = await api("/login", { method: "POST", auth: false, body: { email: $v("email"), password: $v("password"), client_id: clientId } });
         if (r.status === "mfa_required") return mfaStep(r);
         return signedIn(r, next);
       }) },
         field("email", "Email", { type: "email", autocomplete: "username", required: true }),
         passwordField(),
-        state.config.password_reset ? h("p", { class: "forgot" }, h("a", { href: "/forgot-password", "data-link": true }, "Forgot your password?")) : null,
+        state.config.password_reset ? h("p", { class: "forgot" }, h("a", { href: clientId ? `/forgot-password?client_id=${encodeURIComponent(clientId)}` : "/forgot-password", "data-link": true }, "Forgot your password?")) : null,
         h("p", {}, h("button", { class: "primary", type: "submit" }, "Sign in"))),
       sso.length ? h("div", { class: "divider" }, h("span", {}, state.config.password_login === false ? "Single sign-on" : "or")) : null,
       sso.map((p) => h("p", {}, h("a", { class: "button", href: `${prefix}/sso/${p.slug}/login?next=${encodeURIComponent(safeNext(next))}` }, `Sign in with ${p.label}`))),
@@ -112,8 +114,10 @@ export async function registerView({ query }) {
   const form = h("form", { onsubmit: action(box, async () => {
     const v = (id) => document.getElementById(id).value;
     if (v("password") !== v("again")) throw new Error("The two passwords are not the same.");
-    await api("/register", { method: "POST", auth: false, body: { token: invite || undefined, email: v("email"), password: v("password"), display_name: v("name") } });
-    return navigate(`/login?notice=${!invite && state.config.email ? "verify" : "registered"}`, { replace: true });
+    const made = await api("/register", { method: "POST", auth: false, body: { token: invite || undefined, email: v("email"), password: v("password"), display_name: v("name") } });
+    // someone invited to an app signs in among that app's people
+    const app = made.client_id ? `&client_id=${encodeURIComponent(made.client_id)}` : "";
+    return navigate(`/login?notice=${!invite && state.config.email ? "verify" : "registered"}${app}`, { replace: true });
   }) },
     field("email", "Email", { type: "email", autocomplete: "username", required: true }),
     field("name", "Your name", { autocomplete: "name" }),
@@ -123,12 +127,13 @@ export async function registerView({ query }) {
   return { title: "Create your account", lead: invite ? "You were invited. Choose how you will sign in." : "It takes a minute.", narrow: true, nodes: [box, form] };
 }
 
-export async function forgotView() {
-  await loadConfig();
+export async function forgotView({ query }) {
+  const clientId = query.get("client_id") || undefined;
+  await loadConfig(clientId);
   const box = h("div", {});
   if (state.config.password_reset === false) return { title: "Forgot password", narrow: true, nodes: [h("p", {}, "Email is not set up here. Ask an administrator to reset your password.")] };
   const form = h("form", { onsubmit: action(box, async () => {
-    await api("/forgot-password", { method: "POST", auth: false, body: { email: document.getElementById("email").value } });
+    await api("/forgot-password", { method: "POST", auth: false, body: { email: document.getElementById("email").value, client_id: clientId } });
     mount(box, message("ok", "If there is an account for that address, a link to choose a new password is on its way."));
   }) }, field("email", "Email", { type: "email", autocomplete: "username", required: true }),
   h("p", {}, h("button", { class: "primary", type: "submit" }, "Send the link")));

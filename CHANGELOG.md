@@ -5,9 +5,13 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 
 ## [Unreleased]
 
+### User pools: groups and standalone apps
+- People now live in **pools**. QAuth's own administrators are one pool; apps in a **group** share a pool (one sign-in, the same people); a **standalone** app (the default) has a pool of its own. Email is unique per pool, so the same address in two pools is two accounts; nobody from one pool can sign in to, be added to or be read from another. Breaking: an app's people can no longer be QAuth accounts; `POST /auth/login` and `/auth/forgot-password` take `client_id` to pick the pool; `create_client` takes `realm_id`; new migration `0004_realms`.
+- QAuth's administrators can set an app up but cannot read its people (`pool_private`); they can invite its first administrator and reset a lost password (audited). Moving an app between pools needs an empty pool. See `docs/PROJECTS.md` and `plan.md`.
+
 ### Password rules like QBase, and per project
 - Passwords need a capital letter, a number and a symbol (rule ids `uppercase`, `number`, `symbol`), and the default minimum length is 12 (was 10). Breaking: existing integrations that set passwords below these rules now get `weak_password`. Switches: `password_require_capital`, `password_require_number`, `password_require_symbol`, `password_block_common`. Generated temporary passwords meet the rules.
-- A project can add to these rules for its people (minimum length, the four switches, maximum age, history), in the admin UI or `PATCH /auth/admin/projects/{client_id}` with `password`. The strictest of the instance and a person's projects applies. `GET /auth/config` returns `password_rules` (for `?client_id=`, that project's).
+- Each pool of people (an app's own, or a group's) has its own full set of rules (minimum length, the four switches, maximum age, history), copied from QAuth's when the pool is made and editable either way (looser or stricter), in the admin UI or `PATCH /auth/admin/projects/{client_id}` with `password`. QAuth's own rules apply to QAuth's own pool only. `GET /auth/config` (with `?client_id=`) and `GET /auth/me` return `password_rules`. New migration `0005_realm_password_rules`.
 - First run: the sign-in page offers to create the first administrator (`setup` and `setup_token_required` in `GET /auth/config`).
 
 ### High audit findings (SEC-001, SEC-054)

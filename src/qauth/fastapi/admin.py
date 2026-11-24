@@ -102,10 +102,18 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     def actor_of(p: Principal) -> Actor:
         return Actor.of(p)
 
+    async def own_user(session: Any, manager: Principal, user_id: uuid.UUID) -> User:
+        """A person of the manager's own pool. Anyone from another pool is "not found": QAuth's
+        administrators cannot see, or act on, the people of the apps."""
+        user = await q.accounts.get(session, user_id)
+        if user.realm_id != manager.realm_id:
+            raise NotFound("user_not_found")
+        return user
+
     async def target_of(session: Any, manager: Principal, user_id: uuid.UUID) -> User:
         """The user an admin action is about. Only instance admins may act on instance admins,
         and nobody may use these endpoints on themselves (use the account pages instead)."""
-        user = await q.accounts.get(session, user_id)
+        user = await own_user(session, manager, user_id)
         if user.id == manager.user_id:
             raise Conflict("cannot_modify_self")
         if user.is_admin and not manager.is_admin:
@@ -163,7 +171,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.get("/users")
     async def list_users(
-        _: Manager,
+        manager: Manager,
         session: SessionDep,
         search: Annotated[Text | None, Query(max_length=100)] = None,
         status: Annotated[str | None, Query(pattern="^(active|disabled)$")] = None,
@@ -171,7 +179,12 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         offset: Annotated[int, Query(ge=0)] = 0,
     ) -> sc.AdminUserPage:
         rows, total = await q.accounts.list_users(
-            session, search=search, status=status, limit=limit, offset=offset
+            session,
+            search=search,
+            status=status,
+            limit=limit,
+            offset=offset,
+            realm_id=manager.realm_id,
         )
         return sc.AdminUserPage(items=[_admin_out(u) for u in rows], total=total)
 
@@ -189,14 +202,17 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             password=body.password,
             display_name=body.display_name,
             is_admin=body.is_admin,
+            realm_id=manager.realm_id,
             actor=actor_of(manager),
             ctx=ctx,
         )
         return _admin_out(user)
 
     @router.get("/users/{user_id}")
-    async def get_user(user_id: uuid.UUID, _: Manager, session: SessionDep) -> sc.AdminUserOut:
-        return _admin_out(await q.accounts.get(session, user_id))
+    async def get_user(
+        user_id: uuid.UUID, manager: Manager, session: SessionDep
+    ) -> sc.AdminUserOut:
+        return _admin_out(await own_user(session, manager, user_id))
 
     @router.patch("/users/{user_id}")
     async def patch_user(
@@ -355,25 +371,47 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     def project_scope(request: Request) -> Scope:
         return Scope("project", request.path_params["client_id"])
 
-    def in_project(permission: str, step_up: bool = False) -> Any:
+    def in_project(permission: str, step_up: bool = False, pool: bool = False) -> Any:
+        """`pool=True` is for what touches the app's people (who they are, invitations, activity):
+        only someone from the app's own pool may do it. Instance administrators may set an app
+        up but never read its people."""
         check = kit.require(permission, scope=project_scope)
 
-        async def reader(principal: Annotated[Principal, Depends(check)]) -> Principal:
+        async def gate(request: Request, principal: Principal, session: SessionDep) -> None:
+            realm = await q.realms.of_client(session, request.path_params["client_id"])
+            if realm is None:
+                raise NotFound("not_found")
+            if pool and principal.realm_id != realm:
+                raise Forbidden("pool_private")
+
+        async def reader(
+            request: Request,
+            principal: Annotated[Principal, Depends(check)],
+            session: SessionDep,
+        ) -> Principal:
+            await gate(request, principal, session)
             return principal
 
-        async def writer(principal: Annotated[Principal, Depends(check)]) -> Principal:
+        async def writer(
+            request: Request,
+            principal: Annotated[Principal, Depends(check)],
+            session: SessionDep,
+        ) -> Principal:
             q.stepup.require(principal)
+            await gate(request, principal, session)
             return principal
 
         return Depends(writer if step_up else reader)
 
     ProjectSettingsReader = Annotated[Principal, in_project("qauth.settings.manage")]
     ProjectSettingsWriter = Annotated[Principal, in_project("qauth.settings.manage", True)]
-    ProjectUserReader = Annotated[Principal, in_project("qauth.user.manage")]
-    ProjectUserWriter = Annotated[Principal, in_project("qauth.user.manage", True)]
-    ProjectInviter = Annotated[Principal, in_project("qauth.invitation.manage")]
-    ProjectInviterWriter = Annotated[Principal, in_project("qauth.invitation.manage", True)]
-    ProjectAuditor = Annotated[Principal, in_project("qauth.audit.read")]
+    ProjectUserReader = Annotated[Principal, in_project("qauth.user.manage", pool=True)]
+    ProjectUserWriter = Annotated[Principal, in_project("qauth.user.manage", True, pool=True)]
+    ProjectInviter = Annotated[Principal, in_project("qauth.invitation.manage", pool=True)]
+    ProjectInviterWriter = Annotated[
+        Principal, in_project("qauth.invitation.manage", True, pool=True)
+    ]
+    ProjectAuditor = Annotated[Principal, in_project("qauth.audit.read", pool=True)]
 
     @router.get("/email")
     async def get_email_settings(_: SettingsReader, session: SessionDep) -> sc.SmtpSettingsOut:
@@ -498,6 +536,72 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             ctx=ctx,
         ))
 
+    # --- break-glass: the only two things QAuth's administrators may do for an app's people ---
+    # They cannot list or read those people. They can start a pool (invite its first administrator)
+    # and reset a password the person has lost. Both need a fresh step-up and are audited.
+
+    @router.post("/projects/{client_id}/first-admin", status_code=201)
+    async def invite_first_admin(
+        client_id: str, body: sc.FirstAdminIn, admin: IdpWriter, session: SessionDep, ctx: CtxDep
+    ) -> sc.ProjectInvitationOut:
+        if await q.realms.of_client(session, client_id) is None:
+            raise NotFound("not_found")
+        inv, token = await q.invitations.create(
+            session,
+            role=body.role,
+            scope_type="project",
+            scope_id=client_id,
+            email=body.email,
+            ttl_days=body.ttl_days,
+            max_uses=1,
+            project=client_id,
+            send_email=body.send_email,
+            actor=actor_of(admin),
+            ctx=ctx,
+        )
+        q.audit.write(
+            session,
+            Events.REALM_FIRST_ADMIN,
+            actor=actor_of(admin),
+            ctx=ctx,
+            target_type="oidc_client",
+            target_id=client_id,
+            details={"role": body.role, "invitation_id": str(inv.id)},
+        )
+        await session.commit()
+        return sc.ProjectInvitationOut(
+            id=str(inv.id), token=None if inv.emailed else token, email=inv.email, role=inv.role
+        )
+
+    @router.post("/projects/{client_id}/reset-password")
+    async def reset_pool_password(
+        client_id: str,
+        body: sc.PoolPasswordResetIn,
+        admin: IdpWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> sc.TempPasswordOut:
+        realm = await q.realms.of_client(session, client_id)
+        if realm is None:
+            raise NotFound("not_found")
+        user = await q.accounts.get_by_email(session, body.email, realm)
+        if user is None:
+            raise NotFound("user_not_found")
+        password = await q.credentials.admin_reset_password(
+            session, user.id, actor=actor_of(admin), ctx=ctx
+        )
+        q.audit.write(
+            session,
+            Events.REALM_PASSWORD_RESET,
+            actor=actor_of(admin),
+            ctx=ctx,
+            target_type="oidc_client",
+            target_id=client_id,
+            details={"user_id": str(user.id)},
+        )
+        await session.commit()
+        return sc.TempPasswordOut(temporary_password=password)
+
     # --- who belongs to a project (user management permission; changes need a fresh step-up) ---
 
     @router.get("/projects/{client_id}/members")
@@ -521,7 +625,9 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     ) -> list[sc.MemberOut]:
         # The answer is the same whether or not the email belongs to an account (no way to probe
         # which addresses exist); the caller sees who is in the project in the list it gets back.
-        user = await q.accounts.get_by_email(session, body.email)
+        user = await q.accounts.get_by_email(
+            session, body.email, await q.realms.of_client(session, client_id) or admin.realm_id
+        )
         if user is not None:
             await q.projects.add_member(
                 session,
@@ -560,8 +666,9 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.get("/users/{user_id}/projects")
     async def user_projects(
-        user_id: uuid.UUID, _: Manager, session: SessionDep
+        user_id: uuid.UUID, manager: Manager, session: SessionDep
     ) -> list[sc.UserProjectOut]:
+        await own_user(session, manager, user_id)
         return [sc.UserProjectOut(**p) for p in await q.projects.projects_of(session, user_id)]
 
     @router.put("/projects/{client_id}/email", status_code=204)
@@ -646,8 +753,6 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         if not await q.projects.exists(session, client_id):
             raise NotFound("not_found")
         scope = Scope("project", client_id)
-        if await q.signup.mode(session) == "closed":  # these invitations make instance accounts
-            raise Forbidden("signup_disabled")
         if body.max_uses > PROJECT_INVITE_MAX_USES:
             raise AuthError("invalid_max_uses", status=422)
         if body.role and not await q.rbac.may_grant(session, principal, body.role, scope):
@@ -755,6 +860,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             public=c.secret_hash is None,
             enabled=c.enabled,
             backchannel_logout_uri=c.backchannel_logout_uri,
+            realm_id=c.realm_id,
             client_secret=secret,
         )
 
@@ -773,6 +879,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             scopes=body.scopes,
             public=body.public,
             backchannel_logout_uri=body.backchannel_logout_uri,
+            realm_id=body.realm_id,
             actor=actor_of(admin),
             ctx=ctx,
         )
@@ -803,6 +910,53 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     ) -> Response:
         await q.oidc.delete_client(session, client_id, actor=actor_of(admin), ctx=ctx)
         return Response(status_code=204)
+
+    # --- pools of people: groups and standalone apps (instance administrators only) ---
+
+    async def instance_admin_reader(
+        principal: Annotated[Principal, Depends(manage_settings)],
+    ) -> Principal:
+        if not principal.is_admin:
+            raise Forbidden("instance_admin_required")
+        return principal
+
+    InstanceAdminReader = Annotated[Principal, Depends(instance_admin_reader)]
+
+    @router.get("/realms")
+    async def list_realms(_: InstanceAdminReader, session: SessionDep) -> list[sc.RealmOut]:
+        return [sc.RealmOut(**r) for r in await q.realms.list(session)]
+
+    @router.post("/realms", status_code=201)
+    async def create_realm(
+        body: sc.RealmIn, admin: IdpWriter, session: SessionDep, ctx: CtxDep
+    ) -> sc.RealmOut:
+        realm = await q.realms.create_group(
+            session, body.name, actor=actor_of(admin), ctx=ctx
+        )
+        return sc.RealmOut(**await q.realms.describe(session, realm.id))
+
+    @router.patch("/realms/{realm_id}")
+    async def rename_realm(
+        realm_id: uuid.UUID, body: sc.RealmIn, admin: IdpWriter, session: SessionDep, ctx: CtxDep
+    ) -> sc.RealmOut:
+        await q.realms.rename(session, realm_id, body.name, actor=actor_of(admin), ctx=ctx)
+        return sc.RealmOut(**await q.realms.describe(session, realm_id))
+
+    @router.delete("/realms/{realm_id}", status_code=204)
+    async def delete_realm(
+        realm_id: uuid.UUID, admin: IdpWriter, session: SessionDep, ctx: CtxDep
+    ) -> Response:
+        await q.realms.delete_group(session, realm_id, actor=actor_of(admin), ctx=ctx)
+        return Response(status_code=204)
+
+    @router.put("/projects/{client_id}/realm")
+    async def move_project(
+        client_id: str, body: sc.RealmMoveIn, admin: IdpWriter, session: SessionDep, ctx: CtxDep
+    ) -> sc.ProjectViewOut:
+        await q.realms.move_client(
+            session, client_id, body.realm_id, actor=actor_of(admin), ctx=ctx
+        )
+        return sc.ProjectViewOut(**await q.projects.view(session, client_id))
 
     # --- single sign-on providers (settings permission, step-up for changes) ---
 

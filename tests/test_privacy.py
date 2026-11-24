@@ -227,7 +227,9 @@ async def test_export_covers_memberships_and_rows_about_the_person(q, session_fa
 
     async with session_factory() as s:
         user, _, _ = await lived_in(q, s)
-        s.add(OidcClient(client_id="c_shop", name="Shop", created_at=q.clock()))
+        realm = q.realms.new_standalone(s, "Shop")
+        await s.flush()
+        s.add(OidcClient(client_id="c_shop", name="Shop", realm_id=realm.id, created_at=q.clock()))
         await s.flush()
         s.add(ProjectMember(user_id=user.id, client_id="c_shop", created_at=q.clock()))
         q.audit.write(
@@ -252,7 +254,9 @@ async def test_erasure_removes_memberships_added_by_links_and_failed_sign_in_has
 
     async with session_factory() as s:
         user, _, _ = await lived_in(q, s)
-        s.add(OidcClient(client_id="c_shop", name="Shop", created_at=q.clock()))
+        realm = q.realms.new_standalone(s, "Shop")
+        await s.flush()
+        s.add(OidcClient(client_id="c_shop", name="Shop", realm_id=realm.id, created_at=q.clock()))
         await s.flush()
         other = await q.accounts.create_user(
             s, email="o@example.com", password=PW, must_change_password=False

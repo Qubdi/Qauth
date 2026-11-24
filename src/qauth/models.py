@@ -35,11 +35,32 @@ def _id() -> uuid.UUID:
     return new_id()
 
 
+# QAuth's own people (its administrators) live in this pool. It has no row in `qauth_realms`.
+INSTANCE_REALM_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
+
+
+class Realm(Base):
+    """One pool of people. A `group` is shared by several apps; a `standalone` pool belongs to
+    exactly one app. People in one pool cannot be read or used from another."""
+
+    __tablename__ = "qauth_realms"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
+    slug: Mapped[str] = mapped_column(String(64), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(16))  # group | standalone
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    # The password rules of this pool's people: a full set (see realms.py), copied from the
+    # instance's when the pool is made. A key that is missing falls back to the instance value.
+    password_rules: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
 class User(Base):
     __tablename__ = "qauth_users"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
-    email: Mapped[str] = mapped_column(String(320), unique=True)  # stored lower-case
+    realm_id: Mapped[uuid.UUID] = mapped_column(Uuid, default=INSTANCE_REALM_ID)
+    email: Mapped[str] = mapped_column(String(320))  # stored lower-case; unique per realm
     display_name: Mapped[str] = mapped_column(String(200), default="")
     password_hash: Mapped[str | None] = mapped_column(String(255), default=None)
     status: Mapped[str] = mapped_column(String(16), default="active")  # active | disabled
@@ -56,6 +77,8 @@ class User(Base):
     last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
     password_changed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
     self_registered: Mapped[bool] = mapped_column(Boolean, default=False)  # joined by open sign-up
+
+    __table_args__ = (UniqueConstraint("realm_id", "email", name="uq_qauth_users_realm_email"),)
 
 
 class AuthSession(Base):
@@ -399,6 +422,9 @@ class OidcClient(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
     client_id: Mapped[str] = mapped_column(String(64), unique=True)
+    realm_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("qauth_realms.id")
+    )  # the pool this app's people live in
     name: Mapped[str] = mapped_column(String(120))
     secret_hash: Mapped[str | None] = mapped_column(
         String(64), default=None
