@@ -5,6 +5,12 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 
 ## [Unreleased]
 
+### A smaller side panel
+- The side panel shows eight chapters instead of nineteen pages: Overview, Security (password and email, two-step, devices, API tokens), Activity and data; for administrators People (users, invitations, roles), Sign-in policy (registration, password rules, password sign-in, single sign-on), Apps and groups, Reports and logs (reports, security log, log delivery) and System (email, health). The pages of a chapter are tabs; every address is unchanged.
+
+### Groups page
+- Groups have a page of their own in the side panel (Admin → Groups) instead of a card on the Apps page, and the field and button of the "New group" form line up.
+
 ### End-to-end tests, TypeScript client and the app screens
 - `@qubdi/qauth-client`: `AccessClaims.rlm` (the pool of the person), `jwksUrlFor(baseUrl, realmId?)` and a `realmId` option on `createVerifier` that refuses a token whose `rlm` differs. Use `GET /auth/jwks/{realm_id}` as `jwksUrl` for an app's own pool. README updated.
 - Browser tests (`e2e/`) follow the pool model: first administrator from the sign-in page, an app's first administrator by invitation, pool isolation, the lost-password reset, groups, QAuth's own password rules (22 tests).
@@ -15,7 +21,7 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 
 ### User pools: groups and standalone apps
 - People now live in **pools**. QAuth's own administrators are one pool; apps in a **group** share a pool (one sign-in, the same people); a **standalone** app (the default) has a pool of its own. Email is unique per pool, so the same address in two pools is two accounts; nobody from one pool can sign in to, be added to or be read from another. Breaking: an app's people can no longer be QAuth accounts; `POST /auth/login` and `/auth/forgot-password` take `client_id` to pick the pool; `create_client` takes `realm_id`; new migration `0004_realms`.
-- QAuth's administrators can set an app up but cannot read its people (`pool_private`); they can invite its first administrator and reset a lost password (audited). Moving an app between pools needs an empty pool. See `docs/PROJECTS.md` and `plan.md`.
+- QAuth's administrators can set an app up but cannot read its people (`pool_private`); they can invite its first administrator and reset a lost password (audited). Moving an app between pools needs an empty pool. See `docs/PROJECTS.md`.
 
 - **Signing keys and the audit log are per pool.** Each pool signs its tokens with its own key and publishes its own key set (`GET /auth/jwks/{realm_id}`); tokens carry `rlm` and QAuth refuses one whose key and pool disagree. OpenID Connect: each pool is its own issuer (`.../auth/oidc/realms/{realm_id}`, with its own discovery document), so an app's ID tokens carry that issuer and its apps must be pointed at it. Every audit row names its pool; QAuth's administrators see only QAuth's own rows (audit page, export, reports, log delivery). Breaking for apps already registered: use the pool's issuer and key set (see the Connection tab). New migration `0006_realm_audit_and_keys`; `qauth rotate-keys` and `retire-keys` cover every pool.
 

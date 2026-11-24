@@ -88,7 +88,7 @@ test("pages have no serious accessibility problems", async ({ page }) => {
   }
   await signIn(page, ADMIN);
   await expect(page).toHaveURL(/\/account$/); // sign-in finished
-  for (const path of ["/account", "/account/security", "/account/two-step", "/account/sessions", "/admin", "/admin/invitations", "/admin/audit", "/admin/reports", "/admin/settings/sign-up", "/admin/settings/password-rules", "/admin/settings/shared-login"]) {
+  for (const path of ["/account", "/account/security", "/account/two-step", "/account/sessions", "/admin", "/admin/invitations", "/admin/audit", "/admin/reports", "/admin/settings/sign-up", "/admin/settings/password-rules", "/admin/settings/shared-login", "/admin/settings/groups"]) {
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await page.waitForLoadState("networkidle");
@@ -133,7 +133,8 @@ test("an access token that expired is renewed quietly; a session that cannot be 
     if (hits === 1) return route.fulfill({ status: 401, json: { error: { code: "token_expired" } } });
     return route.continue();
   });
-  await page.getByRole("link", { name: "Devices" }).click();
+  await page.getByRole("link", { name: "Security", exact: true }).click(); // a chapter of the side panel...
+  await page.getByRole("link", { name: "Devices" }).click(); // ...and a tab inside it
   await expect(page.getByRole("cell", { name: /this device/ })).toBeVisible(); // the 401 was answered with a refresh and a retry
   expect(hits).toBe(2);
 
@@ -141,6 +142,7 @@ test("an access token that expired is renewed quietly; a session that cannot be 
   await page.route("**/auth/sessions", (route) => route.fulfill({ status: 401, json: { error: { code: "token_expired" } } }));
   await page.route("**/auth/refresh", (route) => route.fulfill({ status: 401, json: { error: { code: "invalid_token" } } }));
   await page.getByRole("link", { name: "Overview" }).click();
+  await page.getByRole("link", { name: "Security", exact: true }).click();
   await page.getByRole("link", { name: "Devices" }).click();
   await expect(page).toHaveURL(/\/login\?next=/); // no stale signed-in screen
 });
@@ -690,7 +692,7 @@ test("roles, a person's page, administrator rights, support sign-in and deleting
   await page.getByRole("button", { name: "Sign in as this person" }).click();
   await expect(page).toHaveURL(/\/account$/);
   await expect(page.getByText(/You are signed in as eve@example.com for support/).first()).toBeVisible();
-  await page.getByRole("link", { name: "Security" }).click(); // in-app: an impersonated session cannot survive a reload
+  await page.getByRole("link", { name: "Security", exact: true }).click(); // in-app: an impersonated session cannot survive a reload
   await page.getByLabel("Current password").fill("x");
   await page.getByLabel("New password", { exact: true }).fill("Another-long-passphrase-3!");
   await page.getByLabel("Repeat the new password").fill("Another-long-passphrase-3!");
@@ -754,12 +756,24 @@ test("a group shares its people between apps, and an app moves only while its po
   const csp = await watchCsp(page);
   await adminSignIn(page);
   await refillRecoveryIfLow(page);
-  await page.goto("/admin/settings/shared-login");
+  // groups have a page of their own in the side panel
+  await page.getByRole("link", { name: "Apps and groups" }).click(); // a chapter of the side panel
+  await page.getByRole("navigation", { name: /pages/ }).getByRole("link", { name: "Groups", exact: true }).click(); // and a tab
+  await expect(page).toHaveURL(/\/admin\/settings\/groups$/);
   await expect(page.getByText("No groups. Every app has its own people.")).toBeVisible();
-  await page.locator("#rg-name").fill("Suite");
-  await page.getByRole("button", { name: "Create group" }).click();
+  expect(await axeProblems(page), "groups").toEqual([]);
+  // the field and its button line up on one row
+  const field = page.locator("#rg-name");
+  const button = page.getByRole("button", { name: "Create group" });
+  const f = (await field.boundingBox())!;
+  const b = (await button.boundingBox())!;
+  expect(Math.abs(f.y + f.height - (b.y + b.height))).toBeLessThanOrEqual(2);
+  await field.fill("Suite");
+  await button.click();
   await confirmIfAsked(page);
   await expect(page.getByText(/0 people · no apps yet/)).toBeVisible();
+
+  await page.goto("/admin/settings/shared-login");
   for (const name of ["Alpha", "Beta"]) {
     await page.getByLabel("Name", { exact: true }).fill(name);
     await page.locator("#oc-uris").fill(`https://${name.toLowerCase()}.example.test/callback`);
@@ -768,11 +782,13 @@ test("a group shares its people between apps, and an app moves only while its po
     await confirmIfAsked(page);
     await expect(page.locator(".msg.ok .secret")).toBeVisible();
   }
-  await expect(page.getByText(/0 people · Alpha, Beta/)).toBeVisible();
   const apps = page.locator(".card", { has: page.getByRole("heading", { name: "Apps that sign in here" }) });
   await expect(apps.getByText("Group: Suite")).toHaveCount(2);
+  await page.goto("/admin/settings/groups");
+  await expect(page.getByText(/0 people · Alpha, Beta/)).toBeVisible();
 
   // Alpha shares its people with the group, and can leave while the group has nobody
+  await page.goto("/admin/settings/shared-login");
   await apps.locator(".app-item", { hasText: "Alpha" }).getByRole("link", { name: "Open" }).click();
   const alphaId = new URL(page.url()).pathname.split("/").pop()!;
   await page.goto(`/p/${alphaId}/connection`);
@@ -782,20 +798,49 @@ test("a group shares its people between apps, and an app moves only while its po
   await page.getByRole("button", { name: "Move", exact: true }).click();
   await confirmIfAsked(page);
   await expect(page.getByText(/This app has its own people/)).toBeVisible();
-  await page.goto("/admin/settings/shared-login");
+  await page.goto("/admin/settings/groups");
   await expect(page.getByText(/0 people · Beta/)).toBeVisible(); // the group now holds Beta only
 
   // clean up: the apps, then the empty group
+  await page.goto("/admin/settings/shared-login");
   for (const name of ["Alpha", "Beta"]) {
-    await apps.locator(".app-item", { hasText: name }).last().getByRole("button", { name: "Delete" }).click();
+    await apps.locator(".app-item", { hasText: name }).getByRole("button", { name: "Delete" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Delete project" }).click();
     await confirmIfAsked(page);
     await expect(apps.locator(".app-item", { hasText: name })).toHaveCount(0);
   }
-  await page.getByRole("button", { name: "Delete", exact: true }).click(); // the only one left: the group's
+  await page.goto("/admin/settings/groups");
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete group" }).click();
   await confirmIfAsked(page);
   await expect(page.getByText("No groups. Every app has its own people.")).toBeVisible();
+  expect(csp).toEqual([]);
+});
+
+test("the side panel has a few chapters, and the pages of a chapter are tabs", async ({ page }) => {
+  const csp = await watchCsp(page);
+  await adminSignIn(page);
+  const side = page.getByRole("navigation", { name: "Sections" });
+  expect(await side.getByRole("link").count()).toBeLessThanOrEqual(9); // chapters, not every page
+  for (const name of ["Overview", "Security", "Activity and data", "People", "Sign-in policy", "Apps and groups", "Reports and logs", "System"]) {
+    await expect(side.getByRole("link", { name, exact: true })).toBeVisible();
+  }
+  // one chapter, several pages: the sidebar marks the chapter, the tab bar marks the page
+  await side.getByRole("link", { name: "Sign-in policy", exact: true }).click();
+  const tabs = page.getByRole("navigation", { name: "Sign-in policy pages" });
+  await expect(tabs.getByRole("link")).toHaveText(["Registration", "Password rules", "Password sign-in", "Single sign-on"]);
+  await expect(tabs.getByRole("link", { name: "Registration" })).toHaveAttribute("aria-current", "page");
+  for (const [tab, url] of [["Password rules", /password-rules$/], ["Password sign-in", /sign-in$/], ["Single sign-on", /sso$/]] as const) {
+    await tabs.getByRole("link", { name: tab }).click();
+    await expect(page).toHaveURL(url);
+    await expect(tabs.getByRole("link", { name: tab })).toHaveAttribute("aria-current", "page");
+    await expect(side.getByRole("link", { name: "Sign-in policy", exact: true })).toHaveAttribute("aria-current", "page");
+  }
+  // a person's page still belongs to People
+  await side.getByRole("link", { name: "People", exact: true }).click();
+  await page.locator('a[href^="/admin/users/"]').first().click();
+  await expect(side.getByRole("link", { name: "People", exact: true })).toHaveAttribute("aria-current", "page");
+  expect(await axeProblems(page), "tabs").toEqual([]);
   expect(csp).toEqual([]);
 });
 

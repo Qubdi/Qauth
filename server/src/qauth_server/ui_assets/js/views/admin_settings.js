@@ -5,7 +5,7 @@ import { api, ApiError, prefix } from "../api.js";
 import { explain } from "../strings.js";
 import { action, confirmDialog, loadConfig, state, withStepUp } from "../shell.js";
 
-const SECTIONS = [["sign-up", "Registration"], ["password-rules", "Password rules"], ["email", "Email"], ["sso", "Single sign-on"], ["shared-login", "Apps"], ["audit-webhook", "Log delivery"], ["sign-in", "Password sign-in"], ["health", "Health"]];
+const SECTIONS = [["sign-up", "Registration"], ["password-rules", "Password rules"], ["email", "Email"], ["sso", "Single sign-on"], ["shared-login", "Apps"], ["groups", "Groups"], ["audit-webhook", "Log delivery"], ["sign-in", "Password sign-in"], ["health", "Health"]];
 export const settingsTitle = (slug) => (SECTIONS.find(([s2]) => s2 === (slug || "email")) || SECTIONS[0])[1];
 const v = (id) => document.getElementById(id).value;
 const lines = (id) => v(id).split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
@@ -15,7 +15,7 @@ export async function settingsView(body, box, section) {
   const out = h("div", {});
   const content = h("div", {});
   mount(body, out, content);
-  const draw = { "sign-up": signUp, "password-rules": passwordRules, email, sso, "shared-login": sharedLogin, "audit-webhook": webhook, "sign-in": signIn, health }[section] || email;
+  const draw = { "sign-up": signUp, "password-rules": passwordRules, email, sso, "shared-login": sharedLogin, groups: groupsPage, "audit-webhook": webhook, "sign-in": signIn, health }[section] || email;
   try { await draw(content, out); } catch (err) { mount(out, message("error", err instanceof ApiError ? explain(err) : "Could not load this page.")); }
 }
 
@@ -158,17 +158,14 @@ async function sso(c, out) {
   drawPreview();
 }
 
-async function sharedLogin(c, out) {
+async function groupsPage(c, out) {
   if (!state.config?.oidc_provider) {
-    mount(c, h("div", { class: "card" }, h("h2", {}, "Shared login"), h("p", {}, "This lets other products sign people in through this one. It is off. To turn it on set ", h("code", {}, "QAUTH_OIDC_PROVIDER_ENABLED=true"), " and restart."))); return;
+    mount(c, h("div", { class: "card" }, h("h2", {}, "Groups"), h("p", {}, "Groups are for apps that sign in through QAuth. That is off. To turn it on set ", h("code", {}, "QAUTH_OIDC_PROVIDER_ENABLED=true"), " and restart."))); return;
   }
-  const list = await api("/admin/oidc-clients");
   const realms = await api("/admin/realms").catch(() => []);
   const groups = realms.filter((r) => r.kind === "group");
-  const poolOf = (k) => { const r = realms.find((x) => x.id === k.realm_id); return !r ? "" : r.kind === "group" ? `Group: ${r.name}` : "Its own people"; };
-  const redraw = () => sharedLogin(c, out);
-  const secretBox = (title, c2) => mount(out, h("div", { class: "msg ok" }, h("p", {}, h("strong", {}, `${title} Copy the secret now. It is shown only once.`)), h("p", { class: "secret mono" }, c2.client_secret || "(this client has no secret: it relies on PKCE)"), h("p", { class: "mono" }, `Client ID: ${c2.client_id}`)));
-  const groupsCard = h("div", { class: "card" }, h("h2", {}, "Groups"),
+  const redraw = () => groupsPage(c, out);
+  mount(c, h("div", { class: "card" }, h("h2", {}, "Groups"),
     h("p", { class: "hint" }, "Apps in a group share their people and one sign-in. An app outside any group has its own people, who cannot be seen or used by any other app. People never move between groups: an app can join or leave a group only while it has no people."),
     groups.length ? h("ul", { class: "app-list", role: "list" }, groups.map((g) => h("li", { class: "app-item" },
       h("div", { class: "app-main" }, h("strong", {}, g.name), h("div", { class: "hint" }, `${g.users} ${g.users === 1 ? "person" : "people"} · `, g.apps.length ? g.apps.map((a) => a.name).join(", ") : "no apps yet")),
@@ -179,8 +176,21 @@ async function sharedLogin(c, out) {
         h("button", { type: "button", class: "danger", onclick: action(out, async () => { if (!(await confirmDialog(`Delete ${g.name}?`, "Only a group with no apps and no people can be deleted.", "Delete group"))) return; await withStepUp(() => api(`/admin/realms/${g.id}`, { method: "DELETE" })); redraw(); }) }, "Delete"))))) : h("p", { class: "empty" }, "No groups. Every app has its own people."),
     h("form", { class: "row end", onsubmit: action(out, async () => { await withStepUp(() => api("/admin/realms", { method: "POST", body: { name: v("rg-name") } })); redraw(); }) },
       field("rg-name", "New group", { required: true, maxlength: 120, placeholder: "For example: Company suite" }),
-      h("p", {}, h("button", { type: "submit" }, "Create group"))));
-  mount(c, await defaultsCard(out, redraw), groupsCard, h("div", { class: "card" }, h("h2", {}, "Apps that sign in here"),
+      h("p", {}, h("button", { type: "submit" }, "Create group")))),
+    h("p", { class: "hint" }, "Add an app to a group, or give it its own people, when you ", h("a", { href: "/admin/settings/shared-login", "data-link": true }, "add the app"), ". An app moves between a group and its own people on its page, under Connection."));
+}
+
+async function sharedLogin(c, out) {
+  if (!state.config?.oidc_provider) {
+    mount(c, h("div", { class: "card" }, h("h2", {}, "Shared login"), h("p", {}, "This lets other products sign people in through this one. It is off. To turn it on set ", h("code", {}, "QAUTH_OIDC_PROVIDER_ENABLED=true"), " and restart."))); return;
+  }
+  const list = await api("/admin/oidc-clients");
+  const realms = await api("/admin/realms").catch(() => []);
+  const groups = realms.filter((r) => r.kind === "group");
+  const poolOf = (k) => { const r = realms.find((x) => x.id === k.realm_id); return !r ? "" : r.kind === "group" ? `Group: ${r.name}` : "Its own people"; };
+  const redraw = () => sharedLogin(c, out);
+  const secretBox = (title, c2) => mount(out, h("div", { class: "msg ok" }, h("p", {}, h("strong", {}, `${title} Copy the secret now. It is shown only once.`)), h("p", { class: "secret mono" }, c2.client_secret || "(this client has no secret: it relies on PKCE)"), h("p", { class: "mono" }, `Client ID: ${c2.client_id}`)));
+  mount(c, await defaultsCard(out, redraw), h("div", { class: "card" }, h("h2", {}, "Apps that sign in here"),
     h("p", { class: "hint" }, "Discovery address for the product: ", h("span", { class: "mono" }, `${location.origin}${prefix}/oidc/.well-known/openid-configuration`)),
     list.length ? h("ul", { class: "app-list", role: "list" }, list.map((k) => h("li", { class: "app-item" },
       h("div", { class: "app-main" },
@@ -204,7 +214,7 @@ async function sharedLogin(c, out) {
     h("div", {}, h("label", { for: "oc-realm" }, "Its people"), h("select", { id: "oc-realm" },
       h("option", { value: "" }, "Its own people (recommended)"),
       groups.map((g) => h("option", { value: g.id }, `Shared with the group “${g.name}”`))),
-      h("p", { class: "hint" }, "With its own people, nobody else can see or use its accounts. Choose a group to share one sign-in with that group's other apps.")),
+      h("p", { class: "hint" }, "With its own people, nobody else can see or use its accounts. Choose a group to share one sign-in with that group's other apps. ", h("a", { href: "/admin/settings/groups", "data-link": true }, "Manage groups"))),
     field("oc-logout", "Logout notification address (optional)", { type: "url" }),
     h("p", {}, h("label", {}, h("input", { type: "checkbox", id: "oc-public" }), " This product cannot keep a secret (mobile or browser app)")),
     h("p", {}, h("button", { class: "primary", type: "submit" }, "Add product")))));
