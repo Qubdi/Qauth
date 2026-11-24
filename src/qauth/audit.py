@@ -81,6 +81,8 @@ class Events:
     SINK_TESTED = "audit.sink_tested"
     SSO_TESTED = "sso.provider_tested"
     KEY_ROTATED = "key.rotated"
+    KEY_RETIRED = "key.retired"
+    KEY_SCHEDULE = "key.schedule_changed"
     ADMIN_CHANGED = "user.admin_changed"
     EMAIL_VERIFIED = "email.verified"
     EMAIL_CHANGED = "email.changed"

@@ -67,7 +67,7 @@ const EVENT_NAMES = {
   "role.assigned": "Role given", "role.removed": "Role removed", "role.defined": "Role created", "role.deleted": "Role deleted",
   "project.policy_changed": "App settings changed", "signup.settings_changed": "Registration settings changed", "sso.provider_changed": "Single sign-on provider changed",
   "email.settings_changed": "Email settings changed", "email.verified": "Email verified", "email.changed": "Email address changed",
-  "api_token.created": "API token created", "api_token.revoked": "API token revoked", "key.rotated": "Signing key rotated",
+  "api_token.created": "API token created", "api_token.revoked": "API token revoked", "key.rotated": "Signing key rotated", "key.retired": "Old signing key retired", "key.schedule_changed": "Key rotation schedule changed",
   "impersonation.started": "Support sign-in started", "impersonation.ended": "Support sign-in ended",
 };
 /** A readable name for an audit event; unknown ones are made readable from their code. */
