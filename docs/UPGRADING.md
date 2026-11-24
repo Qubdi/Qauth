@@ -30,7 +30,8 @@ Before 1.0, minor releases may include breaking changes, and the changelog says 
   ```
   A product that runs its own Alembic flow can call `qauth.migrations.upgrade(connection)` from one of its revisions.
 - Migrations only touch tables whose names start with `qauth_`.
-- Running `migrate` again is harmless.
+- Running `migrate` again is harmless. On Postgres it takes an advisory lock first, so instances that migrate at the same moment take turns.
+- `qauth-server` no longer migrates at start unless `QAUTH_AUTO_MIGRATE=true` (the default changed to `false`). Add `qauth migrate` to your deploy, or set the variable on a single-instance setup.
 - Downgrades exist for development. In production, restore from a backup instead.
 
 ## Safe rollouts
