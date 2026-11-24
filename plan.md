@@ -60,6 +60,14 @@ Status key: `[ ]` todo, `[~]` in progress, `[x]` done. Update this file with eve
 - [x] Tests: `tests/test_realm_keys_audit.py` (8); docs and changelog
 - [x] Postgres + Redis run: 1271 passed, 8 skipped
 
+## Step 5 - QAuth's own password rules from `.env` and the settings page  `[x]`
+
+- [x] `QAUTH_PASSWORD_*` listed in `.env.example` (and the local `.env`)
+- [x] Saved override (`instance_settings` row `password_rules`) over the `.env` values: `RealmService.instance_rules/set_instance_rules/reset_instance_rules`; new pools copy it, existing pools keep theirs
+- [x] `GET/PUT/DELETE /admin/password-rules` (instance admin + step-up; reset to `.env`); settings page "Password rules"
+- [x] Tests (5 added in `tests/test_project_passwords.py`), docs, changelog; 725 pass on SQLite
+- [x] Postgres + Redis run: 1281 passed, 8 skipped
+
 ## Known gaps (not in this plan unless the owner asks)
 
 - Single sign-on providers are instance-wide: only the instance realm can use them.

@@ -5,7 +5,7 @@ import { api, ApiError, prefix } from "../api.js";
 import { explain } from "../strings.js";
 import { action, confirmDialog, loadConfig, state, withStepUp } from "../shell.js";
 
-const SECTIONS = [["sign-up", "Registration"], ["email", "Email"], ["sso", "Single sign-on"], ["shared-login", "Apps"], ["audit-webhook", "Log delivery"], ["sign-in", "Password sign-in"], ["health", "Health"]];
+const SECTIONS = [["sign-up", "Registration"], ["password-rules", "Password rules"], ["email", "Email"], ["sso", "Single sign-on"], ["shared-login", "Apps"], ["audit-webhook", "Log delivery"], ["sign-in", "Password sign-in"], ["health", "Health"]];
 export const settingsTitle = (slug) => (SECTIONS.find(([s2]) => s2 === (slug || "email")) || SECTIONS[0])[1];
 const v = (id) => document.getElementById(id).value;
 const lines = (id) => v(id).split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
@@ -15,8 +15,44 @@ export async function settingsView(body, box, section) {
   const out = h("div", {});
   const content = h("div", {});
   mount(body, out, content);
-  const draw = { "sign-up": signUp, email, sso, "shared-login": sharedLogin, "audit-webhook": webhook, "sign-in": signIn, health }[section] || email;
+  const draw = { "sign-up": signUp, "password-rules": passwordRules, email, sso, "shared-login": sharedLogin, "audit-webhook": webhook, "sign-in": signIn, health }[section] || email;
   try { await draw(content, out); } catch (err) { mount(out, message("error", err instanceof ApiError ? explain(err) : "Could not load this page.")); }
+}
+
+async function passwordRules(c, out) {
+  const s = await api("/admin/password-rules");
+  const r = s.rules, d = s.defaults;
+  const redraw = (text) => passwordRules(c, out).then(() => { if (text) mount(out, message("ok", text)); });
+  const num = (id) => (v(id).trim() === "" ? null : Number(v(id)));
+  const tick = (id, label, text, checked) => h("label", { class: "choice" },
+    h("input", { type: "checkbox", id, checked }),
+    h("span", {}, h("strong", {}, label), h("span", { class: "hint" }, text)));
+  mount(c, h("div", { class: "card" }, h("h2", {}, "Password rules for QAuth"),
+    h("p", { class: "hint" }, "These rules apply to QAuth's own people (its administrators). Every new app or group starts from a copy of them; apps and groups that already exist keep their own, which you change on each app's page."),
+    h("p", {}, s.customised ? h("span", { class: "badge warn" }, "Changed here") : h("span", { class: "badge" }, "From the server settings (.env)"),
+      s.customised ? " These replace the values in the server settings until you reset them." : " Save changes to override them from here."),
+    h("form", { onsubmit: action(out, async () => {
+      const on = (id) => document.getElementById(id).checked;
+      await withStepUp(() => api("/admin/password-rules", { method: "PUT", body: {
+        min_length: Number(v("pr-min")), max_age_days: num("pr-age"), history: num("pr-history") || 0,
+        capital: on("pr-capital"), number: on("pr-number"), symbol: on("pr-symbol"), common: on("pr-common") } }));
+      redraw("Password rules saved. They apply the next time someone sets a password.");
+    }) },
+      h("div", { class: "grid-2" },
+        field("pr-min", "Minimum length", { type: "number", min: 8, max: 200, value: r.min_length, required: true }, `Server setting: ${d.min_length}.`),
+        field("pr-age", "Change every (days)", { type: "number", min: 1, max: 3650, value: r.max_age_days ?? "", placeholder: "never" }, "Leave blank for never.")),
+      field("pr-history", "Remember old passwords", { type: "number", min: 0, max: 24, value: r.history || 0 }, "How many earlier passwords cannot be used again. 0 means only the current one."),
+      h("div", { class: "choices" },
+        tick("pr-capital", "A capital letter", "Every password needs one.", r.capital),
+        tick("pr-number", "A number", "Every password needs one.", r.number),
+        tick("pr-symbol", "A symbol", "Such as ! or #.", r.symbol),
+        tick("pr-common", "Not a common password", "Refuse passwords on the list of commonly used ones.", r.common)),
+      h("p", { class: "row" }, h("button", { class: "primary", type: "submit" }, "Save"),
+        s.customised ? h("button", { type: "button", onclick: action(out, async () => {
+          if (!(await confirmDialog("Use the server settings again?", "The rules you saved here are dropped. QAuth goes back to the values in .env.", "Reset"))) return;
+          await withStepUp(() => api("/admin/password-rules", { method: "DELETE" }));
+          redraw("Back to the server settings.");
+        }) }, "Reset to the server settings") : null))));
 }
 
 async function email(c, out) {

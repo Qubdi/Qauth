@@ -73,7 +73,7 @@ const SIDEBAR = [
   { label: "Your account", items: [
     ["/account", "Overview", "home"], ["/account/security", "Security", "lock"], ["/account/two-step", "Two-step (2FA)", "shield"], ["/account/sessions", "Devices", "monitor"],
     ["/account/tokens", "API tokens", "terminal"], ["/account/history", "Activity", "activity"], ["/account/data", "Your data", "download"]] },
-  { label: "People", admin: true, items: [["/admin", "Users", "users"], ["/admin/invitations", "Invitations", "invite"], ["/admin/settings/sign-up", "Registration", "key"], ["/admin/roles", "Roles", "lock"]] },
+  { label: "People", admin: true, items: [["/admin", "Users", "users"], ["/admin/invitations", "Invitations", "invite"], ["/admin/settings/sign-up", "Registration", "key"], ["/admin/settings/password-rules", "Password rules", "shield"], ["/admin/roles", "Roles", "lock"]] },
   { label: "Connections", admin: true, items: [
     ["/admin/settings/sso", "Single sign-on", "link"], ["/admin/settings/shared-login", "Apps", "grid"], ["/admin/settings/audit-webhook", "Log delivery", "send"]] },
   { label: "System", admin: true, items: [
