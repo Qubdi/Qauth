@@ -130,7 +130,7 @@ async function sharedLogin(c, out) {
         h("button", { type: "button", class: "danger", onclick: action(out, async () => { if (!(await confirmDialog(`Delete ${k.name}?`, "Its people, settings and sign-in connection are removed. This cannot be undone.", "Delete project"))) return; await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "DELETE" })); redraw(); }) }, "Delete"))))) : h("p", { class: "empty" }, "None yet. Add a product below."),
     h("form", { onsubmit: action(out, async () => {
       const scopes = ["openid", ...["profile", "email", "roles"].filter((s2) => document.getElementById(`sc-${s2}`).checked)];
-      const r = await withStepUp(() => api("/admin/oidc-clients", { method: "POST", body: { name: v("oc-name"), redirect_uris: lines("oc-uris"), scopes, public: document.getElementById("oc-public").checked, backchannel_logout_uri: v("oc-logout") || null, realm_id: v("oc-realm") || null } }));
+      const r = await withStepUp(() => api("/admin/oidc-clients", { method: "POST", body: { name: v("oc-name"), redirect_uris: lines("oc-uris"), scopes, public: document.getElementById("oc-public").checked, backchannel_logout_uri: v("oc-logout") || null, lifecycle_uri: v("oc-events") || null, realm_id: v("oc-realm") || null } }));
       secretBox("Product added.", r); redraw();
     }) }, h("h2", {}, "Add a product"),
     field("oc-name", "Name", { required: true }),
@@ -141,6 +141,7 @@ async function sharedLogin(c, out) {
       groups.map((g) => h("option", { value: g.id }, `Shared with the group “${g.name}”`))),
       h("p", { class: "hint" }, "With its own people, nobody else can see or use its accounts. Choose a group to share one sign-in with that group's other apps. ", h("a", { href: "/admin/settings/groups", "data-link": true }, "Manage groups"))),
     field("oc-logout", "Logout notification address (optional)", { type: "url" }),
+    field("oc-events", "People events address (optional)", { type: "url" }, "Where the app is told when a person is created, disabled or deleted."),
     h("p", {}, h("label", {}, h("input", { type: "checkbox", id: "oc-public" }), " This product cannot keep a secret (mobile or browser app)")),
     h("p", {}, h("button", { class: "primary", type: "submit" }, "Add product")))));
 }

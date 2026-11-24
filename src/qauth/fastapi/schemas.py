@@ -536,10 +536,12 @@ class OidcClientIn(Body):
     scopes: list[str] = Field(default_factory=lambda: ["openid", "profile", "email"], max_length=8)
     public: bool = False
     backchannel_logout_uri: str | None = Field(default=None, max_length=500)
+    lifecycle_uri: str | None = Field(default=None, max_length=500)
 
 
 class OidcClientPatchIn(Body):
     redirect_uris: list[str] | None = Field(default=None, max_length=10)
+    lifecycle_uri: str | None = Field(default=None, max_length=500)  # "": stop sending events
     enabled: bool | None = None
     rotate_secret: bool = False
 
@@ -552,6 +554,7 @@ class OidcClientOut(BaseModel):
     public: bool
     enabled: bool
     backchannel_logout_uri: str | None
+    lifecycle_uri: str | None = None
     realm_id: uuid.UUID
     client_secret: str | None = None  # shown once, when created or rotated
 
@@ -834,6 +837,9 @@ class ProjectViewOut(BaseModel):
     password: PasswordRulesOut  # the rules of this app's pool (a group's apps share them)
     password_instance: PasswordRulesOut  # QAuth's own, which new pools start from
     email_settings: SmtpSettingsOut
+    lifecycle_uri: str | None = None  # where the app is told about changes to its people
+    events: dict[str, int] = Field(default_factory=dict)  # those events by state: pending, done, failed
+    policy_scope: str = "app"
 
 
 class ProjectMfaStatusOut(BaseModel):

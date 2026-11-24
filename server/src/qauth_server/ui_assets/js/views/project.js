@@ -155,6 +155,14 @@ async function reports(body, box, p) {
     h("div", { class: "card" }, h("h2", {}, "What happened"), table(["Event", "Done", "Failed"], r.events.slice(0, 12).map((x) => [eventName(x.event), x.ok, x.failed]), "Nothing in this period.")));
 }
 
+/** How many events are waiting, delivered or given up on, for the Connection page. */
+function eventsBadges(e) {
+  const n = (k) => e?.[k] || 0;
+  return [n("pending") + n("sending") ? h("span", { class: "badge warn" }, `${n("pending") + n("sending")} waiting`) : null,
+    n("failed") ? h("span", { class: "badge off" }, `${n("failed")} failed`) : null,
+    n("done") ? h("span", { class: "badge ok" }, `${n("done")} delivered`) : null];
+}
+
 async function connection(body, box, p) {
   const out = h("div", {});
   const c = await api(`/admin/projects/${p.client_id}`);
@@ -203,8 +211,16 @@ async function connection(body, box, p) {
       row("Discovery address", h("span", { class: "mono" }, `${location.origin}${prefix}/oidc/realms/${c.realm.id}/.well-known/openid-configuration`)),
       row("Key set (JWKS)", h("span", { class: "mono" }, `${location.origin}${prefix}/jwks/${c.realm.id}`)),
       row("Redirect addresses", h("span", { class: "mono" }, c.redirect_uris.join(", "))),
+      row("People events", c.lifecycle_uri ? h("span", {}, h("span", { class: "mono" }, c.lifecycle_uri), " ", eventsBadges(c.events)) : h("span", { class: "hint" }, "Not sent. The app is not told when someone is created, disabled or deleted.")),
       row("Client secret", c.public ? "None (a public client relies on PKCE)" : "Kept hidden. An instance administrator can issue a new one."),
       row("Status", c.enabled ? h("span", { class: "badge ok" }, "on") : h("span", { class: "badge off" }, "off"))))),
+    admin ? h("form", { class: "row end", onsubmit: action(out, async (e) => {
+      e.preventDefault();
+      await patch({ lifecycle_uri: vv("lc-uri").trim() });
+      connection(body, box, p);
+    }) },
+      field("lc-uri", "Address for people events", { type: "url", value: c.lifecycle_uri || "", placeholder: "https://app.example.com/qauth/events" }, "The app is told here when a person of its pool is created, disabled, enabled or deleted, in a signed message it can check with the pool's key set. Leave empty to turn it off."),
+      h("p", {}, h("button", { type: "submit" }, "Save"))) : null,
     admin ? h("div", { class: "row" },
       c.public ? null : h("button", { type: "button", onclick: action(out, async () => { const r = await patch({ rotate_secret: true }); mount(out, h("div", { class: "msg ok" }, h("p", {}, h("strong", {}, "New secret. Copy it now. It is shown only once.")), h("p", { class: "secret mono" }, r.client_secret))); }) }, "New secret"),
       h("button", { type: "button", onclick: action(out, async () => { await patch({ enabled: !c.enabled }); connection(body, box, p); }) }, c.enabled ? "Turn off" : "Turn on"),

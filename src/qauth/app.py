@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .accounts import Accounts, Invitations
 from .apitokens import ApiTokens
+from .app_events import AppEvents
 from .audit import NO_CONTEXT, AuditWriter
 from .authz import Rbac
 from .breach import BreachChecker, HibpChecker
@@ -118,6 +119,7 @@ class Qauth:
         self.keyed = KeyedHasher(config.secret_key)
         self.keys = KeyStore(self.box, config.issuer, self.clock)
         self.key_rotation = KeyRotation(self)
+        self.app_events = AppEvents(self)
         self.audit = AuditWriter(config.product, self.keyed, self.clock)
         self.email = EmailService(self)
         self.accounts = Accounts(self)

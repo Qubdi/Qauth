@@ -166,6 +166,9 @@ class SignupService:
             target_id=str(user.id),
             details={"source": "open", "client_id": client_id},
         )
+        await q.app_events.enqueue(
+            session, user, "user.created", email=user.email, **({"name": display_name} if display_name else {})
+        )
         await session.commit()
         await q.recovery.send_verification(session, user)
         return user
