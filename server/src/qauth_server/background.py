@@ -19,7 +19,7 @@ from qauth.maintenance import run_maintenance
 
 log = logging.getLogger("qauth_server.background")
 
-OUTBOX_EVERY, SINKS_EVERY, MAINTENANCE_EVERY = 20.0, 30.0, 6 * 3600.0
+OUTBOX_EVERY, SINKS_EVERY, MAINTENANCE_EVERY, APP_EVENTS_EVERY = 20.0, 30.0, 6 * 3600.0, 15.0
 
 
 async def _every(
@@ -48,6 +48,10 @@ class Workers:
         async with self.factory() as session:
             await self.q.sinks.deliver(session)
 
+    async def _app_events(self) -> None:
+        async with self.factory() as session:
+            await self.q.app_events.deliver(session)
+
     async def _maintenance(self) -> None:
         async with self.factory() as session:
             removed = await run_maintenance(self.q, session)
@@ -57,6 +61,7 @@ class Workers:
         for name, seconds, job in (
             ("outbox", OUTBOX_EVERY, self._outbox),
             ("sinks", SINKS_EVERY, self._sinks),
+            ("app-events", APP_EVENTS_EVERY, self._app_events),
             ("maintenance", MAINTENANCE_EVERY, self._maintenance),
         ):
             self._tasks.append(

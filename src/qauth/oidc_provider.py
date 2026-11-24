@@ -27,6 +27,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .app_events import check_uri
 from .assurance import acr_for, amr_for
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .audit import realm_of as _realm_of
@@ -112,6 +113,7 @@ class OidcProvider:
         scopes: list[str] | None = None,
         public: bool = False,
         backchannel_logout_uri: str | None = None,
+        lifecycle_uri: str | None = None,
         realm_id: uuid.UUID | None = None,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
@@ -132,6 +134,8 @@ class OidcProvider:
                 raise AuthError("invalid_logout_uri", status=422)
             host = urlsplit(backchannel_logout_uri).hostname or ""
             await ensure_public_host(host, allow_private=self.q.config.allow_private_webhooks)
+        if lifecycle_uri:
+            await check_uri(self.q, lifecycle_uri)
         secret = None if public else new_opaque_token(32)
         if realm_id is None:
             realm = await self.q.realms.new_standalone(session, name)
@@ -148,6 +152,7 @@ class OidcProvider:
             redirect_uris=list(redirect_uris),
             scopes=granted,
             backchannel_logout_uri=backchannel_logout_uri,
+            lifecycle_uri=lifecycle_uri or None,
             enabled=True,
             created_at=self.q.clock(),
         )
@@ -183,9 +188,11 @@ class OidcProvider:
         redirect_uris: list[str] | None = None,
         enabled: bool | None = None,
         rotate_secret: bool = False,
+        lifecycle_uri: str | None = None,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> tuple[OidcClient, str | None]:
+        """`lifecycle_uri`: an address to set it to, "" to stop sending events, None to leave it."""
         client = await self._client(session, client_id, lock=True)
         if client is None:
             raise NotFound("client_not_found")
@@ -198,6 +205,8 @@ class OidcProvider:
             ):
                 raise AuthError("invalid_redirect_uri", status=422)
             client.redirect_uris = list(redirect_uris)
+        if lifecycle_uri is not None:
+            client.lifecycle_uri = await check_uri(self.q, lifecycle_uri) if lifecycle_uri else None
         if enabled is not None:
             client.enabled = enabled
         if rotate_secret:
@@ -212,7 +221,12 @@ class OidcProvider:
             ctx=ctx,
             target_type="oidc_client",
             target_id=client_id,
-            details={"action": "updated", "enabled": client.enabled, "rotated": rotate_secret},
+            details={
+                "action": "updated",
+                "enabled": client.enabled,
+                "rotated": rotate_secret,
+                "lifecycle": client.lifecycle_uri is not None,
+            },
         )
         await session.commit()
         return client, secret

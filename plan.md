@@ -20,7 +20,7 @@ An opt-in "anyone with a company email domain can join" setting for one group. T
 
 ## Worth having later
 
-### 5. User lifecycle events to apps
+### 5. User lifecycle events to apps — done
 Notify an app when a person is created, disabled or deleted. This matters most if an app keeps its own roles keyed on `sub`, because it needs to know when to clean up.
 
 ### 6. Bulk invite or CSV import

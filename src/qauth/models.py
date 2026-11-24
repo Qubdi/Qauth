@@ -339,6 +339,33 @@ class OutboxMessage(Base):
     __table_args__ = (Index("ix_qauth_outbox_due", "status", "next_attempt_at"),)
 
 
+class AppEvent(Base):
+    """A change to a person, waiting to be sent to one app. Written in the same transaction as the
+    change, so it is neither lost nor sent for something that was rolled back."""
+
+    __tablename__ = "qauth_app_events"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
+    client_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("qauth_oidc_clients.client_id", ondelete="CASCADE")
+    )
+    realm_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    event: Mapped[str] = mapped_column(String(32))  # user.created | user.disabled | ...
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid)  # no foreign key: the person may be gone
+    data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|sending|done|failed
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_attempt_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    last_error: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    delivered_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+
+    __table_args__ = (
+        Index("ix_qauth_app_events_due", "status", "next_attempt_at"),
+        Index("ix_qauth_app_events_client", "client_id", "created_at"),
+    )
+
+
 class PasswordHistory(Base):
     __tablename__ = "qauth_password_history"
 
@@ -439,6 +466,8 @@ class OidcClient(Base):
     redirect_uris: Mapped[list[str]] = mapped_column(JSON, default=list)
     scopes: Mapped[list[str]] = mapped_column(JSON, default=list)
     backchannel_logout_uri: Mapped[str | None] = mapped_column(String(500), default=None)
+    # where the app is told when a person of its pool is created, disabled, enabled or deleted
+    lifecycle_uri: Mapped[str | None] = mapped_column(String(500), default=None)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
     # Per-project choices (see projects.py). Anything missing means "inherit the instance setting".

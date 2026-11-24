@@ -139,6 +139,10 @@ async def _command(q: Qauth, session: AsyncSession, args: argparse.Namespace) ->
     elif args.command == "send-outbox":
         sent, failed = await q.email.process(session, limit=args.limit)
         print(f"sent {sent} message(s), {failed} failed this pass")
+    elif args.command == "deliver-app-events":
+        delivered, failed = await q.app_events.deliver(session, limit=args.limit)
+        print(f"delivered {delivered} event(s) to apps, {failed} failed this pass")
+        return 1 if failed else 0
     elif args.command == "deliver-audit":
         total = 0
         while True:  # keep going until the sinks have caught up or one is failing
@@ -217,6 +221,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--yes", action="store_true", help="confirm --retire-old")
     p = sub.add_parser("send-outbox", help="send queued email (run it every minute or so)")
     p.add_argument("--limit", type=int, default=50)
+    p = sub.add_parser(
+        "deliver-app-events",
+        help="tell apps about new, disabled or deleted people (run it every minute or so)",
+    )
+    p.add_argument("--limit", type=int, default=200)
     p = sub.add_parser("deliver-audit", help="send new audit events to the configured sinks")
     p.add_argument("--batch", type=int, default=200)
     sub.add_parser(

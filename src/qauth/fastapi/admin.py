@@ -1023,6 +1023,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             public=c.secret_hash is None,
             enabled=c.enabled,
             backchannel_logout_uri=c.backchannel_logout_uri,
+            lifecycle_uri=c.lifecycle_uri,
             realm_id=c.realm_id,
             client_secret=secret,
         )
@@ -1042,6 +1043,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             scopes=body.scopes,
             public=body.public,
             backchannel_logout_uri=body.backchannel_logout_uri,
+            lifecycle_uri=body.lifecycle_uri,
             realm_id=body.realm_id,
             actor=actor_of(admin),
             ctx=ctx,
@@ -1062,6 +1064,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             redirect_uris=body.redirect_uris,
             enabled=body.enabled,
             rotate_secret=body.rotate_secret,
+            lifecycle_uri=body.lifecycle_uri,
             actor=actor_of(admin),
             ctx=ctx,
         )
