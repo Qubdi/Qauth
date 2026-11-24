@@ -149,6 +149,7 @@ class Sessions:
             not user.email_verified
             and (
                 cfg.require_verified_email
+                or (user.self_registered and user.realm_id != INSTANCE_REALM_ID)  # sign-up to a pool
                 or (user.self_registered and (await q.signup.settings(session))["require_verified"])
             )
             # if email stopped working the gate stays on (nobody could verify, so they wait for an

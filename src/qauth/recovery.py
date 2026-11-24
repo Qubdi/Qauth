@@ -119,7 +119,13 @@ class Recovery:
 
     async def send_verification(self, session: AsyncSession, user: User) -> bool:
         """Email a verification link. False when email is not set up or the address is verified."""
-        if user.email_verified or not await self.q.email.enabled(session):
+        # a pool's people are mailed the way their app chose (a group's apps share the choice)
+        project = (
+            None
+            if user.realm_id == INSTANCE_REALM_ID
+            else await self.q.realms.any_client(session, user.realm_id)
+        )
+        if user.email_verified or not await self.q.email.enabled(session, project=project):
             return False
         token = await self._new_token(
             session, user, VERIFY, timedelta(hours=self.q.config.verify_token_hours)
@@ -129,6 +135,7 @@ class Recovery:
             user.email,
             "Verify your email address",
             f"Open this link to verify your email address:\n\n{self.link('/verify-email', token)}",
+            project=project,
         )
         await session.commit()
         return True
@@ -167,6 +174,9 @@ class Recovery:
         if user is None:
             raise NotFound("user_not_found")
         user.email_verified = True
+        role = None
+        if user.realm_id != INSTANCE_REALM_ID:  # a person who signed up to a pool joins its apps
+            role = await self.q.signup.grant_pending_role(session, user)
         self.q.audit.write(
             session,
             Events.EMAIL_VERIFIED,
@@ -177,6 +187,7 @@ class Recovery:
             details={"by": "admin"},
         )
         await session.commit()
+        await self.q.signup.announce_role(user, role)
 
     # ---- forgotten password ----
 
