@@ -40,6 +40,7 @@ Server-only settings:
 | `QAUTH_UI` | `true` | Serve the web UI |
 | `QAUTH_UI_NAME` | `QAuth` | Name in the page title and header |
 | `QAUTH_UI_THEME` | none | Path to a CSS file that overrides the theme variables (`--accent`, `--bg`, ...) |
+| `QAUTH_METRICS_TOKEN` | none | At least 32 characters. When set, `GET /metrics` answers (Prometheus text) to this bearer token only; unset, there is no such page. Also accepts `QAUTH_METRICS_TOKEN_FILE` |
 | `QAUTH_PREFIX` | `/auth` | Where the API is mounted |
 | `QAUTH_LOG_LEVEL` | `info` | |
 
@@ -58,7 +59,8 @@ Theme it by overriding CSS variables in your own file (`QAUTH_UI_THEME`); the de
 - **Backups:** the Postgres database. Redis, if used, holds nothing that must survive.
 - **Upgrades:** run `qauth migrate` (for example `docker compose run --rm qauth qauth migrate`), then start the new image. `QAUTH_AUTO_MIGRATE` defaults to `false`; with `true` each instance migrates itself at start (fine for one instance, and replicas starting together take a database lock and wait for each other, but a migration should still run once, before the rollout).
 - **CLI:** the image contains the `qauth` command too (`docker compose exec qauth qauth create-admin --email ...`).
-- **Health and metrics:** `GET /auth/health` (public), `GET /auth/admin/metrics` (Prometheus, needs `qauth.audit.read`).
+- **Health and metrics:** `GET /auth/health` (public). For Prometheus set `QAUTH_METRICS_TOKEN` and scrape `GET /metrics` with `authorization: { credentials_file: ... }` (a bearer token); the same text is at `GET /auth/admin/metrics` for an administrator (`qauth.audit.read`). Gauges are read from the database at scrape time: accounts by status, active sessions, queued email, the audit log's size, failed sign-ins and lockouts in the last hour, the age of signing keys, log-delivery lag, the queue of changes waiting to be sent to apps (`qauth_app_events`, `qauth_app_events_oldest_pending_seconds`) and, for each pool of people (`pool="<slug>"`, QAuth's own is `qauth`), accounts, sign-ins in the last hour and the age of its signing key. Only counts: no name, address or id of a person is ever a label or a value. With more than 500 pools the per-pool series are left out.
+- **How long the audit log is kept:** `QAUTH_AUDIT_RETENTION_DAYS` (default 365) for QAuth's own log and for every pool that has not chosen. A group or an app with its own people can choose its own number, 30 days to 10 years, on its Activity page; the housekeeping job deletes each pool's rows by its own number (and `qauth purge-audit --days N` leaves such a pool's choice alone).
 
 ## Append-only audit table
 

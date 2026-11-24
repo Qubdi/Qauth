@@ -30,6 +30,7 @@ export const S = {
     last_sign_in_method: "That would leave nobody able to sign in. Keep at least one way to sign in.",
     no_sso_provider: "Add a single sign-on provider before turning off password sign-in.",
     sso_not_verified: "Sign in to this app once through one of its single sign-on providers first, so you know it works before passwords are turned off.",
+    invalid_retention: "Keep a log for between 30 and 3650 days.",
     invalid_lifecycle_uri: "That address is not allowed. Use an https address that is reachable from the internet.",
     password_login_disabled: "This app's people sign in with single sign-on only.",
     invalid_credentials: "That email and password do not match, or sign-in is temporarily locked. Try again in a moment.",

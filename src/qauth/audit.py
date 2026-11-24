@@ -82,6 +82,7 @@ class Events:
     SSO_TESTED = "sso.provider_tested"
     KEY_ROTATED = "key.rotated"
     KEY_RETIRED = "key.retired"
+    AUDIT_RETENTION = "audit.retention_changed"
     KEY_SCHEDULE = "key.schedule_changed"
     ADMIN_CHANGED = "user.admin_changed"
     EMAIL_VERIFIED = "email.verified"
@@ -410,15 +411,18 @@ class AuditWriter:
         return [r for r in rows if r.target_type != "session" or r.actor_id == uid]
 
     async def purge(self, session: AsyncSession, retention_days: int) -> int:
-        """Maintenance job: delete rows older than the retention period. It needs DELETE on the
-        table, so with a `maintenance_factory` it runs on that session instead of `session`."""
+        """Delete every row older than the retention period (the same for all pools; see
+        `AuditRetention.purge` for the per-pool housekeeping)."""
         cutoff = self._clock() - timedelta(days=retention_days)
+        return await self.purge_where(session, AuditLog.occurred_at < cutoff)
+
+    async def purge_where(self, session: AsyncSession, *where: Any) -> int:
+        """Delete the audit rows matching `where`. It needs DELETE on the table, so with a
+        `maintenance_factory` it runs on that session instead of `session`."""
         if self.maintenance_factory is not None:
             async with self.maintenance_factory() as maintenance:
-                return await delete_batched(
-                    maintenance, AuditLog, AuditLog.id, AuditLog.occurred_at < cutoff
-                )
-        return await delete_batched(session, AuditLog, AuditLog.id, AuditLog.occurred_at < cutoff)
+                return await delete_batched(maintenance, AuditLog, AuditLog.id, *where)
+        return await delete_batched(session, AuditLog, AuditLog.id, *where)
 
     async def anonymise(
         self, session: AsyncSession, user_id: uuid.UUID, pseudonym: str, identifier_hash: str

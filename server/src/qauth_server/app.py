@@ -3,12 +3,13 @@
 
 from __future__ import annotations
 
+import hmac
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.types import ASGIApp
 
@@ -34,6 +35,24 @@ def engine_options(settings: Settings) -> dict[str, Any]:
             connect_args={"timeout": settings.db_connect_timeout},  # asyncpg, seconds
         )
     return options
+
+
+def _install_metrics(app: FastAPI, q: Qauth, factory: Any, token: str) -> None:
+    """`GET /metrics` for Prometheus, answered only to the configured bearer token. Without a
+    token in the settings the page does not exist."""
+    expected = token.encode()
+
+    @app.get("/metrics", include_in_schema=False)
+    async def metrics(request: Request) -> Response:
+        header = request.headers.get("authorization", "")
+        given = header[7:].encode() if header[:7].lower() == "bearer " else b""
+        if not hmac.compare_digest(given, expected):
+            return Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})
+        async with factory() as session:
+            body = await q.ops.metrics(session)
+        return Response(
+            body, media_type="text/plain; version=0.0.4", headers={"Cache-Control": "no-store"}
+        )
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -87,6 +106,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.build_middleware_stack = build_with_headers  # type: ignore[method-assign]
     kit.install(app)
+    if settings.metrics_token:
+        _install_metrics(app, q, factory, settings.metrics_token)
     if settings.ui:
         from .ui import install_ui
 

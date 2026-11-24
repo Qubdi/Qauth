@@ -187,3 +187,33 @@ async def test_no_public_schema_and_errors_still_carry_security_headers(tmp_path
         assert (await c.get("/openapi.json")).status_code == 404
         crashed = await c.get("/boom")
     assert crashed.status_code == 500 and crashed.headers["x-frame-options"] == "DENY"
+
+
+async def test_the_metrics_page_exists_only_with_a_token_and_answers_only_to_it(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    base = {
+        "QAUTH_SECRET_KEY": "k" * 40,
+        "QAUTH_DATABASE_URL": f"sqlite+aiosqlite:///{tmp_path}/m.db",
+        "QAUTH_COOKIE_SECURE": "false",
+        "QAUTH_BACKGROUND": "false",
+        "QAUTH_AUTO_MIGRATE": "true",
+    }
+    token = "m" * 40
+    with_token = create_app(Settings.from_env({**base, "QAUTH_METRICS_TOKEN": token}))
+    async with (
+        with_token.router.lifespan_context(with_token),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=with_token), base_url="http://test") as c,
+    ):
+        assert (await c.get("/metrics")).status_code == 401
+        wrong = await c.get("/metrics", headers={"Authorization": "Bearer " + "x" * 40})
+        assert wrong.status_code == 401 and wrong.headers["www-authenticate"] == "Bearer"
+        ok = await c.get("/metrics", headers={"Authorization": f"Bearer {token}"})
+        assert ok.status_code == 200 and "qauth_up 1" in ok.text
+        assert ok.headers["content-type"].startswith("text/plain")
+    without = create_app(Settings.from_env({**base, "QAUTH_DATABASE_URL": f"sqlite+aiosqlite:///{tmp_path}/n.db"}))
+    async with (
+        without.router.lifespan_context(without),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=without), base_url="http://test") as c,
+    ):
+        assert "qauth_up" not in (await c.get("/metrics", headers={"Authorization": f"Bearer {token}"})).text
+    with pytest.raises(Exception, match="at least 32"):
+        Settings.from_env({**base, "QAUTH_METRICS_TOKEN": "short"})
