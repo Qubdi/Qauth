@@ -59,6 +59,7 @@ async def _run(args: argparse.Namespace) -> int:
         q = Qauth(
             QauthConfig(
                 secret_key=_env("QAUTH_SECRET_KEY"),
+                secret_key_previous=os.environ.get("QAUTH_SECRET_KEY_PREVIOUS") or None,
                 product=os.environ.get("QAUTH_PRODUCT", "cli"),
                 redis_url=os.environ.get("QAUTH_REDIS_URL") or None,
             )
@@ -193,6 +194,45 @@ async def _command(q: Qauth, session: AsyncSession, args: argparse.Namespace) ->
             f"removed {removed} audit row(s) older than {days} days "
             "(a group or app that chose its own retention keeps its own number)"
         )
+    elif args.command == "rotate-secret":
+        if q.config.secret_key_previous is None:
+            print(
+                "error: set QAUTH_SECRET_KEY to the new key and QAUTH_SECRET_KEY_PREVIOUS to the "
+                "key it replaces, then run this again (see docs/CONFIGURATION.md)",
+                file=sys.stderr,
+            )
+            return 1
+        if not args.check and not args.yes:
+            print(
+                "error: this re-encrypts every stored secret under QAUTH_SECRET_KEY in one go; "
+                "back up the database first, try --check, then add --yes",
+                file=sys.stderr,
+            )
+            return 1
+        try:
+            report = await q.secret_rotation.run(
+                session, dry_run=args.check, skip_unreadable=args.skip_unreadable
+            )
+        except AuthError as exc:
+            print(
+                f"error: {exc.code}: {exc.extra.get('unreadable', 0)} stored value(s) can be read with "
+                "neither key, so nothing was changed. Check the two keys (or use --skip-unreadable "
+                "to leave those values as they are)",
+                file=sys.stderr,
+            )
+            return 2
+        verb = "would be re-encrypted" if args.check else "re-encrypted"
+        for name, n in sorted(report.rotated.items()):
+            print(f"{n} {name} {verb}")
+        for name, n in sorted(report.current.items()):
+            print(f"{n} {name} already under the current key")
+        for name, n in sorted(report.unreadable.items()):
+            print(f"{n} {name} could not be read with either key (left as they are)")
+        print("not carried over (a keyed hash cannot be re-keyed):")
+        for line in report.not_carried_over:
+            print(f"  - {line}")
+        if not args.check:
+            print("now remove QAUTH_SECRET_KEY_PREVIOUS once the recovery codes in use are renewed")
     elif args.command == "recheck-domains":
         lost = await q.domains.recheck(session)
         print(f"{lost} email domain(s) stopped being verified")
@@ -244,6 +284,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("purge-audit", help="delete audit rows past retention")
     p.add_argument("--days", type=int, help="keep this many days (at least 1)")
     p.add_argument("--yes", action="store_true", help="confirm the deletion")
+    p = sub.add_parser(
+        "rotate-secret",
+        help="re-encrypt everything stored under QAUTH_SECRET_KEY_PREVIOUS under QAUTH_SECRET_KEY",
+    )
+    p.add_argument("--check", action="store_true", help="only count; change nothing")
+    p.add_argument("--yes", action="store_true", help="confirm the change")
+    p.add_argument("--skip-unreadable", action="store_true", help="leave values neither key opens")
     sub.add_parser(
         "recheck-domains",
         help="look again at verified email domains (the server does this by itself every hour)",

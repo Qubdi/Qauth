@@ -41,6 +41,7 @@ from .rbac import PermissionRegistry
 from .realms import RealmService
 from .recovery import Recovery
 from .reports import ReportService
+from .secret_rotation import SecretRotation
 from .sessions import Sessions
 from .signup import SignupService
 from .sinks import AuditSinks
@@ -117,10 +118,11 @@ class Qauth:
             require_symbol=config.password_require_symbol,
             block_common=config.password_block_common,
         )
-        self.box = SecretBox(config.secret_key)
-        self.keyed = KeyedHasher(config.secret_key)
+        self.box = SecretBox(config.secret_key, config.secret_key_previous)
+        self.keyed = KeyedHasher(config.secret_key, config.secret_key_previous)
         self.keys = KeyStore(self.box, config.issuer, self.clock)
         self.key_rotation = KeyRotation(self)
+        self.secret_rotation = SecretRotation(self)
         self.app_events = AppEvents(self)
         self.audit_retention = AuditRetention(self)
         self.audit = AuditWriter(config.product, self.keyed, self.clock)
