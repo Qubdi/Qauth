@@ -20,7 +20,7 @@ Legend: [ ] not started, [~] in progress, [x] done (with commit), [-] skipped (r
 - [x] 4. One app in a group can ask for more than the group
 
 ### So your own apps can use it (tested in QBase)
-- [~] 5. OIDC provider: refresh tokens, `offline_access`, logout, revocation; connect QBase (QAuth side done; QBase branch in progress)
+- [x] 5. OIDC provider: refresh tokens, `offline_access`, logout, revocation; connect QBase (QBase branch `integration/qauth`: sign-in through QAuth's REST API; live OIDC check against a real server)
 - [ ] 6. Mail links that point to the app
 - [ ] 7. Allowed origins per app (CORS)
 - [ ] 8. Guide for building your own sign-in screens
