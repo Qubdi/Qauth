@@ -23,6 +23,7 @@ from .errors import WeakPassword
 from .events import EventBus
 from .impersonation import Impersonation
 from .introspection import Introspection
+from .key_rotation import KeyRotation
 from .keys import KeyStore
 from .mfa import Mfa
 from .oidc_provider import OidcProvider
@@ -116,6 +117,7 @@ class Qauth:
         self.box = SecretBox(config.secret_key)
         self.keyed = KeyedHasher(config.secret_key)
         self.keys = KeyStore(self.box, config.issuer, self.clock)
+        self.key_rotation = KeyRotation(self)
         self.audit = AuditWriter(config.product, self.keyed, self.clock)
         self.email = EmailService(self)
         self.accounts = Accounts(self)

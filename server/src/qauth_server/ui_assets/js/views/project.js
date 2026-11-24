@@ -8,6 +8,7 @@ import { explain } from "../strings.js";
 import { action, confirmDialog, currentProject, loadProjects, navigate, state, withStepUp } from "../shell.js";
 import { projectAuthenticator } from "./account.js";
 import { projectView } from "./admin_project.js";
+import { keysCard } from "./admin_settings.js";
 import { bars, meter, table } from "./admin_reports.js";
 
 const PAGES = {
@@ -194,7 +195,7 @@ async function connection(body, box, p) {
     }) },
       field("rp-email", "Their email", { type: "email", required: true, autocomplete: "off" }),
       h("p", {}, h("button", { type: "submit", class: "danger" }, "Reset password"))));
-  mount(body, out, peopleCard, h("div", { class: "card" }, h("h2", {}, "How the application connects"),
+  mount(body, out, peopleCard, keysCard(`/admin/projects/${p.client_id}/keys`), h("div", { class: "card" }, h("h2", {}, "How the application connects"),
     h("div", { class: "table-wrap" }, h("table", {}, h("tbody", {},
       row("Client ID", h("span", { class: "mono" }, c.client_id)),
       row("Sign-in address", h("span", { class: "mono" }, `${location.origin}${prefix}/oidc/authorize`)),

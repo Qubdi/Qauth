@@ -7,7 +7,7 @@ Planned features, in the order I'd do them. They come from gaps seen while build
 ### 1. Audit view for each pool's own admins (small) — done
 Audit rows are tagged per pool now, but a pool admin only sees events about their app. Add a "pool activity" page (sign-ins, failures, lockouts, role changes) so they get what QAuth admins have for their own people.
 
-### 2. Key rotation in the UI, automatic and per pool (small to medium)
+### 2. Key rotation in the UI, automatic and per pool (small to medium) — done
 Rotation is a CLI command today (`qauth rotate-keys`). Add scheduled rotation (for example every 90 days) with a visible "last rotated" date, so a manual chore that is easy to forget goes away.
 
 ## Close the known gaps

@@ -11,7 +11,7 @@ from ..audit import CATEGORIES, Actor, Events, audit_to_csv
 from ..authz import Scope
 from ..config import RequestContext
 from ..errors import AuthError, Conflict, Forbidden, NotFound
-from ..models import AuditLog, Invitation, User
+from ..models import INSTANCE_REALM_ID, AuditLog, Invitation, User
 from ..principal import Principal
 from . import schemas as sc
 
@@ -884,6 +884,58 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             media_type="text/csv",
             headers={"Content-Disposition": 'attachment; filename="activity.csv"'},
         )
+
+    # --- signing keys: QAuth's own, and one pool's (an app's or a group's) ---
+
+    @router.get("/keys")
+    async def get_keys(_: SettingsReader, session: SessionDep) -> sc.KeysOut:
+        return sc.KeysOut(**await q.key_rotation.status(session, INSTANCE_REALM_ID))
+
+    @router.put("/keys/schedule", status_code=204)
+    async def put_keys_schedule(
+        body: sc.KeyScheduleIn, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+    ) -> Response:
+        await q.key_rotation.set_schedule(
+            session, INSTANCE_REALM_ID, body.rotate_every_days, actor=actor_of(admin), ctx=ctx
+        )
+        return Response(status_code=204)
+
+    @router.post("/keys/rotate", status_code=204)
+    async def rotate_keys(admin: SettingsWriter, session: SessionDep, ctx: CtxDep) -> Response:
+        await q.key_rotation.rotate(session, INSTANCE_REALM_ID, actor=actor_of(admin), ctx=ctx)
+        return Response(status_code=204)
+
+    @router.get("/projects/{client_id}/keys")
+    async def get_project_keys(
+        client_id: str, _: ProjectSettingsReader, session: SessionDep
+    ) -> sc.KeysOut:
+        realm = await q.realms.of_client(session, client_id)
+        assert realm is not None  # the guard has checked the app exists
+        return sc.KeysOut(**await q.key_rotation.status(session, realm))
+
+    @router.put("/projects/{client_id}/keys/schedule", status_code=204)
+    async def put_project_keys_schedule(
+        client_id: str,
+        body: sc.KeyScheduleIn,
+        admin: ProjectSettingsWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> Response:
+        realm = await q.realms.of_client(session, client_id)
+        assert realm is not None
+        await q.key_rotation.set_schedule(
+            session, realm, body.rotate_every_days, actor=actor_of(admin), ctx=ctx
+        )
+        return Response(status_code=204)
+
+    @router.post("/projects/{client_id}/keys/rotate", status_code=204)
+    async def rotate_project_keys(
+        client_id: str, admin: ProjectSettingsWriter, session: SessionDep, ctx: CtxDep
+    ) -> Response:
+        realm = await q.realms.of_client(session, client_id)
+        assert realm is not None
+        await q.key_rotation.rotate(session, realm, actor=actor_of(admin), ctx=ctx)
+        return Response(status_code=204)
 
     # --- audit webhook (settings permission, step-up for changes) ---
 
