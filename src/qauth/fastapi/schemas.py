@@ -90,6 +90,7 @@ class RegisterIn(Body):
     email: str = Field(max_length=320)
     password: str = Field(max_length=2048)
     display_name: str = Field(default="", max_length=200)
+    client_id: str | None = Field(default=None, max_length=64)  # open sign-up to this app's pool
 
 
 class UserOut(BaseModel):
@@ -755,6 +756,20 @@ class SignupSettingsOut(BaseModel):
 
 class SignupViewOut(SignupSettingsOut):
     roles: list[str]
+
+
+class PoolSignupIn(Body):
+    mode: str = Field(max_length=16)  # invite_only | open
+    role: str | None = Field(default=None, max_length=64)
+    domains: list[str] = Field(default_factory=list, max_length=100)
+
+
+class PoolSignupOut(BaseModel):
+    mode: str
+    role: str | None
+    domains: list[str]
+    roles: list[str]  # the roles a person who signs up may be given
+    email_ready: bool  # sign-up can only be opened when email works for this app
 
 
 class SsoTestOut(BaseModel):

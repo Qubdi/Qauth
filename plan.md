@@ -15,7 +15,7 @@ Rotation is a CLI command today (`qauth rotate-keys`). Add scheduled rotation (f
 ### 3. Single sign-on per group (large) — done
 Let a group or app connect its own identity provider, such as a company's Google or Entra login. This is the biggest gap for any customer-facing use, because today SSO works for QAuth's own people only.
 
-### 4. Optional self-sign-up per group (small to medium)
+### 4. Optional self-sign-up per group (small to medium) — done
 An opt-in "anyone with a company email domain can join" setting for one group. The mechanism already exists for QAuth's own pool.
 
 ## Worth having later

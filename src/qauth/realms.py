@@ -81,6 +81,17 @@ class RealmService:
             await session.execute(select(OidcClient.realm_id).where(OidcClient.client_id == client_id))
         ).scalar_one_or_none()
 
+    async def any_client(self, session: AsyncSession, realm_id: uuid.UUID) -> str | None:
+        """One app of a pool (the oldest), to look up what applies to the pool's mail."""
+        return (
+            await session.execute(
+                select(OidcClient.client_id)
+                .where(OidcClient.realm_id == realm_id)
+                .order_by(OidcClient.created_at, OidcClient.client_id)
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+
     async def for_sign_in(self, session: AsyncSession, client_id: str | None) -> uuid.UUID:
         """The pool a sign-in or password reset looks in: the instance's without an app, else that
         app's. An unknown app gets a pool nobody is in, so it answers like a wrong password."""

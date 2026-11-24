@@ -366,11 +366,16 @@ class AuthKit:
                 session, project.realm_id if project else INSTANCE_REALM_ID
             )
             email = await q.email.enabled(session, project=project.client_id if project else None)
+            signup = (
+                (await q.signup.pool_settings(session, project.realm_id))["mode"]
+                if project is not None and project.realm_id != INSTANCE_REALM_ID
+                else (await q.signup.settings(session))["mode"]
+            )
             rules = await q.realms.password_rules_of_client(
                 session, project.client_id if project else None
             )
             return sc.ConfigOut(
-                signup_mode=(await q.signup.settings(session))["mode"],
+                signup_mode=signup,
                 password_login=pw_on,
                 password_break_glass=not pw_on and project is not None,
                 mfa_required_for_admins=cfg.mfa_admins_required,
@@ -444,7 +449,20 @@ class AuthKit:
         async def register_open(
             body: sc.RegisterIn, session: AsyncSession, ctx: RequestContext
         ) -> sc.UserOut:
-            """Sign-up without an invitation: only when an administrator opened it."""
+            """Sign-up without an invitation: only when an administrator opened it. With a
+            `client_id` it is that app's pool that was opened (its own people, or its group)."""
+            if body.client_id is not None:
+                user = await q.signup.register_pool(
+                    session,
+                    client_id=body.client_id,
+                    email=body.email,
+                    password=body.password,
+                    display_name=body.display_name,
+                    ctx=ctx,
+                )
+                out = _user_out(user)
+                out.client_id = body.client_id
+                return out
             user = await q.signup.register(
                 session,
                 email=body.email,
