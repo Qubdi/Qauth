@@ -17,6 +17,12 @@ export interface AccessClaims {
   jti: string;
   /** Only during support impersonation: the administrator acting as this person. */
   imp?: string;
+  /**
+   * The pool of people (an app's own, or a group's) the person belongs to. Absent for QAuth's own
+   * people. Every pool signs with its own keys, so this always matches the key set it was
+   * verified with.
+   */
+  rlm?: string;
 }
 
 /** The subset of `fetch` this package needs, so any implementation can be injected. */

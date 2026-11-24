@@ -65,8 +65,15 @@ Status key: `[ ]` todo, `[~]` in progress, `[x]` done. Update this file with eve
 - [x] `QAUTH_PASSWORD_*` listed in `.env.example` (and the local `.env`)
 - [x] Saved override (`instance_settings` row `password_rules`) over the `.env` values: `RealmService.instance_rules/set_instance_rules/reset_instance_rules`; new pools copy it, existing pools keep theirs
 - [x] `GET/PUT/DELETE /admin/password-rules` (instance admin + step-up; reset to `.env`); settings page "Password rules"
-- [x] Tests (5 added in `tests/test_project_passwords.py`), docs, changelog; 725 pass on SQLite
+- [x] Tests (5 added in `tests/test_project_passwords.py`), docs, changelog; 722 pass on SQLite
 - [x] Postgres + Redis run: 1281 passed, 8 skipped
+
+## Step 6 - end-to-end tests, TypeScript client, docs  `[x]`
+
+- [x] Playwright suite moved to the pool model and extended: first administrator from the sign-in page, first administrator of an app by invitation, isolation, lost-password reset, groups and the move rule, QAuth's password rules; 22 pass (`bash test.sh e2e`)
+- [x] TypeScript client: `rlm` claim, `jwksUrlFor`, `realmId` option (47 tests pass), README
+- [x] UI: QAuth administrators no longer get People/Invitations/Activity/Reports/My two-step for an app (`same_pool`); readable messages for the new error codes
+- [x] Sample passwords in `examples/app.py` and `docs/SERVER.md` meet the new rules; `docs/SERVER.md` describes the first-run form
 
 ## Known gaps (not in this plan unless the owner asks)
 

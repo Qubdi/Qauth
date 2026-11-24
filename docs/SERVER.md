@@ -10,11 +10,11 @@ cp .env.example .env            # fill in POSTGRES_PASSWORD, QAUTH_SECRET_KEY, Q
 docker compose up --build       # add --profile redis for the optional Redis
 ```
 
-Open <http://localhost:8080>, create the first administrator (the setup token protects this step):
+Open <http://localhost:8080>. The sign-in page shows a **Set up** form while nobody has an account: enter the setup token (`QAUTH_SETUP_TOKEN`), your email and a password that meets the rules, and you are the first administrator. The same step from a terminal:
 
 ```bash
 curl -X POST localhost:8080/auth/bootstrap -H 'content-type: application/json' \
-  -d '{"email":"you@example.com","password":"a long passphrase","setup_token":"<your token>"}'
+  -d '{"email":"you@example.com","password":"A-long-passphrase-1!","setup_token":"<your token>"}'
 ```
 
 then sign in. Over HTTPS (production), leave `QAUTH_COOKIE_SECURE` at its default (`true`).
