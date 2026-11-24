@@ -377,6 +377,7 @@ class AuthKit:
             return sc.ConfigOut(
                 signup_mode=signup,
                 password_login=pw_on,
+                passkeys=q.passkeys.available(),
                 password_break_glass=not pw_on and project is not None,
                 mfa_required_for_admins=cfg.mfa_admins_required,
                 email=email,
@@ -507,6 +508,33 @@ class AuthKit:
                 session,
                 email=body.email,
                 password=body.password,
+                ctx=ctx,
+                realm_id=await q.realms.for_sign_in(session, body.client_id),
+            )
+            return kit._login_out(result, request, response)
+
+        @router.post("/passkey/options")
+        async def passkey_options(body: sc.PasskeyOptionsIn, session: SessionDep) -> sc.WebAuthnStateOut:
+            """Public. Options for `navigator.credentials.get()` that name nobody: the browser
+            shows the passkeys it holds for this site."""
+            options, state = await q.passkeys.login_options(
+                session, await q.realms.for_sign_in(session, body.client_id)
+            )
+            return sc.WebAuthnStateOut(options=options, state=state)
+
+        @router.post("/passkey/login")
+        async def passkey_login(
+            body: sc.PasskeyLoginIn,
+            request: Request,
+            response: Response,
+            session: SessionDep,
+            ctx: CtxDep,
+        ) -> sc.LoginOut | sc.MfaRequiredOut:
+            """Public. Sign in with a passkey: no password and no second step."""
+            result = await q.sessions.passkey_login(
+                session,
+                state=body.state,
+                credential=body.credential,
                 ctx=ctx,
                 realm_id=await q.realms.for_sign_in(session, body.client_id),
             )
@@ -1087,18 +1115,25 @@ class AuthKit:
         async def list_keys(principal: UserSession, session: SessionDep) -> list[sc.WebAuthnKeyOut]:
             return [
                 sc.WebAuthnKeyOut(
-                    id=k.id, name=k.name, created_at=k.created_at, last_used_at=k.last_used_at
+                    id=k.id,
+                    name=k.name,
+                    passkey=k.passkey,
+                    created_at=k.created_at,
+                    last_used_at=k.last_used_at,
                 )
                 for k in await q.passkeys.credentials(session, principal.user_id)
             ]
 
         @router.post("/webauthn/register-options")
         async def key_register_options(
-            principal: UserSession, session: SessionDep
+            principal: UserSession, session: SessionDep, passkey: bool = False
         ) -> sc.WebAuthnStateOut:
             """Needs a fresh step-up. The page passes `options` to `navigator.credentials.create()`
-            and sends the result back with `state`."""
-            options, state = await q.passkeys.registration_options(session, principal)
+            and sends the result back with `state`. `passkey=true` asks for a passkey, which can
+            sign the person in on its own."""
+            options, state = await q.passkeys.registration_options(
+                session, principal, passkey=passkey
+            )
             return sc.WebAuthnStateOut(options=options, state=state)
 
         @router.post("/webauthn/register", status_code=201)
@@ -1111,6 +1146,7 @@ class AuthKit:
                 state=body.state,
                 credential=body.credential,
                 name=body.name,
+                passkey=body.passkey,
                 ctx=ctx,
             )
             return sc.WebAuthnRegisterOut(id=done.id, recovery_codes=done.recovery_codes)

@@ -407,6 +407,10 @@ class WebAuthnCredential(Base):
     sign_count: Mapped[int] = mapped_column(BigInteger, default=0)
     name: Mapped[str] = mapped_column(String(120), default="")
     transports: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # made as a passkey: findable by the device without typing an email, and the person's presence
+    # and identity were verified when it was added. Only these can sign someone in by themselves;
+    # a plain security key stays a second factor.
+    passkey: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
     last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
 
