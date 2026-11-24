@@ -92,6 +92,9 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `unknown_project` | 422 | An invitation names an app that is not registered |
 | `not_a_member` | — | Given to an app as `access_denied` / `not_a_member` when a members-only project is opened by someone who was not added to it |
 | `invalid_report_period` | 422 | A report covers 1 to 90 days |
+| `domain_not_verified` | 409 | The DNS record proving an email domain was not found (yet) |
+| `dns_unavailable` | 503 | The DNS lookup could not be made; try again |
+| `invalid_domain` | 422 | Not a domain name |
 | `roles_are_not_kept_for_apps` | 422 | A role cannot be given at an app's scope: apps keep their own roles (use the administrator flag) |
 | `invalid_invitation_scope` | 422 | An invitation to an app carries no role; use `administrator`. `POST /auth/invitations` is for QAuth's own people |
 | `invalid_signup_settings` | 422 | The sign-up mode or domain list is not acceptable |

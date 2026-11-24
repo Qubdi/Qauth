@@ -30,7 +30,7 @@ async def pool_boss(idp, shop):  # type: ignore[no-untyped-def]
     inv = await idp.post(
         f"/auth/admin/projects/{shop.client_id}/first-admin",
         headers=bearer(root),
-        json={"email": "boss@shop.example.com", "role": "admin"},
+        json={"email": "boss@shop.example.com"},
     )
     await idp.post(
         "/auth/register",

@@ -15,7 +15,7 @@ Legend: [ ] not started, [~] in progress, [x] done (with commit), [-] skipped (r
 
 ### Before anyone else sees it
 - [x] 1. Remove roles for apps and groups (administrator flag, migration, changelog, docs)
-- [ ] 2. Domain ownership proof (DNS TXT)
+- [x] 2. Domain ownership proof (DNS TXT)
 - [ ] 3. Server secret rotation (`qauth rotate-secret`)
 - [ ] 4. One app in a group can ask for more than the group
 
@@ -38,3 +38,4 @@ Add one line per commit: item, commit hash, what changed, test result.
 | Item | Commit | Summary | Tests |
 |------|--------|---------|-------|
 | 1 | 91fc3d3 | Administrator flag replaces app/group roles; no roles claim/scope; migration 0010; UI, docs, changelog | pytest 755 passed; browser 23 passed |
+| 2 | 13249e4 | DNS TXT proof for pool email domains; verify endpoint, UI card, recheck job, migration 0011 | pytest 764 passed; browser 23 passed |

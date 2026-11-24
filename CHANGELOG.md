@@ -5,6 +5,9 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 
 ## [Unreleased]
 
+### Email domains must be proved
+- A company email domain listed for self sign-up or as a provider's allowed domains (`acme.com`) now counts only after its owner proves it with a DNS TXT record at `_qauth-challenge.<domain>` (value `qauth-verification=<token>`). QAuth shows each domain as verified or not verified, with the record to publish, under the app's Sign-in settings (`GET /auth/admin/projects/{client_id}/domains`, `POST …/domains/{domain}/verify`). Unverified domains are kept but do nothing; a list with no verified domain accepts nobody. Verified domains are re-checked (`domain_recheck_hours`, default 24; `qauth recheck-domains`), and the log says (`domain.unverified`) when one stops being verified. New settings `dns_servers` and `domain_recheck_hours`; new migration `0011_pool_domains`. After upgrading, verify the domains you already use: until then sign-up by domain refuses everyone and a provider's domain list accepts nobody. QAuth's own pool is not affected.
+
 ### BREAKING: no roles for apps and groups
 QAuth now only says who a person is. What a person may do inside an app (QBase, QDoc, …) is the app's own business: it keeps its own roles and permissions, keyed on the person's `sub`. QAuth's own roles (RBAC) remain only for the people who run QAuth itself.
 - Removed for apps and groups: the role choice when adding a person, on invitations, on first-administrator invitations and on self sign-up; the role column of the people page; the `roles` claim and the `roles` scope in ID tokens, userinfo and introspection for an app (a client that still asks for the `roles` scope is not refused: the scope is ignored); the `role.changed` event for apps; roles of any kind at an app's scope (`Rbac.assign` refuses `Scope("project", …)`); the "People by role" report of an app (now `administrators`, a count).

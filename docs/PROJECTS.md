@@ -113,3 +113,15 @@ QAuth's own roles (owner, admin, custom roles) are for the people who run QAuth 
 | `GET /auth/admin/projects/{client_id}/reports`, `/audit` | `qauth.audit.read` |
 
 When an app sends someone to set up or confirm its two-step, they land inside the project on **My two-step** (`/p/<client_id>/two-step`).
+
+
+## Domain ownership
+
+A group's or app's administrator can list company email domains (`acme.com`) for self sign-up and as the domains a single sign-on provider accepts. Nothing proves they own the domain, so a domain rule only counts for **verified** domains:
+
+1. Every listed domain is shown under the app's Sign-in settings as "not verified", with a TXT record to publish: name `_qauth-challenge.<domain>`, value `qauth-verification=<token>` (`GET /auth/admin/projects/{client_id}/domains`).
+2. Publish it and press "Check now" (`POST /auth/admin/projects/{client_id}/domains/{domain}/verify`, needs a fresh step-up). `409 domain_not_verified` means the record was not found yet; `503 dns_unavailable` means the lookup itself failed.
+3. A rule lists domains but accepts only the verified ones; unverified ones are kept and do nothing. A list with no verified domain accepts nobody (it never falls back to "anyone"). Leaving the list empty is the same as before: no domain restriction.
+4. Verified domains are looked at again every `domain_recheck_hours` (default 24; the server does this every hour, or run `qauth recheck-domains`). When the record is gone the domain becomes "not verified" and the pool's log gets `domain.unverified`. A lookup that fails changes nothing. Verifying writes `domain.verified`.
+
+Only the pool's own administrators see or verify domains (not QAuth's), because the domains decide who may join the pool. DNS is asked with the system's resolvers, or `dns_servers`. QAuth's own pool is not affected. New migration `0011_pool_domains`; domains already listed start as "not verified", so after upgrading, verify them or sign-up by domain stops working until you do.

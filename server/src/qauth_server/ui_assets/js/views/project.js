@@ -114,7 +114,7 @@ async function activity(body, box, p) {
   const cid = p.client_id;
   const rows = h("tbody", {});
   const more = h("p", {});
-  const CATEGORIES = [["", "Everything"], ["sign_ins", "Sign-ins"], ["lockouts", "Failures and lockouts"], ["people", "People and passwords"]];
+  const CATEGORIES = [["", "Everything"], ["sign_ins", "Sign-ins"], ["lockouts", "Failures and lockouts"], ["roles", "Administrators"], ["people", "People and passwords"]];
   let filters = "";
   async function load(before) {
     const page = await api(`/admin/projects/${cid}/audit?limit=50${filters}${before ? `&before_id=${before}` : ""}`);

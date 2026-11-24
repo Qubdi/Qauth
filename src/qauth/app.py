@@ -20,6 +20,7 @@ from .breach import BreachChecker, HibpChecker
 from .config import QauthConfig, RequestContext
 from .credentials import Credentials
 from .crypto import KeyedHasher, SecretBox
+from .domains import DomainService
 from .email import EmailService, Mailer
 from .errors import WeakPassword
 from .events import EventBus
@@ -145,6 +146,7 @@ class Qauth:
         self.realms = RealmService(self)
         self.project_mfa = ProjectMfaService(self)
         self.signup = SignupService(self)
+        self.domains = DomainService(self)
         self.reports = ReportService(self)
         for service in (
             self.accounts,
