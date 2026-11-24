@@ -172,3 +172,36 @@ async def test_admin_reset_link_endpoint(plain) -> None:  # type: ignore[no-unty
         await plain.post("/auth/reset-password", json={"token": token, "new_password": NEW})
     ).status_code == 204
     assert (await login(plain, "ann@example.com", NEW)).status_code == 200
+
+
+async def test_open_sign_up_role_waits_for_the_mailbox(web) -> None:  # type: ignore[no-untyped-def]
+    from qauth.models import RoleAssignment
+
+    async def roles() -> list[str]:
+        async with web.factory() as s:
+            return list((await s.execute(select(RoleAssignment.role))).scalars().all())
+
+    await bootstrap(web)
+    web.q.registry.set_role("viewer", ["qplan.issue.create"])
+    async with web.factory() as s:
+        await web.q.signup.update(s, mode="open", role="viewer")
+    made = await web.post(
+        "/auth/register", json={"email": "new@example.com", "password": PW, "display_name": "N"}
+    )
+    assert made.status_code == 201
+    assert "viewer" not in await roles()  # the address is not proven yet
+    link = await last_token(web, "new@example.com")
+    assert (await web.post("/auth/verify-email", json={"token": link})).status_code == 204
+    assert "viewer" in await roles()
+    assert (await web.post("/auth/verify-email", json={"token": link})).status_code == 400
+    assert (await roles()).count("viewer") == 1
+
+
+async def test_an_administrator_invitation_needs_a_step_up(web) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(web)
+    admin = await signed_in(web)
+    r = await web.post("/auth/invitations", headers=bearer(admin), json={"make_admin": True})
+    assert r.status_code == 403 and r.json()["error"]["code"] == "step_up_required"
+    await web.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
+    ok = await web.post("/auth/invitations", headers=bearer(admin), json={"make_admin": True})
+    assert ok.status_code == 201

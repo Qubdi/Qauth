@@ -32,6 +32,18 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 - `POST /auth/bootstrap` is refused (`setup_token_required`) when no `setup_token` is set, unless the new setting `allow_open_bootstrap` is on. `qauth create-admin` is unchanged. Existing deployments without a setup token must set one or create the admin with the CLI (SEC-055).
 - An invitation that was emailed is not returned to its creator (`token` is `null`); the link reaches only the mailbox (SEC-056).
 
+### Security (Medium audit findings, SEC-057 to SEC-067)
+- Open sign-up gives its role only after the address is proven: with email set up the role is added when the verification (or password-reset) link is used, not at registration. Without email nobody could verify, so it is still given at once (SEC-057).
+- A user manager without admin rights cannot reset the MFA, set a temporary password or create a reset link for anyone whose roles (at any scope) hold more than their own (SEC-058).
+- A role grant check made by an API token is held to the token's scopes too, so an admin's narrow token cannot hand out an owner or wildcard role (SEC-059).
+- Assigning or removing a role, and creating, editing or deleting a role, need a fresh step-up. API tokens can no longer change roles over HTTP (SEC-060).
+- An invitation with `make_admin` needs a fresh step-up, which also rules out API tokens (SEC-061).
+- Audit rows for actions taken while impersonating also name the administrator (`details.impersonator_id`) (SEC-062).
+- Erasing your own account writes its audit row with the pseudonym and no address or browser details (SEC-063).
+- Docs no longer promise an INSERT-and-SELECT-only audit role: erasure updates rows and retention deletes them. Running those two jobs under a separate role is described, not built in (SEC-064).
+- With Redis, one-time claims (codes, tickets, TOTP steps) are also written to Postgres, so flushing Redis cannot make a used one claimable again (SEC-065). Lockout checks look at both stores while the Postgres fallback is in use and for an hour after, and a process remembers the locks Redis reported to it (SEC-066).
+- Oversize audit details are cut value by value instead of replaced; the identifier hash and impersonator id always stay (SEC-067).
+
 ### Library 0.1.0 (first release)
 - Schema migration 0002: foreign keys from project links and invitation redemptions, extra indexes (audit log, sessions, grants), batched housekeeping deletes, password history pruning.
 - Invite-only registration with a protected first administrator, invitations, admin-created accounts.

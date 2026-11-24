@@ -36,9 +36,9 @@ export async function userDetail(body, box, id) {
     h("div", { class: "card" }, h("h2", {}, "Roles"),
       assignments.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Role"), h("th", {}, "Where"), actionsHead())),
         h("tbody", {}, assignments.map((a) => h("tr", {}, h("td", {}, a.role), h("td", {}, a.scope_type === "instance" ? "everywhere" : `${a.scope_type} ${a.scope_id}`),
-          h("td", {}, h("button", { type: "button", class: "danger", onclick: action(out, async () => { await api("/admin/roles/assignments", { method: "DELETE", body: a }); reload(); }) }, "Remove"))))))) : h("p", {}, "No roles."),
+          h("td", {}, h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api("/admin/roles/assignments", { method: "DELETE", body: a })); reload(); }) }, "Remove"))))))) : h("p", {}, "No roles."),
       h("form", { onsubmit: action(out, async () => {
-        await api("/admin/roles/assignments", { method: "POST", body: { user_id: id, role: v("ar-role"), scope_type: v("ar-type"), scope_id: v("ar-scope") } });
+        await withStepUp(() => api("/admin/roles/assignments", { method: "POST", body: { user_id: id, role: v("ar-role"), scope_type: v("ar-type"), scope_id: v("ar-scope") } }));
         reload();
       }) },
         h("div", { class: "row end" },

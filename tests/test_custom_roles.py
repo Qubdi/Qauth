@@ -182,6 +182,7 @@ async def test_role_admin_over_http(q, session_factory: Factory) -> None:  # typ
         await make_user(c, "plain@example.com", must_change_password=False)
         plain = await signed_in(c, "plain@example.com")
         assert (await c.get("/auth/admin/roles", headers=bearer(plain))).status_code == 403
+        await c.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
         made = await c.post(
             "/auth/admin/roles",
             headers=bearer(admin),

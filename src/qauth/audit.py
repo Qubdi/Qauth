@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Audit log: append-only rows written in the same transaction as the action they record."""
+"""Audit log: rows written in the same transaction as the action they record. Rows are only added by
+the code, apart from two jobs: account erasure anonymises a person's rows and `purge` deletes old
+ones, so the application's database role needs UPDATE and DELETE here (not enforced append-only)."""
 
 from __future__ import annotations
 
@@ -146,6 +148,14 @@ class Actor:
     type: str = "system"  # user | token | system
     id: str = ""
     email: str = ""
+    impersonator_id: str = ""  # an admin acting as this user: kept in the row's details
+
+    @classmethod
+    def of(cls, principal: Any) -> Actor:
+        """The person behind a request. While an administrator is impersonating, the row names
+        the user acted as and also the administrator."""
+        imp = getattr(principal, "impersonator_id", None)
+        return cls("user", str(principal.user_id), principal.email, str(imp) if imp else "")
 
 
 NO_ACTOR = Actor()
@@ -159,6 +169,20 @@ _SENSITIVE = re.compile(
 # values that are credentials whatever their key is called: a JWT, a bearer header
 _SENSITIVE_VALUE = re.compile(r"eyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*|bearer\s+\S{8,}", re.IGNORECASE)
 _MAX_DETAILS_CHARS = 4000
+_MAX_VALUE_CHARS = 300
+_MAX_LIST_ITEMS = 20
+_KEEP_KEYS = ("identifier_hash", "impersonator_id")  # evidence that survives any truncation
+
+
+def _shrink(value: Any) -> Any:
+    """Cut one oversize value down (long text, long lists, deep nesting) instead of the whole row."""
+    if isinstance(value, dict):
+        return {k: _shrink(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_shrink(v) for v in value[:_MAX_LIST_ITEMS]]
+    if isinstance(value, str) and len(value) > _MAX_VALUE_CHARS:
+        return value[:_MAX_VALUE_CHARS] + "…"
+    return value
 
 
 def redact(value: Any) -> Any:
@@ -201,10 +225,15 @@ class AuditWriter:
         """Add a row to `session`. The caller commits, so the row lives or dies with the action.
         `identifier` (for example a login email) is stored only as a keyed hash."""
         clean = redact(details or {})
+        if actor.impersonator_id:
+            clean["impersonator_id"] = actor.impersonator_id
         if identifier is not None:
             clean["identifier_hash"] = self._hasher.hash(identifier)
         if len(str(clean)) > _MAX_DETAILS_CHARS:
-            clean = {"truncated": True}
+            clean = _shrink(clean)
+            clean["truncated"] = True
+            if len(str(clean)) > _MAX_DETAILS_CHARS:  # still too big: keep only the evidence
+                clean = {k: clean[k] for k in _KEEP_KEYS if k in clean} | {"truncated": True}
         row = AuditLog(
             occurred_at=self._clock(),
             event=event[:64],
@@ -297,7 +326,8 @@ class AuditWriter:
         return [r for r in rows if r.target_type != "session" or r.actor_id == uid]
 
     async def purge(self, session: AsyncSession, retention_days: int) -> int:
-        """Maintenance job: delete rows older than the retention period. In production this runs
-        under a separate database role, because the application role may only INSERT and SELECT."""
+        """Maintenance job: delete rows older than the retention period. It needs DELETE on the
+        table. To keep the application's role INSERT and SELECT only, run this (and erasure, which
+        also UPDATEs rows) under a separate maintenance role."""
         cutoff = self._clock() - timedelta(days=retention_days)
         return await delete_batched(session, AuditLog, AuditLog.id, AuditLog.occurred_at < cutoff)
