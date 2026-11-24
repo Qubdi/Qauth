@@ -358,22 +358,19 @@ class AuthKit:
                 # there, so it could not open an app whose people live in another pool
                 providers = []
             email = await q.email.enabled(session, project=project.client_id if project else None)
+            rules = await q.realms.password_rules_of_client(
+                session, project.client_id if project else None
+            )
             return sc.ConfigOut(
                 signup_mode=(await q.signup.settings(session))["mode"],
                 password_login=await q.sso.password_login_enabled(session),
                 mfa_required_for_admins=cfg.mfa_admins_required,
                 email=email,
                 password_reset=email,
-                password_min_length=cfg.password_min_length,
+                password_min_length=rules.policy.min_length,
                 impersonation=cfg.impersonation_enabled,
                 oidc_provider=cfg.oidc_provider_enabled,
-                password_rules=sc.PasswordRulesOut(
-                    **(
-                        await q.realms.password_rules_of_client(
-                            session, project.client_id if project else None
-                        )
-                    ).as_dict()
-                ),
+                password_rules=sc.PasswordRulesOut(**rules.as_dict()),
                 setup=project is None and await q.accounts.bootstrap_open(session),
                 setup_token_required=cfg.setup_token is not None,
                 project=project_name,

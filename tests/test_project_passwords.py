@@ -195,3 +195,79 @@ async def test_rules_over_http_for_the_sign_in_page_and_the_pools_own_admin(make
         assert r.status_code == 200 and r.json()["password"]["min_length"] == 10
         again = (await c.get("/auth/config", params={"client_id": shop.client_id})).json()
         assert again["password_rules"]["capital"] is False
+
+
+# ---- QAuth's own rules: the server settings, changeable from the settings page ----
+
+
+async def test_qauth_rules_come_from_the_settings_until_saved_and_can_be_reset(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    q = make_qauth(**ON, password_min_length=14, password_history=2)
+    async with session_factory() as s:
+        assert (await q.realms.instance_rules(s)).as_dict() == rules(min_length=14, history=2)
+        assert not await q.realms.instance_rules_customised(s)
+        saved = await q.realms.set_instance_rules(s, rules(min_length=9, symbol=False, max_age_days=60))
+        got = saved.as_dict()
+        assert got["min_length"] == 9 and got["symbol"] is False and got["max_age_days"] == 60
+        assert await q.realms.instance_rules_customised(s)
+        assert (await q.realms.password_rules(s)).policy.min_length == 9  # QAuth's own people
+        back = await q.realms.reset_instance_rules(s)
+        assert back.as_dict() == rules(min_length=14, history=2)
+        assert (await q.realms.instance_rules(s)).policy.min_length == 14
+
+
+async def test_new_pools_copy_the_saved_rules_and_existing_ones_keep_theirs(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    q = make_qauth(**ON)
+    async with session_factory() as s:
+        before = await app(q, s, "Before")
+        await q.realms.set_instance_rules(s, rules(min_length=10, capital=False))
+        after = await app(q, s, "After")
+        group = await q.realms.create_group(s, "Suite")
+        assert (await q.realms.password_rules(s, after.realm_id)).policy.min_length == 10
+        assert (await q.realms.password_rules(s, group.id)).policy.require_capital is False
+        assert (await q.realms.password_rules(s, before.realm_id)).policy.min_length == 12
+
+
+async def test_the_first_admin_must_meet_the_saved_rules(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    q = make_qauth(allow_open_bootstrap=True)
+    async with session_factory() as s:
+        await q.realms.set_instance_rules(s, rules(min_length=30))
+        with pytest.raises(WeakPassword) as err:
+            await q.accounts.bootstrap(s, email="root@example.com", password=PW)
+        assert err.value.rules == ["min_length"]
+        await q.accounts.bootstrap(s, email="root@example.com", password="Correct-horse-battery-staple-horse-9")
+
+
+async def test_qauth_rules_are_refused_out_of_range(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    q = make_qauth(**ON)
+    async with session_factory() as s:
+        for bad in (rules(min_length=3), rules(history=99), rules(max_age_days=0)):
+            with pytest.raises(AuthError):
+                await q.realms.set_instance_rules(s, bad)
+        assert not await q.realms.instance_rules_customised(s)
+
+
+async def test_qauth_rules_over_http_need_an_instance_admin_and_a_step_up(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    from http_helpers import bootstrap
+
+    q = make_qauth(**ON)
+    web, _ = build(q, session_factory)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=web), base_url="http://test") as c:
+        c.factory, c.q = session_factory, q  # type: ignore[attr-defined]
+        await bootstrap(c)
+        await make_user(c, "plain@example.com", must_change_password=False)
+        root, plain = await signed_in(c), await signed_in(c, "plain@example.com")
+        assert (await c.get("/auth/admin/password-rules", headers=bearer(plain))).status_code == 403
+        got = (await c.get("/auth/admin/password-rules", headers=bearer(root))).json()
+        assert got["customised"] is False and got["rules"]["min_length"] == 12
+        denied = await c.put("/auth/admin/password-rules", headers=bearer(root), json=rules(min_length=10))
+        assert denied.status_code == 403 and denied.json()["error"]["code"] == "step_up_required"
+        await c.post("/auth/step-up", headers=bearer(root), json={"password": PW})
+        ok = await c.put("/auth/admin/password-rules", headers=bearer(root), json=rules(min_length=10, symbol=False))
+        assert ok.status_code == 200 and ok.json()["customised"] and ok.json()["rules"]["symbol"] is False
+        assert ok.json()["defaults"]["symbol"] is True  # what .env says is still shown
+        assert (await c.get("/auth/config")).json()["password_rules"]["min_length"] == 10
+        bad = await c.put("/auth/admin/password-rules", headers=bearer(root), json=rules(min_length=2))
+        assert bad.status_code == 422
+        reset = await c.delete("/auth/admin/password-rules", headers=bearer(root))
+        assert reset.status_code == 200 and reset.json()["customised"] is False
+        assert (await c.get("/auth/config")).json()["password_rules"]["min_length"] == 12

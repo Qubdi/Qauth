@@ -531,6 +531,12 @@ class OidcClientOut(BaseModel):
     client_secret: str | None = None  # shown once, when created or rotated
 
 
+class InstancePasswordRulesOut(BaseModel):
+    rules: PasswordRulesOut  # what applies to QAuth's own people now
+    defaults: PasswordRulesOut  # the server settings (`.env`)
+    customised: bool  # true when saved here, so the server settings are not in use
+
+
 class RealmAppOut(BaseModel):
     client_id: str
     name: str

@@ -155,7 +155,7 @@ class ProjectService:
             "email": policy["email"],
             "realm": await self.q.realms.describe(session, client.realm_id),
             "password": (await self.q.realms.password_rules(session, client.realm_id)).as_dict(),
-            "password_instance": self.q.realms.instance_rules().as_dict(),
+            "password_instance": (await self.q.realms.instance_rules(session)).as_dict(),
             "email_settings": await self.q.email.public_settings(session, project_key(client_id)),
         }
 

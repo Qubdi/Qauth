@@ -134,7 +134,7 @@ class OidcProvider:
             await ensure_public_host(host, allow_private=self.q.config.allow_private_webhooks)
         secret = None if public else new_opaque_token(32)
         if realm_id is None:
-            realm = self.q.realms.new_standalone(session, name)
+            realm = await self.q.realms.new_standalone(session, name)
             await session.flush()  # the pool row must exist before the app that points at it
         else:
             realm = await self.q.realms.get(session, realm_id)

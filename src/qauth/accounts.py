@@ -122,7 +122,8 @@ class Accounts:
             await session.commit()
             raise Forbidden("setup_token_invalid")
         email = normalize_email(email)
-        await self.q.check_password(password, email)
+        rules = await self.q.realms.password_rules(session)
+        await self.q.check_password(password, email, policy=rules.policy)
         if (await session.execute(select(func.count()).select_from(User).where(User.realm_id == INSTANCE_REALM_ID))).scalar_one() > 0:
             raise Forbidden("signup_disabled")
         try:

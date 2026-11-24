@@ -222,7 +222,8 @@ class Credentials:
         if user.password_hash is None:  # an SSO-only account must not quietly gain password login
             await session.rollback()
             raise Conflict("no_password_account")
-        password = new_password or generate_password(max(16, q.config.password_min_length))
+        rules = await q.realms.password_rules(session, user.realm_id)
+        password = new_password or generate_password(max(16, rules.policy.min_length))
         await self.apply_password(session, user, password, temporary=True)
         revoked = await q.sessions.revoke_user_sessions(
             session, user.id, "password_reset", ctx=ctx, actor=actor, commit=False

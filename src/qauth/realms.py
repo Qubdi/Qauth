@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError, Conflict, NotFound
-from .models import INSTANCE_REALM_ID, OidcClient, Realm, User
+from .models import INSTANCE_REALM_ID, InstanceSetting, OidcClient, Realm, User
 from .passwords import PasswordPolicy
 
 if TYPE_CHECKING:
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
 GROUP = "group"
 STANDALONE = "standalone"
+INSTANCE_RULES_KEY = "password_rules"
 
 MIN_LENGTH_RANGE = (8, 200)
 MAX_AGE_RANGE = (1, 3650)
@@ -130,16 +131,22 @@ class RealmService:
 
     # ---- password rules ----
 
-    def instance_rules(self) -> PasswordRules:
-        """QAuth's own rules (the settings), which every new pool starts from."""
+    def env_rules(self) -> PasswordRules:
+        """QAuth's rules as the server settings (`.env`) give them: the defaults."""
         cfg = self.q.config
         return PasswordRules(
             policy=self.q.policy, max_age_days=cfg.password_max_age_days, history=cfg.password_history
         )
 
-    def _rules_from(self, raw: dict[str, Any] | None) -> PasswordRules:
-        """A pool's stored rules over the instance's: a missing or invalid key falls back."""
-        base = self.instance_rules()
+    async def instance_rules(self, session: AsyncSession) -> PasswordRules:
+        """QAuth's own rules, which every new pool starts from: what an administrator saved on the
+        settings page, else the server settings."""
+        row = await session.get(InstanceSetting, INSTANCE_RULES_KEY)
+        return self._rules_over(self.env_rules(), row.value if row is not None else None)
+
+    @staticmethod
+    def _rules_over(base: PasswordRules, raw: dict[str, Any] | None) -> PasswordRules:
+        """Stored rules over `base`: a missing or invalid key falls back to it."""
         r = raw or {}
         p = base.policy
         policy = replace(
@@ -160,10 +167,11 @@ class RealmService:
         self, session: AsyncSession, realm_id: uuid.UUID = INSTANCE_REALM_ID
     ) -> PasswordRules:
         """The rules for the people of one pool: QAuth's own for its pool, else the pool's."""
+        instance = await self.instance_rules(session)
         if realm_id == INSTANCE_REALM_ID:
-            return self.instance_rules()
+            return instance
         realm = await session.get(Realm, realm_id)
-        return self._rules_from(realm.password_rules if realm else None)
+        return self._rules_over(instance, realm.password_rules if realm else None)
 
     async def password_rules_of_client(
         self, session: AsyncSession, client_id: str | None
@@ -171,18 +179,9 @@ class RealmService:
         realm_id = await self.of_client(session, client_id) if client_id else None
         return await self.password_rules(session, realm_id or INSTANCE_REALM_ID)
 
-    async def set_password_rules(
-        self,
-        session: AsyncSession,
-        realm_id: uuid.UUID,
-        rules: dict[str, Any],
-        *,
-        actor: Actor = NO_ACTOR,
-        ctx: RequestContext = NO_CONTEXT,
-    ) -> PasswordRules:
-        """Replace a pool's whole rule set. Any rule may be looser or stricter than the instance's.
-        A value out of range is refused, never quietly dropped."""
-        realm = await self.get(session, realm_id)
+    @staticmethod
+    def _clean_rules(rules: dict[str, Any]) -> dict[str, Any]:
+        """A whole rule set, checked. A value out of range is refused, never quietly dropped."""
         if not _in_range(rules.get("min_length"), *MIN_LENGTH_RANGE):
             raise AuthError("invalid_password_rules", status=422, reason="min_length")
         for key in ("capital", "number", "symbol", "common"):
@@ -193,7 +192,7 @@ class RealmService:
             raise AuthError("invalid_password_rules", status=422, reason="max_age_days")
         if not _in_range(rules.get("history", 0), 0, HISTORY_MAX):
             raise AuthError("invalid_password_rules", status=422, reason="history")
-        clean = {
+        return {
             "min_length": rules["min_length"],
             "capital": rules["capital"],
             "number": rules["number"],
@@ -202,21 +201,78 @@ class RealmService:
             "max_age_days": age,
             "history": rules.get("history", 0),
         }
+
+    async def set_password_rules(
+        self,
+        session: AsyncSession,
+        realm_id: uuid.UUID,
+        rules: dict[str, Any],
+        *,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> PasswordRules:
+        """Replace a pool's whole rule set. Any rule may be looser or stricter than the instance's."""
+        realm = await self.get(session, realm_id)
+        clean = self._clean_rules(rules)
         realm.password_rules = clean  # a new dict, so the JSON column notices the change
         self.q.audit.write(
             session, Events.REALM_CHANGED, actor=actor, ctx=ctx, target_type="realm",
             target_id=str(realm.id), details={"action": "password_rules", **clean},
         )
         await session.commit()
-        return self._rules_from(clean)
+        return self._rules_over(await self.instance_rules(session), clean)
+
+    async def set_instance_rules(
+        self,
+        session: AsyncSession,
+        rules: dict[str, Any],
+        *,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> PasswordRules:
+        """QAuth's own password rules, set from the settings page. They replace the server settings
+        until reset. New pools copy them; pools that exist keep what they have."""
+        clean = self._clean_rules(rules)
+        row = await session.get(InstanceSetting, INSTANCE_RULES_KEY)
+        if row is None:
+            session.add(InstanceSetting(key=INSTANCE_RULES_KEY, value=clean))
+        else:
+            row.value = clean
+        self.q.audit.write(
+            session, Events.REALM_CHANGED, actor=actor, ctx=ctx, target_type="instance",
+            details={"action": "instance_password_rules", **clean},
+        )
+        await session.commit()
+        return await self.instance_rules(session)
+
+    async def reset_instance_rules(
+        self,
+        session: AsyncSession,
+        *,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> PasswordRules:
+        """Back to the server settings (`.env`)."""
+        row = await session.get(InstanceSetting, INSTANCE_RULES_KEY)
+        if row is not None:
+            await session.delete(row)
+        self.q.audit.write(
+            session, Events.REALM_CHANGED, actor=actor, ctx=ctx, target_type="instance",
+            details={"action": "instance_password_rules_reset"},
+        )
+        await session.commit()
+        return self.env_rules()
+
+    async def instance_rules_customised(self, session: AsyncSession) -> bool:
+        return await session.get(InstanceSetting, INSTANCE_RULES_KEY) is not None
 
     # ---- creating ----
 
-    def new_standalone(self, session: AsyncSession, name: str) -> Realm:
+    async def new_standalone(self, session: AsyncSession, name: str) -> Realm:
         """The own pool of a new app. Not committed: it goes in with the app."""
         realm = Realm(
             id=uuid.uuid4(), slug=_slug(name), name=name.strip()[:120], kind=STANDALONE,
-            created_at=self.q.clock(), password_rules=self.instance_rules().as_dict(),
+            created_at=self.q.clock(), password_rules=(await self.instance_rules(session)).as_dict(),
         )
         session.add(realm)
         return realm
@@ -233,7 +289,7 @@ class RealmService:
             raise AuthError("invalid_realm", status=422)
         realm = Realm(
             id=uuid.uuid4(), slug=_slug(name), name=name.strip()[:120], kind=GROUP,
-            created_at=self.q.clock(), password_rules=self.instance_rules().as_dict(),
+            created_at=self.q.clock(), password_rules=(await self.instance_rules(session)).as_dict(),
         )
         session.add(realm)
         self.q.audit.write(
@@ -280,7 +336,7 @@ class RealmService:
             raise Conflict("realm_has_users")
         old = await self.get(session, client.realm_id)
         if realm_id is None:
-            target = self.new_standalone(session, client.name)
+            target = await self.new_standalone(session, client.name)
             await session.flush()
         else:
             target = await self.get(session, realm_id)

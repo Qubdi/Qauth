@@ -5,6 +5,9 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 
 ## [Unreleased]
 
+### QAuth's own password rules from the settings page
+- The `QAUTH_PASSWORD_*` settings are listed in `.env.example`, and an instance administrator can change QAuth's own password rules under Admin → Settings → Password rules (`GET`/`PUT`/`DELETE /auth/admin/password-rules`). What is saved replaces the `.env` values until reset. New apps and groups start from a copy; existing ones keep theirs.
+
 ### User pools: groups and standalone apps
 - People now live in **pools**. QAuth's own administrators are one pool; apps in a **group** share a pool (one sign-in, the same people); a **standalone** app (the default) has a pool of its own. Email is unique per pool, so the same address in two pools is two accounts; nobody from one pool can sign in to, be added to or be read from another. Breaking: an app's people can no longer be QAuth accounts; `POST /auth/login` and `/auth/forgot-password` take `client_id` to pick the pool; `create_client` takes `realm_id`; new migration `0004_realms`.
 - QAuth's administrators can set an app up but cannot read its people (`pool_private`); they can invite its first administrator and reset a lost password (audited). Moving an app between pools needs an empty pool. See `docs/PROJECTS.md` and `plan.md`.
