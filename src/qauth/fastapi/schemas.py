@@ -69,6 +69,7 @@ class ConfigOut(BaseModel):
     password_min_length: int = 12  # for the "at least N characters" hint
     impersonation: bool = False
     oidc_provider: bool = False
+    password_rules: PasswordRulesOut | None = None  # for the hint; the app's, with ?client_id=
     setup: bool = False  # no administrator yet: the sign-in page offers to create the first one
     setup_token_required: bool = False  # ...and asks for the setup token while this is true
     project: str | None = None  # the app named by ?client_id=, if any
@@ -519,6 +520,29 @@ class SsoChoiceIn(Body):
     providers: list[str] = Field(default_factory=list, max_length=50)
 
 
+class PasswordChoiceIn(Body):
+    """One project's password demands. null or false means no opinion; the instance rules always
+    apply and a project can only add to them."""
+
+    min_length: int | None = Field(default=None, ge=8, le=200)
+    capital: bool = False
+    number: bool = False
+    symbol: bool = False
+    common: bool = False
+    max_age_days: int | None = Field(default=None, ge=1, le=3650)
+    history: int = Field(default=0, ge=0, le=24)
+
+
+class PasswordRulesOut(BaseModel):
+    min_length: int
+    capital: bool
+    number: bool
+    symbol: bool
+    common: bool
+    max_age_days: int | None = None
+    history: int = 0
+
+
 class ProjectInvitationIn(Body):
     email: str | None = Field(default=None, max_length=320)
     role: str | None = Field(default=None, max_length=64)
@@ -537,6 +561,7 @@ class ProjectPolicyIn(Body):
     mfa: str | None = Field(default=None, pattern="^(inherit|required|off)$")
     sso: SsoChoiceIn | None = None
     email: str | None = Field(default=None, pattern="^(inherit|own|off)$")
+    password: PasswordChoiceIn | None = None
 
 
 class SignupIO(Body):
@@ -718,6 +743,9 @@ class ProjectViewOut(BaseModel):
     sso: ProjectSsoOut
     sso_effective: list[str]
     email: str
+    password: PasswordChoiceIn  # what this project asks for
+    password_instance: PasswordRulesOut  # what the instance asks for anyway
+    password_effective: PasswordRulesOut  # both together, for this project alone
     email_settings: SmtpSettingsOut
 
 

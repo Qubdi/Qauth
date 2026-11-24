@@ -99,6 +99,11 @@ class QauthConfig:
     max_sessions: int | None = None  # None = unlimited
 
     password_min_length: int = 12
+    # What a password must contain. A project can switch more of these on for itself, never off.
+    password_require_capital: bool = True
+    password_require_number: bool = True
+    password_require_symbol: bool = True
+    password_block_common: bool = True  # refuse the passwords on the shipped common list
 
     login_attempts: int = 10  # per account+address inside `login_window`
     login_window: int = 300

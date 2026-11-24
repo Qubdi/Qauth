@@ -5,6 +5,11 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 
 ## [Unreleased]
 
+### Password rules like QBase, and per project
+- Passwords need a capital letter, a number and a symbol (rule ids `uppercase`, `number`, `symbol`), and the default minimum length is 12 (was 10). Breaking: existing integrations that set passwords below these rules now get `weak_password`. Switches: `password_require_capital`, `password_require_number`, `password_require_symbol`, `password_block_common`. Generated temporary passwords meet the rules.
+- A project can add to these rules for its people (minimum length, the four switches, maximum age, history), in the admin UI or `PATCH /auth/admin/projects/{client_id}` with `password`. The strictest of the instance and a person's projects applies. `GET /auth/config` returns `password_rules` (for `?client_id=`, that project's).
+- First run: the sign-in page offers to create the first administrator (`setup` and `setup_token_required` in `GET /auth/config`).
+
 ### High audit findings (SEC-001, SEC-054)
 - SSO no longer links a login to an existing account by email when that account joined through open sign-up and has not verified its address (SEC-001), or when the account is an administrator (SEC-054). Breaking for admins who relied on email linking: new `POST /auth/sso/{slug}/link` (library `sso.begin_link`) attaches a provider to the signed-in account after a fresh step-up and a fresh sign-in at the provider; or sign in with an invitation.
 - Adding, changing, deleting or testing an identity provider, and switching password sign-in off, now need an instance admin (not just `qauth.settings.manage`), plus a fresh step-up (SEC-054). New error `instance_admin_required` (403).

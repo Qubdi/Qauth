@@ -37,18 +37,20 @@ class Credentials:
     ) -> None:
         """Set a new password: rules, history, timestamp. No commit. Used by every path that
         sets a password (change, reset, admin reset) so they all obey the same policy."""
-        q, cfg = self.q, self.q.config
-        await q.check_password(new_password, user.email)
+        q = self.q
+        rules = await q.projects.password_rules(session, user_id=user.id)  # instance + projects
+        history = rules.history
+        await q.check_password(new_password, user.email, policy=rules.policy)
         if user.password_hash and await asyncio.to_thread(q.hasher.verify, user.password_hash, new_password):
             raise AuthError("password_unchanged", status=422)
-        if cfg.password_history > 0:
+        if history > 0:
             recent = (
                 (
                     await session.execute(
                         select(PasswordHistory.password_hash)
                         .where(PasswordHistory.user_id == user.id)
                         .order_by(PasswordHistory.created_at.desc())
-                        .limit(cfg.password_history)
+                        .limit(history)
                     )
                 )
                 .scalars()
@@ -56,12 +58,12 @@ class Credentials:
             )
             if any([await asyncio.to_thread(q.hasher.verify, old, new_password) for old in recent]):
                 raise WeakPassword(["recently_used"])
-            # keep only the newest `password_history` hashes, counting the one added below
+            # keep only the newest `history` hashes, counting the one added below
             stale = (
                 select(PasswordHistory.id)
                 .where(PasswordHistory.user_id == user.id)
                 .order_by(PasswordHistory.created_at.desc(), PasswordHistory.id.desc())
-                .offset(cfg.password_history - 1)
+                .offset(history - 1)
             )
             await session.execute(
                 delete(PasswordHistory).where(

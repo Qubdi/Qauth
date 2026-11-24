@@ -23,6 +23,7 @@ administrator changes it. Nothing here touches the administration console of qau
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete, func, select
@@ -41,6 +42,7 @@ from .models import (
     RoleAssignment,
     User,
 )
+from .passwords import PasswordPolicy
 from .principal import Principal
 
 if TYPE_CHECKING:
@@ -50,6 +52,51 @@ MFA_CHOICES = ("inherit", "required", "off")
 SSO_CHOICES = ("inherit", "selected", "none")
 EMAIL_CHOICES = ("inherit", "own", "off")
 ACCESS_CHOICES = ("members", "everyone")
+PASSWORD_MIN_LENGTH_RANGE = (8, 200)
+PASSWORD_MAX_AGE_RANGE = (1, 3650)
+PASSWORD_HISTORY_MAX = 24
+
+
+@dataclass(frozen=True)
+class PasswordRules:
+    """What applies to one person's password: the instance rules with every project's demands
+    added (the strictest wins), plus how long it may live and how many old ones are refused."""
+
+    policy: PasswordPolicy
+    max_age_days: int | None
+    history: int
+
+    def as_dict(self) -> dict[str, Any]:
+        p = self.policy
+        return {
+            "min_length": p.min_length,
+            "capital": p.require_capital,
+            "number": p.require_number,
+            "symbol": p.require_symbol,
+            "common": p.block_common,
+            "max_age_days": self.max_age_days,
+            "history": self.history,
+        }
+
+
+def _password_choice(raw: Any) -> dict[str, Any]:
+    """One project's password choices. Missing, off or zero means it has no opinion."""
+    p = raw if isinstance(raw, dict) else {}
+
+    def number(key: str, low: int, high: int) -> int | None:
+        value = p.get(key)
+        ok = isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+        return value if ok else None
+
+    return {
+        "min_length": number("min_length", *PASSWORD_MIN_LENGTH_RANGE),
+        "capital": p.get("capital") is True,
+        "number": p.get("number") is True,
+        "symbol": p.get("symbol") is True,
+        "common": p.get("common") is True,
+        "max_age_days": number("max_age_days", *PASSWORD_MAX_AGE_RANGE),
+        "history": number("history", 1, PASSWORD_HISTORY_MAX) or 0,
+    }
 DEFAULTS_KEY = "app_defaults"
 
 
@@ -113,7 +160,74 @@ class ProjectService:
                 "providers": [str(x) for x in sso.get("providers", [])],
             },
             "email": p.get("email") if p.get("email") in EMAIL_CHOICES else "inherit",
+            "password": _password_choice(p.get("password")),
         }
+
+    def _with_choice(self, ask: dict[str, Any]) -> dict[str, Any]:
+        """The instance rules with one project's choices added (what that project alone asks for)."""
+        cfg = self.q.config
+        max_age = cfg.password_max_age_days
+        if ask["max_age_days"] is not None:
+            max_age = ask["max_age_days"] if max_age is None else min(max_age, ask["max_age_days"])
+        return PasswordRules(
+            policy=self.q.policy.tightened(
+                min_length=ask["min_length"],
+                capital=ask["capital"],
+                number=ask["number"],
+                symbol=ask["symbol"],
+                common=ask["common"],
+            ),
+            max_age_days=max_age,
+            history=max(cfg.password_history, ask["history"]),
+        ).as_dict()
+
+    async def password_rules(
+        self,
+        session: AsyncSession,
+        *,
+        user_id: uuid.UUID | None = None,
+        client_id: str | None = None,
+    ) -> PasswordRules:
+        """The rules for a password: the instance's plus the demands of every enabled project the
+        person belongs to, of every project that lets everyone in, and of `client_id` (the project
+        a sign-up or an invitation is for). A project can only tighten them, so the strictest wins."""
+        cfg = self.q.config
+        policy = self.q.policy
+        max_age, history = cfg.password_max_age_days, cfg.password_history
+        mine: set[str] = set()
+        if user_id is not None:
+            mine = set(
+                (
+                    await session.execute(
+                        select(ProjectMember.client_id).where(ProjectMember.user_id == user_id)
+                    )
+                ).scalars()
+            )
+        clients = (
+            (await session.execute(select(OidcClient).where(OidcClient.enabled.is_(True))))
+            .scalars()
+            .all()
+        )
+        for client in clients:
+            normal = self.normalized(client.policy)
+            if not (
+                client.client_id in mine
+                or client.client_id == client_id
+                or normal["access"] == "everyone"
+            ):
+                continue
+            ask = normal["password"]
+            policy = policy.tightened(
+                min_length=ask["min_length"],
+                capital=ask["capital"],
+                number=ask["number"],
+                symbol=ask["symbol"],
+                common=ask["common"],
+            )
+            if ask["max_age_days"] is not None:
+                max_age = ask["max_age_days"] if max_age is None else min(max_age, ask["max_age_days"])
+            history = max(history, ask["history"])
+        return PasswordRules(policy=policy, max_age_days=max_age, history=history)
 
     async def email_mode(self, session: AsyncSession, client_id: str) -> str:
         client = await self.q.oidc._client(session, client_id)
@@ -153,6 +267,9 @@ class ProjectService:
             "sso": policy["sso"],
             "sso_effective": sorted(live if allowed is None else live & allowed),
             "email": policy["email"],
+            "password": policy["password"],
+            "password_instance": self._with_choice(_password_choice(None)),
+            "password_effective": self._with_choice(policy["password"]),
             "email_settings": await self.q.email.public_settings(session, project_key(client_id)),
         }
 
@@ -166,6 +283,7 @@ class ProjectService:
         sso_mode: str | None = None,
         sso_providers: list[str] | None = None,
         email: str | None = None,
+        password: dict[str, Any] | None = None,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> dict[str, Any]:
@@ -196,6 +314,15 @@ class ProjectService:
             if email == "own" and not await self.q.email.enabled_own(session, client_id):
                 raise AuthError("smtp_not_tested", status=409)
             policy["email"] = email
+        if password is not None:
+            # a value that is out of range is refused, never quietly dropped
+            clean = _password_choice(password)
+            for key in ("min_length", "max_age_days"):
+                if password.get(key) is not None and clean[key] is None:
+                    raise AuthError("invalid_project_policy", status=422, reason=key)
+            if password.get("history") not in (None, 0) and clean["history"] == 0:
+                raise AuthError("invalid_project_policy", status=422, reason="history")
+            policy["password"] = clean
         client.policy = policy  # a new dict, so the JSON column notices the change
         self.q.audit.write(
             session,
