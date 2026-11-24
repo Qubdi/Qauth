@@ -64,6 +64,14 @@ def _user_actor(user: User) -> Actor:
     return Actor("user", str(user.id), user.email, realm_id=_realm_of(user))
 
 
+def _profile(user: User) -> dict[str, str]:
+    """What an app is told about a new person: enough to set them up on its side."""
+    out = {"email": user.email}
+    if user.display_name:
+        out["name"] = user.display_name
+    return out
+
+
 class Accounts:
     def __init__(self, q: Qauth) -> None:
         self.q = q
@@ -190,6 +198,7 @@ class Accounts:
             target_id=str(user.id),
             details={"is_admin": is_admin},
         )
+        await self.q.app_events.enqueue(session, user, "user.created", **_profile(user))
         await session.commit()
         if send_verification and password is not None:
             await self.q.recovery.send_verification(session, user)
@@ -340,6 +349,7 @@ class Accounts:
             target_type="invitation",
             target_id=str(inv.id),
         )
+        await self.q.app_events.enqueue(session, user, "user.created", **_profile(user))
         await session.commit()
         await self.q.recovery.send_verification(session, user)  # no-op if verified or no email
         if assigned:
@@ -452,6 +462,7 @@ class Accounts:
                 target_type="user",
                 target_id=str(user.id),
             )
+            await self.q.app_events.enqueue(session, user, "user.disabled")
         await session.commit()
         await self.q.sessions.revoke_user_sessions(
             session, user_id, "user_disabled", ctx=ctx, actor=actor
@@ -479,6 +490,7 @@ class Accounts:
                 target_type="user",
                 target_id=str(user.id),
             )
+            await self.q.app_events.enqueue(session, user, "user.enabled")
         await session.commit()
         await self.q.events.emit(events.USER_ENABLED, user_id=user_id)
 

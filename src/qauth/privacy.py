@@ -276,6 +276,7 @@ class Privacy:
         await session.execute(
             delete(InvitationRedemption).where(InvitationRedemption.user_id == user_id)
         )
+        await q.app_events.enqueue(session, user, "user.deleted")  # before the person is gone
         await session.delete(user)
         if actor.id == str(user_id):
             # self-erasure: the row about it must not bring back the id, address or IP just removed

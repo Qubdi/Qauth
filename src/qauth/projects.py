@@ -177,6 +177,8 @@ class ProjectService:
                 session, await self.email_key(session, client_id)
             ),
             "policy_scope": "group" if await self._in_group(session, client) else "app",
+            "lifecycle_uri": client.lifecycle_uri,
+            "events": await self.q.app_events.stats(session, client_id),
         }
 
     async def update(
