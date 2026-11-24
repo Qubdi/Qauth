@@ -186,7 +186,7 @@ async def test_account_security_actions_are_refused_while_impersonating(
         p = await qi.sessions.authenticate(s, result.access_token)
         actions = {
             "change password": qi.credentials.change_password(
-                s, p, current_password=PW, new_password="a new long passphrase"
+                s, p, current_password=PW, new_password="A-new-long-passphrase-4!"
             ),
             "step up": qi.stepup.perform(s, p, password=PW),
             "start MFA": qi.mfa.begin_enrollment(s, p),
@@ -247,7 +247,7 @@ async def test_impersonation_over_http(make_qauth, session_factory: Factory) -> 
             (
                 "POST",
                 "/auth/change-password",
-                {"current_password": PW, "new_password": "another long passphrase"},
+                {"current_password": PW, "new_password": "Another-long-passphrase-3!"},
             ),
             ("POST", "/auth/logout-all", None),
             ("POST", "/auth/step-up", {"password": PW}),

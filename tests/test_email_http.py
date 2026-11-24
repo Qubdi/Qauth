@@ -87,7 +87,7 @@ async def test_forgot_and_reset_over_http(web) -> None:  # type: ignore[no-untyp
     assert answers == {(202, '{"status":"ok"}')}  # an existing and a missing account look alike
     token = await last_token(web, "root@example.com")
     bad = await web.post("/auth/reset-password", json={"token": token, "new_password": "short"})
-    assert bad.status_code == 422 and bad.json()["error"]["rules"] == ["min_length"]
+    assert bad.status_code == 422 and bad.json()["error"]["rules"] == ["min_length", "uppercase", "number", "symbol"]
     ok = await web.post("/auth/reset-password", json={"token": token, "new_password": NEW})
     assert ok.status_code == 204
     again = await web.post("/auth/reset-password", json={"token": token, "new_password": NEW + "x"})

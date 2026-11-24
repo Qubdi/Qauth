@@ -44,8 +44,15 @@ async def test_config_is_public_and_responses_are_never_cached(web) -> None:  # 
     r = await web.get("/auth/config")
     assert r.status_code == 200 and r.json()["signup_mode"] == "invite_only"
     assert r.json()["sso"] == [] and r.json()["password_login"] is True
-    assert r.json()["password_min_length"] == 10  # the sign-up hint follows the configured minimum
+    assert r.json()["password_min_length"] == 12  # the sign-up hint follows the configured minimum
     assert r.headers["cache-control"] == "no-store"
+
+
+async def test_config_offers_setup_until_the_first_admin_exists(web) -> None:  # type: ignore[no-untyped-def]
+    first = (await web.get("/auth/config")).json()
+    assert first["setup"] is (web.q.config.setup_token is not None or web.q.config.allow_open_bootstrap)
+    await bootstrap(web)
+    assert (await web.get("/auth/config")).json()["setup"] is False
 
 
 async def test_bootstrap_once_and_error_shape(web) -> None:  # type: ignore[no-untyped-def]
@@ -66,7 +73,7 @@ async def test_validation_errors(web) -> None:  # type: ignore[no-untyped-def]
     weak = await web.post("/auth/bootstrap", json={"email": "a@example.com", "password": "short"})
     assert weak.status_code == 422 and weak.json()["error"] == {
         "code": "weak_password",
-        "rules": ["min_length"],
+        "rules": ["min_length", "uppercase", "number", "symbol"],
     }
 
 

@@ -24,7 +24,7 @@ from qauth.models import (
 )
 from qauth.sinks import MemorySink
 
-PW = "correct horse battery"
+PW = "Correct-horse-battery-9"
 Factory = async_sessionmaker[AsyncSession]
 
 

@@ -14,7 +14,7 @@ from qauth.cli import main
 from qauth.models import AuditLog, RefreshToken, SigningKey, User
 from qauth.passwords import PasswordHasher
 
-PW = "correct horse battery"
+PW = "Correct-horse-battery-9"
 SECRET = "k" * 32
 
 
