@@ -75,6 +75,7 @@ A runnable version lives in [`examples/app.py`](examples/app.py).
 | Document | What it covers |
 |---|---|
 | [docs/INTEGRATION.md](docs/INTEGRATION.md) | Step by step guide, production checklist, events, Redis, maintenance |
+| [docs/OWN-SCREENS.md](docs/OWN-SCREENS.md) | Build your own sign-in screens on the REST API (with a typed example) |
 | [docs/REGISTRATION.md](docs/REGISTRATION.md) | Invitation only, open sign-up or closed, chosen by an administrator |
 | [docs/ASSURANCE.md](docs/ASSURANCE.md) | One-factor and two-factor sessions, `require_aal`, `acr` and `amr` |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Every setting with its default |

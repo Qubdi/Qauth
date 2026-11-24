@@ -23,7 +23,7 @@ Legend: [ ] not started, [~] in progress, [x] done (with commit), [-] skipped (r
 - [x] 5. OIDC provider: refresh tokens, `offline_access`, logout, revocation; connect QBase (QBase branch `integration/qauth`: sign-in through QAuth's REST API; live OIDC check against a real server)
 - [x] 6. Mail links that point to the app
 - [x] 7. Allowed origins per app (CORS)
-- [ ] 8. Guide for building your own sign-in screens
+- [x] 8. Guide for building your own sign-in screens
 
 ### So it is understandable
 - [ ] 9. One vocabulary
@@ -44,3 +44,4 @@ Add one line per commit: item, commit hash, what changed, test result.
 | 5a | 69b58ad | OIDC provider: offline_access refresh tokens, end_session_endpoint, revocation_endpoint, client post-logout addresses, migration 0012 (QAuth side) | pytest 790 passed; browser 23 passed |
 | 6 | 1351644 | Per-app mail link templates (PUT .../mail-links), UI card, migration 0013 | pytest 794 passed |
 | 7 | 9dc15cd | Per-app allowed origins, OriginsMiddleware, PUT .../origins, UI card, migration 0014; live check in QBase tools | pytest 798 passed; live 35 checks |
+| 8 | 6344fca | docs/OWN-SCREENS.md + examples/own-screens/qauth-screens.ts (type-checked, run against a real QAuth) | typecheck ok; live run ok |
