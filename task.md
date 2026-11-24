@@ -1,0 +1,39 @@
+# Task tracker
+
+Scope: items 1 to 13 of `todo.md`, done in order, one commit per item.
+
+## Rules
+- Work autonomously, ask no questions, push nothing.
+- QAuth branch: `overnight/todo`. QBase branch: `integration/qauth`.
+- Before each QAuth commit: `bash scripts/test.sh` (lint and pytest). UI items also run the browser tests.
+- No Claude co-author line in commits.
+- If an item cannot be finished safely, skip it and write the reason in `OVERNIGHT-NOTES.md`.
+- QBase integration (items 5 to 8): replace QBase's own authentication engine with QAuth (OIDC redirect or REST API). QBase keeps its own RBAC keyed on the person's `sub`. Bugs found in QAuth are fixed in QAuth in the same item.
+
+## Status
+Legend: [ ] not started, [~] in progress, [x] done (with commit), [-] skipped (reason in OVERNIGHT-NOTES.md)
+
+### Before anyone else sees it
+- [ ] 1. Remove roles for apps and groups (administrator flag, migration, changelog, docs)
+- [ ] 2. Domain ownership proof (DNS TXT)
+- [ ] 3. Server secret rotation (`qauth rotate-secret`)
+- [ ] 4. One app in a group can ask for more than the group
+
+### So your own apps can use it (tested in QBase)
+- [ ] 5. OIDC provider: refresh tokens, `offline_access`, logout, revocation; connect QBase
+- [ ] 6. Mail links that point to the app
+- [ ] 7. Allowed origins per app (CORS)
+- [ ] 8. Guide for building your own sign-in screens
+
+### So it is understandable
+- [ ] 9. One vocabulary
+- [ ] 10. One page per group
+- [ ] 11. Split the long settings page into tabs
+- [ ] 12. Show which administrator a page is for
+- [ ] 13. Show only the layers a person needs
+
+## Change log
+Add one line per commit: item, commit hash, what changed, test result.
+
+| Item | Commit | Summary | Tests |
+|------|--------|---------|-------|
