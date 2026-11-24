@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // All visible wording lives here, so a translation is one file.
 /** Filled in from /config once it is loaded. */
-export const policy = { minLength: 12, hint() { return `At least ${this.minLength} characters, with a capital letter, a number and a symbol.`; } };
+export const policy = {
+  minLength: 12,
+  rules: null, // what GET /auth/config says (the app's own, with ?client_id=)
+  hint() {
+    const r = this.rules || {};
+    const need = [r.capital !== false ? "a capital letter" : null, r.number !== false ? "a number" : null, r.symbol !== false ? "a symbol" : null].filter(Boolean);
+    const list = need.length > 1 ? `${need.slice(0, -1).join(", ")} and ${need.at(-1)}` : need[0];
+    return `At least ${this.minLength} characters${list ? `, with ${list}` : ""}.`;
+  },
+};
 export const S = {
   errors: {
     invalid_code: "That code is not valid. Check it and try again.",

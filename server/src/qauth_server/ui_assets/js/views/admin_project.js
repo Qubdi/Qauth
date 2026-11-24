@@ -63,6 +63,36 @@ export async function projectView(body, box, clientId, notice, part = "settings"
       await redraw("Single sign-on choice saved.");
     }) }, "Save")));
 
+  // ---- password rules ----
+  // A project only adds to the instance rules; everything it leaves blank or unticked follows them.
+  const pw = p.password, base = p.password_instance, now = p.password_effective;
+  const num = (id) => (v(id).trim() === "" ? null : Number(v(id)));
+  const tick = (id, label, text, checked, locked) => h("label", { class: "choice" },
+    h("input", { type: "checkbox", id, checked: checked || locked, disabled: locked }),
+    h("span", {}, h("strong", {}, label), h("span", { class: "hint" }, locked ? "Already required for everyone on this instance." : text)));
+  const rulesWord = (r) => [`at least ${r.min_length} characters`, r.capital ? "a capital letter" : null, r.number ? "a number" : null, r.symbol ? "a symbol" : null, r.common ? "not a common password" : null].filter(Boolean).join(", ");
+  const passwordCard = h("div", { class: "card" },
+    h("h2", {}, "Password rules"),
+    h("p", { class: "hint" }, "Add to the instance rules for people in this project. A person's password has to meet the strictest rules of every project they belong to."),
+    h("p", { class: "hint" }, "Instance rules: ", rulesWord(base), "."),
+    h("p", { class: "hint" }, "For this project: ", rulesWord(now), now.max_age_days ? `; changed every ${now.max_age_days} days` : "", now.history ? `; last ${now.history} passwords can't be reused` : "", "."),
+    h("div", { class: "grid-2" },
+      field("pw-min", "Minimum length", { type: "number", min: 8, max: 200, value: pw.min_length ?? "", placeholder: `${base.min_length} (instance)` }, "Leave blank to follow the instance. It can only be raised."),
+      field("pw-age", "Change every (days)", { type: "number", min: 1, max: 3650, value: pw.max_age_days ?? "", placeholder: base.max_age_days ? `${base.max_age_days} (instance)` : "never" }, "People must choose a new password after this long.")),
+    field("pw-history", "Remember old passwords", { type: "number", min: 0, max: 24, value: pw.history || "", placeholder: base.history ? `${base.history} (instance)` : "0" }, "How many earlier passwords cannot be used again."),
+    h("div", { class: "choices" },
+      tick("pw-capital", "A capital letter", "Every password needs one.", pw.capital, base.capital && !pw.capital),
+      tick("pw-number", "A number", "Every password needs one.", pw.number, base.number && !pw.number),
+      tick("pw-symbol", "A symbol", "Such as ! or #.", pw.symbol, base.symbol && !pw.symbol),
+      tick("pw-common", "Not a common password", "Refuse passwords on the list of commonly used ones.", pw.common, base.common && !pw.common)),
+    h("p", {}, h("button", { type: "button", class: "primary", onclick: action(out, async () => {
+      const on = (id) => { const e = document.getElementById(id); return e.disabled ? false : e.checked; };
+      await withStepUp(() => api(`/admin/projects/${clientId}`, { method: "PATCH", body: { password: {
+        min_length: num("pw-min"), max_age_days: num("pw-age"), history: num("pw-history") || 0,
+        capital: on("pw-capital"), number: on("pw-number"), symbol: on("pw-symbol"), common: on("pw-common") } } }));
+      await redraw("Password rules saved.");
+    }) }, "Save")));
+
   // ---- email ----
   const own = p.email_settings || {};
   const smtp = h("form", { class: "subform", onsubmit: action(out, async () => {
@@ -140,7 +170,7 @@ export async function projectView(body, box, clientId, notice, part = "settings"
   if (part === "people") { mount(body, out, peopleCard); return; }
   mount(body, out,
     h("div", { class: "card tone" }, h("p", { class: "hint" }, "Nothing here is global unless you leave it on “Follow the instance”. A choice made here applies to this project only.")),
-    mfaCard, ssoCard, emailCard);
+    mfaCard, ssoCard, passwordCard, emailCard);
 }
 
 /** The instance-wide default that apps follow until they choose. */

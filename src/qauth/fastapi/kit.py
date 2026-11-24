@@ -364,6 +364,13 @@ class AuthKit:
                 password_min_length=cfg.password_min_length,
                 impersonation=cfg.impersonation_enabled,
                 oidc_provider=cfg.oidc_provider_enabled,
+                password_rules=sc.PasswordRulesOut(
+                    **(
+                        await q.projects.password_rules(
+                            session, client_id=project.client_id if project else None
+                        )
+                    ).as_dict()
+                ),
                 setup=await q.accounts.bootstrap_open(session),
                 setup_token_required=cfg.setup_token is not None,
                 project=project_name,

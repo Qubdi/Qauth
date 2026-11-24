@@ -42,6 +42,8 @@ QauthConfig(secret_key="...", product="myapp", setup_token="...", trusted_proxie
 | Setting | Default | Meaning |
 |---|---|---|
 | `password_min_length` | `12` | Minimum length. Every password also needs a capital letter, a number and a symbol (same rules as QBase). Rules: `min_length`, `too_long`, `uppercase`, `number`, `symbol`, `contains_email_name`, `too_common`, `all_same_char` |
+| `password_require_capital`, `password_require_number`, `password_require_symbol` | `True` | A password needs a capital letter, a number, a symbol. A project can turn on any of these that the instance leaves off (never turn one off) |
+| `password_block_common` | `True` | Refuse the passwords on the shipped common list. A project can turn it on if the instance leaves it off |
 | `login_attempts` | `10` | Failures per account and address inside `login_window` before a lockout |
 | `login_window` | `300` s | The counting window |
 | `account_ceiling_multiplier` | `5` | Failures per account across all addresses, as a multiple of `login_attempts`. The owner's usual address is exempt |
@@ -186,3 +188,9 @@ AuthKit(q, get_session, prefix="/auth", cookie_secure=True, refresh_in_body=Fals
 | `QAUTH_SECRET_KEY` | The same secret the application uses |
 | `QAUTH_REDIS_URL` | Optional |
 | `QAUTH_PRODUCT` | Name recorded in audit rows (default `cli`) |
+
+## Password rules per project
+
+Under **Admin → Projects → (a project) → Password rules** a project can add to the instance rules: a longer minimum length, the capital/number/symbol/common-password rules, a maximum password age in days and how many earlier passwords cannot be reused. The same choices go through `PATCH /auth/admin/projects/{client_id}` as `{"password": {...}}`.
+
+A project can only add, never remove. When someone sets a password (change, reset, admin reset, sign-up) the strictest of these applies: the instance rules, every enabled project they are a member of, every enabled project that lets everyone in, and, for an invitation or `GET /auth/config?client_id=`, that project. The age limit and history follow the same rule (shortest age, longest history). A stricter project does not lock anyone out: it applies the next time a password is set, and a password past a project's age limit must be changed at the next sign-in.

@@ -105,7 +105,13 @@ class Qauth:
         self.events = events or EventBus()
         self.registry = registry or PermissionRegistry()
         self.hasher = hasher or PasswordHasher()
-        self.policy = PasswordPolicy(min_length=config.password_min_length)
+        self.policy = PasswordPolicy(
+            min_length=config.password_min_length,
+            require_capital=config.password_require_capital,
+            require_number=config.password_require_number,
+            require_symbol=config.password_require_symbol,
+            block_common=config.password_block_common,
+        )
         self.box = SecretBox(config.secret_key)
         self.keyed = KeyedHasher(config.secret_key)
         self.keys = KeyStore(self.box, config.issuer, self.clock)
@@ -169,10 +175,13 @@ class Qauth:
             return "record"
         return "marker" if count == budget + 1 else None
 
-    async def check_password(self, password: str, email: str = "") -> None:
-        """The rules, then (when switched on) the breached-password check. Raises WeakPassword
-        with the broken rule ids, `breached` among them."""
-        broken = self.policy.check(password, email)
+    async def check_password(
+        self, password: str, email: str = "", *, policy: PasswordPolicy | None = None
+    ) -> None:
+        """The rules (the instance's, or `policy` when a project's demands were added), then (when
+        switched on) the breached-password check. Raises WeakPassword with the broken rule ids,
+        `breached` among them."""
+        broken = (policy or self.policy).check(password, email)
         if not broken and self.breach_checker and await self.breach_checker.is_breached(password):
             broken = ["breached"]
         if broken:
