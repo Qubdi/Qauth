@@ -57,7 +57,7 @@ export async function loginView({ query }) {
       passwordsOff ? null : passwordForm(),
       !passwordsOff && sso.length ? h("div", { class: "divider" }, h("span", {}, "or")) : null,
       passwordsOff ? null : ssoButtons,
-      state.config.signup_mode === "open" ? h("p", { class: "alt" }, "New here? ", h("a", { href: "/register", "data-link": true }, "Create an account")) : null);
+      state.config.signup_mode === "open" ? h("p", { class: "alt" }, "New here? ", h("a", { href: clientId ? `/register?client_id=${encodeURIComponent(clientId)}` : "/register", "data-link": true }, "Create an account")) : null);
   }
   function passwordField() {
     const input = h("input", { id: "password", name: "password", type: "password", autocomplete: "current-password", required: true });
@@ -114,7 +114,9 @@ function setupView(box, body) {
 }
 
 export async function registerView({ query }) {
-  await loadConfig();
+  // an app's own people can be let in to sign up too: the page then knows which app it is for
+  const app = query.get("client_id") || "";
+  await loadConfig(app || undefined);
   const invite = query.get("invite") || "";
   const box = h("div", {});
   const open = state.config.signup_mode === "open";
@@ -123,10 +125,10 @@ export async function registerView({ query }) {
   const form = h("form", { onsubmit: action(box, async () => {
     const v = (id) => document.getElementById(id).value;
     if (v("password") !== v("again")) throw new Error("The two passwords are not the same.");
-    const made = await api("/register", { method: "POST", auth: false, body: { token: invite || undefined, email: v("email"), password: v("password"), display_name: v("name") } });
-    // someone invited to an app signs in among that app's people
-    const app = made.client_id ? `&client_id=${encodeURIComponent(made.client_id)}` : "";
-    return navigate(`/login?notice=${!invite && state.config.email ? "verify" : "registered"}${app}`, { replace: true });
+    const made = await api("/register", { method: "POST", auth: false, body: { token: invite || undefined, client_id: !invite && app ? app : undefined, email: v("email"), password: v("password"), display_name: v("name") } });
+    // someone invited to an app, or signing up to it, signs in among that app's people
+    const to = made.client_id ? `&client_id=${encodeURIComponent(made.client_id)}` : "";
+    return navigate(`/login?notice=${!invite && state.config.email ? "verify" : "registered"}${to}`, { replace: true });
   }) },
     field("email", "Email", { type: "email", autocomplete: "username", required: true }),
     field("name", "Your name", { autocomplete: "name" }),

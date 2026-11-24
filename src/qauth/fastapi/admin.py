@@ -501,6 +501,43 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             )
         )
 
+    async def pool_signup_out(session: Any, client_id: str) -> sc.PoolSignupOut:
+        realm = await realm_of_app(session, client_id)
+        return sc.PoolSignupOut(
+            **await q.signup.pool_settings(session, realm),
+            roles=q.signup.assignable_roles(),
+            email_ready=await q.email.enabled(session, project=client_id),
+        )
+
+    @router.get("/projects/{client_id}/signup")
+    async def get_project_signup(
+        client_id: str, _: ProjectSsoReader, session: SessionDep
+    ) -> sc.PoolSignupOut:
+        return await pool_signup_out(session, client_id)
+
+    @router.put("/projects/{client_id}/signup")
+    async def put_project_signup(
+        client_id: str,
+        body: sc.PoolSignupIn,
+        admin: ProjectSsoWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> sc.PoolSignupOut:
+        """Let people join this app's pool (its group's, if it is in one) without an invitation:
+        anyone, or only those with an email address from the listed domains. They can do nothing
+        until they have verified the address, so it needs working email."""
+        await q.signup.update_pool(
+            session,
+            await realm_of_app(session, client_id),
+            client_id,
+            mode=body.mode,
+            role=body.role or None,
+            domains=body.domains,
+            actor=actor_of(admin),
+            ctx=ctx,
+        )
+        return await pool_signup_out(session, client_id)
+
     @router.get("/app-defaults")
     async def get_app_defaults(_: SettingsReader, session: SessionDep) -> sc.AppDefaultsIO:
         return sc.AppDefaultsIO(**await q.projects.defaults(session))

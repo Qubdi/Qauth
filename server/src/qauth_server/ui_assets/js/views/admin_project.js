@@ -185,8 +185,10 @@ export async function projectView(body, box, clientId, notice, part = "settings"
       ? h("div", { class: "card tone" }, h("h2", {}, "Single sign-on"), h("p", { class: "hint" }, `These providers apply to everyone in the group “${p.realm.name}”, so they are the same for all of its apps.`))
       : ssoCard, manage);
     const pw = h("div", {});
-    mount(ssoArea, ...[...ssoArea.childNodes], pw);
+    const su = h("div", {});
+    mount(ssoArea, ...[...ssoArea.childNodes], pw, su);
     passwordLoginCard(pw, out, clientId, p, inGroup);
+    signupCard(su, out, clientId, p, inGroup);
     return ssoProviders(manage, out, ssoBase);
   }).catch(() => mount(ssoArea, h("div", { class: "card" }, h("h2", {}, "Single sign-on"),
     h("p", { class: "hint" }, inGroup
@@ -199,6 +201,31 @@ export async function projectView(body, box, clientId, notice, part = "settings"
     h("div", { class: "card tone" }, h("p", { class: "hint" }, "Nothing here is global unless you leave it on “Follow the instance”. A choice made here applies to this project only.")),
     mfaCard,
     ssoArea, passwordCard, emailCard);
+}
+
+/** Let people join without an invitation: anyone, or only those with an email address from the
+ * listed domains. They are members only once they have verified the address. */
+async function signupCard(box, out, clientId, p, inGroup) {
+  const base = `/admin/projects/${clientId}/signup`;
+  const s = await api(base);
+  const redraw = () => signupCard(box, out, clientId, p, inGroup);
+  const mode = choices("signup-mode", s.mode, [
+    ["invite_only", "Invitation only", "Only people with an invitation link can create an account. This is the safest choice."],
+    ["open", "Anyone with the right email address", "People create their own account on this app's sign-in page. They can do nothing until they have clicked the link we email them, so the address has to be theirs."]]);
+  mount(box, h("div", { class: "card" }, h("h2", {}, "Sign-up"),
+    inGroup ? h("p", { class: "hint" }, `This applies to the whole group “${p.realm.name}”: a new person becomes a member of all of its apps.`) : null,
+    mode.box,
+    s.email_ready ? null : h("p", { class: "hint" }, "Opening sign-up needs working email for this app (see Email above): without it nobody could prove their address."),
+    h("div", {}, h("label", { for: "su-domains" }, "Only these email domains (one per line)"),
+      h("textarea", { id: "su-domains", rows: "3", class: "mono", placeholder: "company.com" }, s.domains.join("\n")),
+      h("p", { class: "hint" }, "Leave empty to let anyone with a verified email address join. For a company app, list the company's domain.")),
+    h("div", {}, h("label", { for: "su-role" }, "Role they get"),
+      h("select", { id: "su-role" }, h("option", { value: "" }, "No role"), s.roles.map((r) => h("option", { value: r, selected: r === s.role }, r)))),
+    h("p", {}, h("button", { type: "button", class: "primary", onclick: action(out, async () => {
+      const domains = v("su-domains").split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
+      await withStepUp(() => api(base, { method: "PUT", body: { mode: mode.value(), role: v("su-role") || null, domains } }));
+      await redraw(); mount(out, message("ok", "Sign-up choice saved."));
+    }) }, "Save"))));
 }
 
 /** Allow passwords next to single sign-on, or require single sign-on, for this app's or group's pool.
