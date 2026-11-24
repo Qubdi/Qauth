@@ -197,6 +197,22 @@ async def test_api_token_principals_are_limited_by_scopes_and_binding(  # type: 
         )  # the owner has no role in W2
 
 
+async def test_a_narrow_token_cannot_hand_out_more_than_its_scopes(  # type: ignore[no-untyped-def]
+    qa, session_factory: Factory
+) -> None:
+    async with session_factory() as s:
+        user, owner = await person(qa, s, "ann@example.com")
+        base = {"kind": "token", "user_id": user.id, "email": owner.email, "is_admin": True}
+        qa.registry.set_role("issuer", ["qplan.issue.create"])
+        narrow = Principal(**base, scopes=frozenset({"qplan.issue.create"}))
+        none = Principal(**base, scopes=None)
+        signed_in = Principal(**{**base, "kind": "user"})
+        assert await qa.rbac.may_grant(s, narrow, "issuer", W1)
+        assert not await qa.rbac.may_grant(s, narrow, "admin", W1)  # owner's full rights not used
+        assert not await qa.rbac.may_grant(s, none, "issuer", W1)
+        assert await qa.rbac.may_grant(s, signed_in, "admin", W1)  # an admin signed in still may
+
+
 async def test_assigning_a_required_role_starts_the_mfa_grace_period(  # type: ignore[no-untyped-def]
     qa, session_factory: Factory, clock
 ) -> None:

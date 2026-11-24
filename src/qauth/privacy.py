@@ -283,6 +283,10 @@ class Privacy:
             update(AuditLog).where(AuditLog.target_id == str(user_id)).values(target_id=pseudonym)
         )
         await session.delete(user)
+        if actor.id == str(user_id):
+            # self-erasure: the row about it must not bring back the id, address or IP just removed
+            actor = Actor("user", pseudonym)
+            ctx = NO_CONTEXT
         q.audit.write(
             session,
             Events.USER_DELETED,

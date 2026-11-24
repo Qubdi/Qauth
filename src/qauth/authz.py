@@ -382,7 +382,13 @@ class Rbac:
         scope: Scope,
         parents: Sequence[Scope],
     ) -> bool:
-        """No privilege escalation: you can only hand out a role whose permissions you hold."""
+        """No privilege escalation: you can only hand out a role whose permissions you hold. An API
+        token also holds only what its scopes allow, whatever its owner may do (an admin's narrow
+        token cannot hand out an owner or wildcard role)."""
+        if granter.kind == "token":
+            scopes = granter.scopes or frozenset()
+            if not all(matches(scopes, p) for p in self.q.registry.role_patterns(role)):
+                return False
         if granter.is_admin:
             return True
         held = await self.effective_patterns(session, granter, scope, parents)

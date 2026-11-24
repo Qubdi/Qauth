@@ -666,7 +666,7 @@ class Sessions:
                 principal.user_id,
                 "logout",
                 ctx,
-                Actor("user", str(principal.user_id), principal.email),
+                Actor.of(principal),
             )
 
     async def peek_refresh(
@@ -716,7 +716,7 @@ class Sessions:
             principal.user_id,
             "logout_all",
             ctx=ctx,
-            actor=Actor("user", str(principal.user_id), principal.email),
+            actor=Actor.of(principal),
         )
 
     async def list_sessions(self, session: AsyncSession, user_id: uuid.UUID) -> list[AuthSession]:
@@ -746,5 +746,5 @@ class Sessions:
             principal.user_id,
             "revoked_by_user",
             ctx,
-            Actor("user", str(principal.user_id), principal.email),
+            Actor.of(principal),
         )

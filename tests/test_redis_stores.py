@@ -166,3 +166,76 @@ async def test_a_reset_redis_missed_is_retried_when_it_answers(
         primary.down = False
         await store.check(s, "k", T0)
         assert primary.resets == ["k"]
+
+
+class _Dead:
+    """A Redis stand-in that fails every call."""
+
+    async def claim(self, *a, **k):  # type: ignore[no-untyped-def]
+        from redis.exceptions import RedisError
+
+        raise RedisError("down")
+
+
+class _Empty:
+    """A Redis that was flushed: knows nothing, claims everything."""
+
+    async def claim(self, session, key, *, ttl, now):  # type: ignore[no-untyped-def]
+        return True
+
+
+async def test_a_flushed_redis_cannot_make_a_used_claim_claimable_again(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    from qauth.stores.redis_store import FallbackEphemeralStore
+
+    db = DbEphemeralStore()
+    store = FallbackEphemeralStore(_Empty(), db)  # type: ignore[arg-type]
+    async with session_factory() as s:
+        assert await store.claim(s, "code:1", ttl=60, now=T0) is True
+        await s.commit()
+        assert await store.claim(s, "code:1", ttl=60, now=T0) is False  # Redis forgot, Postgres did not
+        await s.commit()
+    down = FallbackEphemeralStore(_Dead(), db, cooldown=0)  # type: ignore[arg-type]
+    async with session_factory() as s:
+        assert await down.claim(s, "code:1", ttl=60, now=T0) is False
+
+
+async def test_locks_are_seen_in_both_stores_around_an_outage(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    from redis.exceptions import RedisError
+
+    from qauth.stores.base import FailResult
+    from qauth.stores.redis_store import FallbackThrottleStore
+
+    class Redis:
+        down = False
+        lock = None
+
+        async def check(self, session, key, now):  # type: ignore[no-untyped-def]
+            if self.down:
+                raise RedisError("down")
+            return self.lock
+
+        async def fail(self, session, key, **kw):  # type: ignore[no-untyped-def]
+            if self.down:
+                raise RedisError("down")
+            self.lock = datetime(2030, 1, 1, 0, 5, tzinfo=UTC)
+            return FailResult(3, self.lock)
+
+        async def reset(self, session, key):  # type: ignore[no-untyped-def]
+            self.lock = None
+
+    redis, db = Redis(), DbThrottleStore()
+    store = FallbackThrottleStore(redis, db, cooldown=0)  # type: ignore[arg-type]
+    async with session_factory() as s:
+        await store.fail(s, "a", limit=3, window=60, lockout=300, now=T0)  # locked in Redis
+        redis.down = True
+        assert await store.check(s, "a", T0) is not None  # Redis is out: its lock is still honoured
+        for _ in range(3):  # a different key locks in Postgres only
+            await store.fail(s, "b", limit=3, window=60, lockout=300, now=T0)
+        await s.commit()
+        redis.down, redis.lock = False, None  # Redis is back and knows nothing of "b"
+        assert await store.check(s, "b", T0) is not None  # the Postgres lock still counts
+        assert await store.check(s, "other", T0) is None
