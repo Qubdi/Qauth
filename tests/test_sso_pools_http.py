@@ -79,3 +79,21 @@ async def test_in_a_group_single_sign_on_is_the_groups_not_one_apps(idp) -> None
         # an app with its own people still chooses for itself
         await idp.q.projects.update(s, alone.client_id, sso_mode="none")
     assert await shown(one) == ["acme", "other"] and await shown(alone) == []
+
+
+async def test_the_sign_in_page_and_endpoint_for_an_sso_only_app(idp) -> None:  # type: ignore[no-untyped-def]  # noqa: F811
+    idp.q.config.allow_private_idp = True
+    await bootstrap(idp)
+    shop = await app_in(idp, "Shop")
+    root, boss = await pool_boss(idp, shop)
+    base = f"/auth/admin/projects/{shop.client_id}"
+    await idp.post(f"{base}/sso-providers", headers=bearer(boss), json=BODY)
+
+    assert (await idp.get(f"{base}/password-login", headers=bearer(root))).status_code == 403
+    state = (await idp.get(f"{base}/password-login", headers=bearer(boss))).json()
+    assert state == {"enabled": True, "providers": 1}
+    # the administrator has not yet signed in through the provider: not allowed to require it
+    refused = await idp.put(f"{base}/password-login", headers=bearer(boss), json={"enabled": False})
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "sso_not_verified"
+    page = (await idp.get("/auth/config", params={"client_id": shop.client_id})).json()
+    assert page["password_login"] is True and page["password_break_glass"] is False

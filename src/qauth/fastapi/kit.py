@@ -362,13 +362,17 @@ class AuthKit:
                     for p in await q.sso.public_providers(session, project.realm_id)
                     if allowed is None or p["slug"] in allowed
                 ]
+            pw_on = await q.sso.password_login_enabled(
+                session, project.realm_id if project else INSTANCE_REALM_ID
+            )
             email = await q.email.enabled(session, project=project.client_id if project else None)
             rules = await q.realms.password_rules_of_client(
                 session, project.client_id if project else None
             )
             return sc.ConfigOut(
                 signup_mode=(await q.signup.settings(session))["mode"],
-                password_login=await q.sso.password_login_enabled(session),
+                password_login=pw_on,
+                password_break_glass=not pw_on and project is not None,
                 mfa_required_for_admins=cfg.mfa_admins_required,
                 email=email,
                 password_reset=email,

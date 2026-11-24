@@ -166,3 +166,81 @@ async def test_a_providers_failures_are_in_its_pools_log(qs, idp, session_factor
             .all()
         )
         assert rows and all(r.realm_id == pool for r in rows)
+
+
+async def sso_only_pool(qs, idp, s):  # type: ignore[no-untyped-def]
+    """A group whose administrator has signed in through its provider, which is then required."""
+    from qauth import Scope
+    from qauth.errors import Conflict
+
+    pool, app = await pool_with_app(qs, s)
+    boss = await qs.accounts.create_user(
+        s, email="boss@example.com", password=PW, realm_id=pool, must_change_password=False
+    )
+    await qs.rbac.assign(s, boss.id, "admin", Scope("project", app.client_id))
+    ann = await qs.accounts.create_user(
+        s, email="ann@example.com", password=PW, realm_id=pool, must_change_password=False
+    )
+    with pytest.raises(Conflict) as none:  # no provider yet
+        await qs.sso.set_password_login(s, False, realm_id=pool, actor_user_id=boss.id)
+    assert none.value.code == "no_sso_provider"
+    await add(qs, s, "suite-login", pool)
+    with pytest.raises(Conflict) as unproven:  # a provider, but the administrator never used it
+        await qs.sso.set_password_login(s, False, realm_id=pool, actor_user_id=boss.id)
+    assert unproven.value.code == "sso_not_verified"
+    await sign_in(qs, s, idp, "suite-login", email="boss@example.com", sub="boss")
+    await qs.sso.set_password_login(s, False, realm_id=pool, actor_user_id=boss.id)
+    return pool, app, boss, ann
+
+
+async def test_requiring_sso_keeps_a_way_back_for_the_pools_administrators(
+    qs, idp, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
+    from qauth.errors import InvalidCredentials
+
+    async with session_factory() as s:
+        pool, _, _boss, _ann = await sso_only_pool(qs, idp, s)
+        await qs.accounts.create_user(
+            s, email="own@example.com", password=PW, must_change_password=False
+        )
+        assert not await qs.sso.password_login_enabled(s, pool)
+        assert await qs.sso.password_login_enabled(s)  # QAuth's own people are not affected
+        # a member can no longer use a password...
+        with pytest.raises(InvalidCredentials):
+            await qs.sessions.login(
+                s, email="ann@example.com", password=PW, ctx=HOME, realm_id=pool
+            )
+        # ...an administrator still can (the way back if the provider breaks), and QAuth's own can
+        ok = await qs.sessions.login(
+            s, email="boss@example.com", password=PW, ctx=HOME, realm_id=pool
+        )
+        assert ok.tokens is not None
+        assert (await qs.sessions.login(s, email="own@example.com", password=PW, ctx=HOME)).tokens
+        # and the pool can allow passwords again
+        await qs.sso.set_password_login(s, True, realm_id=pool)
+        assert (
+            await qs.sessions.login(
+                s, email="ann@example.com", password=PW, ctx=HOME, realm_id=pool
+            )
+        ).tokens
+
+
+async def test_an_sso_only_pool_keeps_its_last_provider_and_takes_no_password_sign_ups(
+    qs, idp, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
+    from qauth.errors import Conflict, Forbidden
+
+    async with session_factory() as s:
+        pool, app, _boss, _ann = await sso_only_pool(qs, idp, s)
+        with pytest.raises(Conflict) as last:
+            await qs.sso.delete_provider(s, "suite-login", realm_id=pool)
+        assert last.value.code == "last_sign_in_method"
+        with pytest.raises(Conflict):
+            await qs.sso.update_provider(s, "suite-login", enabled=False, realm_id=pool)
+        _, token = await qs.invitations.create(s, project=app.client_id)
+        with pytest.raises(Forbidden) as nope:
+            await qs.accounts.register(s, token=token, email="new@example.com", password=PW)
+        assert nope.value.code == "password_login_disabled"
+        # but they can join through the provider
+        result = await sign_in(qs, s, idp, "suite-login", email="new@example.com", invite=token)
+        assert result.kind == "login"
