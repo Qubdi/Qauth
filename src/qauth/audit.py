@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Audit log: rows written in the same transaction as the action they record. Rows are only added by
 the code, apart from two jobs: account erasure anonymises a person's rows and `purge` deletes old
-ones, so the application's database role needs UPDATE and DELETE here (not enforced append-only)."""
+ones. Both need UPDATE or DELETE on the table. By default they run on the application's own session
+(so its database role needs those rights); set `AuditWriter.maintenance_factory` (the server does, from
+`QAUTH_MAINTENANCE_DATABASE_URL`) and they run on a separate maintenance role, so the application's
+role can be INSERT and SELECT only."""
 
 from __future__ import annotations
 
@@ -14,7 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .batching import delete_batched
@@ -206,6 +209,8 @@ class AuditWriter:
         self._product = product
         self._hasher = hasher
         self._clock = clock
+        # optional `async_sessionmaker` bound to a role that may UPDATE and DELETE audit rows
+        self.maintenance_factory: Any = None
 
     def write(
         self,
@@ -327,7 +332,31 @@ class AuditWriter:
 
     async def purge(self, session: AsyncSession, retention_days: int) -> int:
         """Maintenance job: delete rows older than the retention period. It needs DELETE on the
-        table. To keep the application's role INSERT and SELECT only, run this (and erasure, which
-        also UPDATEs rows) under a separate maintenance role."""
+        table, so with a `maintenance_factory` it runs on that session instead of `session`."""
         cutoff = self._clock() - timedelta(days=retention_days)
+        if self.maintenance_factory is not None:
+            async with self.maintenance_factory() as maintenance:
+                return await delete_batched(
+                    maintenance, AuditLog, AuditLog.id, AuditLog.occurred_at < cutoff
+                )
         return await delete_batched(session, AuditLog, AuditLog.id, AuditLog.occurred_at < cutoff)
+
+    async def anonymise(
+        self, session: AsyncSession, user_id: uuid.UUID, pseudonym: str, identifier_hash: str
+    ) -> None:
+        """Account erasure: swap a person's id for the pseudonym, blank their address and
+        browser, and drop the failed-sign-in identifier hash of their email. Needs UPDATE, and is
+        safe to run twice. Does not commit."""
+        stmt = select(AuditLog).where(
+            AuditLog.details["identifier_hash"].as_string() == identifier_hash
+        )
+        for row in (await session.execute(stmt)).scalars():
+            row.details = {k: v for k, v in row.details.items() if k != "identifier_hash"}
+        await session.execute(
+            update(AuditLog)
+            .where(AuditLog.actor_id == str(user_id))
+            .values(actor_id=pseudonym, actor_email="", ip="", user_agent="")
+        )
+        await session.execute(
+            update(AuditLog).where(AuditLog.target_id == str(user_id)).values(target_id=pseudonym)
+        )

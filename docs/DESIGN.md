@@ -122,7 +122,7 @@ Three paths. After bootstrap, `POST /register` without an invitation returns `40
 - **Events:** QBase's set (sign-in, failure, lockout, logout, password change, MFA, register), plus invitations, email flows, sessions (including refresh-reuse detection), step-up, SSO, instance settings, account changes, API tokens, RBAC changes and key rotation.
 - **Record:** `occurred_at`, namespaced `event`, `outcome`, `product`, `workspace_id`, actor (type, id, email snapshot), target, IP, user agent, `request_id`, and a small `details` JSON.
 - **Rules:**
-  - Append-only by convention, not by database permission: the application's DB role needs UPDATE and DELETE on `audit_log` as well. Account erasure anonymises rows (actor, target, address, browser, identifier hash) and the retention job (`qauth maintenance`) deletes old ones. To make the table append-only at the database, run maintenance and erasure under a separate role and grant the application role INSERT and SELECT only; the library does not do that split itself.
+  - Append-only by convention unless you split the roles: account erasure anonymises rows (actor, target, address, browser, identifier hash) and the retention job (`qauth maintenance`) deletes old ones, so both need UPDATE and DELETE. Set `QAUTH_MAINTENANCE_DATABASE_URL` (library: `q.audit.maintenance_factory`) and those two jobs run on a separate role, leaving the application's role INSERT and SELECT only; the grants are in SERVER.md.
   - Security-critical events are written in the same transaction as the action. Failure events use a buffered write.
   - Failed-login identifiers are stored as keyed hashes.
   - Passwords, tokens, codes and secrets are never stored.
@@ -188,7 +188,7 @@ Three paths. After bootstrap, `POST /register` without an invitation returns `40
 | Email flows from QPlan | Default audit retention of 365 days | |
 | MFA, step-up and passwords from QBase | Audit shape and extra events | |
 | MFA required for admins, optional for users | | |
-| Audit from QBase (append-only by convention; not enforced by database permissions) | | |
+| Audit from QBase (append-only by convention; enforced by database permissions when a maintenance role is configured) | | |
 
 ## 20. Suggested implementation order
 

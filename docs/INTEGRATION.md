@@ -185,7 +185,7 @@ Each of these is optional and off until set up. Details per setting are in [CONF
 - [ ] The site is served over HTTPS and `cookie_secure` is left `True`.
 - [ ] `trusted_proxies` lists exactly your reverse proxies, so client addresses and rate limits are real.
 - [ ] The proxy limits request body size and applies a coarse per-address rate limit on `/auth`.
-- [ ] The application's database role cannot update or delete `qauth_audit_log` (a separate maintenance role runs `qauth maintenance`).
+- [ ] The application's database role cannot update or delete `qauth_audit_log` (set `q.audit.maintenance_factory` to a session factory on a separate maintenance role, which then runs erasure's audit rewrite and the retention purge; `qauth maintenance` also runs under it).
 - [ ] `qauth migrate` runs on every deploy before the new version starts.
 - [ ] `qauth maintenance` is scheduled.
 - [ ] If email is on: `qauth send-outbox` runs every minute, and `public_url` is the real HTTPS address.

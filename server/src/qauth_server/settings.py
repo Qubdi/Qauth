@@ -19,6 +19,7 @@ from qauth import QauthConfig
 
 SERVER_ONLY = {
     "DATABASE_URL",
+    "MAINTENANCE_DATABASE_URL",
     "HOST",
     "PORT",
     "AUTO_MIGRATE",
@@ -94,6 +95,9 @@ def _coerce(name: str, raw: str, annotation: object) -> object:
 class Settings:
     config: QauthConfig
     database_url: str
+    # optional second role that may UPDATE and DELETE audit rows (erasure, retention purge), so
+    # `database_url` can be INSERT and SELECT only on the audit table
+    maintenance_database_url: str | None = None
     host: str = "0.0.0.0"
     port: int = 8080
     auto_migrate: bool = False  # run `qauth migrate` at deploy; true is for a single instance
@@ -140,6 +144,9 @@ class Settings:
         except ValueError as exc:
             raise SettingsError(str(exc)) from exc
         extra: dict[str, object] = {}
+        maintenance_url = _read(env, "MAINTENANCE_DATABASE_URL")
+        if maintenance_url:
+            extra["maintenance_database_url"] = maintenance_url
         for attr, annotation in (
             ("host", str),
             ("port", int),
