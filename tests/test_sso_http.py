@@ -249,3 +249,51 @@ async def test_password_login_switch_over_http(web) -> None:  # type: ignore[no-
     assert (
         await web.get("/auth/me", headers=bearer(admin))
     ).status_code == 200  # signed-in sessions are untouched
+
+
+async def test_a_settings_manager_who_is_not_an_instance_admin_cannot_change_identity_providers(
+    web,
+) -> None:  # type: ignore[no-untyped-def]
+    """SEC-054: providers decide who can sign in as anyone, so settings.manage is not enough."""
+    await bootstrap(web)
+    user = await make_user(web, "mgr@example.com", must_change_password=False)
+    async with web.factory() as s:
+        await web.q.rbac.create_role(s, "settingsmgr", ["qauth.settings.manage"])
+        await web.q.rbac.assign(s, user.id, "settingsmgr")
+    mgr = await signed_in(web, "mgr@example.com")
+    await web.post("/auth/step-up", headers=bearer(mgr), json={"password": PW})
+    body = {
+        "slug": "rogue",
+        "label": "Rogue",
+        "issuer": FakeIdp.issuer,
+        "client_id": "c",
+        "client_secret": "s",
+    }
+    assert (await web.get("/auth/admin/sso-providers", headers=bearer(mgr))).status_code == 200
+    made = await web.post("/auth/admin/sso-providers", headers=bearer(mgr), json=body)
+    assert made.status_code == 403
+
+
+async def test_an_admin_links_sso_from_a_stepped_up_session_and_then_signs_in(web) -> None:  # type: ignore[no-untyped-def]
+    """SEC-054: an admin is not linked by email, but can attach the provider while signed in."""
+    await add_provider(web)
+    await bootstrap(web)
+    admin = await signed_in(web)
+    # signing in by SSO as the admin's address does not link by email
+    _, refused = await browser_login(web, sub="adm", email="root@example.com")
+    assert "error" in refused.headers["location"] or "qauth_refresh" not in str(
+        refused.headers.get_list("set-cookie")
+    )
+    # linking needs a fresh step-up
+    assert (
+        await web.post("/auth/sso/corp/link", headers=bearer(admin))
+    ).status_code == 403
+    await web.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
+    r = await web.post("/auth/sso/corp/link", headers=bearer(admin))
+    assert r.status_code == 200 and "max_age=0" in r.json()["url"]
+    code = web.idp.authorize(r.json()["url"], sub="adm", email="root@example.com")
+    state = parse_qs(urlsplit(r.json()["url"]).query)["state"][0]
+    back = await web.get("/auth/sso/corp/callback", params={"code": code, "state": state})
+    assert back.status_code in (302, 303, 307)
+    _, signed = await browser_login(web, sub="adm", email="root@example.com")
+    assert "qauth_refresh" in str(signed.headers.get_list("set-cookie"))

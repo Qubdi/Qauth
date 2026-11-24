@@ -604,6 +604,22 @@ class AuthKit:
             kit._set_sso_cookie(request, reply, cookie)
             return reply
 
+        @router.post("/sso/{slug}/link")
+        async def sso_link(
+            slug: str,
+            request: Request,
+            principal: UserSession,
+            session: SessionDep,
+            next: str | None = None,
+        ) -> JSONResponse:
+            """Attach an identity provider to the signed-in account (needs a fresh step-up). The
+            page navigates to `url`; coming back links the identity the person signs in with."""
+            forbid_impersonated(principal)
+            url, cookie = await q.sso.begin_link(session, principal, slug, next_path=next)
+            reply = JSONResponse({"url": url})
+            kit._set_sso_cookie(request, reply, cookie)
+            return reply
+
         # --- OpenID Connect provider (off unless oidc_provider_enabled) ---
 
         def oidc_error(exc: OidcError) -> JSONResponse:
