@@ -129,13 +129,13 @@ async function sharedLogin(c, out) {
         h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "PATCH", body: { enabled: !k.enabled } })); redraw(); }) }, k.enabled ? "Turn off" : "Turn on"),
         h("button", { type: "button", class: "danger", onclick: action(out, async () => { if (!(await confirmDialog(`Delete ${k.name}?`, "Its people, settings and sign-in connection are removed. This cannot be undone.", "Delete project"))) return; await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "DELETE" })); redraw(); }) }, "Delete"))))) : h("p", { class: "empty" }, "None yet. Add a product below."),
     h("form", { onsubmit: action(out, async () => {
-      const scopes = ["openid", ...["profile", "email", "roles"].filter((s2) => document.getElementById(`sc-${s2}`).checked)];
+      const scopes = ["openid", ...["profile", "email"].filter((s2) => document.getElementById(`sc-${s2}`).checked)];
       const r = await withStepUp(() => api("/admin/oidc-clients", { method: "POST", body: { name: v("oc-name"), redirect_uris: lines("oc-uris"), scopes, public: document.getElementById("oc-public").checked, backchannel_logout_uri: v("oc-logout") || null, lifecycle_uri: v("oc-events") || null, realm_id: v("oc-realm") || null } }));
       secretBox("Product added.", r); redraw();
     }) }, h("h2", {}, "Add a product"),
     field("oc-name", "Name", { required: true }),
     h("div", {}, h("label", { for: "oc-uris" }, "Redirect addresses (one per line)"), h("textarea", { id: "oc-uris", rows: "3", required: true, class: "mono" }), h("p", { class: "hint" }, "Exact addresses, https (or http://localhost for development).")),
-    h("fieldset", {}, h("legend", {}, "What it may learn"), ["profile", "email", "roles"].map((s2) => h("label", {}, h("input", { type: "checkbox", id: `sc-${s2}`, checked: s2 !== "roles" }), ` ${s2} `))),
+    h("fieldset", {}, h("legend", {}, "What it may learn"), ["profile", "email"].map((s2) => h("label", {}, h("input", { type: "checkbox", id: `sc-${s2}`, checked: true }), ` ${s2} `)), h("p", { class: "hint" }, "Who the person is, and never what they may do: each product keeps its own roles, keyed on the person's id (sub).")),
     h("div", {}, h("label", { for: "oc-realm" }, "Its people"), h("select", { id: "oc-realm" },
       h("option", { value: "" }, "Its own people (recommended)"),
       groups.map((g) => h("option", { value: g.id }, `Shared with the group “${g.name}”`))),
@@ -214,7 +214,7 @@ async function signUp(c, out) {
       h("p", { class: "hint" }, "Now: ", h("span", { class: `badge ${s.mode === "open" ? "warn" : "ok"}` }, { invite_only: "invitation only", open: "open to anyone", closed: "closed" }[s.mode])),
       h("form", { onsubmit: action(out, async () => {
         const domains = v("su-domains").split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
-        await withStepUp(() => api("/admin/signup", { method: "PUT", body: { mode: mode.value(), role: v("su-role") || null, domains, require_verified: document.getElementById("su-verified").checked } }));
+        await withStepUp(() => api("/admin/signup", { method: "PUT", body: { mode: mode.value(), domains, require_verified: document.getElementById("su-verified").checked } }));
         await loadConfig();
         mount(out, message("ok", "Registration settings saved."));
         redraw();
@@ -222,18 +222,14 @@ async function signUp(c, out) {
         mode.box,
         h("div", { class: "subform" },
           h("h3", {}, "When sign-up is open"),
-          h("p", { class: "hint" }, "These apply only to people who sign themselves up. Invitations carry their own role."),
-          h("label", { for: "su-role" }, "Role given to new people"),
-          h("select", { id: "su-role" }, h("option", { value: "" }, "No role (they can sign in but cannot do anything yet)"),
-            s.roles.map((r) => h("option", { value: r, selected: s.role === r }, r))),
-          h("p", { class: "hint" }, "Roles that can administer this service are never offered here."),
+          h("p", { class: "hint" }, "These apply only to people who sign themselves up. They get no role."),
           h("label", { for: "su-domains" }, "Only these email domains (optional)"),
           h("textarea", { id: "su-domains", rows: "3", placeholder: "example.com\npartner.org" }, s.domains.join("\n")),
           h("p", { class: "hint" }, "One per line. Leave empty to accept any address."),
           h("label", { class: "check" }, h("input", { id: "su-verified", type: "checkbox", checked: s.require_verified, disabled: !hasEmail }), " Require a verified email before they can sign in"),
           hasEmail ? null : h("p", { class: "hint" }, "Set up email first. Nobody could verify an address without it.")),
         h("p", {}, h("button", { type: "submit", class: "primary" }, "Save")))),
-    s.mode === "open" ? h("p", { class: "callout" }, "Open sign-up lets anyone on the internet create an account. Consider limiting the email domains, requiring a verified email, and giving new people a role with few permissions.") : null);
+    s.mode === "open" ? h("p", { class: "callout" }, "Open sign-up lets anyone on the internet create an account. Consider limiting the email domains, and requiring a verified email.") : null);
 }
 
 async function signIn(c, out) {

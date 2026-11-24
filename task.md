@@ -14,7 +14,7 @@ Scope: items 1 to 13 of `todo.md`, done in order, one commit per item.
 Legend: [ ] not started, [~] in progress, [x] done (with commit), [-] skipped (reason in OVERNIGHT-NOTES.md)
 
 ### Before anyone else sees it
-- [ ] 1. Remove roles for apps and groups (administrator flag, migration, changelog, docs)
+- [x] 1. Remove roles for apps and groups (administrator flag, migration, changelog, docs)
 - [ ] 2. Domain ownership proof (DNS TXT)
 - [ ] 3. Server secret rotation (`qauth rotate-secret`)
 - [ ] 4. One app in a group can ask for more than the group
@@ -37,3 +37,4 @@ Add one line per commit: item, commit hash, what changed, test result.
 
 | Item | Commit | Summary | Tests |
 |------|--------|---------|-------|
+| 1 | 91fc3d3 | Administrator flag replaces app/group roles; no roles claim/scope; migration 0010; UI, docs, changelog | pytest 755 passed; browser 23 passed |

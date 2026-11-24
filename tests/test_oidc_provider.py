@@ -51,7 +51,7 @@ async def register(idp, **kw):  # type: ignore[no-untyped-def]
         args = {
             "name": "Shop",
             "redirect_uris": [REDIRECT],
-            "scopes": ["openid", "profile", "email", "roles"],
+            "scopes": ["openid", "profile", "email"],
         }
         made = await idp.q.oidc.create_client(
             s, **{**args, "realm_id": await group_id(idp), **kw}
@@ -67,7 +67,7 @@ def authorize_params(client_id: str, **kw: str) -> dict[str, str]:
         "response_type": "code",
         "client_id": client_id,
         "redirect_uri": REDIRECT,
-        "scope": "openid email roles",
+        "scope": "openid email",
         "state": "st-1",
         "nonce": "no-1",
         "code_challenge": CHALLENGE,
@@ -249,18 +249,17 @@ async def test_a_client_can_be_rotated_disabled_and_deleted(idp) -> None:  # typ
 # ---- the sign-in flow ----
 
 
-async def test_the_whole_flow_gives_a_verifiable_id_token_with_roles(idp) -> None:  # type: ignore[no-untyped-def]
+async def test_the_whole_flow_gives_a_verifiable_id_token_without_roles(idp) -> None:  # type: ignore[no-untyped-def]
     client, secret = await register(idp)
     user = await sign_in_here(idp)
     async with idp.factory() as s:
         scope = __import__("qauth").Scope
-        await idp.q.rbac.assign(s, user.id, "member", scope("workspace", "w1"))  # elsewhere
-        await idp.q.rbac.assign(s, user.id, "viewer", scope("project", client.client_id))
+        await idp.q.rbac.assign(s, user.id, "member", scope("workspace", "w1"))  # QAuth's own roles
     code = await get_code(idp, client.client_id)
     r = await token(idp, client, secret, code)
     assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
     body = r.json()
-    assert body["token_type"] == "Bearer" and body["scope"] == "openid email roles"
+    assert body["token_type"] == "Bearer" and body["scope"] == "openid email"
     claims = verify_id_token(idp, body["id_token"], client.client_id)
     assert (
         claims["sub"] == str(user.id)
@@ -272,10 +271,8 @@ async def test_the_whole_flow_gives_a_verifiable_id_token_with_roles(idp) -> Non
         and claims["email"] == "ann@example.com"
         and claims["email_verified"] is False
     )
-    # only what the person holds in this project; the role they hold elsewhere is not shared
-    assert claims["roles"] == [
-        {"role": "viewer", "scope_type": "project", "scope_id": client.client_id}
-    ]
+    # what a person may do is the app's business: QAuth never puts a role in a token
+    assert "roles" not in claims
     assert (
         claims["sid"] and claims["auth_time"] and "name" not in claims
     )  # profile was not asked for
@@ -353,7 +350,7 @@ async def test_other_problems_go_back_to_the_client_as_errors(idp) -> None:  # t
         "unsupported_response_type": authorize_params(client.client_id, response_type="token"),
         "invalid_request": authorize_params(client.client_id, code_challenge=None),
         "invalid_scope": authorize_params(
-            client.client_id, scope="openid roles"
+            client.client_id, scope="openid profile"
         ),  # not granted to this client
     }
     for expected, params in cases.items():
@@ -523,7 +520,7 @@ async def test_userinfo_stops_when_the_session_ends_or_the_membership_goes(idp) 
     assert (await idp.get("/auth/oidc/userinfo", headers=header)).status_code == 401
 
 
-async def test_profile_and_roles_claims_follow_the_granted_scopes(idp) -> None:  # type: ignore[no-untyped-def]
+async def test_profile_claims_follow_the_granted_scopes(idp) -> None:  # type: ignore[no-untyped-def]
     client, secret = await register(idp)
     user = await sign_in_here(idp)
     async with idp.factory() as s:

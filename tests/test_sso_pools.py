@@ -170,14 +170,13 @@ async def test_a_providers_failures_are_in_its_pools_log(qs, idp, session_factor
 
 async def sso_only_pool(qs, idp, s):  # type: ignore[no-untyped-def]
     """A group whose administrator has signed in through its provider, which is then required."""
-    from qauth import Scope
     from qauth.errors import Conflict
 
     pool, app = await pool_with_app(qs, s)
     boss = await qs.accounts.create_user(
         s, email="boss@example.com", password=PW, realm_id=pool, must_change_password=False
     )
-    await qs.rbac.assign(s, boss.id, "admin", Scope("project", app.client_id))
+    await qs.projects.add_member(s, app.client_id, boss.id, administrator=True)
     ann = await qs.accounts.create_user(
         s, email="ann@example.com", password=PW, realm_id=pool, must_change_password=False
     )

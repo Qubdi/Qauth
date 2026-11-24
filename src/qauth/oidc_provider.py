@@ -3,8 +3,8 @@
 
 Authorization code flow with PKCE (S256, required for every client). Clients are registered by an
 admin with exact redirect URIs. Tokens are signed with the same Ed25519 keys as everything else
-(`id_token_signing_alg_values_supported: ["EdDSA"]`). The ID token carries the person's email and,
-with the `roles` scope, their roles, so each product can map roles to what they may do there.
+(`id_token_signing_alg_values_supported: ["EdDSA"]`). The ID token says who the person is (`sub`, email, name) and nothing about what they may do:
+each product keeps its own roles, keyed on `sub`.
 There are no refresh tokens: a product opens its own session after verifying the ID token.
 """
 
@@ -31,7 +31,6 @@ from .app_events import check_uri
 from .assurance import acr_for, amr_for
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .audit import realm_of as _realm_of
-from .authz import Scope
 from .config import RequestContext
 from .errors import AuthError, Conflict, InvalidToken, NotFound
 from .models import (
@@ -44,7 +43,6 @@ from .models import (
     ProjectMember,
     ProjectMfa,
     Realm,
-    RoleAssignment,
     User,
 )
 from .sinks import ensure_public_host, pin_address
@@ -54,7 +52,8 @@ if TYPE_CHECKING:
     from .app import Qauth
 
 log = logging.getLogger(__name__)
-SCOPES = ("openid", "profile", "email", "roles")
+SCOPES = ("openid", "profile", "email")
+RETIRED_SCOPES = ("roles",)  # an app keeps its own roles; asking for the scope is ignored
 BACKCHANNEL_EVENT = "http://schemas.openid.net/event/backchannel-logout"
 _VERIFIER = re.compile(r"[A-Za-z0-9\-._~]{43,128}")
 
@@ -126,7 +125,7 @@ class OidcProvider:
             raise AuthError("invalid_client_settings", status=422)
         if not all(valid_redirect_uri(u) for u in redirect_uris):
             raise AuthError("invalid_redirect_uri", status=422)
-        granted = scopes or ["openid", "profile", "email"]
+        granted = [x for x in (scopes or ["openid", "profile", "email"]) if x not in RETIRED_SCOPES]
         if "openid" not in granted or not set(granted) <= set(SCOPES):
             raise AuthError("invalid_scope", status=422)
         if backchannel_logout_uri is not None:
@@ -251,11 +250,6 @@ class OidcProvider:
         await session.execute(delete(OidcGrant).where(OidcGrant.client_id == client_id))
         await session.execute(delete(ProjectMember).where(ProjectMember.client_id == client_id))
         await session.execute(delete(ProjectMfa).where(ProjectMfa.client_id == client_id))
-        await session.execute(
-            delete(RoleAssignment).where(
-                RoleAssignment.scope_type == "project", RoleAssignment.scope_id == client_id
-            )
-        )
         await session.delete(client)
         await session.execute(
             delete(InstanceSetting).where(InstanceSetting.key == f"email:{client_id}")
@@ -322,7 +316,6 @@ class OidcProvider:
                 "email",
                 "email_verified",
                 "name",
-                "roles",
             ],
             "backchannel_logout_supported": True,
             "backchannel_logout_session_supported": True,
@@ -367,7 +360,7 @@ class OidcProvider:
             r"[A-Za-z0-9_-]{43}", challenge
         ):
             return back("invalid_request", "PKCE with S256 is required")
-        scope = params.get("scope", "").split()
+        scope = [x for x in params.get("scope", "").split() if x not in RETIRED_SCOPES]
         if "openid" not in scope or not set(scope) <= set(client.scopes):
             return back("invalid_scope")
         if who is None:
@@ -528,8 +521,6 @@ class OidcProvider:
             id_claims.update(email=user.email, email_verified=user.email_verified)
         if "profile" in scope and user.display_name:
             id_claims["name"] = user.display_name
-        if "roles" in scope:
-            id_claims["roles"] = await self._roles_in(session, user.id, client.client_id)
         ring = await q.keys.ring(session, user.realm_id)  # the key of this person's pool
         id_token = self._sign(ring, id_claims)
         access_token = q.keys.issue(
@@ -569,18 +560,6 @@ class OidcProvider:
             "scope": " ".join(scope),
         }
 
-    async def _roles_in(
-        self, session: AsyncSession, user_id: uuid.UUID, client_id: str
-    ) -> list[dict[str, str]]:
-        """Only the roles the person holds in this project. What they hold elsewhere is not the
-        project's business, so it is never put in its tokens."""
-        return [
-            {"role": a.role, "scope_type": a.scope_type, "scope_id": a.scope_id}
-            for a in await self.q.rbac.list_assignments(
-                session, user_id=user_id, scope=Scope("project", client_id)
-            )
-        ]
-
     def _sign(self, ring: Any, claims: dict[str, Any]) -> str:
         import jwt
 
@@ -614,8 +593,6 @@ class OidcProvider:
             out.update(email=user.email, email_verified=user.email_verified)
         if "profile" in scope and user.display_name:
             out["name"] = user.display_name
-        if "roles" in scope:
-            out["roles"] = await self._roles_in(session, user.id, str(claims.get("aud", "")))
         return out
 
     # ---- telling clients about a logout here ----
