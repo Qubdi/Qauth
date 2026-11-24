@@ -29,6 +29,24 @@ When several applications sign people in through one qauth server (see [FEDERATI
 | `PUT /auth/admin/projects/{client_id}/email`, `POST .../email/test` | same; the SMTP form is the same as the instance one |
 
 
+## User pools: groups and standalone apps
+
+QAuth keeps **separate pools of people**. Nothing is shared between pools unless you put apps in the same group.
+
+| Pool | Who is in it | Apps |
+|---|---|---|
+| **QAuth itself** | QAuth's own administrators | none: it is not an app |
+| **A group** | everyone who signs in to any of the group's apps | several apps: one sign-in, the same people |
+| **Standalone** | the people of one app | exactly one app (the default for a new app) |
+
+- The same email in two pools is two separate accounts. A person of one pool cannot sign in to, be added to, be found by, or hold a token for an app of another pool.
+- Sign-in is among **one pool's** people: `POST /auth/login` and `POST /auth/forgot-password` take an optional `client_id` (the app); without it they look in QAuth's own pool. An unknown `client_id` answers like a wrong password. The sign-in page the apps are sent to (`/login?client_id=...`) does this for you.
+- **Administrators of QAuth can set an app up but cannot read its people.** They cannot list members, invitations, activity or reports (`403 pool_private`), and `/auth/admin/users*` only ever acts on QAuth's own people. Only `is_admin` accounts in QAuth's pool exist; nobody else can be made an instance administrator.
+- **Break-glass, both audited and needing a fresh step-up** (instance administrator): `POST /auth/admin/projects/{client_id}/first-admin` with `{"email", "role"}` invites the first administrator of an app's pool, who then manages the pool's people; `POST /auth/admin/projects/{client_id}/reset-password` with `{"email"}` sets a temporary password for a person who lost theirs. Nothing else about the people is visible.
+- **Moving an app** into a group, out of one, or between groups is allowed only while the pool it leaves has **no people** (`409 realm_has_users`). A group can be deleted only when it has no apps and no people.
+- **Deleting an app** that has its own pool erases that pool and its people. Deleting an app of a group leaves the group and its people.
+- Not shared per pool yet: single sign-on providers (QAuth's own pool only), the signing keys and issuer, and the audit log. See `plan.md`.
+
 ## Membership: projects are independent
 
 By default a person can open **only the projects they belong to**. Belonging to Shop gives no access to Docs.

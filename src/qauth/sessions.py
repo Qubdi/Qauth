@@ -22,7 +22,7 @@ from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError, InvalidCredentials, InvalidToken, NotFound
 from .impersonation import forbid_impersonated
-from .models import AuthSession, KnownAddress, RefreshToken, User
+from .models import INSTANCE_REALM_ID, AuthSession, KnownAddress, RefreshToken, User
 from .principal import Principal
 from .stores.base import CachedSession
 from .tokens import hash_token, new_opaque_token
@@ -70,13 +70,15 @@ class Sessions:
         email: str,
         password: str,
         ctx: RequestContext = NO_CONTEXT,
+        realm_id: uuid.UUID = INSTANCE_REALM_ID,
     ) -> LoginResult:
-        """Check the password. Wrong password, unknown email, disabled, password-less and locked
+        """Check the password, among the people of one pool (the instance's unless `realm_id`). Wrong password, unknown email, disabled, password-less and locked
         accounts all raise the same InvalidCredentials, and each costs one password hash."""
         q, cfg = self.q, self.q.config
         now = q.clock()
         email_norm = canonical_email(email)
-        acct = q.keyed.hash(email_norm)
+        # the same address in another pool is another person: it must not share a lockout
+        acct = q.keyed.hash(email_norm if realm_id == INSTANCE_REALM_ID else f"{realm_id}:{email_norm}")
         ip_hash = q.keyed.hash(ctx.ip_key)
         k_rate, k_pair, k_acct = (
             f"login:rate:{ip_hash}",
@@ -85,7 +87,7 @@ class Sessions:
         )
         throttle = q.stores.throttle
 
-        user = await q.accounts.get_by_email(session, email_norm)
+        user = await q.accounts.get_by_email(session, email_norm, realm_id)
         rate = await throttle.hit(session, k_rate, window=60, now=now)
         await session.commit()
 
@@ -148,7 +150,7 @@ class Sessions:
             await session.commit()
             raise AuthError("email_not_verified", status=403)  # only revealed after the password
         if stored is not None:
-            max_age = (await q.projects.password_rules(session, user_id=user.id)).max_age_days
+            max_age = (await q.realms.password_rules(session, user.realm_id)).max_age_days
             changed = user.password_changed_at or user.created_at
             if max_age is not None and now - changed > timedelta(days=max_age):
                 user.must_change_password = True
@@ -521,7 +523,12 @@ class Sessions:
         """The admin behind a support session is still an active admin with a live session of
         their own."""
         admin = await session.get(User, admin_id)
-        if admin is None or admin.status != "active" or not admin.is_admin:
+        if (
+            admin is None
+            or admin.status != "active"
+            or not admin.is_admin
+            or admin.realm_id != INSTANCE_REALM_ID
+        ):
             return False
         live = await session.execute(
             select(AuthSession.id)
@@ -544,7 +551,8 @@ class Sessions:
             kind="user",
             user_id=user.id,
             email=user.email,
-            is_admin=user.is_admin,
+            is_admin=user.is_admin and user.realm_id == INSTANCE_REALM_ID,
+            realm_id=user.realm_id,
             display_name=user.display_name,
             session_id=sess.id if sess else None,
             step_up_at=sess.step_up_at if sess else None,

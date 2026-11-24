@@ -64,7 +64,7 @@ class Impersonation:
         if not MIN_REASON <= len(reason) <= 300:
             raise AuthError("reason_required", status=422)
         target = await session.get(User, target_id)
-        if target is None:
+        if target is None or target.realm_id != admin.realm_id:  # an app's people are off limits
             raise NotFound("user_not_found")
         if target.id == admin.user_id:
             raise Conflict("cannot_modify_self")

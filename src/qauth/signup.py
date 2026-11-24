@@ -165,7 +165,7 @@ class SignupService:
         email = normalize_email(email)
         if cfg["domains"] and email.rpartition("@")[2] not in cfg["domains"]:
             raise Forbidden("email_domain_not_allowed")
-        rules = await q.projects.password_rules(session)
+        rules = await q.realms.password_rules(session)
         await q.check_password(password, email, policy=rules.policy)
         user = q.accounts._new_user(email, password, display_name, is_admin=False)
         user.self_registered = True

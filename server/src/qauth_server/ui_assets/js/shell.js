@@ -11,8 +11,8 @@ const brand = document.querySelector('meta[name="qauth-name"]')?.content || "QAu
 
 export function route(pattern, handler) { state.routes.push({ pattern, handler }); }
 
-export async function loadConfig() {
-  try { state.config = await api("/config", { auth: false }); } catch { state.config = { sso_providers: [] }; }
+export async function loadConfig(clientId) {
+  try { state.config = await api(clientId ? `/config?client_id=${encodeURIComponent(clientId)}` : "/config", { auth: false }); } catch { state.config = { sso_providers: [] }; }
   if (Number.isInteger(state.config.password_min_length)) policy.minLength = state.config.password_min_length;
   policy.rules = state.config.password_rules || null;
   if (policy.rules && Number.isInteger(policy.rules.min_length)) policy.minLength = policy.rules.min_length;
@@ -20,6 +20,8 @@ export async function loadConfig() {
 }
 export async function loadMe() {
   try { state.me = await api("/me"); } catch { state.me = null; }
+  // the hints on the password pages follow the rules of this person's own pool
+  if (state.me?.password_rules) { policy.rules = state.me.password_rules; policy.minLength = state.me.password_rules.min_length; }
   await loadProjects();
   return state.me;
 }

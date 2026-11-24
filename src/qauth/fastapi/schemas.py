@@ -99,11 +99,13 @@ class UserOut(BaseModel):
     mfa_enabled: bool
     must_change_password: bool
     email_verified: bool = False
+    client_id: str | None = None  # after an invitation to an app: the app they sign in to
 
 
 class LoginIn(Body):
     email: str = Field(max_length=320)
     password: str = Field(max_length=2048)
+    client_id: str | None = Field(default=None, max_length=64)  # sign in among this app's people
 
 
 class LoginOut(BaseModel):
@@ -148,6 +150,16 @@ class SessionOut(BaseModel):
     current: bool
 
 
+class PasswordRulesOut(BaseModel):
+    min_length: int
+    capital: bool
+    number: bool
+    symbol: bool
+    common: bool
+    max_age_days: int | None = None
+    history: int = 0
+
+
 class MeOut(BaseModel):
     kind: str
     user: UserOut
@@ -157,6 +169,7 @@ class MeOut(BaseModel):
     aal: int = 1  # assurance level of this session
     aal_possible: int = 1  # 2 once two-step verification is set up
     impersonator_id: uuid.UUID | None = None
+    password_rules: PasswordRulesOut | None = None  # the rules for this person's own pool
 
 
 class EnrollOut(BaseModel):
@@ -328,6 +341,7 @@ class TokenIn(Body):
 
 class ForgotIn(Body):
     email: str = Field(max_length=320)
+    client_id: str | None = Field(default=None, max_length=64)  # an app's people, not QAuth's
 
 
 class ResetIn(Body):
@@ -492,6 +506,7 @@ class IntrospectIn(Body):
 
 class OidcClientIn(Body):
     name: str = Field(max_length=120)
+    realm_id: uuid.UUID | None = None  # a group to put the app in; none: it gets its own people
     redirect_uris: list[str] = Field(min_length=1, max_length=10)
     scopes: list[str] = Field(default_factory=lambda: ["openid", "profile", "email"], max_length=8)
     public: bool = False
@@ -512,7 +527,32 @@ class OidcClientOut(BaseModel):
     public: bool
     enabled: bool
     backchannel_logout_uri: str | None
+    realm_id: uuid.UUID
     client_secret: str | None = None  # shown once, when created or rotated
+
+
+class RealmAppOut(BaseModel):
+    client_id: str
+    name: str
+
+
+class RealmOut(BaseModel):
+    """A pool of people: how many, never who."""
+
+    id: uuid.UUID
+    slug: str
+    name: str
+    kind: str  # group | standalone
+    users: int
+    apps: list[RealmAppOut]
+
+
+class RealmIn(Body):
+    name: str = Field(min_length=1, max_length=120)
+
+
+class RealmMoveIn(Body):
+    realm_id: uuid.UUID | None = None  # a group; none: the app gets a pool of its own
 
 
 class SsoChoiceIn(Body):
@@ -521,26 +561,15 @@ class SsoChoiceIn(Body):
 
 
 class PasswordChoiceIn(Body):
-    """One project's password demands. null or false means no opinion; the instance rules always
-    apply and a project can only add to them."""
+    """A pool's whole set of password rules. Each may be looser or stricter than the instance's."""
 
-    min_length: int | None = Field(default=None, ge=8, le=200)
-    capital: bool = False
-    number: bool = False
-    symbol: bool = False
-    common: bool = False
-    max_age_days: int | None = Field(default=None, ge=1, le=3650)
-    history: int = Field(default=0, ge=0, le=24)
-
-
-class PasswordRulesOut(BaseModel):
-    min_length: int
+    min_length: int = Field(ge=8, le=200)
     capital: bool
     number: bool
     symbol: bool
     common: bool
-    max_age_days: int | None = None
-    history: int = 0
+    max_age_days: int | None = Field(default=None, ge=1, le=3650)
+    history: int = Field(default=0, ge=0, le=24)
 
 
 class ProjectInvitationIn(Body):
@@ -549,6 +578,19 @@ class ProjectInvitationIn(Body):
     ttl_days: int = Field(default=7, ge=1, le=365)
     max_uses: int = Field(default=1, ge=1, le=1000)
     send_email: bool = False
+
+
+class FirstAdminIn(Body):
+    """Break-glass: invite the first administrator of an app's pool."""
+
+    email: str = Field(max_length=320)
+    role: str = Field(max_length=64)
+    ttl_days: int = Field(default=7, ge=1, le=30)
+    send_email: bool = False
+
+
+class PoolPasswordResetIn(Body):
+    email: str = Field(max_length=320)
 
 
 class MemberIn(Body):
@@ -743,9 +785,9 @@ class ProjectViewOut(BaseModel):
     sso: ProjectSsoOut
     sso_effective: list[str]
     email: str
-    password: PasswordChoiceIn  # what this project asks for
-    password_instance: PasswordRulesOut  # what the instance asks for anyway
-    password_effective: PasswordRulesOut  # both together, for this project alone
+    realm: RealmOut  # the pool of people this app belongs to
+    password: PasswordRulesOut  # the rules of this app's pool (a group's apps share them)
+    password_instance: PasswordRulesOut  # QAuth's own, which new pools start from
     email_settings: SmtpSettingsOut
 
 

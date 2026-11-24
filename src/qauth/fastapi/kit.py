@@ -19,6 +19,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from ..app import Qauth
@@ -27,10 +28,12 @@ from ..authz import INSTANCE, Scope
 from ..config import RequestContext
 from ..errors import AuthError, Forbidden, InvalidToken
 from ..impersonation import forbid_impersonated
+from ..models import Invitation
 from ..oidc_provider import OidcError
 from ..principal import Principal
 from ..sessions import LoginResult
 from ..sso import SsoFailed
+from ..tokens import hash_token
 from . import schemas as sc
 from .net import BodyLimit, parse_networks, read_capped, request_context
 
@@ -351,9 +354,9 @@ class AuthKit:
             project = await q.oidc._client(session, client_id) if client_id else None
             if project is not None and project.enabled:
                 project_name = project.name
-                allowed = await q.projects.allowed_providers(session, project)
-                if allowed is not None:
-                    providers = [p for p in providers if p["slug"] in allowed]
+                # single sign-on providers belong to QAuth's own pool: a login through one lands
+                # there, so it could not open an app whose people live in another pool
+                providers = []
             email = await q.email.enabled(session, project=project.client_id if project else None)
             return sc.ConfigOut(
                 signup_mode=(await q.signup.settings(session))["mode"],
@@ -366,12 +369,12 @@ class AuthKit:
                 oidc_provider=cfg.oidc_provider_enabled,
                 password_rules=sc.PasswordRulesOut(
                     **(
-                        await q.projects.password_rules(
-                            session, client_id=project.client_id if project else None
+                        await q.realms.password_rules_of_client(
+                            session, project.client_id if project else None
                         )
                     ).as_dict()
                 ),
-                setup=await q.accounts.bootstrap_open(session),
+                setup=project is None and await q.accounts.bootstrap_open(session),
                 setup_token_required=cfg.setup_token is not None,
                 project=project_name,
                 sso=[p["slug"] for p in providers],
@@ -448,7 +451,15 @@ class AuthKit:
                 display_name=body.display_name,
                 ctx=ctx,
             )
-            return _user_out(user)
+            out = _user_out(user)
+            # an invitation to an app puts the person in that app's pool: tell the page which app
+            # to sign them in to (the sign-in page needs it to look in the right pool)
+            out.client_id = (
+                await session.execute(
+                    select(Invitation.project).where(Invitation.token_hash == hash_token(token))
+                )
+            ).scalar_one_or_none()
+            return out
 
         @router.post("/register", status_code=201)
         async def register(body: sc.RegisterIn, session: SessionDep, ctx: CtxDep) -> sc.UserOut:
@@ -461,7 +472,11 @@ class AuthKit:
             body: sc.LoginIn, request: Request, response: Response, session: SessionDep, ctx: CtxDep
         ) -> sc.LoginOut | sc.MfaRequiredOut:
             result = await q.sessions.login(
-                session, email=body.email, password=body.password, ctx=ctx
+                session,
+                email=body.email,
+                password=body.password,
+                ctx=ctx,
+                realm_id=await q.realms.for_sign_in(session, body.client_id),
             )
             return kit._login_out(result, request, response)
 
@@ -675,7 +690,7 @@ class AuthKit:
                 project = quote(request.query_params.get("client_id", ""), safe="")
                 # the person's authenticator for that project lives inside the project
                 target = {
-                    "login": "/login",
+                    "login": f"/login?client_id={project}",
                     "enroll": f"/p/{project}/two-step?notice=app_mfa",
                     "upgrade": f"/p/{project}/two-step?notice=app_aal",
                 }[result.kind]
@@ -738,7 +753,12 @@ class AuthKit:
         async def forgot_password(
             body: sc.ForgotIn, session: SessionDep, ctx: CtxDep, background: BackgroundTasks
         ) -> sc.StatusOut:
-            job = await q.recovery.forgot_password_check(session, body.email, ctx=ctx)
+            job = await q.recovery.forgot_password_check(
+                session,
+                body.email,
+                ctx=ctx,
+                realm_id=await q.realms.for_sign_in(session, body.client_id),
+            )
 
             async def finish() -> None:  # the account lookup and mail run after the answer
                 try:
@@ -780,6 +800,9 @@ class AuthKit:
                 aal=principal.aal,
                 aal_possible=2 if principal.mfa_enabled else 1,
                 impersonator_id=principal.impersonator_id,
+                password_rules=sc.PasswordRulesOut(
+                    **(await q.realms.password_rules(session, user.realm_id)).as_dict()
+                ),
             )
 
         @router.post("/logout-all", status_code=204)

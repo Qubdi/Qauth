@@ -17,7 +17,7 @@ from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError, Conflict, NotFound
 from .impersonation import forbid_impersonated
-from .models import EmailToken, RecoveryCode, User, WebAuthnCredential
+from .models import INSTANCE_REALM_ID, EmailToken, RecoveryCode, User, WebAuthnCredential
 from .principal import Principal
 from .tokens import hash_token, new_opaque_token
 
@@ -37,6 +37,7 @@ class ResetJob:
     email_norm: str
     ctx: RequestContext
     allowed: bool
+    realm_id: uuid.UUID = INSTANCE_REALM_ID
 
 
 class LinkInvalid(AuthError):
@@ -179,17 +180,27 @@ class Recovery:
     # ---- forgotten password ----
 
     async def forgot_password(
-        self, session: AsyncSession, email: str, *, ctx: RequestContext = NO_CONTEXT
+        self,
+        session: AsyncSession,
+        email: str,
+        *,
+        ctx: RequestContext = NO_CONTEXT,
+        realm_id: uuid.UUID = INSTANCE_REALM_ID,
     ) -> None:
         """Always the same outcome for the caller. A reset link is sent only to an active account
         that has a password. Raises `not_available` (404) when email is not set up, because then
         an admin must reset passwords instead. Does all the work in this call; the HTTP route
         uses `forgot_password_check` and runs `forgot_password_send` after the response."""
-        job = await self.forgot_password_check(session, email, ctx=ctx)
+        job = await self.forgot_password_check(session, email, ctx=ctx, realm_id=realm_id)
         await self.forgot_password_send(session, job)
 
     async def forgot_password_check(
-        self, session: AsyncSession, email: str, *, ctx: RequestContext = NO_CONTEXT
+        self,
+        session: AsyncSession,
+        email: str,
+        *,
+        ctx: RequestContext = NO_CONTEXT,
+        realm_id: uuid.UUID = INSTANCE_REALM_ID,
     ) -> ResetJob:
         """The part that happens before the answer: availability and the rate limits. It does
         the same work for a registered and an unknown address (nothing here looks the account
@@ -209,22 +220,23 @@ class Recovery:
         # a small quota per (address, caller), so a stranger who keeps asking only uses up his
         # own share and cannot stop the owner from getting a link; and a higher ceiling per
         # address over all callers (only requests inside their own quota count towards it)
-        pair_key = "forgot-p:" + q.keyed.hash(f"{email_norm}|{ctx.ip_key}")
+        who = email_norm if realm_id == INSTANCE_REALM_ID else f"{realm_id}:{email_norm}"
+        pair_key = "forgot-p:" + q.keyed.hash(f"{who}|{ctx.ip_key}")
         too_many = await q.stores.throttle.hit(session, pair_key, window=3600, now=now) > 3
         if not too_many:
-            acct_key = "forgot-a:" + q.keyed.hash(email_norm)
+            acct_key = "forgot-a:" + q.keyed.hash(who)
             too_many = (
                 await q.stores.throttle.hit(session, acct_key, window=3600, now=now)
                 > RESET_EMAILS_PER_ADDRESS
             )
         await session.commit()
-        return ResetJob(email_norm, ctx, not too_many)
+        return ResetJob(email_norm, ctx, not too_many, realm_id)
 
     async def forgot_password_send(self, session: AsyncSession, job: ResetJob) -> None:
         """Look the account up, write the reset token and queue the mail (the slow, revealing
         part). Runs after the answer was sent."""
         q, cfg = self.q, self.q.config
-        user = await q.accounts.get_by_email(session, job.email_norm)
+        user = await q.accounts.get_by_email(session, job.email_norm, job.realm_id)
         eligible = (
             user is not None and user.status == "active" and user.password_hash and job.allowed
         )
@@ -385,7 +397,7 @@ class Recovery:
             session, user, password, event=Events.EMAIL_CHANGED, ctx=ctx
         )
         await q.mfa.require_code(session, user, mfa_code, ctx, principal)
-        taken = await q.accounts.get_by_email(session, new_email)
+        taken = await q.accounts.get_by_email(session, new_email, user.realm_id)
         if taken is not None:
             # answer exactly as for a free address, so this cannot be used to look up who has an
             # account; the owner of that address is told instead, and no link is ever sent
