@@ -22,6 +22,7 @@ administrator changes it. Nothing here touches the administration console of qau
 
 from __future__ import annotations
 
+import time
 import uuid
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -61,6 +62,7 @@ MAIL_LINK_KINDS = ("verify", "reset", "invite", "email_change")
 class ProjectService:
     def __init__(self, q: Qauth) -> None:
         self.q = q
+        self._origins_cache: tuple[float, frozenset[str]] | None = None
 
     # ---- instance defaults ----
 
@@ -94,6 +96,75 @@ class ProjectService:
         )
         await session.commit()
         return {"mfa": mfa}
+
+    # ---- which websites may call the API from a browser (CORS) ----
+
+    ORIGINS_CACHE_SECONDS = 10.0  # a change shows within this long, in every process
+
+    @staticmethod
+    def clean_origin(value: str) -> str:
+        """`https://app.example.com[:port]`: scheme and host, nothing more. `http` only for localhost."""
+        value = value.strip().rstrip("/")
+        parts = urlsplit(value)
+        local = parts.hostname in {"localhost", "127.0.0.1", "::1"}
+        if (
+            not parts.hostname
+            or parts.path
+            or parts.query
+            or parts.fragment
+            or parts.username
+            or "*" in value
+            or not (parts.scheme == "https" or (parts.scheme == "http" and local))
+        ):
+            raise AuthError("invalid_origin", status=422)
+        return f"{parts.scheme}://{parts.netloc}".lower()
+
+    async def set_origins(
+        self,
+        session: AsyncSession,
+        client_id: str,
+        origins: list[str],
+        *,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> list[str]:
+        """The websites whose pages may call the API from a browser for this app (CORS). Replaces
+        the list. Only the exact origins given: no wildcard, and no cookies are ever allowed
+        across origins, so the app keeps its tokens itself."""
+        client = await self._client(session, client_id)
+        if len(origins) > 20:
+            raise AuthError("invalid_origin", status=422, reason="at most 20")
+        clean = sorted({self.clean_origin(o) for o in origins if o.strip()})
+        client.allowed_origins = clean
+        self._origins_cache = None
+        self.q.audit.write(
+            session,
+            Events.PROJECT_POLICY,
+            actor=actor,
+            ctx=ctx,
+            realm_id=client.realm_id,
+            target_type="oidc_client",
+            target_id=client_id,
+            details={"name": client.name, "allowed_origins": clean},
+        )
+        await session.commit()
+        return clean
+
+    async def allowed_origins(self, session: AsyncSession) -> frozenset[str]:
+        """Every origin some enabled app allows. Kept for a few seconds, so a browser's request does
+        not cost a query."""
+        now = time.monotonic()
+        cached = self._origins_cache
+        if cached is not None and now - cached[0] < self.ORIGINS_CACHE_SECONDS:
+            return cached[1]
+        rows = (
+            await session.execute(
+                select(OidcClient.allowed_origins).where(OidcClient.enabled.is_(True))
+            )
+        ).scalars()
+        found = frozenset(o for origins in rows for o in (origins or []))
+        self._origins_cache = (now, found)
+        return found
 
     # ---- where the links in the mail lead ----
 
@@ -245,6 +316,7 @@ class ProjectService:
             "redirect_uris": list(client.redirect_uris or []),
             "post_logout_redirect_uris": list(client.post_logout_redirect_uris or []),
             "mail_links": dict(client.mail_links or {}),
+            "allowed_origins": list(client.allowed_origins or []),
             "scopes": list(client.scopes or []),
             "public": client.secret_hash is None,
             "enabled": client.enabled,

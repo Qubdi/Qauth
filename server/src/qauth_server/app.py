@@ -15,6 +15,7 @@ from starlette.types import ASGIApp
 
 from qauth import Qauth
 from qauth.fastapi import AuthKit
+from qauth.fastapi.cors import OriginsMiddleware
 from qauth.migrations import migrate
 
 from .background import Workers
@@ -105,6 +106,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return SecurityHeadersMiddleware(build(), hsts=settings.cookie_secure)
 
     app.build_middleware_stack = build_with_headers  # type: ignore[method-assign]
+    # the websites an app listed may call the API from a browser (CORS)
+    app.add_middleware(OriginsMiddleware, q=q, factory=factory, prefix=settings.prefix)
     kit.install(app)
     if settings.metrics_token:
         _install_metrics(app, q, factory, settings.metrics_token)

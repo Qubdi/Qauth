@@ -151,6 +151,16 @@ export async function projectView(body, box, clientId, notice, part = "settings"
       await withStepUp(() => api(`/admin/projects/${clientId}/mail-links`, { method: "PUT", body }));
       await redraw("Mail links saved.");
     }) }, "Save")));
+  // the websites whose pages may call the API from a browser (CORS)
+  const originsCard = h("div", { class: "card" },
+    h("h2", {}, "Websites that may call the API"),
+    h("p", { class: "hint" }, "An app whose sign-in screens are a web page on its own address calls QAuth from the browser. List that address here (one per line, for example https://app.example.com). Nothing else is allowed, and cookies never cross sites: the page keeps its own tokens."),
+    h("textarea", { id: "origins", rows: "3", class: "mono", placeholder: "https://app.example.com" }, (p.allowed_origins || []).join("\n")),
+    h("p", {}, h("button", { type: "button", class: "primary", onclick: action(out, async () => {
+      const origins = v("origins").split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
+      await withStepUp(() => api(`/admin/projects/${clientId}/origins`, { method: "PUT", body: { origins } }));
+      await redraw("Allowed websites saved. A change shows within a few seconds.");
+    }) }, "Save")));
   const emailCard = h("div", { class: "card" },
     h("h2", {}, "Email"),
     groupNote,
@@ -226,7 +236,7 @@ export async function projectView(body, box, clientId, notice, part = "settings"
   mount(body, out,
     h("div", { class: "card tone" }, h("p", { class: "hint" }, "Nothing here is global unless you leave it on “Follow the instance”. A choice made here applies to this project only.")),
     mfaCard,
-    ssoArea, passwordCard, emailCard, mailLinksCard);
+    ssoArea, passwordCard, emailCard, mailLinksCard, originsCard);
 }
 
 /** The company email domains this pool lists (for sign-up and for providers). A domain rule counts

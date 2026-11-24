@@ -5,6 +5,9 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 
 ## [Unreleased]
 
+### Allowed origins per app (CORS)
+- Nothing answered CORS before. Now an app lists the websites whose pages may call the API from a browser (`PUT /auth/admin/projects/{client_id}/origins`; `allowed_origins` in the view; a "Websites that may call the API" card on its Sign-in settings). Exact origins only (https, or http for localhost), no wildcard, no credentials: a page keeps its tokens itself (`refresh_in_body`). Others get no CORS headers. New migration `0014_app_allowed_origins`, new `qauth.fastapi.cors.OriginsMiddleware` (the server installs it). See `docs/PROJECTS.md`.
+
 ### Mail links that point to the app
 - A per-app setting says where the links in verification, password reset, invitation and email-change mail lead (`PUT /auth/admin/projects/{client_id}/mail-links`; `mail_links` in the app's view, and a "Links in the mail" card on its Sign-in settings). An app with its own sign-in screens is no longer sent to QAuth's pages. A template holds `{token}` once and must stay on an origin the app registered. Without one nothing changes. `POST /auth/forgot-password` with a `client_id` uses that app's reset page. New migration `0013_app_mail_links`. See `docs/PROJECTS.md`.
 
