@@ -6,11 +6,18 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import delete, select, tuple_
+from sqlalchemy import and_, delete, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .batching import BATCH, delete_batched
-from .models import KnownAddress, RefreshToken
+from .models import (
+    ApiToken,
+    AuthSession,
+    EmailToken,
+    Invitation,
+    KnownAddress,
+    RefreshToken,
+)
 from .stores.db import DbEphemeralStore, DbThrottleStore
 
 if TYPE_CHECKING:
@@ -56,5 +63,40 @@ async def run_maintenance(q: Qauth, session: AsyncSession) -> dict[str, int]:
         session, now - timedelta(days=cfg.known_address_days)
     )
     removed["sent_messages"] = await q.email.purge(session)
+    # what has been dead for a while: sessions (their refresh tokens and grants go with them),
+    # email tokens, API tokens and invitations (their redemptions go with them)
+    old = now - timedelta(days=cfg.expired_retention_days)
+    removed["dead_sessions"] = await delete_batched(
+        session,
+        AuthSession,
+        AuthSession.id,
+        or_(
+            AuthSession.revoked_at < old,
+            AuthSession.expires_at < old,
+            AuthSession.last_seen_at < old - timedelta(seconds=cfg.idle_timeout),
+        ),
+    )
+    removed["spent_email_tokens"] = await delete_batched(
+        session,
+        EmailToken,
+        EmailToken.id,
+        or_(EmailToken.expires_at < old, EmailToken.used_at < old),
+    )
+    removed["dead_api_tokens"] = await delete_batched(
+        session,
+        ApiToken,
+        ApiToken.id,
+        or_(ApiToken.expires_at < old, ApiToken.revoked_at < old),
+    )
+    removed["old_invitations"] = await delete_batched(
+        session,
+        Invitation,
+        Invitation.id,
+        or_(
+            Invitation.expires_at < old,
+            Invitation.revoked_at < old,
+            and_(Invitation.uses >= Invitation.max_uses, Invitation.created_at < old),
+        ),
+    )
     await session.commit()
     return removed

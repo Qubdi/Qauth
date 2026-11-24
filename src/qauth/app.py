@@ -100,6 +100,7 @@ class Qauth:
             prefix=config.redis_prefix,
             revocation_ttl=config.revocation_cache_ttl,
             cooldown=config.redis_cooldown,
+            timeout=config.redis_timeout,
         )
         self.events = events or EventBus()
         self.registry = registry or PermissionRegistry()

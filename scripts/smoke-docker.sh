@@ -13,7 +13,7 @@ for _ in $(seq 1 40); do docker exec "$DB" pg_isready -U qauth -d qauth >/dev/nu
 docker run -d --name "$APP" --network "$NET" -p 127.0.0.1:$PORT:8080 --read-only --cap-drop ALL \
   -e QAUTH_DATABASE_URL=postgresql+asyncpg://qauth:smoke@$DB:5432/qauth \
   -e QAUTH_SECRET_KEY=smoke-test-secret-key-0123456789abcdef -e QAUTH_SETUP_TOKEN=smoke-setup-token-1234 \
-  -e QAUTH_COOKIE_SECURE=false -e QAUTH_PUBLIC_URL=http://localhost:$PORT qauth-server:smoke >/dev/null
+  -e QAUTH_AUTO_MIGRATE=true -e QAUTH_COOKIE_SECURE=false -e QAUTH_PUBLIC_URL=http://localhost:$PORT qauth-server:smoke >/dev/null
 for _ in $(seq 1 40); do curl -fsS "http://127.0.0.1:$PORT/auth/health" >/dev/null 2>&1 && break; sleep 1; done
 echo "health:      $(curl -fsS http://127.0.0.1:$PORT/auth/health)"
 echo "config:      $(curl -fsS http://127.0.0.1:$PORT/auth/config | head -c 120)"

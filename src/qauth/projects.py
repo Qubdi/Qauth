@@ -393,29 +393,40 @@ class ProjectService:
             )
         return member is not None
 
-    async def members(self, session: AsyncSession, client_id: str) -> list[dict[str, Any]]:
+    async def members(
+        self, session: AsyncSession, client_id: str, *, limit: int = 500, offset: int = 0
+    ) -> list[dict[str, Any]]:
+        """One page of the project's people, by email. People who hold a role here without being
+        members are added to the first page."""
         await self._client(session, client_id)
         rows = (
             await session.execute(
                 select(ProjectMember, User)
                 .join(User, User.id == ProjectMember.user_id)
                 .where(ProjectMember.client_id == client_id)
-                .order_by(User.email)
+                .order_by(User.email, User.id)
+                .limit(limit)
+                .offset(offset)
             )
         ).all()
         roles: dict[uuid.UUID, list[str]] = {}
         for a in await self.q.rbac.list_assignments(session, scope=Scope("project", client_id)):
             roles.setdefault(a.user_id, []).append(a.role)
+        page_ids = [u.id for _, u in rows] + list(roles)
         mfa = {
             m.user_id: m.enabled
             for m in (
-                await session.execute(select(ProjectMfa).where(ProjectMfa.client_id == client_id))
+                await session.execute(
+                    select(ProjectMfa).where(
+                        ProjectMfa.client_id == client_id, ProjectMfa.user_id.in_(page_ids)
+                    )
+                )
             ).scalars()
         }
         listed_members = {u.id for _, u in rows}
         people = [(u, m.created_at.isoformat()) for m, u in rows]
         listed = {u.id for u, _ in people}
-        if roles.keys() - listed:  # someone who holds a role here without being a member
+        if offset == 0 and roles.keys() - listed:  # someone who holds a role here without being a member
             extra = await session.execute(select(User).where(User.id.in_(roles.keys() - listed)))
             people += [(u, "") for u in extra.scalars()]
             people.sort(key=lambda item: item[0].email)
