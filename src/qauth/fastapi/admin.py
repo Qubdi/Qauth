@@ -339,6 +339,17 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     SettingsReader = Annotated[Principal, Depends(manage_settings)]
     SettingsWriter = Annotated[Principal, Depends(settings_with_step_up)]
 
+    async def instance_admin_with_step_up(
+        principal: Annotated[Principal, Depends(settings_with_step_up)],
+    ) -> Principal:
+        """Identity providers decide who can sign in as anyone (SEC-054), so only an instance
+        admin may change them, not every holder of settings.manage."""
+        if not principal.is_admin:
+            raise Forbidden("instance_admin_required")
+        return principal
+
+    IdpWriter = Annotated[Principal, Depends(instance_admin_with_step_up)]
+
     # Inside one project: the same permissions, held *in that project*. An administrator of the
     # project passes for it and for no other; instance administrators pass for every project.
     def project_scope(request: Request) -> Scope:
@@ -811,7 +822,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.post("/sso-providers", status_code=201)
     async def create_sso_provider(
-        body: sc.SsoProviderIn, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+        body: sc.SsoProviderIn, admin: IdpWriter, session: SessionDep, ctx: CtxDep
     ) -> sc.SsoProviderOut:
         provider = await q.sso.create_provider(
             session,
@@ -832,7 +843,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     async def update_sso_provider(
         slug: str,
         body: sc.SsoProviderPatchIn,
-        admin: SettingsWriter,
+        admin: IdpWriter,
         session: SessionDep,
         ctx: CtxDep,
     ) -> sc.SsoProviderOut:
@@ -851,14 +862,14 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.delete("/sso-providers/{slug}", status_code=204)
     async def delete_sso_provider(
-        slug: str, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+        slug: str, admin: IdpWriter, session: SessionDep, ctx: CtxDep
     ) -> Response:
         await q.sso.delete_provider(session, slug, actor=actor_of(admin), ctx=ctx)
         return Response(status_code=204)
 
     @router.post("/sso-providers/{slug}/test")
     async def test_sso_provider(
-        slug: str, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+        slug: str, admin: IdpWriter, session: SessionDep, ctx: CtxDep
     ) -> sc.SsoTestOut:
         return sc.SsoTestOut(
             **await q.sso.test_provider(session, slug, actor=actor_of(admin), ctx=ctx)
@@ -866,7 +877,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.put("/password-login", status_code=204)
     async def put_password_login(
-        body: sc.PasswordLoginIn, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+        body: sc.PasswordLoginIn, admin: IdpWriter, session: SessionDep, ctx: CtxDep
     ) -> Response:
         """Switch password sign-in off (SSO only) or on. `qauth enable-password-login` reverses
         it from the command line if the identity provider ever breaks."""

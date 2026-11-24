@@ -65,7 +65,7 @@ class SsoNotInvited(AuthError):
 
 @dataclass(frozen=True)
 class SsoResult:
-    kind: str  # "login" | "step_up"
+    kind: str  # "login" | "step_up" | "link"
     redirect_to: str
     tokens: TokenPair | None = None
 
@@ -440,6 +440,35 @@ class SsoService:
 
     # ---- sign in ----
 
+    async def begin_link(
+        self,
+        session: AsyncSession,
+        principal: Principal,
+        slug: str,
+        *,
+        next_path: str | None = None,
+    ) -> tuple[str, str]:
+        """Attach this provider to the signed-in account (it must be freshly stepped up). The
+        person signs in again at the provider; coming back links that identity. This is how an
+        administrator, who is never linked by email, gets an SSO login."""
+        if principal.kind != "user" or principal.session_id is None:
+            raise Forbidden("link_needs_user_session")
+        self.q.stepup.require(principal)
+        url, cookie = await self._begin(
+            session,
+            slug,
+            purpose="link",
+            invite=None,
+            next_path=next_path,
+            user_id=principal.user_id,
+            reauth=True,
+            session_id=principal.session_id,
+        )
+        provider = await self._provider(session, slug)
+        if _origin(url) != _origin(provider.issuer):
+            raise SsoFailed()
+        return url, cookie
+
     async def _begin(
         self,
         session: AsyncSession,
@@ -637,6 +666,8 @@ class SsoService:
 
         if saved["purpose"] == "step_up":
             return await self._finish_step_up(session, provider, saved, subject, claims, ctx)
+        if saved["purpose"] == "link":
+            return await self._finish_link(session, provider, saved, subject, email, claims, ctx)
 
         # 3. find the account this identity belongs to (invite-only: never create one freely)
         user = await self._resolve_user(
@@ -688,6 +719,15 @@ class SsoService:
             if existing is not None:
                 if not self._domain_ok(provider, email):
                     raise await self._fail(session, slug, "domain_not_allowed", ctx)
+                # SEC-001: someone may have registered this address first, with a password they
+                # know, without ever proving the mailbox; linking would hand them the SSO login
+                if existing.self_registered and not existing.email_verified:
+                    raise await self._fail(session, slug, "account_email_unverified", ctx)
+                # SEC-054: an administrator is never linked by email alone (a provider added by
+                # anyone with settings rights could claim any admin's address); link it first from
+                # the account's own page while signed in, or with an invitation
+                if existing.is_admin:
+                    raise await self._fail(session, slug, "admin_needs_linked_identity", ctx)
                 session.add(
                     AuthIdentity(
                         user_id=existing.id,
@@ -727,6 +767,73 @@ class SsoService:
                     session, slug, f"invitation:{exc.code}", ctx, SsoNotInvited()
                 ) from None
         raise await self._fail(session, slug, "no_account_or_invitation", ctx, SsoNotInvited())
+
+    async def _finish_link(
+        self,
+        session: AsyncSession,
+        provider: SsoProvider,
+        saved: dict[str, Any],
+        subject: str,
+        email: str,
+        claims: dict[str, Any],
+        ctx: RequestContext,
+    ) -> SsoResult:
+        q = self.q
+        slug = provider.slug
+        try:
+            auth_time = float(claims["auth_time"])
+        except (KeyError, TypeError, ValueError):
+            raise await self._fail(session, slug, "link_not_fresh", ctx) from None
+        if q.clock().timestamp() - auth_time > 120:
+            raise await self._fail(session, slug, "link_not_fresh", ctx)
+        try:
+            uid, began = uuid.UUID(str(saved.get("uid"))), uuid.UUID(str(saved.get("sid")))
+        except ValueError:
+            raise await self._fail(session, slug, "no_session", ctx) from None
+        live = (
+            await session.execute(
+                select(AuthSession.id).where(
+                    AuthSession.id == began,
+                    AuthSession.user_id == uid,
+                    AuthSession.revoked_at.is_(None),
+                )
+            )
+        ).scalar_one_or_none()
+        user = await session.get(User, uid)
+        if live is None or user is None or user.status != "active":
+            raise await self._fail(session, slug, "no_session", ctx)
+        if not self._domain_ok(provider, email):
+            raise await self._fail(session, slug, "domain_not_allowed", ctx)
+        taken = (
+            await session.execute(
+                select(AuthIdentity).where(
+                    AuthIdentity.provider_id == provider.id, AuthIdentity.subject == subject
+                )
+            )
+        ).scalar_one_or_none()
+        if taken is not None and taken.user_id != uid:
+            raise await self._fail(session, slug, "identity_already_linked", ctx)
+        if taken is None:
+            session.add(
+                AuthIdentity(
+                    user_id=uid,
+                    provider_id=provider.id,
+                    subject=subject,
+                    email=email,
+                    created_at=q.clock(),
+                )
+            )
+        q.audit.write(
+            session,
+            Events.SSO_LINKED,
+            actor=Actor("user", str(uid), user.email),
+            ctx=ctx,
+            target_type="user",
+            target_id=str(uid),
+            details={"provider": slug, "by": "signed_in_link"},
+        )
+        await session.commit()
+        return SsoResult("link", safe_next(saved.get("next")))
 
     async def _finish_step_up(
         self,
