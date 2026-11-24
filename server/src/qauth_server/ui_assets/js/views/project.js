@@ -127,6 +127,19 @@ async function activity(body, box, p) {
     if (!before && !page.items.length) rows.append(h("tr", {}, h("td", { colspan: "4" }, "Nothing matches. Try another filter.")));
     mount(more, page.next_before_id ? h("button", { type: "button", onclick: () => load(page.next_before_id) }, "Show older") : null);
   }
+  const keep = h("div", {});
+  const drawKeep = async () => {
+    const r = await api(`/admin/projects/${cid}/audit-retention`);
+    const grp = p.realm?.kind === "group" ? " The log is the group's, so this applies to all of its apps." : "";
+    mount(keep, h("form", { class: "row end", onsubmit: action(box, async () => {
+      await withStepUp(() => api(`/admin/projects/${cid}/audit-retention`, { method: "PUT", body: { days: Number(document.getElementById("keep-days").value) } }));
+      await drawKeep();
+    }) },
+      field("keep-days", "Keep this log for (days)", { type: "number", min: "30", max: "3650", value: String(r.days), required: true },
+        `${r.custom ? "Chosen for this log." : `The default is ${r.default_days} days.`} Between 30 days and 10 years. Older entries are deleted.${grp}`),
+      h("p", {}, h("button", { type: "submit" }, "Save")),
+      r.custom ? h("p", {}, h("button", { type: "button", onclick: action(box, async () => { await withStepUp(() => api(`/admin/projects/${cid}/audit-retention`, { method: "PUT", body: { days: null } })); await drawKeep(); }) }, "Use the default")) : null));
+  };
   const query = () => `${v("pa-cat") ? `&category=${v("pa-cat")}` : ""}${v("pa-out") ? `&outcome=${v("pa-out")}` : ""}`;
   mount(body, h("form", { class: "card", onsubmit: (e) => { e.preventDefault(); filters = query(); action(box, () => load())(e); } },
     h("div", { class: "row end" },
@@ -137,8 +150,10 @@ async function activity(body, box, p) {
         const r = await withStepUp(() => api(`/admin/projects/${cid}/audit/export?format=csv${filters}`, { raw: true }));
         const a = h("a", { href: URL.createObjectURL(await r.blob()), download: "activity.csv" }); document.body.append(a); a.click(); a.remove();
       }) }, "Download CSV")))),
-    h("div", { class: "card" }, h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "What"), h("th", { class: "hide-sm" }, "Who"), h("th", { class: "hide-sm" }, "From"))), rows)), more));
+    h("div", { class: "card" }, h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "What"), h("th", { class: "hide-sm" }, "Who"), h("th", { class: "hide-sm" }, "From"))), rows)), more),
+    h("div", { class: "card" }, h("h2", {}, "How long it is kept"), keep));
   await load();
+  drawKeep().catch(() => mount(keep, h("p", { class: "hint" }, "How long this log is kept is set by this app's own administrators.")));
 }
 
 async function reports(body, box, p) {

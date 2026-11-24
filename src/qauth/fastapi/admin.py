@@ -1316,6 +1316,40 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             )
         )
 
+    async def retention_out(session: Any, client_id: str) -> sc.RetentionOut:
+        realm = await realm_of_app(session, client_id)
+        custom = await q.audit_retention.custom(session, realm)
+        return sc.RetentionOut(
+            days=custom or q.config.audit_retention_days,
+            custom=custom is not None,
+            default_days=q.config.audit_retention_days,
+        )
+
+    @router.get("/projects/{client_id}/audit-retention")
+    async def get_project_audit_retention(
+        client_id: str, _: ProjectSsoReader, session: SessionDep
+    ) -> sc.RetentionOut:
+        return await retention_out(session, client_id)
+
+    @router.put("/projects/{client_id}/audit-retention")
+    async def put_project_audit_retention(
+        client_id: str,
+        body: sc.RetentionIn,
+        admin: ProjectSsoWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> sc.RetentionOut:
+        """How long this app's (or group's) activity log is kept, 30 days to 10 years. It applies
+        to the whole pool; without a number the default of the instance applies."""
+        await q.audit_retention.set(
+            session,
+            await realm_of_app(session, client_id),
+            body.days,
+            actor=actor_of(admin),
+            ctx=ctx,
+        )
+        return await retention_out(session, client_id)
+
     @router.get("/projects/{client_id}/password-login")
     async def get_project_password_login(
         client_id: str, _: ProjectSsoReader, session: SessionDep

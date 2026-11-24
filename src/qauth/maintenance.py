@@ -49,7 +49,7 @@ async def run_maintenance(q: Qauth, session: AsyncSession) -> dict[str, int]:
     several instances at once."""
     cfg, now = q.config, q.clock()
     removed = {
-        "audit_rows": await q.audit.purge(session, cfg.audit_retention_days),
+        "audit_rows": await q.audit_retention.purge(session),
         "expired_marks": await DbEphemeralStore().purge(session, now),
     }
     removed["expired_refresh_tokens"] = await delete_batched(

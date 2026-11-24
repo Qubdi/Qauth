@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from http_helpers import PW, Factory, bearer, bootstrap, build, login, make_user, signed_in
 from qauth.email import MemoryMailer
 from qauth.fastapi import AuthKit
+from qauth.models import Realm
 from qauth.sinks import MemorySink
 from qauth.stores.factory import build_stores
 
@@ -122,3 +123,22 @@ async def test_http_health_is_503_when_the_database_is_down(q) -> None:  # type:
         r = await c.get("/auth/health")
     assert r.status_code == 503 and r.json() == {"status": "down"}
     await engine.dispose()
+
+
+async def test_metrics_have_a_series_per_pool_and_no_personal_data(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    q = make_qauth(oidc_provider_enabled=True)
+    async with session_factory() as s:
+        client, _ = await q.oidc.create_client(
+            s, name="Shop", redirect_uris=["https://shop.example.com/cb"]
+        )
+        realm = client.realm_id
+        slug = (await s.get(Realm, realm)).slug
+        await q.accounts.create_user(
+            s, email="ann.private@example.com", password="Correct-horse-battery-9", realm_id=realm
+        )
+        await q.keys.ring(s, realm)
+        text = await q.ops.metrics(s)
+    assert f'qauth_pool_users{{pool="{slug}",status="active"}} 1' in text
+    assert f'qauth_pool_signing_key_age_days{{pool="{slug}"}}' in text
+    assert "qauth_app_events_oldest_pending_seconds 0" in text
+    assert "ann.private" not in text and "@" not in text

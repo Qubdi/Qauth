@@ -11,9 +11,12 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .models import (
+    INSTANCE_REALM_ID,
+    AppEvent,
     AuditLog,
     AuthSession,
     OutboxMessage,
+    Realm,
     SigningKey,
     ThrottleCounter,
     User,
@@ -24,6 +27,12 @@ if TYPE_CHECKING:
 
 
 BIG_TABLE_ROWS = 100_000  # from here on Postgres row counts are read from statistics
+MAX_POOL_SERIES = 500  # past this many pools the per-pool series are left out (label cardinality)
+
+
+def _label(value: object) -> str:
+    """A Prometheus label value: backslash, quote and newline escaped."""
+    return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
 class Ops:
@@ -178,4 +187,67 @@ class Ops:
                 "Audit events a sink has not received",
                 {f'sink="{k}"': v for k, v in h["audit_sink_lag"].items()},
             )
+        await self._pool_metrics(session, gauge)
         return "\n".join(lines) + "\n"
+
+    async def _pool_metrics(self, session: AsyncSession, gauge: Any) -> None:
+        """Series per pool of people (QAuth's own is `qauth`) and for the apps' event queue.
+        Counts only: no name, address or id of a person is ever a label or a value."""
+        now = self.q.clock()
+        hour = now - timedelta(hours=1)
+        pools = {INSTANCE_REALM_ID: "qauth"} | {
+            r.id: r.slug for r in (await session.execute(select(Realm))).scalars()
+        }
+        if len(pools) <= MAX_POOL_SERIES:
+            users: dict[str, float] = {}
+            for realm_id, status, count in (
+                await session.execute(
+                    select(User.realm_id, User.status, func.count()).group_by(
+                        User.realm_id, User.status
+                    )
+                )
+            ).all():
+                users[f'pool="{_label(pools.get(realm_id, realm_id))}",status="{_label(status)}"'] = count
+            gauge("qauth_pool_users", "Accounts by pool and status", users)
+            sign_ins: dict[str, float] = {}
+            for realm_id, event, count in (
+                await session.execute(
+                    select(AuditLog.realm_id, AuditLog.event, func.count())
+                    .where(
+                        AuditLog.event.in_(("auth.sign_in", "auth.sign_in_failed")),
+                        AuditLog.occurred_at >= hour,
+                    )
+                    .group_by(AuditLog.realm_id, AuditLog.event)
+                )
+            ).all():
+                outcome = "ok" if event == "auth.sign_in" else "failed"
+                sign_ins[f'pool="{_label(pools.get(realm_id, realm_id))}",outcome="{outcome}"'] = count
+            gauge("qauth_pool_sign_ins_1h", "Sign-ins in the last hour by pool", sign_ins)
+            ages: dict[str, float] = {}
+            for realm_id, newest in (
+                await session.execute(
+                    select(SigningKey.realm_id, func.max(SigningKey.created_at))
+                    .where(SigningKey.retired_at.is_(None))
+                    .group_by(SigningKey.realm_id)
+                )
+            ).all():
+                ages[f'pool="{_label(pools.get(realm_id, realm_id))}"'] = (now - newest).days
+            gauge("qauth_pool_signing_key_age_days", "Age of each pool's newest signing key", ages)
+        events = dict(
+            (await session.execute(select(AppEvent.status, func.count()).group_by(AppEvent.status))).all()
+        )
+        gauge(
+            "qauth_app_events",
+            "Changes to people queued for apps, by status",
+            {f'status="{k}"': v for k, v in events.items()},
+        )
+        oldest = (
+            await session.execute(
+                select(func.min(AppEvent.created_at)).where(AppEvent.status.in_(("pending", "sending")))
+            )
+        ).scalar()
+        gauge(
+            "qauth_app_events_oldest_pending_seconds",
+            "Age of the oldest change an app has not been told about",
+            int((now - oldest).total_seconds()) if oldest else 0,
+        )

@@ -188,8 +188,11 @@ async def _command(q: Qauth, session: AsyncSession, args: argparse.Namespace) ->
                 file=sys.stderr,
             )
             return 1
-        removed = await q.audit.purge(session, days)
-        print(f"removed {removed} audit row(s) older than {days} days")
+        removed = await q.audit_retention.purge(session, days)
+        print(
+            f"removed {removed} audit row(s) older than {days} days "
+            "(a group or app that chose its own retention keeps its own number)"
+        )
     elif args.command == "maintenance":
         r = await run_maintenance(q, session)
         print(

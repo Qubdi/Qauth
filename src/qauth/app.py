@@ -14,6 +14,7 @@ from .accounts import Accounts, Invitations
 from .apitokens import ApiTokens
 from .app_events import AppEvents
 from .audit import NO_CONTEXT, AuditWriter
+from .audit_retention import AuditRetention
 from .authz import Rbac
 from .breach import BreachChecker, HibpChecker
 from .config import QauthConfig, RequestContext
@@ -120,6 +121,7 @@ class Qauth:
         self.keys = KeyStore(self.box, config.issuer, self.clock)
         self.key_rotation = KeyRotation(self)
         self.app_events = AppEvents(self)
+        self.audit_retention = AuditRetention(self)
         self.audit = AuditWriter(config.product, self.keyed, self.clock)
         self.email = EmailService(self)
         self.accounts = Accounts(self)
