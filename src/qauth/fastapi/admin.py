@@ -548,6 +548,21 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         )
         return await pool_signup_out(session, client_id)
 
+    @router.put("/projects/{client_id}/mail-links")
+    async def put_mail_links(
+        client_id: str,
+        body: sc.MailLinksIO,
+        admin: ProjectSettingsWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> sc.MailLinksIO:
+        """Where the links in this app's mail lead (verification, password reset, invitation, email
+        change): into the app's own screens, on an address it registered. Replaces the set."""
+        links = await q.projects.set_mail_links(
+            session, client_id, body.model_dump(), actor=actor_of(admin), ctx=ctx
+        )
+        return sc.MailLinksIO(**links)
+
     @router.get("/projects/{client_id}/domains")
     async def project_domains(
         client_id: str, _: ProjectSsoReader, session: SessionDep

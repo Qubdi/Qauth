@@ -706,7 +706,9 @@ class Invitations:
         )
         session.add(inv)
         if send_email and inv.email and await self.q.email.enabled(session, project=project):
-            link = self.q.recovery.link("/register", token, "invite")
+            link = await self.q.recovery.mail_link(
+                session, "invite", token, "/register", "invite", client_id=project
+            )
             self.q.email.queue(
                 session,
                 inv.email,

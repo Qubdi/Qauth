@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import uuid
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +34,7 @@ from .authz import APP_ADMIN_ROLE, Scope
 from .config import RequestContext
 from .errors import AuthError, Forbidden
 from .models import (
+    INSTANCE_REALM_ID,
     InstanceSetting,
     OidcClient,
     ProjectMember,
@@ -51,6 +53,9 @@ EMAIL_CHOICES = ("inherit", "own", "off")
 ACCESS_CHOICES = ("members", "everyone")
 DEFAULTS_KEY = "app_defaults"
 POOL_POLICY = "pool_policy:"  # InstanceSetting key prefix: the choices of one group
+
+
+MAIL_LINK_KINDS = ("verify", "reset", "invite", "email_change")
 
 
 class ProjectService:
@@ -89,6 +94,97 @@ class ProjectService:
         )
         await session.commit()
         return {"mfa": mfa}
+
+    # ---- where the links in the mail lead ----
+
+    @staticmethod
+    def _origin(uri: str) -> str:
+        parts = urlsplit(uri)
+        return f"{parts.scheme}://{parts.netloc}".lower()
+
+    async def set_mail_links(
+        self,
+        session: AsyncSession,
+        client_id: str,
+        links: dict[str, str | None],
+        *,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> dict[str, str]:
+        """Say where an app's mail links go, so an app with its own sign-in screens is not sent to
+        QAuth's. Each template (`https://app.example.com/verify?token={token}`) holds `{token}`
+        once and stays on an address the app already registered (a redirect address's origin), so a
+        link in QAuth's mail cannot lead somewhere the app did not choose. Replaces the whole set:
+        a kind left out or empty goes back to QAuth's own page."""
+        client = await self._client(session, client_id)
+        allowed = {
+            self._origin(u)
+            for u in [*(client.redirect_uris or []), *(client.post_logout_redirect_uris or [])]
+        }
+        clean: dict[str, str] = {}
+        for kind, template in links.items():
+            if kind not in MAIL_LINK_KINDS:
+                raise AuthError("invalid_mail_link", status=422, reason="unknown kind")
+            if not template:
+                continue
+            template = template.strip()
+            if template.count("{token}") != 1 or len(template) > 500:
+                raise AuthError("invalid_mail_link", status=422, reason="needs {token} once")
+            parts = urlsplit(template.replace("{token}", "x"))
+            if (
+                parts.username
+                or not parts.hostname
+                or parts.fragment
+                or not (
+                    parts.scheme == "https"
+                    or (parts.scheme == "http" and parts.hostname in {"localhost", "127.0.0.1"})
+                )
+            ):
+                raise AuthError("invalid_mail_link", status=422, reason="needs an https address")
+            if self._origin(template.replace("{token}", "x")) not in allowed:
+                raise AuthError("invalid_mail_link", status=422, reason="not an address of the app")
+            clean[kind] = template
+        client.mail_links = clean
+        self.q.audit.write(
+            session,
+            Events.PROJECT_POLICY,
+            actor=actor,
+            ctx=ctx,
+            realm_id=client.realm_id,
+            target_type="oidc_client",
+            target_id=client_id,
+            details={"name": client.name, "mail_links": sorted(clean)},
+        )
+        await session.commit()
+        return dict(clean)
+
+    async def mail_link(
+        self,
+        session: AsyncSession,
+        kind: str,
+        token: str,
+        *,
+        client_id: str | None = None,
+        realm_id: uuid.UUID | None = None,
+    ) -> str | None:
+        """The link into an app's own screens for a mail of this kind, or None for QAuth's page.
+        With `client_id` that app's; else the oldest app of the pool that has one."""
+        stmt = select(OidcClient)
+        if client_id is not None:
+            stmt = stmt.where(OidcClient.client_id == client_id)
+        elif realm_id is not None and realm_id != INSTANCE_REALM_ID:
+            stmt = stmt.where(OidcClient.realm_id == realm_id)
+        else:
+            return None
+        for client in (
+            await session.execute(stmt.order_by(OidcClient.created_at, OidcClient.client_id))
+        ).scalars():
+            if realm_id is not None and client.realm_id != realm_id:
+                continue
+            template = (client.mail_links or {}).get(kind)
+            if template and client.enabled:
+                return template.replace("{token}", token)
+        return None
 
     # ---- one project ----
 
@@ -148,6 +244,7 @@ class ProjectService:
             "name": client.name,
             "redirect_uris": list(client.redirect_uris or []),
             "post_logout_redirect_uris": list(client.post_logout_redirect_uris or []),
+            "mail_links": dict(client.mail_links or {}),
             "scopes": list(client.scopes or []),
             "public": client.secret_hash is None,
             "enabled": client.enabled,
