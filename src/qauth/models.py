@@ -18,6 +18,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     Uuid,
+    false,
     text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -145,6 +146,8 @@ class Invitation(Base):
     scope_type: Mapped[str] = mapped_column(String(64), default="instance")
     scope_id: Mapped[str] = mapped_column(String(128), default="")
     make_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    # an invitation to an app: the person becomes an administrator of it
+    project_admin: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     project: Mapped[str | None] = mapped_column(String(64), default=None)  # client_id it is for
     emailed: Mapped[bool] = mapped_column(Boolean, default=False)  # sent by the system to `email`
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
@@ -506,6 +509,9 @@ class ProjectMember(Base):
     client_id: Mapped[str] = mapped_column(
         String(64), ForeignKey("qauth_oidc_clients.client_id", ondelete="CASCADE"), primary_key=True
     )
+    # administrator of this app: may manage its settings and its people. A plain flag, not a role:
+    # what a person may do inside an app is the app's own business.
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
     added_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, default=None)
 

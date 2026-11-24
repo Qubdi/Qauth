@@ -92,7 +92,9 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `unknown_project` | 422 | An invitation names an app that is not registered |
 | `not_a_member` | — | Given to an app as `access_denied` / `not_a_member` when a members-only project is opened by someone who was not added to it |
 | `invalid_report_period` | 422 | A report covers 1 to 90 days |
-| `invalid_signup_settings` | 422 | The sign-up mode, role or domain list is not acceptable (the role may not hold administration permissions) |
+| `roles_are_not_kept_for_apps` | 422 | A role cannot be given at an app's scope: apps keep their own roles (use the administrator flag) |
+| `invalid_invitation_scope` | 422 | An invitation to an app carries no role; use `administrator`. `POST /auth/invitations` is for QAuth's own people |
+| `invalid_signup_settings` | 422 | The sign-up mode or domain list is not acceptable |
 | `email_not_set_up` | 409 | "Require a verified email" needs email to be set up first |
 | `verified_email_required` | 409 | Email cannot be turned off while "require a verified email" is on (turn that off first) |
 | `smtp_not_tested` | 409 | An app cannot use its own mail server until a real test message has been delivered with it |

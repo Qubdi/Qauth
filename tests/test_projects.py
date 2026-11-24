@@ -387,21 +387,22 @@ async def test_only_administrators_with_the_settings_permission_may_read_or_chan
         assert r.status_code == 403, (method, path)
 
 
-async def test_project_activity_includes_role_changes_in_the_project(idp) -> None:  # type: ignore[no-untyped-def]
+async def test_project_activity_includes_administrator_changes_in_the_project(idp) -> None:  # type: ignore[no-untyped-def]
+    from qauth.audit import Events
+
     client, _ = await register(idp)
     user = await sign_in_here(idp)
-    from qauth import Scope
-
     async with idp.factory() as s:
         await idp.q.projects.add_member(s, client.client_id, user.id)
-        await idp.q.rbac.assign(s, user.id, "viewer", Scope("project", client.client_id))
-        await idp.q.rbac.assign(s, user.id, "viewer", Scope("project", "c_other"))
-        await idp.q.rbac.remove(s, user.id, "viewer", Scope("project", client.client_id))
+        await idp.q.projects.add_member(s, client.client_id, user.id, administrator=True)
+        await idp.q.projects.add_member(s, client.client_id, user.id, administrator=False)
         rows = await idp.q.audit.query(s, project=client.client_id)
-    events = [(r.event, r.scope_id) for r in rows]
-    assert ("role.assigned", client.client_id) in events
-    assert ("role.removed", client.client_id) in events
-    assert all(scope in ("", client.client_id) for _, scope in events)  # not the other project's
+    changes = [r.details for r in rows if r.event == Events.PROJECT_MEMBER]
+    assert [(d["action"], d["administrator"]) for d in changes] == [
+        ("updated", False),
+        ("updated", True),
+        ("added", False),
+    ]
 
 
 async def test_project_invitations_are_capped_and_stay_in_their_project(idp) -> None:  # type: ignore[no-untyped-def]
@@ -429,7 +430,7 @@ async def test_project_invitations_are_capped_and_stay_in_their_project(idp) -> 
     assert (await idp.post(path, headers=bearer(admin), json={})).status_code == 201
 
 
-async def test_a_project_introspects_only_its_own_people_and_roles(idp) -> None:  # type: ignore[no-untyped-def]
+async def test_a_project_introspects_only_its_own_people_and_gets_no_roles(idp) -> None:  # type: ignore[no-untyped-def]
     import base64
 
     from qauth import Scope
@@ -440,8 +441,6 @@ async def test_a_project_introspects_only_its_own_people_and_roles(idp) -> None:
     access = await token_for(idp)
     async with idp.factory() as s:
         await idp.q.projects.add_member(s, client.client_id, user.id)
-        await idp.q.rbac.assign(s, user.id, "viewer", Scope("project", client.client_id))
-        await idp.q.rbac.assign(s, user.id, "viewer", Scope("project", other.client_id))
         await idp.q.rbac.assign(s, user.id, "viewer", Scope("workspace", "w1"))
 
     def basic(cid, sec):  # type: ignore[no-untyped-def]
@@ -452,9 +451,7 @@ async def test_a_project_introspects_only_its_own_people_and_roles(idp) -> None:
 
     mine = await ask(basic(client.client_id, secret))
     assert mine.status_code == 200 and mine.json()["active"] is True
-    assert mine.json()["roles"] == [
-        {"role": "viewer", "scope_type": "project", "scope_id": client.client_id}
-    ]  # not the other project's role, not the workspace role
+    assert "roles" not in mine.json()  # an app keeps its own roles
     # another project (the person is not a member there) learns nothing, and a secret of one
     # project does not open another
     assert (await ask(basic(other.client_id, secret))).status_code == 401

@@ -57,7 +57,7 @@ export const S = {
     aal2_required: "This needs both steps. Confirm with your authenticator code or security key.",
     email_domain_not_allowed: "Sign-up is limited to certain email domains, and yours is not one of them.",
     signup_disabled: "Creating an account is not open here. You need an invitation.",
-    invalid_signup_settings: "Those registration settings are not allowed. A role that can administer cannot be given to people who sign themselves up.",
+    invalid_signup_settings: "Those registration settings are not allowed.",
     email_not_set_up: "Set up email first. Nobody could verify an address without it.",
     invalid_report_period: "Choose a period of 1 to 90 days.",
     email_not_verified: "Verify your email address first. Check your inbox.",

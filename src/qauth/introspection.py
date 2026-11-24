@@ -79,8 +79,8 @@ class Introspection:
     ) -> dict[str, Any]:
         """`{"active": false}` for anything not valid right now (expired, revoked, disabled
         owner, wrong type, garbage), and never any reason why. For a valid token: who, which
-        session, and the roles they hold. A project caller (`project`) is told about members of
-        that project only, and sees only the roles given in that project."""
+        session, and (for QAuth's own people) the roles they hold. A project caller (`project`) is
+        told about members of that project only, and gets no roles: an app keeps its own."""
         try:
             principal = await self.q.authenticate(session, token, ctx=ctx)
         except InvalidToken:
@@ -89,11 +89,6 @@ class Introspection:
             session, principal.user_id, project
         ):
             return {"active": False}  # not their person: no answer that tells them apart
-        assignments = await self.q.rbac.list_assignments(session, user_id=principal.user_id)
-        if project is not None:
-            assignments = [
-                a for a in assignments if (a.scope_type, a.scope_id) == ("project", project)
-            ]
         user = await self.q.accounts.get(session, principal.user_id)
         answer: dict[str, Any] = {
             "active": True,
@@ -102,11 +97,12 @@ class Introspection:
             "email": user.email,
             "is_admin": principal.is_admin,
             "restricted": principal.restricted,
-            "roles": [
-                {"role": a.role, "scope_type": a.scope_type, "scope_id": a.scope_id}
-                for a in assignments
-            ],
         }
+        if project is None:
+            answer["roles"] = [
+                {"role": a.role, "scope_type": a.scope_type, "scope_id": a.scope_id}
+                for a in await self.q.rbac.list_assignments(session, user_id=principal.user_id)
+            ]
         if principal.session_id is not None:
             answer["sid"] = str(principal.session_id)
         if principal.impersonator_id is not None:

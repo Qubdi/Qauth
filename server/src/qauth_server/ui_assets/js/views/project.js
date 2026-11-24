@@ -56,11 +56,10 @@ export async function projectArea({ match, query }) {
 }
 
 async function overview(body, box, p) {
-  const roles = p.roles.length ? p.roles.map((r) => h("span", { class: "badge" }, r)) : [h("span", { class: "hint" }, "member")];
   const cards = [h("div", { class: "card profile" },
     h("span", { class: "dot big", "aria-hidden": "true" }, p.name.slice(0, 1).toUpperCase()),
     h("div", { class: "profile-text" }, h("h2", {}, p.name),
-      h("p", {}, "Your role here: ", roles),
+      h("p", {}, p.administrator ? h("span", { class: "badge ok" }, "administrator of this project") : h("span", { class: "hint" }, "member")),
       h("p", {}, p.two_step ? h("span", { class: "badge ok" }, "authenticator on") : h("span", { class: "badge warn" }, "no authenticator"), " ",
         p.two_step_required ? h("span", { class: "badge" }, "required to sign in here") : h("span", { class: "hint" }, "two-step is optional here"))))];
   if (!p.two_step && p.same_pool !== false) cards.push(h("div", { class: "card" }, h("h2", {}, "Protect your access"),
@@ -86,26 +85,25 @@ async function invitations(body, box, p) {
   const cid = p.client_id;
   const out = h("div", {});
   const list = h("div", {});
-  const info = await api(`/admin/projects/${cid}`);
   async function load() {
     const rows = await api(`/admin/projects/${cid}/invitations`);
     if (!rows.length) { mount(list, h("p", { class: "empty" }, "No invitations yet. Create one above and send the link.")); return; }
-    mount(list, h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["For", "Role", "Uses", "Expires"].map((t) => h("th", {}, t)), actionsHead())),
-      h("tbody", {}, rows.map((i) => h("tr", {}, h("td", {}, i.email || "anyone with the link"), h("td", {}, i.role || "–"), h("td", {}, `${i.uses}/${i.max_uses}`),
+    mount(list, h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["For", "Administrator", "Uses", "Expires"].map((t) => h("th", {}, t)), actionsHead())),
+      h("tbody", {}, rows.map((i) => h("tr", {}, h("td", {}, i.email || "anyone with the link"), h("td", {}, i.administrator ? "yes" : "–"), h("td", {}, `${i.uses}/${i.max_uses}`),
         h("td", {}, i.revoked ? "revoked" : fmt(i.expires_at)),
         h("td", {}, i.revoked ? null : h("button", { type: "button", class: "danger", onclick: action(box, async () => { await withStepUp(() => api(`/admin/projects/${cid}/invitations/${i.id}`, { method: "DELETE" })); await load(); }) }, "Revoke"))))))));
   }
   mount(body, out, h("form", { class: "card", onsubmit: action(out, async () => {
-    const r = await withStepUp(() => api(`/admin/projects/${cid}/invitations`, { method: "POST", body: { email: v("pi-email") || null, role: v("pi-role") || null, max_uses: Number(v("pi-uses")) || 1, ttl_days: Number(v("pi-days")) || 7, send_email: !!document.getElementById("pi-mail")?.checked } }));
+    const r = await withStepUp(() => api(`/admin/projects/${cid}/invitations`, { method: "POST", body: { email: v("pi-email") || null, administrator: !!document.getElementById("pi-admin")?.checked, max_uses: Number(v("pi-uses")) || 1, ttl_days: Number(v("pi-days")) || 7, send_email: !!document.getElementById("pi-mail")?.checked } }));
     if (!r.token) { mount(out, h("div", { class: "msg ok" }, h("p", {}, `The invitation was emailed to ${r.email}. The link is not shown here.`))); await load(); return; }
     const link = `${location.origin}/register?invite=${r.token}`;
     mount(out, h("div", { class: "msg ok" }, h("p", {}, h("strong", {}, "Send this link. It is shown only once:")), h("p", { class: "secret mono" }, link),
       copyButton(link, "invitation link")));
     await load();
   }) }, h("h2", {}, `Invite someone to ${p.name}`),
-  h("p", { class: "hint" }, "They create an account and become a member of this project only. The role applies here."),
+  h("p", { class: "hint" }, "They create an account and become a member of this project only."),
   field("pi-email", "Email (optional)", { type: "email" }, "If set, only this address can use the link."),
-  h("div", {}, h("label", { for: "pi-role" }, "Role in this project"), h("select", { id: "pi-role" }, h("option", { value: "" }, "No role"), info.roles.map((r) => h("option", { value: r }, r)))),
+  h("p", {}, h("label", {}, h("input", { type: "checkbox", id: "pi-admin" }), " They become an administrator of this project")),
   h("p", {}, h("label", {}, h("input", { type: "checkbox", id: "pi-mail" }), " Send it by email to the address above")),
   h("div", { class: "grid-2" }, field("pi-uses", "Number of uses", { type: "number", value: "1", min: "1" }), field("pi-days", "Valid for (days)", { type: "number", value: "7", min: "1", max: "365" })),
   h("p", {}, h("button", { class: "primary", type: "submit" }, "Create invitation"))), list);
@@ -116,7 +114,7 @@ async function activity(body, box, p) {
   const cid = p.client_id;
   const rows = h("tbody", {});
   const more = h("p", {});
-  const CATEGORIES = [["", "Everything"], ["sign_ins", "Sign-ins"], ["lockouts", "Failures and lockouts"], ["roles", "Role changes"], ["people", "People and passwords"]];
+  const CATEGORIES = [["", "Everything"], ["sign_ins", "Sign-ins"], ["lockouts", "Failures and lockouts"], ["people", "People and passwords"]];
   let filters = "";
   async function load(before) {
     const page = await api(`/admin/projects/${cid}/audit?limit=50${filters}${before ? `&before_id=${before}` : ""}`);
@@ -166,7 +164,7 @@ async function reports(body, box, p) {
     h("div", { class: "card" }, h("h2", {}, "Sign-ins"), s.ok + s.failed ? bars(s.by_day) : h("p", { class: "empty" }, "No sign-ins in this period yet.")),
     h("div", { class: "grid-2" },
       h("div", { class: "card" }, h("h2", {}, "Two-step"), meter(r.with_2fa, r.members, `${r.with_2fa} of ${r.members} people`)),
-      h("div", { class: "card" }, h("h2", {}, "People by role"), table(["Role", "People"], r.roles.map((x) => [h("span", { class: "badge" }, x.role), x.people]), "Nobody has a role here yet."))),
+      h("div", { class: "card" }, h("h2", {}, "Administrators"), h("p", {}, h("strong", {}, String(r.administrators)), " of ", String(r.members), " people administer this project."))),
     h("div", { class: "card" }, h("h2", {}, "What happened"), table(["Event", "Done", "Failed"], r.events.slice(0, 12).map((x) => [eventName(x.event), x.ok, x.failed]), "Nothing in this period.")));
 }
 
@@ -204,11 +202,10 @@ async function connection(body, box, p) {
     h("h3", {}, "First administrator"),
     h("p", { class: "hint" }, "A new pool has nobody to run it. Invite one person by email; they choose their own password and then manage this pool's people."),
     h("form", { class: "row end", onsubmit: action(out, async () => {
-      const r = await withStepUp(() => api(`/admin/projects/${p.client_id}/first-admin`, { method: "POST", body: { email: vv("fa-email"), role: vv("fa-role") } }));
+      const r = await withStepUp(() => api(`/admin/projects/${p.client_id}/first-admin`, { method: "POST", body: { email: vv("fa-email") } }));
       mount(out, h("div", { class: "msg ok" }, h("p", {}, h("strong", {}, "Invitation made. Send this link to that person. It is shown only once.")), h("p", { class: "secret mono" }, `${location.origin}/register?invite=${r.token}`)));
     }) },
       field("fa-email", "Their email", { type: "email", required: true, autocomplete: "off" }),
-      h("div", {}, h("label", { for: "fa-role" }, "Role"), h("select", { id: "fa-role" }, c.roles.map((role) => h("option", { value: role, selected: role === "admin" }, role)))),
       h("p", {}, h("button", { type: "submit" }, "Invite"))),
     h("h3", {}, "Lost password"),
     h("p", { class: "hint" }, "Set a temporary password for someone in this pool who cannot get in. They must choose a new one at their next sign-in. This is recorded in the activity log."),

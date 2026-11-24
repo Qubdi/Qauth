@@ -90,3 +90,81 @@ async def test_batched_purge_removes_everything_across_slices(raw_engine: AsyncE
         await s.commit()
         assert await delete_batched(s, EphemeralKey, EphemeralKey.key, batch=3) == 7
         assert (await s.execute(select(func.count()).select_from(EphemeralKey))).scalar_one() == 0
+
+
+async def test_migration_0010_turns_app_administrators_into_the_flag_and_drops_other_roles(
+    raw_engine: AsyncEngine,
+) -> None:
+    import json
+    import uuid
+    from datetime import UTC, datetime
+
+    from sqlalchemy import text
+
+    now = datetime.now(UTC)
+    realm, boss, viewer, plain = (uuid.uuid4() for _ in range(4))
+    uid = lambda u: u.hex if raw_engine.dialect.name == "sqlite" else u
+    async with raw_engine.begin() as conn:
+        await conn.run_sync(upgrade, "0009")
+        await conn.execute(
+            text(
+                "INSERT INTO qauth_realms (id, slug, name, kind, created_at, password_rules) "
+                "VALUES (:i, 'shop', 'Shop', 'standalone', :c, '{}')"
+            ),
+            {"i": uid(realm), "c": now},
+        )
+        for u, email in ((boss, "boss@x.io"), (viewer, "viewer@x.io"), (plain, "plain@x.io")):
+            await conn.execute(
+                text(
+                    "INSERT INTO qauth_users (id, realm_id, email, display_name, status, is_admin, "
+                    "must_change_password, email_verified, session_version, mfa_enabled, "
+                    "mfa_last_step, created_at, self_registered) VALUES (:i, :r, :e, '', 'active', "
+                    ":f, :f, :f, 0, :f, 0, :c, :f)"
+                ),
+                {"i": uid(u), "r": uid(realm), "e": email, "c": now, "f": False},
+            )
+        await conn.execute(
+            text(
+                "INSERT INTO qauth_oidc_clients (id, client_id, realm_id, name, redirect_uris, "
+                "scopes, enabled, created_at, policy) VALUES (:i, 'c1', :r, 'Shop', '[]', :s, :t, "
+                ":c, '{}')"
+            ),
+            {
+                "i": uid(uuid.uuid4()),
+                "r": uid(realm),
+                "s": json.dumps(["openid", "roles"]),
+                "t": True,
+                "c": now,
+            },
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO qauth_project_members (user_id, client_id, created_at) "
+                "VALUES (:u, 'c1', :c)"
+            ),
+            {"u": uid(viewer), "c": now},
+        )
+        for user, role in ((boss, "admin"), (viewer, "viewer"), (plain, "owner")):
+            await conn.execute(
+                text(
+                    "INSERT INTO qauth_role_assignments (id, user_id, role, scope_type, scope_id) "
+                    "VALUES (:i, :u, :r, 'project', 'c1')"
+                ),
+                {"i": uid(uuid.uuid4()), "u": uid(user), "r": role},
+            )
+    await migrate(raw_engine)
+    async with raw_engine.connect() as conn:
+        members = {
+            r[0]: r[1]
+            for r in (
+                await conn.execute(text("SELECT user_id, is_admin FROM qauth_project_members"))
+            ).all()
+        }
+        left = (await conn.execute(text("SELECT count(*) FROM qauth_role_assignments"))).scalar_one()
+        scopes = (await conn.execute(text("SELECT scopes FROM qauth_oidc_clients"))).scalar_one()
+    flags = {str(k).replace("-", ""): bool(v) for k, v in members.items()}
+    assert flags == {boss.hex: True, viewer.hex: False, plain.hex: True}
+    assert left == 0  # the viewer role is dropped, the rest became the flag
+    assert "roles" not in (json.loads(scopes) if isinstance(scopes, str) else scopes)
+    async with raw_engine.begin() as conn:
+        await conn.run_sync(downgrade, "0009")

@@ -41,7 +41,7 @@ from .models import (
     AuthSession,
     InstanceSetting,
     Invitation,
-    RoleAssignment,
+    ProjectMember,
     SsoProvider,
     User,
 )
@@ -141,12 +141,12 @@ class SsoService:
         )
 
     async def _is_pool_admin(self, session: AsyncSession, user: User) -> bool:
-        roles = (
-            (await session.execute(select(RoleAssignment.role).where(RoleAssignment.user_id == user.id)))
-            .scalars()
-            .all()
+        flagged = await session.execute(
+            select(ProjectMember.user_id)
+            .where(ProjectMember.user_id == user.id, ProjectMember.is_admin.is_(True))
+            .limit(1)
         )
-        return self.q.registry.role_grants(set(roles), "qauth.settings.manage")
+        return flagged.first() is not None
 
     async def set_password_login(
         self,
