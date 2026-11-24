@@ -16,7 +16,7 @@ from .authz import Scope
 from .config import RequestContext
 from .errors import AuthError, Forbidden, InvalidToken, NotFound
 from .impersonation import forbid_impersonated
-from .models import ApiToken, User
+from .models import INSTANCE_REALM_ID, ApiToken, User
 from .principal import Principal
 from .rbac import is_pattern
 from .tokens import hash_token, new_opaque_token
@@ -168,7 +168,8 @@ class ApiTokens:
             kind="token",
             user_id=user.id,
             email=user.email,
-            is_admin=user.is_admin,
+            is_admin=user.is_admin and user.realm_id == INSTANCE_REALM_ID,
+            realm_id=user.realm_id,
             display_name=user.display_name,
             token_id=row.id,
             scopes=frozenset(row.scopes),

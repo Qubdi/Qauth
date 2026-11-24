@@ -10,7 +10,17 @@ import jwt
 import pytest
 from sqlalchemy import select
 
-from http_helpers import PW, Factory, bearer, bootstrap, build, make_user, signed_in
+from http_helpers import (
+    PW,
+    Factory,
+    bearer,
+    bootstrap,
+    build,
+    group_id,
+    make_user,
+    pool_user,
+    signed_in,
+)
 from qauth.errors import AuthError, Conflict, NotFound
 from qauth.models import AuditLog, OidcGrant
 
@@ -43,9 +53,12 @@ async def register(idp, **kw):  # type: ignore[no-untyped-def]
             "redirect_uris": [REDIRECT],
             "scopes": ["openid", "profile", "email", "roles"],
         }
-        made = await idp.q.oidc.create_client(s, **{**args, **kw})
+        made = await idp.q.oidc.create_client(
+            s, **{**args, "realm_id": await group_id(idp), **kw}
+        )
         # most of these tests are about the protocol, not membership: let everyone in
         await idp.q.projects.update(s, made[0].client_id, access="everyone")
+        idp.last_client = made[0].client_id  # people sign in among its pool
         return made
 
 
@@ -65,12 +78,17 @@ def authorize_params(client_id: str, **kw: str) -> dict[str, str]:
 
 
 async def sign_in_here(idp, email="ann@example.com", *, verified=False):  # type: ignore[no-untyped-def]
-    user = await make_user(idp, email, must_change_password=False)
+    # with an app registered the person belongs to its pool; without one, to QAuth's own
+    make = pool_user if getattr(idp, "last_client", None) else make_user
+    user = await make(idp, email, must_change_password=False)
     if verified:  # what the central instance vouches for in its ID tokens
         async with idp.factory() as s:
             await idp.q.recovery.admin_mark_verified(s, user.id)
-    r = await idp.post("/auth/login", json={"email": email, "password": PW})
-    assert r.status_code == 200
+    r = await idp.post(
+        "/auth/login",
+        json={"email": email, "password": PW, "client_id": getattr(idp, "last_client", None)},
+    )
+    assert r.status_code == 200, r.text
     return user
 
 
@@ -457,7 +475,10 @@ async def test_userinfo_needs_the_right_kind_of_token(idp) -> None:  # type: ign
     await sign_in_here(idp)
     body = (await token(idp, client, secret, await get_code(idp, client.client_id))).json()
     access = (
-        await idp.post("/auth/login", json={"email": "ann@example.com", "password": PW})
+        await idp.post(
+            "/auth/login",
+            json={"email": "ann@example.com", "password": PW, "client_id": idp.last_client},
+        )
     ).json()["access_token"]
     for bad in (
         "",

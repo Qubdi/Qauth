@@ -8,7 +8,18 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from http_helpers import PW, Factory, bearer, bootstrap, build, csrf, make_user, signed_in
+from http_helpers import (
+    PW,
+    Factory,
+    bearer,
+    bootstrap,
+    build,
+    csrf,
+    group_id,
+    make_user,
+    pool_user,
+    signed_in,
+)
 from qauth import Scope
 from qauth.models import AuditLog, AuthSession, ProjectMember, ProjectMfa, RoleAssignment
 from test_mfa import code_at
@@ -35,9 +46,15 @@ async def idp(make_qauth, session_factory: Factory):  # type: ignore[no-untyped-
 async def project(idp, name):  # type: ignore[no-untyped-def]
     """A project with the default access: members only."""
     async with idp.factory() as s:
-        return await idp.q.oidc.create_client(
-            s, name=name, redirect_uris=[REDIRECT], scopes=["openid", "email", "roles"]
+        made = await idp.q.oidc.create_client(
+            s,
+            name=name,
+            redirect_uris=[REDIRECT],
+            scopes=["openid", "email", "roles"],
+            realm_id=await group_id(idp),  # the apps of a test share one pool of people
         )
+    idp.last_client = made[0].client_id
+    return made
 
 
 async def go(idp, client, **kw):  # type: ignore[no-untyped-def]
@@ -52,7 +69,7 @@ async def access(idp):  # type: ignore[no-untyped-def]
 
 async def user_of(idp, email="ann@example.com"):  # type: ignore[no-untyped-def]
     async with idp.factory() as s:
-        return await idp.q.accounts.get_by_email(s, email)
+        return await idp.q.accounts.get_by_email(s, email, await group_id(idp))
 
 
 async def test_a_person_only_opens_the_projects_they_belong_to(idp) -> None:  # type: ignore[no-untyped-def]
@@ -114,7 +131,12 @@ async def test_an_invitation_to_a_project_adds_them_to_it_only(idp) -> None:  # 
         ("viewer", "project", shop.client_id)  # the role applies in Shop, not everywhere
     ]
     await idp.post(
-        "/auth/login", json={"email": "new@example.com", "password": "A-long-unusual-passphrase-42!"}
+        "/auth/login",
+        json={
+            "email": "new@example.com",
+            "password": "A-long-unusual-passphrase-42!",
+            "client_id": shop.client_id,
+        },
     )
     assert "code" in (await go(idp, shop))[1]
     assert (await go(idp, docs))[1]["error_description"] == "not_a_member"
@@ -210,45 +232,51 @@ async def test_leaving_a_project_removes_its_roles_and_its_authenticator(idp) ->
 
 
 async def test_administrators_manage_members_over_http(idp) -> None:  # type: ignore[no-untyped-def]
+    """The manager is an administrator of the app's own pool: QAuth's administrators cannot do this."""
     await bootstrap(idp)
-    await make_user(idp, "ann@example.com", must_change_password=False)
-    admin = await signed_in(idp)
+    await pool_user(idp, "ann@example.com", must_change_password=False)
     shop, _ = await project(idp, "Shop")
+    _, admin = await project_admin(idp, shop)
     base = f"/auth/admin/projects/{shop.client_id}/members"
     await idp.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
     r = await idp.post(
         base, headers=bearer(admin), json={"email": "ann@example.com", "role": "viewer"}
     )
-    assert r.status_code == 201 and r.json()[0]["email"] == "ann@example.com"
-    assert r.json()[0]["roles"] == ["viewer"] and r.json()[0]["two_step"] is False
-    assert (await idp.get(base, headers=bearer(admin))).json()[0]["email"] == "ann@example.com"
+    mine = {m["email"]: m for m in r.json()}
+    assert r.status_code == 201 and mine["ann@example.com"]["roles"] == ["viewer"]
+    assert mine["ann@example.com"]["two_step"] is False
+    listed = {m["email"] for m in (await idp.get(base, headers=bearer(admin))).json()}
+    assert listed == {"ann@example.com", "dana@example.com"}
     unknown = await idp.post(base, headers=bearer(admin), json={"email": "no@example.com"})
     assert unknown.status_code == 201  # the same answer as for an address that has an account
-    assert [m["email"] for m in unknown.json()] == ["ann@example.com"]  # and nothing was added
+    assert {m["email"] for m in unknown.json()} == listed  # and nothing was added
     ann = await user_of(idp)
     assert (await idp.get(f"/auth/admin/projects/{shop.client_id}", headers=bearer(admin))).json()[
         "members"
-    ] == 1
-    assert (await idp.get(f"/auth/admin/users/{ann.id}/projects", headers=bearer(admin))).json()[0][
-        "member"
-    ]
+    ] == 2
     gone = await idp.delete(f"{base}/{ann.id}", headers=bearer(admin))
-    assert gone.status_code == 204 and (await idp.get(base, headers=bearer(admin))).json() == []
+    assert gone.status_code == 204
+    assert {m["email"] for m in (await idp.get(base, headers=bearer(admin))).json()} == {
+        "dana@example.com"
+    }
 
 
 async def test_an_administrator_can_reset_a_lost_authenticator(idp) -> None:  # type: ignore[no-untyped-def]
     await bootstrap(idp)
-    admin = await signed_in(idp)
     shop, _ = await project(idp, "Shop")
-    ann = await make_user(idp, "ann@example.com", must_change_password=False)
+    _, admin = await project_admin(idp, shop)
+    ann = await pool_user(idp, "ann@example.com", must_change_password=False)
     async with idp.factory() as s:
         await idp.q.projects.add_member(s, shop.client_id, ann.id)
-    await idp.post("/auth/login", json={"email": "ann@example.com", "password": PW})
+    await idp.post(
+        "/auth/login",
+        json={"email": "ann@example.com", "password": PW, "client_id": shop.client_id},
+    )
     await enroll(idp, await access(idp), shop.client_id)
     members = (
         await idp.get(f"/auth/admin/projects/{shop.client_id}/members", headers=bearer(admin))
     ).json()
-    assert members[0]["two_step"] is True
+    assert {m["email"]: m["two_step"] for m in members}["ann@example.com"] is True
     await idp.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
     async with idp.factory() as s:
         proven = [x.proofs for x in (await s.execute(select(AuthSession))).scalars()]
@@ -263,13 +291,13 @@ async def test_an_administrator_can_reset_a_lost_authenticator(idp) -> None:  # 
     members = (
         await idp.get(f"/auth/admin/projects/{shop.client_id}/members", headers=bearer(admin))
     ).json()
-    assert members[0]["two_step"] is False
+    assert {m["email"]: m["two_step"] for m in members}["ann@example.com"] is False
 
 
 async def test_only_settings_managers_see_or_change_members(idp) -> None:  # type: ignore[no-untyped-def]
     await bootstrap(idp)
     await make_user(idp, "plain@example.com", must_change_password=False)
-    plain = await signed_in(idp, "plain@example.com")
+    plain = await signed_in(idp, "plain@example.com")  # a QAuth person with no say over an app's people
     shop, _ = await project(idp, "Shop")
     base = f"/auth/admin/projects/{shop.client_id}/members"
     assert (await idp.get(base, headers=bearer(plain))).status_code == 403
@@ -299,18 +327,18 @@ async def test_deleting_a_project_removes_its_members_and_authenticators(idp) ->
 
 async def project_admin(idp, *clients):  # type: ignore[no-untyped-def]
     """Dana: an administrator of the given projects only. Not an instance administrator."""
-    dana = await make_user(idp, "dana@example.com", must_change_password=False)
+    dana = await pool_user(idp, "dana@example.com", must_change_password=False)
     async with idp.factory() as s:
         for c in clients:
             await idp.q.projects.add_member(s, c.client_id, dana.id)
             await idp.q.rbac.assign(s, dana.id, "admin", Scope("project", c.client_id))
-    return dana, await signed_in(idp, "dana@example.com")
+    return dana, await signed_in(idp, "dana@example.com", idp.last_client)
 
 
 async def test_a_project_administrator_manages_that_project_and_no_other(idp) -> None:  # type: ignore[no-untyped-def]
     await bootstrap(idp)
     (shop, _), (docs, _) = await project(idp, "Shop"), await project(idp, "Docs")
-    await make_user(idp, "ann@example.com", must_change_password=False)
+    await pool_user(idp, "ann@example.com", must_change_password=False)
     _, dana = await project_admin(idp, shop)
     await idp.post("/auth/step-up", headers=bearer(dana), json={"password": PW})
     mine, theirs = (
@@ -360,7 +388,7 @@ async def test_a_project_administrator_manages_that_project_and_no_other(idp) ->
 async def test_a_project_administrator_cannot_give_more_than_they_hold(idp) -> None:  # type: ignore[no-untyped-def]
     await bootstrap(idp)
     shop, _ = await project(idp, "Shop")
-    await make_user(idp, "ann@example.com", must_change_password=False)
+    await pool_user(idp, "ann@example.com", must_change_password=False)
     _, dana = await project_admin(idp, shop)
     await idp.post("/auth/step-up", headers=bearer(dana), json={"password": PW})
     base = f"/auth/admin/projects/{shop.client_id}"
@@ -390,13 +418,13 @@ async def test_a_user_manager_of_a_project_cannot_strip_its_administrators_or_it
     await bootstrap(idp)
     shop, _ = await project(idp, "Shop")
     idp.q.registry.set_role("userdesk", ["qauth.user.manage"])
-    uma = await make_user(idp, "uma@example.com", must_change_password=False)
+    uma = await pool_user(idp, "uma@example.com", must_change_password=False)
     dana, _ = await project_admin(idp, shop)
-    ann = await make_user(idp, "ann2@example.com", must_change_password=False)
+    ann = await pool_user(idp, "ann2@example.com", must_change_password=False)
     async with idp.factory() as s:
         for person, role in ((uma, "userdesk"), (ann, "viewer")):
             await idp.q.projects.add_member(s, shop.client_id, person.id, role=role)
-    token = await signed_in(idp, "uma@example.com")
+    token = await signed_in(idp, "uma@example.com", idp.last_client)
     await idp.post("/auth/step-up", headers=bearer(token), json={"password": PW})
     base = f"/auth/admin/projects/{shop.client_id}/members"
     for target in (dana.id, uma.id):  # the administrator, and herself

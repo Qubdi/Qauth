@@ -142,7 +142,41 @@ async function connection(body, box, p) {
   const admin = state.me.user.is_admin;
   const row = (k, val) => h("tr", {}, h("th", { scope: "row" }, k), h("td", {}, val));
   const patch = (b) => withStepUp(() => api(`/admin/oidc-clients/${p.client_id}`, { method: "PATCH", body: b }));
-  mount(body, out, h("div", { class: "card" }, h("h2", {}, "How the application connects"),
+  const realms = admin ? await api("/admin/realms").catch(() => []) : [];
+  const groups = realms.filter((r) => r.kind === "group");
+  const vv = (id) => document.getElementById(id).value;
+  const here = c.realm;
+  const empty = here.users === 0;
+  const peopleCard = !admin ? null : h("div", { class: "card" }, h("h2", {}, "Its people"),
+    h("p", { class: "hint" }, here.kind === "group" ? `This app shares its people with the group “${here.name}”.` : "This app has its own people. No other app can see or use them."),
+    h("p", { class: "hint" }, `${here.users} ${here.users === 1 ? "person" : "people"}. QAuth administrators can never see who they are; that is for this pool's own administrators.`),
+    h("form", { class: "row end", onsubmit: action(out, async () => {
+      await withStepUp(() => api(`/admin/projects/${p.client_id}/realm`, { method: "PUT", body: { realm_id: vv("mv-realm") || null } }));
+      await loadProjects(); connection(body, box, p);
+    }) },
+      h("div", {}, h("label", { for: "mv-realm" }, "Move to"), h("select", { id: "mv-realm", disabled: !empty },
+        h("option", { value: "", selected: here.kind === "standalone" }, "Its own people"),
+        groups.map((g) => h("option", { value: g.id, selected: g.id === here.id }, `The group “${g.name}”`)))),
+      h("p", {}, h("button", { type: "submit", disabled: !empty }, "Move")),
+      empty ? null : h("p", { class: "hint" }, "People never move between groups, so this is possible only while there are none.")),
+    h("h3", {}, "First administrator"),
+    h("p", { class: "hint" }, "A new pool has nobody to run it. Invite one person by email; they choose their own password and then manage this pool's people."),
+    h("form", { class: "row end", onsubmit: action(out, async () => {
+      const r = await withStepUp(() => api(`/admin/projects/${p.client_id}/first-admin`, { method: "POST", body: { email: vv("fa-email"), role: vv("fa-role") } }));
+      mount(out, h("div", { class: "msg ok" }, h("p", {}, h("strong", {}, "Invitation made. Send this link to that person. It is shown only once.")), h("p", { class: "secret mono" }, `${location.origin}/register?invite=${r.token}`)));
+    }) },
+      field("fa-email", "Their email", { type: "email", required: true, autocomplete: "off" }),
+      h("div", {}, h("label", { for: "fa-role" }, "Role"), h("select", { id: "fa-role" }, c.roles.map((role) => h("option", { value: role, selected: role === "admin" }, role)))),
+      h("p", {}, h("button", { type: "submit" }, "Invite"))),
+    h("h3", {}, "Lost password"),
+    h("p", { class: "hint" }, "Set a temporary password for someone in this pool who cannot get in. They must choose a new one at their next sign-in. This is recorded in the activity log."),
+    h("form", { class: "row end", onsubmit: action(out, async () => {
+      const r = await withStepUp(() => api(`/admin/projects/${p.client_id}/reset-password`, { method: "POST", body: { email: vv("rp-email") } }));
+      mount(out, h("div", { class: "msg ok" }, h("p", {}, h("strong", {}, "Temporary password. Hand it over now. It is shown only once.")), h("p", { class: "secret mono" }, r.temporary_password)));
+    }) },
+      field("rp-email", "Their email", { type: "email", required: true, autocomplete: "off" }),
+      h("p", {}, h("button", { type: "submit", class: "danger" }, "Reset password"))));
+  mount(body, out, peopleCard, h("div", { class: "card" }, h("h2", {}, "How the application connects"),
     h("div", { class: "table-wrap" }, h("table", {}, h("tbody", {},
       row("Client ID", h("span", { class: "mono" }, c.client_id)),
       row("Sign-in address", h("span", { class: "mono" }, `${location.origin}${prefix}/oidc/authorize`)),

@@ -5,6 +5,8 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
+from .models import INSTANCE_REALM_ID
+
 
 @dataclass(frozen=True)
 class Principal:
@@ -13,7 +15,8 @@ class Principal:
     kind: str  # "user" | "token"
     user_id: uuid.UUID
     email: str
-    is_admin: bool = False
+    is_admin: bool = False  # an administrator of QAuth itself: true only in the instance pool
+    realm_id: uuid.UUID = INSTANCE_REALM_ID  # the pool this person belongs to
     display_name: str = ""
     session_id: uuid.UUID | None = None
     token_id: uuid.UUID | None = None

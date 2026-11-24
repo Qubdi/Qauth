@@ -22,6 +22,7 @@ from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError, Conflict, Forbidden, NotFound
 from .models import (
+    INSTANCE_REALM_ID,
     AuthIdentity,
     InstanceSetting,
     Invitation,
@@ -74,7 +75,7 @@ class Accounts:
         cfg = self.q.config
         if cfg.setup_token is None and not cfg.allow_open_bootstrap:
             return False
-        if (await session.execute(select(func.count()).select_from(User))).scalar_one() > 0:
+        if (await session.execute(select(func.count()).select_from(User).where(User.realm_id == INSTANCE_REALM_ID))).scalar_one() > 0:
             return False
         claimed = await session.execute(
             select(InstanceSetting.key).where(InstanceSetting.key == "bootstrapped")
@@ -121,7 +122,7 @@ class Accounts:
             raise Forbidden("setup_token_invalid")
         email = normalize_email(email)
         await self.q.check_password(password, email)
-        if (await session.execute(select(func.count()).select_from(User))).scalar_one() > 0:
+        if (await session.execute(select(func.count()).select_from(User).where(User.realm_id == INSTANCE_REALM_ID))).scalar_one() > 0:
             raise Forbidden("signup_disabled")
         try:
             async with session.begin_nested():
@@ -154,14 +155,15 @@ class Accounts:
         is_admin: bool = False,
         must_change_password: bool = True,
         send_verification: bool = True,
+        realm_id: uuid.UUID = INSTANCE_REALM_ID,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> User:
-        """Create an account directly. With a password it is a temporary one by default, so the
+        """Create an account directly, in the instance pool or in `realm_id`. With a password it is a temporary one by default, so the
         person must choose their own at first sign-in. Without a password only SSO can sign in."""
         email = normalize_email(email)
         if password is not None:
-            rules = await self.q.projects.password_rules(session)
+            rules = await self.q.realms.password_rules(session, realm_id)
             await self.q.check_password(password, email, policy=rules.policy)
         user = self._new_user(
             email,
@@ -169,6 +171,7 @@ class Accounts:
             display_name,
             is_admin=is_admin,
             must_change_password=must_change_password and password is not None,
+            realm_id=realm_id,
         )
         session.add(user)
         try:
@@ -219,7 +222,7 @@ class Accounts:
                     select(Invitation.project).where(Invitation.token_hash == hash_token(token))
                 )
             ).scalar_one_or_none()
-            rules = await self.q.projects.password_rules(session, client_id=project)
+            rules = await self.q.realms.password_rules_of_client(session, project)
             await self.q.check_password(password, email, policy=rules.policy)
 
         inv = (
@@ -257,7 +260,16 @@ class Accounts:
             raise InvitationInvalid()
         assert inv is not None
 
-        user = self._new_user(email, password, display_name, is_admin=inv.make_admin)
+        realm_id = INSTANCE_REALM_ID
+        if inv.project:  # an invitation to an app puts the person in that app's pool
+            realm_id = await self.q.realms.of_client(session, inv.project) or INSTANCE_REALM_ID
+        user = self._new_user(
+            email,
+            password,
+            display_name,
+            is_admin=inv.make_admin and realm_id == INSTANCE_REALM_ID,
+            realm_id=realm_id,
+        )
         user.email_verified = (
             email_verified if email_verified is not None else bool(inv.emailed and inv.email)
         )
@@ -352,11 +364,15 @@ class Accounts:
         *,
         is_admin: bool,
         must_change_password: bool = False,
+        realm_id: uuid.UUID = INSTANCE_REALM_ID,
     ) -> User:
         cfg = self.q.config
         now = self.q.clock()
+        if is_admin and realm_id != INSTANCE_REALM_ID:
+            raise AuthError("admin_only_in_instance", status=422)  # only QAuth's own people administer it
         return User(
             id=uuid.uuid4(),
+            realm_id=realm_id,
             email=email,
             display_name=display_name.replace("\x00", "").strip()[:200],
             password_hash=None if password is None else self.q.hasher.hash(password),
@@ -543,9 +559,11 @@ class Accounts:
         status: str | None = None,
         limit: int = 50,
         offset: int = 0,
+        realm_id: uuid.UUID = INSTANCE_REALM_ID,
     ) -> tuple[list[User], int]:
-        """Users newest first, with the total number matching (for paging)."""
-        where = []
+        """People of one pool (the instance's by default), newest first, with the total number
+        matching (for paging)."""
+        where = [User.realm_id == realm_id]
         search = (search or "").replace("\x00", "")
         if search:
             where.append(
@@ -574,11 +592,17 @@ class Accounts:
         )
         return list(rows), total
 
-    async def get_by_email(self, session: AsyncSession, email: str) -> User | None:
+    async def get_by_email(
+        self, session: AsyncSession, email: str, realm_id: uuid.UUID = INSTANCE_REALM_ID
+    ) -> User | None:
         if "\x00" in email:  # Postgres refuses NUL in text, SQLite's LIKE stops at it
             return None
         return (
-            await session.execute(select(User).where(User.email == canonical_email(email)))
+            await session.execute(
+                select(User).where(
+                    User.email == canonical_email(email), User.realm_id == realm_id
+                )
+            )
         ).scalar_one_or_none()
 
     async def get(self, session: AsyncSession, user_id: uuid.UUID) -> User:

@@ -189,8 +189,12 @@ AuthKit(q, get_session, prefix="/auth", cookie_secure=True, refresh_in_body=Fals
 | `QAUTH_REDIS_URL` | Optional |
 | `QAUTH_PRODUCT` | Name recorded in audit rows (default `cli`) |
 
-## Password rules per project
+## Password rules per pool of people
 
-Under **Admin → Projects → (a project) → Password rules** a project can add to the instance rules: a longer minimum length, the capital/number/symbol/common-password rules, a maximum password age in days and how many earlier passwords cannot be reused. The same choices go through `PATCH /auth/admin/projects/{client_id}` as `{"password": {...}}`.
+The `password_*` settings above are **QAuth's own** rules: they apply to QAuth's own people (its administrators) and are what every new pool starts from. Each app (or group of apps) has its own pool of people and its own **full set of rules**, so an app does not have to follow QAuth's choices.
 
-A project can only add, never remove. When someone sets a password (change, reset, admin reset, sign-up) the strictest of these applies: the instance rules, every enabled project they are a member of, every enabled project that lets everyone in, and, for an invitation or `GET /auth/config?client_id=`, that project. The age limit and history follow the same rule (shortest age, longest history). A stricter project does not lock anyone out: it applies the next time a password is set, and a password past a project's age limit must be changed at the next sign-in.
+Under **Admin → Apps → (an app) → Password rules** you can change, for that app's pool: the minimum length (8 to 200), the capital / number / symbol / not-a-common-password rules, how often a password must be changed (days, blank for never) and how many earlier passwords cannot be reused. Each can be looser or stricter than QAuth's. The same set goes through `PATCH /auth/admin/projects/{client_id}` as `{"password": {"min_length", "capital", "number", "symbol", "common", "max_age_days", "history"}}` (a whole set, every key; a value out of range is a 422). Apps in a group share their people, so they share the rules: changing them from one app changes them for the group.
+
+- A new group or standalone app **copies QAuth's values** when it is created; later changes to QAuth's settings do not move it.
+- The rules apply when someone in that pool sets a password (change, reset, admin reset, invitation) and, for age, at sign-in. Existing passwords are not re-checked.
+- `GET /auth/config?client_id=` and `GET /auth/me` return the rules that apply (`password_rules`) so a form can show the right hint.

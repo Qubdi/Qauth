@@ -34,6 +34,7 @@ from .privacy import Privacy
 from .project_mfa import ProjectMfaService
 from .projects import ProjectService
 from .rbac import PermissionRegistry
+from .realms import RealmService
 from .recovery import Recovery
 from .reports import ReportService
 from .sessions import Sessions
@@ -135,6 +136,7 @@ class Qauth:
         self.passkeys = Passkeys(self)
         self.oidc = OidcProvider(self)
         self.projects = ProjectService(self)
+        self.realms = RealmService(self)
         self.project_mfa = ProjectMfaService(self)
         self.signup = SignupService(self)
         self.reports = ReportService(self)
