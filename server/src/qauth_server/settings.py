@@ -36,6 +36,7 @@ SERVER_ONLY = {
     "PREFIX",
     "UI_NAME",
     "UI_THEME",
+    "METRICS_TOKEN",
 }
 SKIP = {"clock"}
 LOG_LEVELS = {"critical", "error", "warning", "info", "debug"}
@@ -114,6 +115,8 @@ class Settings:
     prefix: str = "/auth"
     ui_name: str = "QAuth"  # shown in the page title and header
     ui_theme: str | None = None  # extra CSS (theme variables) served at /_ui/custom.css
+    # a secret a scraper sends as a bearer token to read `/metrics`; unset: there is no such page
+    metrics_token: str | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -144,6 +147,11 @@ class Settings:
         except ValueError as exc:
             raise SettingsError(str(exc)) from exc
         extra: dict[str, object] = {}
+        metrics_token = _read(env, "METRICS_TOKEN")
+        if metrics_token:
+            if len(metrics_token) < 32:
+                raise SettingsError("QAUTH_METRICS_TOKEN: use at least 32 characters")
+            extra["metrics_token"] = metrics_token
         maintenance_url = _read(env, "MAINTENANCE_DATABASE_URL")
         if maintenance_url:
             extra["maintenance_database_url"] = maintenance_url

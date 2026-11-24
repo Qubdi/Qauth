@@ -483,6 +483,16 @@ class SsoProviderOut(BaseModel):
     secret_set: bool = True
 
 
+class RetentionIn(Body):
+    days: int | None = Field(default=None, ge=30, le=3650)  # none: follow the default again
+
+
+class RetentionOut(BaseModel):
+    days: int  # how long this pool's log is kept now
+    custom: bool  # chosen by the pool, rather than the default
+    default_days: int
+
+
 class PasswordLoginIn(Body):
     enabled: bool
 

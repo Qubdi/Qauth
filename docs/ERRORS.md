@@ -68,6 +68,7 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `role_in_use` | A role still has holders (`force` removes the assignments); the body also carries `holders`, the number of assignments |
 | `no_sso_provider`, `last_sign_in_method` | Turning off password sign-in, or the last SSO provider, would lock everyone out |
 | `invalid_lifecycle_uri` | The address for people events must be https (http only where private addresses are allowed) and reachable from outside |
+| `invalid_retention` | How long a log is kept must be between 30 and 3650 days (QAuth's own log follows its settings) |
 | `sso_not_verified` | An app's or group's administrator tried to require single sign-on without having signed in through one of its providers first |
 | `password_login_disabled` | This app's or group's people sign in with single sign-on only (registration with a password, or a password sign-in by someone who is not an administrator of it) |
 | `user_disabled`, `not_impersonating` | The target of an impersonation is disabled / you are not impersonating |

@@ -29,6 +29,6 @@ Bulk invite or CSV import into a pool, and optionally SCIM provisioning from com
 ### 7. Passwordless sign-in with passkeys — done
 Passkeys are already supported as a second factor. Using them as the main login is a natural next step.
 
-### 8. Operations
+### 8. Operations — done
 - A Prometheus metrics endpoint.
 - Audit retention set per pool.
