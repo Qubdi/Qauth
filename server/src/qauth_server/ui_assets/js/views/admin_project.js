@@ -5,6 +5,7 @@ import { h, mount, field, message, pill } from "../dom.js";
 import { api, ApiError } from "../api.js";
 import { explain } from "../strings.js";
 import { action, state, withStepUp } from "../shell.js";
+import { ssoProviders } from "./sso_providers.js";
 
 const v = (id) => document.getElementById(id)?.value ?? "";
 
@@ -28,7 +29,12 @@ export async function projectView(body, box, clientId, notice, part = "settings"
     mount(body, message("error", err instanceof ApiError ? explain(err) : "Could not load this app."));
     return;
   }
-  const providers = await api("/admin/sso-providers").catch(() => p.providers.map((x) => ({ ...x, enabled: true })));
+  const ssoBase = `/admin/projects/${clientId}/sso-providers`;
+  const providers = await api(ssoBase).catch(() => p.providers.map((x) => ({ ...x, enabled: true })));
+  // like the password rules, these choices belong to the pool: in a group they are the group's and
+  // every app in it follows them; only an app with its own people chooses for itself
+  const groupNote = p.policy_scope === "group"
+    ? h("p", { class: "hint" }, `This choice applies to the whole group “${p.realm.name}”, so it is the same for all of its apps.`) : null;
   // ---- two-step verification ----
   const defaultWord = p.mfa_default === "required" ? "required" : "not required";
   const mfa = choices("mfa", p.mfa, [
@@ -38,6 +44,7 @@ export async function projectView(body, box, clientId, notice, part = "settings"
   const mfaCard = h("div", { class: "card" },
     h("h2", {}, "Two-step verification (2FA)"),
     h("p", { class: "hint" }, "Each person sets up an authenticator for this project only, with its own QR code."),
+    groupNote,
     h("p", { class: "hint" }, "Now: ", pill(p.mfa_required ? "required" : "not required", p.mfa_required ? "ok" : ""), " for this app."),
     mfa.box,
     h("p", {}, h("button", { type: "button", class: "primary", onclick: action(out, async () => {
@@ -48,9 +55,9 @@ export async function projectView(body, box, clientId, notice, part = "settings"
   // ---- single sign-on ----
   const pickBox = h("div", { class: "pick" }, providers.length
     ? providers.map((s) => h("label", {}, h("input", { type: "checkbox", value: s.slug, checked: p.sso.providers.includes(s.slug) }), ` ${s.label}`, s.enabled ? null : h("span", { class: "hint" }, " (off)")))
-    : h("p", { class: "hint" }, "No providers are set up yet. Add one under Single sign-on."));
+    : h("p", { class: "hint" }, "No providers are set up for this app yet. Add one below."));
   const sso = choices("sso", p.sso.mode, [
-    ["inherit", "Follow the instance", "Every provider that is turned on can sign people in to this app."],
+    ["inherit", "All of this app's providers", "Every provider below that is turned on can sign people in to this app."],
     ["selected", "Only these providers", "Choose which ones below.", pickBox],
     ["none", "No single sign-on", "People sign in with their password only."]]);
   const ssoCard = h("div", { class: "card" },
@@ -122,6 +129,7 @@ export async function projectView(body, box, clientId, notice, part = "settings"
     ["off", "No email for this app", "Invitations are only shown as a link to copy."]]);
   const emailCard = h("div", { class: "card" },
     h("h2", {}, "Email"),
+    groupNote,
     email.box, smtp,
     h("p", {}, h("button", { type: "button", class: "primary", onclick: action(out, async () => {
       await withStepUp(() => api(`/admin/projects/${clientId}`, { method: "PATCH", body: { email: email.value() } }));
@@ -157,6 +165,7 @@ export async function projectView(body, box, clientId, notice, part = "settings"
   };
   const peopleCard = h("div", { class: "card" }, h("h2", {}, "People"),
     h("p", { class: "hint" }, "Who may open this project."),
+    groupNote,
     access.box,
     h("p", {}, h("button", { type: "button", class: "primary", onclick: action(out, async () => {
       await withStepUp(() => api(`/admin/projects/${clientId}`, { method: "PATCH", body: { access: access.value() } }));
@@ -165,13 +174,28 @@ export async function projectView(body, box, clientId, notice, part = "settings"
     peopleBox);
   if (part === "people") drawPeople().catch((err) => mount(out, message("error", err instanceof ApiError ? explain(err) : "Could not load the people list.")));
 
+  // single sign-on providers of this app's pool: only its own administrators set them up
+  const ssoArea = h("div", {});
+  // like the password rules: in a group the providers belong to the group and every app in it uses
+  // them; only an app with its own people chooses for itself which of its providers it takes
+  const inGroup = p.realm.kind === "group";
+  api(ssoBase).then(() => {
+    const manage = h("div", {});
+    mount(ssoArea, inGroup
+      ? h("div", { class: "card tone" }, h("h2", {}, "Single sign-on"), h("p", { class: "hint" }, `These providers apply to everyone in the group “${p.realm.name}”, so they are the same for all of its apps.`))
+      : ssoCard, manage);
+    return ssoProviders(manage, out, ssoBase);
+  }).catch(() => mount(ssoArea, h("div", { class: "card" }, h("h2", {}, "Single sign-on"),
+    h("p", { class: "hint" }, inGroup
+      ? `Single sign-on for the group “${p.realm.name}” is set up by the administrators of its people. QAuth's own providers sign in QAuth's own people only.`
+      : "Single sign-on for this app's people is set up by the app's own administrators. QAuth's own providers sign in QAuth's own people only."))));
+
   if (notice) mount(out, message("ok", notice));
   if (part === "people") { mount(body, out, peopleCard); return; }
   mount(body, out,
     h("div", { class: "card tone" }, h("p", { class: "hint" }, "Nothing here is global unless you leave it on “Follow the instance”. A choice made here applies to this project only.")),
     mfaCard,
-    h("div", { class: "card" }, h("h2", {}, "Single sign-on"), h("p", { class: "hint" }, "Single sign-on providers sign in QAuth's own people only. The people of this app sign in with their email and password.")),
-    passwordCard, emailCard);
+    ssoArea, passwordCard, emailCard);
 }
 
 /** The instance-wide default that apps follow until they choose. */

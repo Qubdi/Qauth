@@ -32,13 +32,22 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
+from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events, realm_of
 from .config import RequestContext
 from .errors import AuthError, Conflict, Forbidden, InvalidToken, NotFound
-from .models import AuthIdentity, AuthSession, InstanceSetting, SsoProvider, User
+from .models import (
+    INSTANCE_REALM_ID,
+    AuthIdentity,
+    AuthSession,
+    InstanceSetting,
+    Invitation,
+    SsoProvider,
+    User,
+)
 from .principal import Principal
 from .sessions import TokenPair
 from .sinks import ensure_public_host, pin_address
+from .tokens import hash_token
 
 if TYPE_CHECKING:
     from .app import Qauth
@@ -131,14 +140,21 @@ class SsoService:
 
     # ---- providers (admin) ----
 
-    async def list_providers(self, session: AsyncSession) -> list[SsoProvider]:
-        rows = await session.execute(select(SsoProvider).order_by(SsoProvider.slug))
+    async def list_providers(
+        self, session: AsyncSession, realm_id: uuid.UUID = INSTANCE_REALM_ID
+    ) -> list[SsoProvider]:
+        """The providers of one pool of people (QAuth's own by default)."""
+        rows = await session.execute(
+            select(SsoProvider).where(SsoProvider.realm_id == realm_id).order_by(SsoProvider.slug)
+        )
         return list(rows.scalars().all())
 
-    async def public_providers(self, session: AsyncSession) -> list[dict[str, str]]:
+    async def public_providers(
+        self, session: AsyncSession, realm_id: uuid.UUID = INSTANCE_REALM_ID
+    ) -> list[dict[str, str]]:
         return [
             {"slug": p.slug, "label": p.label}
-            for p in await self.list_providers(session)
+            for p in await self.list_providers(session, realm_id)
             if p.enabled
         ]
 
@@ -160,6 +176,7 @@ class SsoService:
         scopes: str = "openid email profile",
         allowed_domains: list[str] | None = None,
         enabled: bool = True,
+        realm_id: uuid.UUID = INSTANCE_REALM_ID,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> SsoProvider:
@@ -169,6 +186,7 @@ class SsoService:
             raise AuthError("invalid_provider", status=422)
         await self._check_issuer(issuer)
         provider = SsoProvider(
+            realm_id=realm_id,
             slug=slug,
             label=label.strip()[:100],
             issuer=issuer.rstrip("/"),
@@ -190,6 +208,7 @@ class SsoService:
             Events.SSO_PROVIDER,
             actor=actor,
             ctx=ctx,
+            realm_id=realm_id,
             target_type="sso_provider",
             target_id=slug,
             details={"issuer": provider.issuer, "enabled": enabled, "action": "created"},
@@ -207,10 +226,13 @@ class SsoService:
         scopes: str | None = None,
         allowed_domains: list[str] | None = None,
         enabled: bool | None = None,
+        realm_id: uuid.UUID = INSTANCE_REALM_ID,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> SsoProvider:
-        provider = await self._provider(session, slug, require_enabled=False, lock=True)
+        provider = await self._provider(
+            session, slug, require_enabled=False, lock=True, realm_id=realm_id
+        )
         if label is not None:
             provider.label = label.strip()[:100]
         if client_secret:
@@ -222,7 +244,12 @@ class SsoService:
         if allowed_domains is not None:
             provider.allowed_domains = [d.lower().strip() for d in allowed_domains if d.strip()]
         if enabled is not None:
-            if not enabled and not await self.password_login_enabled(session):
+            # password sign-in can be switched off for QAuth's own people only
+            if (
+                not enabled
+                and realm_id == INSTANCE_REALM_ID
+                and not await self.password_login_enabled(session)
+            ):
                 others = [
                     p for p in await self.list_providers(session) if p.enabled and p.slug != slug
                 ]
@@ -234,6 +261,7 @@ class SsoService:
             Events.SSO_PROVIDER,
             actor=actor,
             ctx=ctx,
+            realm_id=realm_id,
             target_type="sso_provider",
             target_id=slug,
             details={"action": "updated", "enabled": provider.enabled},
@@ -246,11 +274,14 @@ class SsoService:
         session: AsyncSession,
         slug: str,
         *,
+        realm_id: uuid.UUID = INSTANCE_REALM_ID,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> None:
-        provider = await self._provider(session, slug, require_enabled=False, lock=True)
-        if not await self.password_login_enabled(session):
+        provider = await self._provider(
+            session, slug, require_enabled=False, lock=True, realm_id=realm_id
+        )
+        if realm_id == INSTANCE_REALM_ID and not await self.password_login_enabled(session):
             others = [p for p in await self.list_providers(session) if p.enabled and p.slug != slug]
             if not others:
                 raise Conflict("last_sign_in_method")
@@ -261,6 +292,7 @@ class SsoService:
             Events.SSO_PROVIDER,
             actor=actor,
             ctx=ctx,
+            realm_id=realm_id,
             target_type="sso_provider",
             target_id=slug,
             details={"action": "deleted"},
@@ -270,13 +302,24 @@ class SsoService:
         self._jwks.pop(provider.issuer, None)
 
     async def _provider(
-        self, session: AsyncSession, slug: str, *, require_enabled: bool = True, lock: bool = False
+        self,
+        session: AsyncSession,
+        slug: str,
+        *,
+        require_enabled: bool = True,
+        lock: bool = False,
+        realm_id: uuid.UUID | None = None,
     ) -> SsoProvider:
+        """`realm_id` (an administrator's own pool) makes another pool's provider not exist."""
         stmt = select(SsoProvider).where(SsoProvider.slug == slug)
         if lock:
             stmt = stmt.with_for_update()
         provider = (await session.execute(stmt)).scalar_one_or_none()
-        if provider is None or (require_enabled and not provider.enabled):
+        if (
+            provider is None
+            or (require_enabled and not provider.enabled)
+            or (realm_id is not None and provider.realm_id != realm_id)
+        ):
             raise NotFound("provider_not_found")
         return provider
 
@@ -403,11 +446,12 @@ class SsoService:
         session: AsyncSession,
         slug: str,
         *,
+        realm_id: uuid.UUID = INSTANCE_REALM_ID,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> dict[str, Any]:
         """Fetch the discovery document and key set, to show an admin that the setup is right."""
-        provider = await self._provider(session, slug, require_enabled=False)
+        provider = await self._provider(session, slug, require_enabled=False, realm_id=realm_id)
         try:
             doc = await self.discovery(provider)
             jwks = await self._get_json(doc["jwks_uri"])
@@ -418,6 +462,7 @@ class SsoService:
                 outcome="failure",
                 actor=actor,
                 ctx=ctx,
+                realm_id=realm_id,
                 target_type="sso_provider",
                 target_id=slug,
             )
@@ -428,6 +473,7 @@ class SsoService:
             Events.SSO_TESTED,
             actor=actor,
             ctx=ctx,
+            realm_id=realm_id,
             target_type="sso_provider",
             target_id=slug,
         )
@@ -454,6 +500,7 @@ class SsoService:
         if principal.kind != "user" or principal.session_id is None:
             raise Forbidden("link_needs_user_session")
         self.q.stepup.require(principal)
+        await self._provider(session, slug, realm_id=principal.realm_id)  # their own pool's
         url, cookie = await self._begin(
             session,
             slug,
@@ -552,6 +599,7 @@ class SsoService:
         """Re-authenticate an SSO user at the IdP (they have no password to re-enter)."""
         if principal.kind != "user" or principal.session_id is None:
             raise Forbidden("step_up_not_available_for_tokens")
+        await self._provider(session, slug, realm_id=principal.realm_id)  # their own pool's
         url, cookie = await self._begin(
             session,
             slug,
@@ -579,11 +627,15 @@ class SsoService:
     ) -> AuthError:
         verdict = await self.q.unauthenticated_failure(session, "sso", ctx)
         if verdict is not None:
+            pool = (
+                await session.execute(select(SsoProvider.realm_id).where(SsoProvider.slug == slug))
+            ).scalar_one_or_none()
             self.q.audit.write(
                 session,
                 Events.SSO_FAILED,
                 outcome="failure",
                 ctx=ctx,
+                realm_id=pool,
                 target_type="sso_provider",
                 target_id=slug,
                 details={
@@ -715,7 +767,7 @@ class SsoService:
                 return user
         # a person who already has an account, and the IdP vouches for their email
         if email and verified and q.config.sso_link_by_email:
-            existing = await q.accounts.get_by_email(session, email)
+            existing = await q.accounts.get_by_email(session, email, provider.realm_id)
             if existing is not None:
                 if not self._domain_ok(provider, email):
                     raise await self._fail(session, slug, "domain_not_allowed", ctx)
@@ -741,6 +793,7 @@ class SsoService:
                     session,
                     Events.SSO_LINKED,
                     ctx=ctx,
+                    realm_id=provider.realm_id,
                     target_type="user",
                     target_id=str(existing.id),
                     details={"provider": slug, "by": "verified_email"},
@@ -751,6 +804,15 @@ class SsoService:
         if invite and email:
             if not self._domain_ok(provider, email):
                 raise await self._fail(session, slug, "domain_not_allowed", ctx)
+            # an invitation puts the person in its app's pool: it must be this provider's pool
+            project = (
+                await session.execute(
+                    select(Invitation.project).where(Invitation.token_hash == hash_token(invite))
+                )
+            ).scalar_one_or_none()
+            pool = (await q.realms.of_client(session, project) if project else None) or INSTANCE_REALM_ID
+            if pool != provider.realm_id:
+                raise await self._fail(session, slug, "invitation_other_pool", ctx, SsoNotInvited())
             try:
                 return await q.accounts.register(
                     session,
@@ -802,6 +864,8 @@ class SsoService:
         user = await session.get(User, uid)
         if live is None or user is None or user.status != "active":
             raise await self._fail(session, slug, "no_session", ctx)
+        if user.realm_id != provider.realm_id:  # a provider links only its own pool's people
+            raise await self._fail(session, slug, "no_session", ctx)
         if not self._domain_ok(provider, email):
             raise await self._fail(session, slug, "domain_not_allowed", ctx)
         taken = (
@@ -826,8 +890,9 @@ class SsoService:
         q.audit.write(
             session,
             Events.SSO_LINKED,
-            actor=Actor("user", str(uid), user.email),
+            actor=Actor("user", str(uid), user.email, realm_id=realm_of(user)),
             ctx=ctx,
+            realm_id=provider.realm_id,
             target_type="user",
             target_id=str(uid),
             details={"provider": slug, "by": "signed_in_link"},
@@ -886,6 +951,7 @@ class SsoService:
             Events.STEP_UP,
             actor=Actor("user", str(identity.user_id), user.email if user else ""),
             ctx=ctx,
+            realm_id=provider.realm_id,
             details={"method": f"sso:{slug}"},
         )
         await session.commit()
