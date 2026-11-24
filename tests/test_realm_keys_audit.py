@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from http_helpers import PW, Factory, bearer, bootstrap, build, login, signed_in
+from qauth.audit import CATEGORIES
 from qauth.errors import InvalidToken
 from qauth.models import INSTANCE_REALM_ID, AuditLog
 from test_oidc_provider import (
@@ -180,6 +181,44 @@ async def test_qauth_admins_do_not_see_an_apps_audit_but_the_pool_admin_does(idp
     assert "realm.first_admin_invited" in {r["event"] for r in mine}  # the app's log shows it too
     # the pool's administrator has no say over QAuth's own log
     assert (await idp.get("/auth/admin/audit", headers=bearer(boss))).status_code == 403
+
+
+async def test_pool_admin_sees_the_pools_sign_ins_filters_and_exports(idp) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(idp)
+    shop = await app_in(idp, "Shop")
+    other = await app_in(idp, "Other")
+    await person(idp, "ann@example.com", shop.realm_id)
+    await person(idp, "zed@example.com", other.realm_id)
+    root = await signed_in(idp)
+    await idp.post("/auth/step-up", headers=bearer(root), json={"password": PW})
+    inv = await idp.post(
+        f"/auth/admin/projects/{shop.client_id}/first-admin",
+        headers=bearer(root),
+        json={"email": "boss@shop.example.com", "role": "admin"},
+    )
+    await idp.post(
+        "/auth/register",
+        json={"token": inv.json()["token"], "email": "boss@shop.example.com", "password": PW},
+    )
+    await login(idp, "ann@example.com", client_id=shop.client_id)
+    await login(idp, "nobody@example.com", client_id=shop.client_id)  # a failed sign-in
+    await login(idp, "zed@example.com", client_id=other.client_id)  # another pool
+    boss = await signed_in(idp, "boss@shop.example.com", shop.client_id)
+    await idp.post("/auth/step-up", headers=bearer(boss), json={"password": PW})
+    base = f"/auth/admin/projects/{shop.client_id}"
+    everything = await audit_of(idp, f"{base}/audit?limit=200", boss)
+    assert ("auth.sign_in", "ann@example.com") in {(r["event"], r["actor_email"]) for r in everything}
+    assert "zed@example.com" not in str(everything)  # another pool's people stay out
+    failed = await audit_of(idp, f"{base}/audit?outcome=failure&category=sign_ins", boss)
+    assert failed and all(r["outcome"] == "failure" for r in failed)
+    assert all(r["event"] in CATEGORIES["sign_ins"] for r in failed)
+    roles = await audit_of(idp, f"{base}/audit?category=roles", boss)
+    assert all(r["event"] in CATEGORIES["roles"] for r in roles)
+    bad = await idp.get(f"{base}/audit?category=bogus", headers=bearer(boss))
+    assert bad.status_code == 422
+    csv = await idp.get(f"{base}/audit/export?category=sign_ins", headers=bearer(boss))
+    assert csv.status_code == 200 and "ann@example.com" in csv.text and "zed@example.com" not in csv.text
+    assert (await idp.get(f"{base}/audit/export", headers=bearer(root))).status_code in (403, 404)
 
 
 async def test_reports_leave_an_apps_people_out(idp) -> None:  # type: ignore[no-untyped-def]

@@ -16,7 +16,7 @@ const PAGES = {
   people: ["People", "Who can open this project, and what they may do in it."],
   invitations: ["Invitations", "Invite people to this project."],
   settings: ["Sign-in settings", "Two-step, single sign-on and email for this project only."],
-  activity: ["Activity", "Sign-ins and changes in this project, newest first."],
+  activity: ["Activity", "Sign-ins, failures, lockouts and changes in this project, newest first."],
   reports: ["Reports", "People and sign-ins in this project."],
   connection: ["Connection", "How the application connects to QAuth."],
 };
@@ -115,16 +115,28 @@ async function activity(body, box, p) {
   const cid = p.client_id;
   const rows = h("tbody", {});
   const more = h("p", {});
+  const CATEGORIES = [["", "Everything"], ["sign_ins", "Sign-ins"], ["lockouts", "Failures and lockouts"], ["roles", "Role changes"], ["people", "People and passwords"]];
+  let filters = "";
   async function load(before) {
-    const page = await api(`/admin/projects/${cid}/audit?limit=50${before ? `&before_id=${before}` : ""}`);
+    const page = await api(`/admin/projects/${cid}/audit?limit=50${filters}${before ? `&before_id=${before}` : ""}`);
     if (!before) rows.replaceChildren();
     page.items.forEach((r) => rows.append(h("tr", {}, h("td", {}, fmt(r.occurred_at)),
       h("td", {}, eventName(r.event), r.outcome === "failure" ? [" ", h("span", { class: "badge off" }, "failed")] : null),
-      h("td", { class: "hide-sm" }, r.actor_email || r.actor_type))));
-    if (!before && !page.items.length) rows.append(h("tr", {}, h("td", { colspan: "3" }, "Nothing has happened in this project yet.")));
+      h("td", { class: "hide-sm" }, r.actor_email || r.actor_type), h("td", { class: "hide-sm" }, r.ip))));
+    if (!before && !page.items.length) rows.append(h("tr", {}, h("td", { colspan: "4" }, "Nothing matches. Try another filter.")));
     mount(more, page.next_before_id ? h("button", { type: "button", onclick: () => load(page.next_before_id) }, "Show older") : null);
   }
-  mount(body, h("div", { class: "card" }, h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "What"), h("th", { class: "hide-sm" }, "Who"))), rows)), more));
+  const query = () => `${v("pa-cat") ? `&category=${v("pa-cat")}` : ""}${v("pa-out") ? `&outcome=${v("pa-out")}` : ""}`;
+  mount(body, h("form", { class: "card", onsubmit: (e) => { e.preventDefault(); filters = query(); action(box, () => load())(e); } },
+    h("div", { class: "row end" },
+      h("div", {}, h("label", { for: "pa-cat" }, "Show"), h("select", { id: "pa-cat" }, CATEGORIES.map(([val, name]) => h("option", { value: val }, name)))),
+      h("div", {}, h("label", { for: "pa-out" }, "Outcome"), h("select", { id: "pa-out" }, h("option", { value: "" }, "Any"), h("option", { value: "success" }, "Succeeded"), h("option", { value: "failure" }, "Failed"))),
+      h("div", {}, h("button", { class: "primary", type: "submit" }, "Filter")),
+      h("div", {}, h("button", { type: "button", onclick: action(box, async () => {
+        const r = await withStepUp(() => api(`/admin/projects/${cid}/audit/export?format=csv${filters}`, { raw: true }));
+        const a = h("a", { href: URL.createObjectURL(await r.blob()), download: "activity.csv" }); document.body.append(a); a.click(); a.remove();
+      }) }, "Download CSV")))),
+    h("div", { class: "card" }, h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "What"), h("th", { class: "hide-sm" }, "Who"), h("th", { class: "hide-sm" }, "From"))), rows)), more));
   await load();
 }
 
