@@ -94,6 +94,8 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `invalid_report_period` | 422 | A report covers 1 to 90 days |
 | `unsupported_token_type` | 400 | (OAuth shape) An access token cannot be revoked on its own |
 | `invalid_mail_link` | 422 | A mail link template needs `{token}` once, an https address, and an origin the app registered |
+| `invalid_origin` | 422 | Not an origin: scheme and host only, https (or http for localhost), no wildcard |
+| `origin_not_allowed` | 403 | A browser preflight from an origin no app listed |
 | `domain_not_verified` | 409 | The DNS record proving an email domain was not found (yet) |
 | `dns_unavailable` | 503 | The DNS lookup could not be made; try again |
 | `invalid_domain` | 422 | Not a domain name |
