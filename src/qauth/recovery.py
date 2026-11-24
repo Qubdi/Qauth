@@ -140,6 +140,7 @@ class Recovery:
             await session.commit()
             raise LinkInvalid()
         user.email_verified = True
+        role = await self.q.signup.grant_pending_role(session, user)
         self.q.audit.write(
             session,
             Events.EMAIL_VERIFIED,
@@ -147,8 +148,10 @@ class Recovery:
             target_type="user",
             target_id=str(user.id),
             actor=Actor("user", str(user.id), user.email),
+            details={"role": role} if role else None,
         )
         await session.commit()
+        await self.q.signup.announce_role(user, role)
 
     async def admin_mark_verified(
         self,
@@ -322,11 +325,13 @@ class Recovery:
         )
         await q.stores.throttle.reset(session, f"pwchange:{user.id.hex}")
         cleared = not user.email_verified
+        reset_role = None
         if cleared:
             # the account was never proven to belong to anyone: whoever registered it first may
             # have set up the authenticator or keys. The link reached the address, so it is theirs.
             q.mfa._clear(user)
             user.email_verified = True
+            reset_role = await q.signup.grant_pending_role(session, user)
             await session.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user.id))
             await session.execute(
                 delete(WebAuthnCredential).where(WebAuthnCredential.user_id == user.id)
@@ -352,6 +357,7 @@ class Recovery:
         )
         await session.commit()
         await q.sessions.notify_revoked(revoked, user.id, "password_reset")
+        await q.signup.announce_role(user, reset_role)
 
     # ---- changing the email address ----
 
