@@ -17,7 +17,7 @@ REDIS_URL = os.environ.get("QAUTH_TEST_REDIS_URL")
 DEAD_URL = "redis://127.0.0.1:1/0"
 pytestmark = pytest.mark.skipif(not REDIS_URL, reason="needs QAUTH_TEST_REDIS_URL")
 
-PW = "correct horse battery"
+PW = "Correct-horse-battery-9"
 EMAIL = "ann@example.com"
 HOME = RequestContext(ip="198.51.100.1")
 Factory = async_sessionmaker[AsyncSession]

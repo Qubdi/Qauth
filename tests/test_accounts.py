@@ -18,7 +18,7 @@ from qauth.models import (
     User,
 )
 
-PW = "correct horse battery"
+PW = "Correct-horse-battery-9"
 Factory = async_sessionmaker[AsyncSession]
 
 

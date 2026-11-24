@@ -9,7 +9,7 @@ from qauth.errors import AuthError, Forbidden, InvalidCredentials, InvalidToken
 from qauth.models import AuditLog, User
 from qauth.principal import Principal
 
-PW = "correct horse battery"
+PW = "Correct-horse-battery-9"
 EMAIL = "ann@example.com"
 HOME = RequestContext(ip="198.51.100.1")
 Factory = async_sessionmaker[AsyncSession]

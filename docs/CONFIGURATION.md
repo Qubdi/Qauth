@@ -41,7 +41,7 @@ QauthConfig(secret_key="...", product="myapp", setup_token="...", trusted_proxie
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `password_min_length` | `10` | Minimum length (rules: `min_length`, `too_long`, `contains_email_name`, `too_common`, `all_same_char`) |
+| `password_min_length` | `12` | Minimum length. Every password also needs a capital letter, a number and a symbol (same rules as QBase). Rules: `min_length`, `too_long`, `uppercase`, `number`, `symbol`, `contains_email_name`, `too_common`, `all_same_char` |
 | `login_attempts` | `10` | Failures per account and address inside `login_window` before a lockout |
 | `login_window` | `300` s | The counting window |
 | `account_ceiling_multiplier` | `5` | Failures per account across all addresses, as a multiple of `login_attempts`. The owner's usual address is exempt |

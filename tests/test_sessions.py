@@ -11,7 +11,7 @@ from qauth.models import AuditLog, AuthSession, RefreshToken
 from qauth.passwords import PasswordHasher
 from qauth.stores.base import CachedSession
 
-PW = "correct horse battery"
+PW = "Correct-horse-battery-9"
 EMAIL = "ann@example.com"
 HOME = RequestContext(ip="198.51.100.1", user_agent="UA-home")
 Factory = async_sessionmaker[AsyncSession]

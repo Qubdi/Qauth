@@ -98,7 +98,7 @@ class QauthConfig:
     last_seen_interval: int = 300
     max_sessions: int | None = None  # None = unlimited
 
-    password_min_length: int = 10
+    password_min_length: int = 12
 
     login_attempts: int = 10  # per account+address inside `login_window`
     login_window: int = 300

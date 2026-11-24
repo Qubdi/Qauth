@@ -102,7 +102,7 @@ async def test_an_invitation_to_a_project_adds_them_to_it_only(idp) -> None:  # 
         _, tok = await idp.q.invitations.create(s, role="viewer", project=shop.client_id)
     r = await idp.post(
         "/auth/register",
-        json={"token": tok, "email": "new@example.com", "password": "a long unusual passphrase 42"},
+        json={"token": tok, "email": "new@example.com", "password": "A-long-unusual-passphrase-42!"},
     )
     assert r.status_code == 201, r.text
     user = await user_of(idp, "new@example.com")
@@ -114,7 +114,7 @@ async def test_an_invitation_to_a_project_adds_them_to_it_only(idp) -> None:  # 
         ("viewer", "project", shop.client_id)  # the role applies in Shop, not everywhere
     ]
     await idp.post(
-        "/auth/login", json={"email": "new@example.com", "password": "a long unusual passphrase 42"}
+        "/auth/login", json={"email": "new@example.com", "password": "A-long-unusual-passphrase-42!"}
     )
     assert "code" in (await go(idp, shop))[1]
     assert (await go(idp, docs))[1]["error_description"] == "not_a_member"

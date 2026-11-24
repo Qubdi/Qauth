@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // All visible wording lives here, so a translation is one file.
 /** Filled in from /config once it is loaded. */
-export const policy = { minLength: 10 };
+export const policy = { minLength: 12, hint() { return `At least ${this.minLength} characters, with a capital letter, a number and a symbol.`; } };
 export const S = {
   errors: {
     invalid_code: "That code is not valid. Check it and try again.",
@@ -55,6 +55,7 @@ export const S = {
   },
   rules: {
     min_length: () => `at least ${policy.minLength} characters`, too_long: "shorter than 1024 characters",
+    uppercase: "a capital letter", number: "a number", symbol: "a symbol, such as ! or #",
     contains_email_name: "not containing your email name", too_common: "not a very common password",
     all_same_char: "not one repeated character", breached: "not found in known data breaches",
     recently_used: "different from your recent passwords",

@@ -11,7 +11,7 @@ from qauth.errors import WeakPassword
 from qauth.passwords import PasswordHasher
 
 Factory = async_sessionmaker[AsyncSession]
-PW = "correct horse battery"
+PW = "Correct-horse-battery-9"
 
 
 def sha1(text: str) -> str:
@@ -76,7 +76,7 @@ async def test_the_failure_log_does_not_hold_the_request_url(caplog) -> None:  #
 async def test_it_guards_every_place_a_password_is_set(session_factory: Factory, clock) -> None:  # type: ignore[no-untyped-def]
     class Leaked:
         async def is_breached(self, password: str) -> bool:
-            return password.startswith("leaked")
+            return password.lower().startswith("leaked")
 
     q = Qauth(
         QauthConfig(secret_key="k" * 32, clock=clock, allow_open_bootstrap=True),
@@ -85,8 +85,8 @@ async def test_it_guards_every_place_a_password_is_set(session_factory: Factory,
     )
     async with session_factory() as s:
         for call in (
-            q.accounts.bootstrap(s, email="a@example.com", password="leaked and long enough"),
-            q.accounts.create_user(s, email="b@example.com", password="leaked and long enough"),
+            q.accounts.bootstrap(s, email="a@example.com", password="Leaked-and-long-enough-8!"),
+            q.accounts.create_user(s, email="b@example.com", password="Leaked-and-long-enough-8!"),
         ):
             with pytest.raises(WeakPassword) as err:
                 await call
@@ -98,24 +98,24 @@ async def test_it_guards_every_place_a_password_is_set(session_factory: Factory,
         principal = await q.sessions.authenticate(s, login.tokens.access_token)
         with pytest.raises(WeakPassword):
             await q.credentials.change_password(
-                s, principal, current_password=PW, new_password="leaked but fine"
+                s, principal, current_password=PW, new_password="Leaked-but-fine-9!"
             )
         with pytest.raises(WeakPassword):
-            await q.credentials.admin_reset_password(s, user.id, new_password="leaked but fine")
+            await q.credentials.admin_reset_password(s, user.id, new_password="Leaked-but-fine-9!")
         _, token = await q.invitations.create(s)
         with pytest.raises(WeakPassword):
             await q.accounts.register(
-                s, token=token, email="d@example.com", password="leaked and long enough"
+                s, token=token, email="d@example.com", password="Leaked-and-long-enough-8!"
             )
         # a password the checker accepts still works, and rule failures take priority
         await q.credentials.change_password(
-            s, principal, current_password=PW, new_password="a fresh long passphrase"
+            s, principal, current_password=PW, new_password="A-fresh-long-passphrase-5!"
         )
         with pytest.raises(WeakPassword) as err:
             await q.check_password("leaked", "")
-        assert err.value.rules == ["min_length"]
+        assert "min_length" in err.value.rules
 
 
 async def test_the_check_is_off_by_default(q) -> None:  # type: ignore[no-untyped-def]
     assert q.breach_checker is None
-    await q.check_password("a perfectly fine passphrase")
+    await q.check_password("A-perfectly-fine-passphrase-6!")

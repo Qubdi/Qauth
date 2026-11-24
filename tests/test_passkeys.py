@@ -9,7 +9,7 @@ from qauth.errors import AuthError, Conflict, InvalidCredentials, InvalidToken, 
 from qauth.models import AuditLog, OutboxMessage, RecoveryCode, User, WebAuthnCredential
 from virtual_authenticator import VirtualAuthenticator
 
-PW = "correct horse battery"
+PW = "Correct-horse-battery-9"
 HOME = RequestContext(ip="198.51.100.1")
 Factory = async_sessionmaker[AsyncSession]
 
@@ -311,7 +311,7 @@ async def test_step_up_with_a_key_and_what_it_unlocks(qk, session_factory: Facto
         principal = await qk.sessions.authenticate(s, tokens.access_token)
         with pytest.raises(AuthError) as err:
             await qk.credentials.change_password(
-                s, principal, current_password=PW, new_password="a brand new passphrase"
+                s, principal, current_password=PW, new_password="A-brand-new-passphrase-1"
             )
         assert err.value.code == "mfa_required"  # no code to type, and no fresh step-up
         with pytest.raises(AuthError) as err2:
@@ -335,7 +335,7 @@ async def test_step_up_with_a_key_and_what_it_unlocks(qk, session_factory: Facto
         fresh = await qk.sessions.authenticate(s, tokens.access_token)
         qk.stepup.require(fresh)
         await qk.credentials.change_password(
-            s, fresh, current_password=PW, new_password="a brand new passphrase"
+            s, fresh, current_password=PW, new_password="A-brand-new-passphrase-1"
         )  # the fresh step-up stands in for a code
         assert user.id
 

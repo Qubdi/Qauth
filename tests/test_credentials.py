@@ -15,8 +15,8 @@ from qauth.errors import (
 )
 from qauth.models import AuditLog, OutboxMessage, User
 
-PW = "correct horse battery"
-NEW = "a different long passphrase"
+PW = "Correct-horse-battery-9"
+NEW = "A-different-long-passphrase-2"
 EMAIL = "ann@example.com"
 HOME = RequestContext(ip="198.51.100.1")
 Factory = async_sessionmaker[AsyncSession]
@@ -104,7 +104,7 @@ async def test_new_password_rules(q, session_factory: Factory) -> None:  # type:
             await q.credentials.change_password(
                 s, principal, current_password=PW, new_password="short"
             )
-        assert err.value.rules == ["min_length"]
+        assert err.value.rules == ["min_length", "uppercase", "number", "symbol"]
         with pytest.raises(AuthError) as err2:
             await q.credentials.change_password(s, principal, current_password=PW, new_password=PW)
         assert err2.value.code == "password_unchanged"
