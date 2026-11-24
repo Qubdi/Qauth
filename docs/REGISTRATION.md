@@ -11,7 +11,7 @@ Who may create an account is an administrator's choice, made in the web UI (**Pe
 
 ## Open sign-up options
 
-- **Role** given to new people. Only roles that cannot administer are accepted (nothing matching `*` or `qauth.*`), and the first administrator is always created locally. No role means they can sign in but nothing more.
+- **Role** given to new people. Only roles that cannot administer are accepted (nothing matching `*` or `qauth.*`), and the first administrator is always created locally. No role means they can sign in but nothing more. With email set up the role is added only when the person opens their verification link (or resets their password with a link), so an address they do not control never earns it; without email it is given at registration.
 - **Email domains** (optional). When listed, only those domains may sign up (`403 email_domain_not_allowed`).
 - **Require a verified email.** People who signed themselves up cannot sign in until they open the link (`403 email_not_verified`). It needs email to be set up first (`409 email_not_set_up`); invited people and accounts made by an administrator are not held back. Turning email off is refused while this rule is on (`409 verified_email_required`), and if email breaks anyway the rule stays on for self-registered people; instance administrators are still let in.
 

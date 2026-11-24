@@ -108,8 +108,35 @@ async def test_oversized_details_and_long_fields_are_bounded(
         )
         await s.commit()
         row = (await s.execute(select(AuditLog))).scalar_one()
-    assert row.details == {"truncated": True}
+    assert row.details == {"blob": "x" * 300 + "…", "truncated": True}
     assert len(row.ip) == 64 and len(row.user_agent) == 400 and len(row.request_id) == 64
+
+
+async def test_oversize_details_keep_the_evidence_and_the_impersonator(
+    session_factory: async_sessionmaker,  # type: ignore[type-arg]
+) -> None:
+    import uuid
+
+    from qauth.principal import Principal
+
+    admin_id = uuid.uuid4()
+    acting = Principal(
+        kind="user", user_id=uuid.uuid4(), email="ann@example.com", impersonator_id=admin_id
+    )
+    async with session_factory() as s:
+        writer().write(
+            s,
+            Events.SIGN_IN_FAILED,
+            actor=Actor.of(acting),
+            details={f"k{i}": "y" * 250 for i in range(60)},  # too big even when each is cut
+            identifier="victim@example.com",
+        )
+        await s.commit()
+        row = (await s.execute(select(AuditLog))).scalar_one()
+    assert row.details["truncated"] is True
+    assert row.details["identifier_hash"] == KeyedHasher(SECRET).hash("victim@example.com")
+    assert row.details["impersonator_id"] == str(admin_id)  # SEC-062 and SEC-067
+    assert row.actor_id == str(acting.user_id)
 
 
 async def test_query_filters_and_paging(session_factory: async_sessionmaker) -> None:  # type: ignore[type-arg]

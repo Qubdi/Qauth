@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -175,21 +176,12 @@ class SignupService:
             if not await q.email.enabled(session):
                 raise Conflict("email_taken") from None
             return await self._already_registered(session, user, ctx)
-        role = cfg["role"] or None
-        if role is not None:
-            try:
-                # the saved role is checked again now: roles can be redefined after it was chosen
-                # (a role that has since gained admin rights must not reach strangers)
-                self._check_role(role)
-            except AuthError:
-                log.warning("open sign-up role %r is no longer allowed; account made without it", role)
-                role = None
-        if role:
-            await q.rbac.sync_roles(session)
-            q.accounts.start_mfa_grace(user, role)
-            session.add(
-                RoleAssignment(user_id=user.id, role=role, scope_type="instance", scope_id="")
-            )
+        # With working email the role waits until the address is proven (`grant_pending_role`, called
+        # when the link is opened): the domain allow-list and the role must not be reachable with a
+        # mailbox the person does not own. Without email nobody could ever verify, so it is given now.
+        role = None
+        if not await q.email.enabled(session):
+            role = await self.grant_pending_role(session, user)
         q.audit.write(
             session,
             Events.REGISTERED,
@@ -201,8 +193,43 @@ class SignupService:
         )
         await session.commit()
         await q.recovery.send_verification(session, user)
+        await self.announce_role(user, role)
+        return user
+
+    async def grant_pending_role(self, session: AsyncSession, user: User) -> str | None:
+        """Give a self-registered account the open sign-up role, once. Adds the rows and returns the
+        role; the caller commits and then calls `announce_role`. Nothing happens when the account
+        did not come from open sign-up, sign-up is no longer open, no role is set, the saved role
+        stopped being allowed (roles can be redefined after it was chosen) or it is already held."""
+        q = self.q
+        if not user.self_registered:
+            return None
+        cfg = await self.settings(session)
+        role = cfg["role"] or None
+        if cfg["mode"] != "open" or role is None:
+            return None
+        try:
+            self._check_role(role)
+        except AuthError:
+            log.warning("open sign-up role %r is no longer allowed; account made without it", role)
+            return None
+        held = await session.execute(
+            select(RoleAssignment.id).where(
+                RoleAssignment.user_id == user.id,
+                RoleAssignment.role == role,
+                RoleAssignment.scope_type == "instance",
+            )
+        )
+        if held.first() is not None:
+            return None
+        await q.rbac.sync_roles(session)
+        q.accounts.start_mfa_grace(user, role)
+        session.add(RoleAssignment(user_id=user.id, role=role, scope_type="instance", scope_id=""))
+        return role
+
+    async def announce_role(self, user: User, role: str | None) -> None:
         if role:
-            await q.events.emit(
+            await self.q.events.emit(
                 events.ROLE_CHANGED,
                 user_id=user.id,
                 role=role,
@@ -210,4 +237,3 @@ class SignupService:
                 scope_id="",
                 action="assigned",
             )
-        return user

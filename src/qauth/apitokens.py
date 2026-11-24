@@ -109,7 +109,7 @@ class ApiTokens:
         q.audit.write(
             session,
             Events.API_TOKEN_CREATED,
-            actor=Actor("user", str(principal.user_id), principal.email),
+            actor=Actor.of(principal),
             ctx=ctx,
             target_type="api_token",
             target_id=str(row.id),
@@ -253,7 +253,7 @@ class ApiTokens:
             self.q.audit.write(
                 session,
                 Events.API_TOKEN_REVOKED,
-                actor=Actor("user", str(by.user_id), by.email),
+                actor=Actor.of(by),
                 ctx=ctx,
                 target_type="api_token",
                 target_id=str(row.id),

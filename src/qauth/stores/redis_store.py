@@ -200,12 +200,43 @@ class _Breaker:
 
 
 class FallbackThrottleStore:
+    """Redis first, Postgres when Redis fails. A lock may live in either store, so a check also
+    looks at the other one: while the fallback is serving (and for `overlap` seconds after) the
+    fallback is read next to Redis, and locks seen in Redis are remembered in this process so an
+    outage does not lift them."""
+
+    _MAX_REMEMBERED = 10_000
+
     def __init__(
-        self, primary: ThrottleStore, fallback: ThrottleStore, cooldown: float = 5.0
+        self,
+        primary: ThrottleStore,
+        fallback: ThrottleStore,
+        cooldown: float = 5.0,
+        overlap: float = 3600.0,
     ) -> None:
         self._primary, self._fallback = primary, fallback
         self._breaker = _Breaker(cooldown)
+        self._overlap = overlap
+        self._fallback_until = 0.0  # monotonic: the fallback holds state until about then
         self._pending_resets: set[str] = set()  # resets Redis missed; retried when it answers
+        self._locks: dict[str, datetime] = {}  # locks Redis reported, kept through an outage
+
+    def _remember(self, key: str, until: datetime | None) -> None:
+        if until is None:
+            return
+        if len(self._locks) >= self._MAX_REMEMBERED:
+            self._locks.pop(next(iter(self._locks)))
+        self._locks[key] = until
+
+    def _remembered(self, key: str, now: datetime) -> datetime | None:
+        until = self._locks.get(key)
+        if until is not None and until <= now:
+            del self._locks[key]
+            return None
+        return until
+
+    def _used_fallback(self) -> None:
+        self._fallback_until = time.monotonic() + self._overlap
 
     async def _run(self, name: str, *args: Any, **kwargs: Any) -> Any:
         if not self._breaker.open:
@@ -214,6 +245,7 @@ class FallbackThrottleStore:
                 return await getattr(self._primary, name)(*args, **kwargs)
             except (RedisError, OSError) as exc:
                 self._breaker.trip(name, exc)
+        self._used_fallback()
         return await getattr(self._fallback, name)(*args, **kwargs)
 
     async def _flush_resets(self, session: AsyncSession) -> None:
@@ -223,15 +255,42 @@ class FallbackThrottleStore:
             self._pending_resets.discard(key)
 
     async def check(self, session: AsyncSession, key: str, now: datetime) -> datetime | None:
-        return await self._run("check", session, key, now)  # type: ignore[no-any-return]
+        found: list[datetime] = []
+        remembered = self._remembered(key, now)
+        if remembered is not None:
+            found.append(remembered)
+        redis_down = self._breaker.open
+        if not redis_down:
+            try:
+                await self._flush_resets(session)
+                locked = await self._primary.check(session, key, now)
+                if locked is not None:
+                    self._remember(key, locked)
+                    found.append(locked)
+            except (RedisError, OSError) as exc:
+                self._breaker.trip("check", exc)
+                redis_down = True
+        if redis_down:
+            self._used_fallback()
+        if (redis_down or time.monotonic() < self._fallback_until) and (
+            self._primary is not self._fallback
+        ):
+            locked = await self._fallback.check(session, key, now)
+            if locked is not None:
+                found.append(locked)
+        return max(found) if found else None
 
     async def fail(self, session: AsyncSession, key: str, **kw: Any) -> FailResult:
-        return await self._run("fail", session, key, **kw)  # type: ignore[no-any-return]
+        result = await self._run("fail", session, key, **kw)
+        if not self._breaker.open:
+            self._remember(key, result.locked_until)
+        return result  # type: ignore[no-any-return]
 
     async def hit(self, session: AsyncSession, key: str, **kw: Any) -> int:
         return await self._run("hit", session, key, **kw)  # type: ignore[no-any-return]
 
     async def reset(self, session: AsyncSession, key: str) -> None:
+        self._locks.pop(key, None)
         if self._breaker.open:
             failed = True
         else:
@@ -249,6 +308,10 @@ class FallbackThrottleStore:
 
 
 class FallbackEphemeralStore:
+    """One-time claims (codes, tickets, TOTP steps). A claim is also written to Postgres, so a
+    Redis that was flushed or restarted cannot let a used code or ticket be claimed again; the
+    claim succeeds only when both agree. Redis stays the fast first check."""
+
     def __init__(
         self, primary: EphemeralStore, fallback: EphemeralStore, cooldown: float = 5.0
     ) -> None:
@@ -258,7 +321,9 @@ class FallbackEphemeralStore:
     async def claim(self, session: AsyncSession, key: str, *, ttl: int, now: datetime) -> bool:
         if not self._breaker.open:
             try:
-                return await self._primary.claim(session, key, ttl=ttl, now=now)
+                if not await self._primary.claim(session, key, ttl=ttl, now=now):
+                    return False
             except (RedisError, OSError) as exc:
                 self._breaker.trip("claim", exc)
+        # Redis said yes, or was down: Postgres has the last word (and keeps the mark)
         return await self._fallback.claim(session, key, ttl=ttl, now=now)

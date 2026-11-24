@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { h, mount, field, message, actionsHead } from "../dom.js";
 import { api, ApiError } from "../api.js";
-import { action } from "../shell.js";
+import { action, withStepUp } from "../shell.js";
 
 const v = (id) => document.getElementById(id).value;
 
@@ -18,8 +18,8 @@ export async function rolesView(body, box) {
       names.filter((n) => n.startsWith(product + ".")).map((n) => h("div", {}, h("label", {}, h("input", { type: "checkbox", class: "perm", value: n, checked: have.has(n) }), ` ${n} `, h("span", { class: "hint" }, permissions[n]))))));
     const picked = () => [...document.querySelectorAll("input.perm:checked")].map((i) => i.value);
     return h("form", { class: "card", onsubmit: action(out, async () => {
-      if (role) await api(`/admin/roles/${role.name}`, { method: "PATCH", body: { description: v("rd"), permissions: picked() } });
-      else await api("/admin/roles", { method: "POST", body: { name: v("rn"), description: v("rd"), permissions: picked() } });
+      if (role) await withStepUp(() => api(`/admin/roles/${role.name}`, { method: "PATCH", body: { description: v("rd"), permissions: picked() } }));
+      else await withStepUp(() => api("/admin/roles", { method: "POST", body: { name: v("rn"), description: v("rd"), permissions: picked() } }));
       mount(out, message("ok", "Saved.")); rolesView(body, box);
     }) },
       h("h2", {}, role ? `Edit ${role.name}` : "Create a role"),
@@ -31,7 +31,7 @@ export async function rolesView(body, box) {
   }
 
   async function remove(role, force) {
-    try { await api(`/admin/roles/${role.name}${force ? "?force=true" : ""}`, { method: "DELETE" }); mount(out, message("ok", `Role ${role.name} deleted.`)); rolesView(body, box); }
+    try { await withStepUp(() => api(`/admin/roles/${role.name}${force ? "?force=true" : ""}`, { method: "DELETE" })); mount(out, message("ok", `Role ${role.name} deleted.`)); rolesView(body, box); }
     catch (err) {
       if (err instanceof ApiError && err.code === "role_in_use") {
         mount(out, h("div", { class: "msg error", role: "alert" }, `${err.extra.holders || "Some"} people still have this role. `,
