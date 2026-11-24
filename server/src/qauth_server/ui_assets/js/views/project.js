@@ -21,6 +21,8 @@ const PAGES = {
   connection: ["Connection", "How the application connects to QAuth."],
 };
 const MANAGE = new Set(["people", "invitations", "settings", "activity", "reports", "connection"]);
+// what is about the app's own people: only someone of its pool may open it (not QAuth's administrators)
+const POOL_ONLY = new Set(["two-step", "people", "invitations", "activity", "reports"]);
 const v = (id) => document.getElementById(id)?.value ?? "";
 
 export async function projectArea({ match, query }) {
@@ -40,6 +42,10 @@ export async function projectArea({ match, query }) {
   if (MANAGE.has(page) && !p.can_manage) {
     return { title, nodes: [message("error", "Only administrators of this project can open this page."), h("p", {}, h("a", { href: `/p/${cid}`, "data-link": true }, "Back to the project"))] };
   }
+  if (POOL_ONLY.has(page) && p.same_pool === false) {
+    return { title, nodes: [message("error", "This is about the app's own people, which QAuth's administrators cannot see. You can invite its first administrator or reset a lost password on the Connection page."),
+      h("p", {}, h("a", { href: `/p/${cid}/connection`, "data-link": true }, "Go to Connection"))] };
+  }
   const notice = query.get("notice");
   if (notice === "app_mfa") mount(box, message("error", `${p.name} requires two-step verification. Set up your authenticator for it below.`));
   if (notice === "app_aal") mount(box, message("error", `Enter the code from your authenticator for ${p.name} to continue.`));
@@ -56,11 +62,11 @@ async function overview(body, box, p) {
       h("p", {}, "Your role here: ", roles),
       h("p", {}, p.two_step ? h("span", { class: "badge ok" }, "authenticator on") : h("span", { class: "badge warn" }, "no authenticator"), " ",
         p.two_step_required ? h("span", { class: "badge" }, "required to sign in here") : h("span", { class: "hint" }, "two-step is optional here"))))];
-  if (!p.two_step) cards.push(h("div", { class: "card" }, h("h2", {}, "Protect your access"),
+  if (!p.two_step && p.same_pool !== false) cards.push(h("div", { class: "card" }, h("h2", {}, "Protect your access"),
     h("p", { class: "hint" }, "Set up an authenticator app for this project. Its QR code belongs to this project only."),
     h("a", { class: "button primary", href: `/p/${p.client_id}/two-step`, "data-link": true }, "Set up two-step")));
   mount(body, cards);
-  if (p.can_manage) {
+  if (p.can_manage && p.same_pool !== false) {
     const r = await api(`/admin/projects/${p.client_id}/reports?days=7`);
     mount(body, cards, h("h2", { class: "section" }, "Last 7 days"),
       h("div", { class: "stats" }, stat("People", r.members), stat("With two-step", `${r.with_2fa_percent}%`, `${r.with_2fa} of ${r.members}`),

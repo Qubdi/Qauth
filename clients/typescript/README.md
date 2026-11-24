@@ -10,6 +10,22 @@ It implements [docs/TOKEN-CONTRACT.md](../../docs/TOKEN-CONTRACT.md) and nothing
 npm install @qubdi/qauth-client
 ```
 
+## Which key set: QAuth's own, or your pool's
+
+qauth keeps separate **pools of people**, and each pool signs with its own keys. If your product's people are QAuth's own, use `https://qauth.example/auth/jwks`. If your product is an app (or a group of apps) with its own people, use **its pool's key set** (the address is on the app's Connection tab in qauth): a token of another pool then fails to verify.
+
+```ts
+import { createVerifier, jwksUrlFor } from "@qubdi/qauth-client";
+
+const verifier = createVerifier({
+  jwksUrl: jwksUrlFor("https://qauth.example", "<your realm id>"),   // .../auth/jwks/<realm id>
+  issuer: "qauth",
+  realmId: "<your realm id>",   // optional second check: the token's `rlm` must be this pool
+});
+```
+
+Tokens of a pool carry `rlm` (the pool id); `claims.rlm` is absent for QAuth's own people. With `realmId` set, a token without that exact `rlm` is refused even if the wrong key set was configured by mistake.
+
 ## Express
 
 ```ts
@@ -50,7 +66,7 @@ try {
 }
 ```
 
-`createVerifier` options: `jwksUrl`, `issuer`, `leewaySeconds` (30), `cacheSeconds` (600, and never more than 600), `fetch`. Redirects are not followed and a key set that announces more than 256 KB is refused. The key set is cached; an unknown `kid` triggers one refetch (at most one per 5 seconds, so a flood of bad tokens cannot hammer qauth) and is then rejected.
+`createVerifier` options: `jwksUrl`, `issuer`, `realmId`, `leewaySeconds` (30), `cacheSeconds` (600, and never more than 600), `fetch`. Redirects are not followed and a key set that announces more than 256 KB is refused. The key set is cached; an unknown `kid` triggers one refetch (at most one per 5 seconds, so a flood of bad tokens cannot hammer qauth) and is then rejected.
 
 ## Strict revocation with introspection
 

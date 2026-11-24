@@ -5,6 +5,11 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 
 ## [Unreleased]
 
+### End-to-end tests, TypeScript client and the app screens
+- `@qubdi/qauth-client`: `AccessClaims.rlm` (the pool of the person), `jwksUrlFor(baseUrl, realmId?)` and a `realmId` option on `createVerifier` that refuses a token whose `rlm` differs. Use `GET /auth/jwks/{realm_id}` as `jwksUrl` for an app's own pool. README updated.
+- Browser tests (`e2e/`) follow the pool model: first administrator from the sign-in page, an app's first administrator by invitation, pool isolation, the lost-password reset, groups, QAuth's own password rules (22 tests).
+- A QAuth administrator no longer sees People, Invitations, Activity, Reports or My two-step for an app (`same_pool` in `GET /auth/projects`); they cannot be opened by that person anyway.
+
 ### QAuth's own password rules from the settings page
 - The `QAUTH_PASSWORD_*` settings are listed in `.env.example`, and an instance administrator can change QAuth's own password rules under Admin → Settings → Password rules (`GET`/`PUT`/`DELETE /auth/admin/password-rules`). What is saved replaces the `.env` values until reset. New apps and groups start from a copy; existing ones keep theirs.
 

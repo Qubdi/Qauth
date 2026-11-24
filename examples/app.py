@@ -12,7 +12,7 @@ Run it:
 Then create the first admin:
 
     curl -X POST localhost:8000/auth/bootstrap -H 'content-type: application/json' \
-      -d '{"email":"you@example.com","password":"a long passphrase","setup_token":"..."}'
+      -d '{"email":"you@example.com","password":"A-long-passphrase-1!","setup_token":"..."}'
 """
 
 import os

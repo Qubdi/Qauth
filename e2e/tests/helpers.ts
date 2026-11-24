@@ -2,7 +2,7 @@
 import { createHmac } from "node:crypto";
 import type { Page } from "@playwright/test";
 
-export const PASSWORD = "correct horse battery";
+export const PASSWORD = "Correct-horse-battery-9"; // meets the default rules: 12+ characters, a capital, a number, a symbol
 export const SETUP_TOKEN = process.env.SETUP_TOKEN ?? "e2e-setup-token-123456";
 
 /** RFC 6238 TOTP (SHA-1, 6 digits, 30 s), the same thing an authenticator app computes. */
@@ -31,6 +31,14 @@ export async function watchCsp(page: Page): Promise<string[]> {
 
 export async function signIn(page: Page, email: string, password = PASSWORD) {
   await page.goto("/login");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+}
+
+/** Sign in among the people of one app (the sign-in page an app sends people to). */
+export async function signInAt(page: Page, email: string, clientId: string, password = PASSWORD) {
+  await page.goto(`/login?client_id=${encodeURIComponent(clientId)}`);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();

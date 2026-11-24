@@ -496,6 +496,7 @@ class ProjectService:
                     "client_id": c.client_id,
                     "name": c.name,
                     "member": c.client_id in member_of,
+                    "same_pool": c.realm_id == realm_id,  # false: QAuth's administrator, setting it up
                     "two_step_required": await self.mfa_required(session, c),
                     "two_step": bool(mfa.get(c.client_id)),
                 }
