@@ -5,6 +5,13 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 
 ## [Unreleased]
 
+### Single sign-on per group or app
+- An app or group connects its own identity provider (Google, Microsoft, Okta or any OpenID Connect provider) under the app's Sign-in settings. A provider belongs to one pool: a person who signs in through it is found by verified email, or created from an invitation, in that pool only, and a provider of another pool (or QAuth's own) cannot reach them. Only the pool's own administrators set a provider up; QAuth's administrators cannot, because a provider decides who may sign in as whom.
+- Like the password rules, single sign-on belongs to the pool. In a group, the group's providers apply to every app in it, and an app in a group cannot choose its own (the API refuses it). An app with its own people chooses which of its providers it takes ("all", "only these" or "none"). An app's sign-in page lists its pool's providers, which used to be none.
+- The same holds for the other per-app choices: two-step verification, who may open an app, and email (including its own mail server) are now set for the group and followed by every app in it; only an app with its own people has choices of its own. The choice is edited from any app's page and is recorded in the group's log. People's membership of each app, and each person's authenticator for each app, stay per app. A group's apps that had different choices before now follow the group's (the defaults until someone sets them), so check the group's choices after upgrading.
+- New endpoints `GET/POST /auth/admin/projects/{client_id}/sso-providers` and `PATCH/DELETE/POST …/{slug}[/test]`. QAuth's own `/auth/admin/sso-providers` lists and changes QAuth's own providers only. Provider events and sign-in failures are recorded in the pool's own log.
+- New migration `0007_sso_providers_per_pool` (existing providers stay with QAuth's own pool). Password sign-in can still be switched off for QAuth's own people only.
+
 ### A smaller side panel
 - The side panel shows eight chapters instead of nineteen pages: Overview, Security (password and email, two-step, devices, API tokens), Activity and data; for administrators People (users, invitations, roles), Sign-in policy (registration, password rules, password sign-in, single sign-on), Apps and groups, Reports and logs (reports, security log, log delivery) and System (email, health). The pages of a chapter are tabs; every address is unchanged.
 

@@ -38,6 +38,7 @@ from .models import (
     OidcClient,
     ProjectMember,
     ProjectMfa,
+    Realm,
     RoleAssignment,
     User,
 )
@@ -51,6 +52,7 @@ SSO_CHOICES = ("inherit", "selected", "none")
 EMAIL_CHOICES = ("inherit", "own", "off")
 ACCESS_CHOICES = ("members", "everyone")
 DEFAULTS_KEY = "app_defaults"
+POOL_POLICY = "pool_policy:"  # InstanceSetting key prefix: the choices of one group
 
 
 class ProjectService:
@@ -115,18 +117,33 @@ class ProjectService:
             "email": p.get("email") if p.get("email") in EMAIL_CHOICES else "inherit",
         }
 
+    async def policy_of(self, session: AsyncSession, client: OidcClient) -> dict[str, Any]:
+        """The choices that apply to an app. Like the password rules they belong to the pool: an
+        app in a group follows the group's, and only an app with its own people has its own."""
+        if await self._in_group(session, client):
+            row = await session.get(InstanceSetting, f"{POOL_POLICY}{client.realm_id}")
+            return self.normalized(row.value if row is not None else None)
+        return self.normalized(client.policy)
+
+    async def email_key(self, session: AsyncSession, client_id: str) -> str:
+        """Where the SMTP settings that apply to an app live: its group's, or its own."""
+        from .email import project_key
+
+        client = await self.q.oidc._client(session, client_id)
+        if client is not None and await self._in_group(session, client):
+            return f"email:pool:{client.realm_id}"
+        return project_key(client_id)
+
     async def email_mode(self, session: AsyncSession, client_id: str) -> str:
         client = await self.q.oidc._client(session, client_id)
-        return "inherit" if client is None else self.normalized(client.policy)["email"]
+        return "inherit" if client is None else (await self.policy_of(session, client))["email"]
 
     async def view(self, session: AsyncSession, client_id: str) -> dict[str, Any]:
         """What the project chose and what actually applies to it now."""
-        from .email import project_key
-
         client = await self._client(session, client_id)
-        policy = self.normalized(client.policy)
+        policy = await self.policy_of(session, client)
         defaults = await self.defaults(session)
-        live = {p["slug"] for p in await self.q.sso.public_providers(session)}
+        live = {p["slug"] for p in await self.q.sso.public_providers(session, client.realm_id)}
         allowed = await self.allowed_providers(session, client)
         return {
             "client_id": client.client_id,
@@ -147,7 +164,7 @@ class ProjectService:
             "mfa_default": defaults["mfa"],
             "providers": [
                 {"slug": x["slug"], "label": x["label"]}
-                for x in await self.q.sso.public_providers(session)
+                for x in await self.q.sso.public_providers(session, client.realm_id)
             ],
             "roles": self.q.registry.roles(),
             "sso": policy["sso"],
@@ -156,7 +173,10 @@ class ProjectService:
             "realm": await self.q.realms.describe(session, client.realm_id),
             "password": (await self.q.realms.password_rules(session, client.realm_id)).as_dict(),
             "password_instance": (await self.q.realms.instance_rules(session)).as_dict(),
-            "email_settings": await self.q.email.public_settings(session, project_key(client_id)),
+            "email_settings": await self.q.email.public_settings(
+                session, await self.email_key(session, client_id)
+            ),
+            "policy_scope": "group" if await self._in_group(session, client) else "app",
         }
 
     async def update(
@@ -174,7 +194,8 @@ class ProjectService:
         ctx: RequestContext = NO_CONTEXT,
     ) -> dict[str, Any]:
         client = await self._client(session, client_id)
-        policy = self.normalized(client.policy)
+        in_group = await self._in_group(session, client)
+        policy = await self.policy_of(session, client)
         if access is not None:
             if access not in ACCESS_CHOICES:
                 raise AuthError("invalid_project_policy", status=422)
@@ -183,12 +204,15 @@ class ProjectService:
             if mfa not in MFA_CHOICES:
                 raise AuthError("invalid_project_policy", status=422)
             policy["mfa"] = mfa
+        if (sso_mode is not None or sso_providers is not None) and in_group:
+            # like the password rules, single sign-on belongs to the group, not to one of its apps
+            raise AuthError("invalid_project_policy", status=422, reason="set for the group")
         if sso_mode is not None:
             if sso_mode not in SSO_CHOICES:
                 raise AuthError("invalid_project_policy", status=422)
             policy["sso"]["mode"] = sso_mode
         if sso_providers is not None:
-            known = {p.slug for p in await self.q.sso.list_providers(session)}
+            known = {p.slug for p in await self.q.sso.list_providers(session, client.realm_id)}
             if not set(sso_providers) <= known:
                 raise AuthError("invalid_project_policy", status=422, reason="unknown provider")
             policy["sso"]["providers"] = sorted(set(sso_providers))
@@ -206,13 +230,21 @@ class ProjectService:
                 session, client.realm_id, password, actor=actor, ctx=ctx
             )
             client = await self._client(session, client_id)
-            policy = self.normalized(client.policy)
-        client.policy = policy  # a new dict, so the JSON column notices the change
+        if in_group:  # shared by every app of the group
+            key = f"{POOL_POLICY}{client.realm_id}"
+            row = await session.get(InstanceSetting, key)
+            if row is None:
+                session.add(InstanceSetting(key=key, value=policy))
+            else:
+                row.value = policy
+        else:
+            client.policy = policy  # a new dict, so the JSON column notices the change
         self.q.audit.write(
             session,
             Events.PROJECT_POLICY,
             actor=actor,
             ctx=ctx,
+            realm_id=client.realm_id,
             target_type="oidc_client",
             target_id=client.client_id,
             details={"name": client.name, **policy},
@@ -223,14 +255,21 @@ class ProjectService:
     # ---- what applies when someone signs in to a project ----
 
     async def mfa_required(self, session: AsyncSession, client: OidcClient) -> bool:
-        choice = self.normalized(client.policy)["mfa"]
+        choice = (await self.policy_of(session, client))["mfa"]
         if choice == "inherit":
             return (await self.defaults(session))["mfa"] == "required"
         return choice == "required"
 
+    async def _in_group(self, session: AsyncSession, client: OidcClient) -> bool:
+        realm = await session.get(Realm, client.realm_id)
+        return realm is not None and realm.kind == "group"
+
     async def allowed_providers(self, session: AsyncSession, client: OidcClient) -> set[str] | None:
-        """None: every provider that is on. Otherwise the slugs this project accepts."""
-        sso = self.normalized(client.policy)["sso"]
+        """None: every provider that is on. Otherwise the slugs this project accepts. An app in a
+        group has no choice of its own: the group's providers apply to all of its apps."""
+        if await self._in_group(session, client):
+            return None
+        sso = (await self.policy_of(session, client))["sso"]
         if sso["mode"] == "none":
             return set()
         if sso["mode"] == "selected":
@@ -254,7 +293,7 @@ class ProjectService:
         Someone from another pool is never let in, whatever the project's access setting says."""
         if user.realm_id != client.realm_id:
             return "not_a_member"
-        if self.normalized(client.policy)["access"] == "members" and not await self.is_member(
+        if (await self.policy_of(session, client))["access"] == "members" and not await self.is_member(
             session, user.id, client.client_id
         ):
             return "not_a_member"
@@ -488,7 +527,7 @@ class ProjectService:
         }
         out = []
         for c in clients:
-            policy = self.normalized(c.policy)
+            policy = await self.policy_of(session, c)
             if policy["access"] == "members" and c.client_id not in member_of and not include_all:
                 continue
             out.append(

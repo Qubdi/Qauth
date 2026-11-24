@@ -1,0 +1,36 @@
+"""single sign-on providers belong to a pool
+
+Revision ID: 0007
+Revises: 0006
+
+Existing providers belong to QAuth's own pool. A group or an app can now connect its own provider,
+and a person who signs in through it is looked up (or invited) in that pool only.
+"""
+
+import sqlalchemy as sa
+from alembic import op
+
+revision = "0007"
+down_revision = "0006"
+branch_labels = None
+depends_on = None
+
+INSTANCE = "00000000-0000-0000-0000-000000000001"
+
+
+def upgrade() -> None:
+    default = INSTANCE.replace("-", "") if op.get_bind().dialect.name == "sqlite" else INSTANCE
+    with op.batch_alter_table("qauth_sso_providers") as batch:
+        batch.add_column(sa.Column("realm_id", sa.Uuid(), nullable=False, server_default=default))
+        batch.create_index("ix_qauth_sso_providers_realm", ["realm_id"])
+
+
+def downgrade() -> None:
+    op.execute(
+        sa.text("DELETE FROM qauth_sso_providers WHERE realm_id <> :i").bindparams(
+            i=INSTANCE.replace("-", "") if op.get_bind().dialect.name == "sqlite" else INSTANCE
+        )
+    )
+    with op.batch_alter_table("qauth_sso_providers") as batch:
+        batch.drop_index("ix_qauth_sso_providers_realm")
+        batch.drop_column("realm_id")

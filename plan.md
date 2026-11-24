@@ -12,7 +12,7 @@ Rotation is a CLI command today (`qauth rotate-keys`). Add scheduled rotation (f
 
 ## Close the known gaps
 
-### 3. Single sign-on per group (large)
+### 3. Single sign-on per group (large) — done
 Let a group or app connect its own identity provider, such as a company's Google or Entra login. This is the biggest gap for any customer-facing use, because today SSO works for QAuth's own people only.
 
 ### 4. Optional self-sign-up per group (small to medium)
