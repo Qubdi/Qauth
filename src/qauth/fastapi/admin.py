@@ -1276,6 +1276,37 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             )
         )
 
+    @router.get("/projects/{client_id}/password-login")
+    async def get_project_password_login(
+        client_id: str, _: ProjectSsoReader, session: SessionDep
+    ) -> sc.PoolPasswordLoginOut:
+        realm = await realm_of_app(session, client_id)
+        return sc.PoolPasswordLoginOut(
+            enabled=await q.sso.password_login_enabled(session, realm),
+            providers=sum(1 for p in await q.sso.list_providers(session, realm) if p.enabled),
+        )
+
+    @router.put("/projects/{client_id}/password-login", status_code=204)
+    async def put_project_password_login(
+        client_id: str,
+        body: sc.PasswordLoginIn,
+        admin: ProjectSsoWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> Response:
+        """Require single sign-on for this app's or group's people (`enabled: false`), or allow
+        passwords again. Refused until a provider of this pool works and you have signed in
+        through one yourself. The pool's administrators can always still use a password."""
+        await q.sso.set_password_login(
+            session,
+            body.enabled,
+            realm_id=await realm_of_app(session, client_id),
+            actor_user_id=admin.user_id,
+            actor=actor_of(admin),
+            ctx=ctx,
+        )
+        return Response(status_code=204)
+
     @router.put("/password-login", status_code=204)
     async def put_password_login(
         body: sc.PasswordLoginIn, admin: IdpWriter, session: SessionDep, ctx: CtxDep

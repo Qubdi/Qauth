@@ -29,6 +29,8 @@ export const S = {
     too_many_keys: "You already have ten security keys. Remove one first.",
     last_sign_in_method: "That would leave nobody able to sign in. Keep at least one way to sign in.",
     no_sso_provider: "Add a single sign-on provider before turning off password sign-in.",
+    sso_not_verified: "Sign in to this app once through one of its single sign-on providers first, so you know it works before passwords are turned off.",
+    password_login_disabled: "This app's people sign in with single sign-on only.",
     invalid_credentials: "That email and password do not match, or sign-in is temporarily locked. Try again in a moment.",
     invalid_token: "Your session has ended. Please sign in again.",
     token_expired: "Your session has ended. Please sign in again.",

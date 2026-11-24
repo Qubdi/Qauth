@@ -41,6 +41,7 @@ from .models import (
     AuthSession,
     InstanceSetting,
     Invitation,
+    RoleAssignment,
     SsoProvider,
     User,
 )
@@ -97,6 +98,14 @@ def _origin(url: str) -> tuple[str, str, int | None]:
     return parts.scheme, (parts.hostname or "").lower(), parts.port or (443 if parts.scheme == "https" else None)
 
 
+def _password_key(realm_id: uuid.UUID) -> str:
+    return (
+        PASSWORD_LOGIN_SETTING
+        if realm_id == INSTANCE_REALM_ID
+        else f"{PASSWORD_LOGIN_SETTING}:{realm_id}"
+    )
+
+
 class SsoService:
     def __init__(self, q: Qauth) -> None:
         self.q = q
@@ -110,31 +119,81 @@ class SsoService:
 
     # ---- password login switch (lockout-safe: `qauth enable-password-login` reverses it) ----
 
-    async def password_login_enabled(self, session: AsyncSession) -> bool:
-        row = await session.get(InstanceSetting, PASSWORD_LOGIN_SETTING)
+    async def password_login_enabled(
+        self, session: AsyncSession, realm_id: uuid.UUID = INSTANCE_REALM_ID
+    ) -> bool:
+        """Whether people of one pool may sign in with a password (on unless an administrator of
+        that pool required single sign-on)."""
+        row = await session.get(InstanceSetting, _password_key(realm_id))
         return True if row is None else bool(row.value.get("enabled", True))
+
+    async def password_allowed(
+        self, session: AsyncSession, realm_id: uuid.UUID, user: User | None
+    ) -> bool:
+        """May this person use a password now? Yes while the pool allows it. In a pool that
+        requires single sign-on, only its administrators may (the break-glass: if the provider
+        breaks, someone can still get in and fix it). QAuth's own pool has no such exception: its
+        way back is `qauth enable-password-login` on the server."""
+        if await self.password_login_enabled(session, realm_id):
+            return True
+        return realm_id != INSTANCE_REALM_ID and user is not None and await self._is_pool_admin(
+            session, user
+        )
+
+    async def _is_pool_admin(self, session: AsyncSession, user: User) -> bool:
+        roles = (
+            (await session.execute(select(RoleAssignment.role).where(RoleAssignment.user_id == user.id)))
+            .scalars()
+            .all()
+        )
+        return self.q.registry.role_grants(set(roles), "qauth.settings.manage")
 
     async def set_password_login(
         self,
         session: AsyncSession,
         enabled: bool,
         *,
+        realm_id: uuid.UUID = INSTANCE_REALM_ID,
+        actor_user_id: uuid.UUID | None = None,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> None:
-        """Turn password sign-in off (SSO only) or back on. Off is refused unless at least one
-        provider is enabled, so an admin cannot lock everyone out by accident."""
+        """Turn password sign-in off (SSO only) or back on, for one pool. Off is refused unless a
+        provider of that pool is enabled, so an admin cannot lock everyone out by accident. In an
+        app's or group's pool the administrator doing it must also have signed in through one of
+        its providers, which proves single sign-on works before passwords go."""
         if not enabled:
-            providers = await self.list_providers(session)
+            providers = await self.list_providers(session, realm_id)
             if not any(p.enabled for p in providers):
                 raise Conflict("no_sso_provider")
-        row = await session.get(InstanceSetting, PASSWORD_LOGIN_SETTING)
+            if realm_id != INSTANCE_REALM_ID:
+                linked = (
+                    await session.execute(
+                        select(AuthIdentity.id)
+                        .join(SsoProvider, SsoProvider.id == AuthIdentity.provider_id)
+                        .where(
+                            AuthIdentity.user_id == actor_user_id,
+                            SsoProvider.realm_id == realm_id,
+                            SsoProvider.enabled.is_(True),
+                        )
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
+                if actor_user_id is None or linked is None:
+                    raise Conflict("sso_not_verified")
+        key = _password_key(realm_id)
+        row = await session.get(InstanceSetting, key)
         if row is None:
-            session.add(InstanceSetting(key=PASSWORD_LOGIN_SETTING, value={"enabled": enabled}))
+            session.add(InstanceSetting(key=key, value={"enabled": enabled}))
         else:
             row.value = {"enabled": enabled}
         self.q.audit.write(
-            session, Events.PASSWORD_LOGIN, actor=actor, ctx=ctx, details={"enabled": enabled}
+            session,
+            Events.PASSWORD_LOGIN,
+            actor=actor,
+            ctx=ctx,
+            realm_id=realm_id,
+            details={"enabled": enabled},
         )
         await session.commit()
 
@@ -244,14 +303,11 @@ class SsoService:
         if allowed_domains is not None:
             provider.allowed_domains = [d.lower().strip() for d in allowed_domains if d.strip()]
         if enabled is not None:
-            # password sign-in can be switched off for QAuth's own people only
-            if (
-                not enabled
-                and realm_id == INSTANCE_REALM_ID
-                and not await self.password_login_enabled(session)
-            ):
+            if not enabled and not await self.password_login_enabled(session, realm_id):
                 others = [
-                    p for p in await self.list_providers(session) if p.enabled and p.slug != slug
+                    p
+                    for p in await self.list_providers(session, realm_id)
+                    if p.enabled and p.slug != slug
                 ]
                 if not others:
                     raise Conflict("last_sign_in_method")  # nobody could sign in
@@ -281,8 +337,12 @@ class SsoService:
         provider = await self._provider(
             session, slug, require_enabled=False, lock=True, realm_id=realm_id
         )
-        if realm_id == INSTANCE_REALM_ID and not await self.password_login_enabled(session):
-            others = [p for p in await self.list_providers(session) if p.enabled and p.slug != slug]
+        if not await self.password_login_enabled(session, realm_id):
+            others = [
+                p
+                for p in await self.list_providers(session, realm_id)
+                if p.enabled and p.slug != slug
+            ]
             if not others:
                 raise Conflict("last_sign_in_method")
         await session.execute(delete(AuthIdentity).where(AuthIdentity.provider_id == provider.id))

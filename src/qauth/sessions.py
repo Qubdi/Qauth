@@ -118,7 +118,7 @@ class Sessions:
             # again now that the (slow) verification is done
             locked = await lock_until()
             retry_at = locked
-        if not await q.sso.password_login_enabled(session):
+        if not await q.sso.password_allowed(session, realm_id, user):
             return await self._fail(
                 session, email_norm, user, ctx, "password_login_disabled", None, realm_id=realm_id
             )

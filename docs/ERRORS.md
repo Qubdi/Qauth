@@ -67,6 +67,8 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `role_exists`, `provider_exists`, `security_key_exists` | The name or key is already registered |
 | `role_in_use` | A role still has holders (`force` removes the assignments); the body also carries `holders`, the number of assignments |
 | `no_sso_provider`, `last_sign_in_method` | Turning off password sign-in, or the last SSO provider, would lock everyone out |
+| `sso_not_verified` | An app's or group's administrator tried to require single sign-on without having signed in through one of its providers first |
+| `password_login_disabled` | This app's or group's people sign in with single sign-on only (registration with a password, or a password sign-in by someone who is not an administrator of it) |
 | `user_disabled`, `not_impersonating` | The target of an impersonation is disabled / you are not impersonating |
 | `too_many_keys` | At most ten security keys per person |
 | `public_client_has_no_secret` | A public OpenID Connect client has no secret to rotate |
