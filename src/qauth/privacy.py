@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from typing import TYPE_CHECKING, Any
 
@@ -35,6 +36,8 @@ from .models import (
     WebAuthnCredential,
 )
 from .principal import Principal
+
+log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from .app import Qauth
@@ -249,14 +252,12 @@ class Privacy:
         await session.execute(
             update(ProjectMember).where(ProjectMember.added_by == user_id).values(added_by=None)
         )
-        # failed sign-ins keep only a keyed hash of the address typed; drop it for this person
+        # the audit rows are anonymised below (failed sign-ins keep a keyed hash of the address
+        # typed, which is dropped for this person too)
         mine = q.keyed.hash(user.email)
-        for row in (
-            await session.execute(
-                select(AuditLog).where(AuditLog.details["identifier_hash"].as_string() == mine)
-            )
-        ).scalars():
-            row.details = {k: v for k, v in row.details.items() if k != "identifier_hash"}
+        separate = q.audit.maintenance_factory is not None
+        if not separate:
+            await q.audit.anonymise(session, user_id, pseudonym, mine)
         await session.execute(
             update(Invitation).where(Invitation.created_by == user_id).values(created_by=None)
         )
@@ -274,14 +275,6 @@ class Privacy:
         await session.execute(
             delete(InvitationRedemption).where(InvitationRedemption.user_id == user_id)
         )
-        await session.execute(
-            update(AuditLog)
-            .where(AuditLog.actor_id == str(user_id))
-            .values(actor_id=pseudonym, actor_email="", ip="", user_agent="")
-        )
-        await session.execute(
-            update(AuditLog).where(AuditLog.target_id == str(user_id)).values(target_id=pseudonym)
-        )
         await session.delete(user)
         if actor.id == str(user_id):
             # self-erasure: the row about it must not bring back the id, address or IP just removed
@@ -297,5 +290,14 @@ class Privacy:
             details={"sessions_ended": len(live)},
         )
         await session.commit()
+        if separate:
+            # the audit rows are rewritten under the maintenance role once the account is gone; if
+            # that fails the account stays erased and the error is logged for the operator
+            try:
+                async with q.audit.maintenance_factory() as maintenance:
+                    await q.audit.anonymise(maintenance, user_id, pseudonym, mine)
+                    await maintenance.commit()
+            except Exception:
+                log.exception("audit anonymising failed after erasing %s", pseudonym)
         await q.sessions.notify_revoked(live, user_id, "user_deleted")
         await q.events.emit(events.USER_DELETED, user_id=user_id)

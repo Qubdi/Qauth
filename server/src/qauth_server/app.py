@@ -42,6 +42,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     engine = create_async_engine(settings.database_url, **engine_options(settings))
     factory = async_sessionmaker(engine, expire_on_commit=False)
     q = Qauth(settings.config)
+    maintenance_engine = None
+    if settings.maintenance_database_url:
+        maintenance_engine = create_async_engine(
+            settings.maintenance_database_url, pool_pre_ping=True, pool_size=2, max_overflow=0
+        ) if settings.maintenance_database_url.startswith("postgresql") else create_async_engine(
+            settings.maintenance_database_url
+        )
+        q.audit.maintenance_factory = async_sessionmaker(maintenance_engine, expire_on_commit=False)
 
     async def get_session() -> AsyncIterator[object]:
         async with factory() as session:
@@ -65,6 +73,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
         await workers.stop()
         await engine.dispose()
+        if maintenance_engine is not None:
+            await maintenance_engine.dispose()
 
     app = FastAPI(
         title="qauth", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
