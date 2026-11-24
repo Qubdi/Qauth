@@ -1045,16 +1045,8 @@ class AuthKit:
             )
             scopes = [Scope("project", item["client_id"]) for item in items]
             can_manage = await q.rbac.can_many(session, principal, "qauth.settings.manage", scopes)
-            mine: dict[str, list[str]] = {}
-            for a in await q.rbac.list_assignments(session, user_id=principal.user_id):
-                if a.scope_type == "project":
-                    mine.setdefault(a.scope_id, []).append(a.role)
             return [
-                sc.ProjectOut(
-                    **item,
-                    can_manage=can_manage[scope],
-                    roles=mine.get(item["client_id"], []),
-                )
+                sc.ProjectOut(**item, can_manage=can_manage[scope])
                 for item, scope in zip(items, scopes, strict=True)
             ]
 
@@ -1175,6 +1167,7 @@ class AuthKit:
                 scope_type=inv.scope_type,
                 scope_id=inv.scope_id,
                 make_admin=inv.make_admin,
+                administrator=inv.project_admin,
                 project=inv.project,
                 email=inv.email,
                 expires_at=inv.expires_at,
@@ -1197,6 +1190,10 @@ class AuthKit:
         async def create_invitation(
             body: sc.InvitationIn, principal: Inviter, session: SessionDep, ctx: CtxDep
         ) -> sc.InvitationOut:
+            if body.project or body.scope_type == "project":
+                # an app invites its own people (and their administrators) from its own page, and
+                # keeps its own roles
+                raise AuthError("invalid_invitation_scope", status=422)
             scope = Scope(body.scope_type, body.scope_id)
             if body.make_admin:
                 if not principal.is_admin:

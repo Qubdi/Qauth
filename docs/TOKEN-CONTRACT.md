@@ -4,7 +4,7 @@
 How a product written in any language checks who is calling it. Two ways, and you can use both:
 
 1. **Verify the access token yourself** with qauth's public keys. Fast, offline, but a revoked token keeps working until it expires (10 minutes by default).
-2. **Ask qauth** (`POST /auth/introspect`). One extra request, but revocation is seen at once, and you also get the person's roles.
+2. **Ask qauth** (`POST /auth/introspect`). One extra request, but revocation is seen at once, and you also get who the person is.
 
 ## 1. The access token
 
@@ -73,7 +73,7 @@ Content-Type: application/json
 {"token": "<access token or q_… API token>"}
 ```
 
-**One project, not the whole instance.** A product that is registered as a project (an OIDC client with a secret) can authenticate with `Authorization: Basic base64(client_id:client_secret)` instead. It then gets `{"active": false}` for anyone who is not a member of its project, and `roles` holds only the roles given in that project (scope `project`/<client_id>). Prefer this over the instance-wide secret for every product that is not part of the same trust boundary as qauth itself. Wrong credentials are throttled like a wrong shared secret.
+**One project, not the whole instance.** A product that is registered as a project (an OIDC client with a secret) can authenticate with `Authorization: Basic base64(client_id:client_secret)` instead. It then gets `{"active": false}` for anyone who is not a member of its project, and the answer has no `roles` (an app keeps its own). Prefer this over the instance-wide secret for every product that is not part of the same trust boundary as qauth itself. Wrong credentials are throttled like a wrong shared secret.
 
 Answer for a valid token:
 
@@ -98,7 +98,7 @@ Answer for a valid token:
 
 Status codes: `200` (valid or `active:false`), `401` wrong or missing secret (`{"error": {"code": "invalid_token"}}`), `404` introspection is not enabled on this instance, `429` too many wrong secrets from one address (with `Retry-After`). Treat any other status or a malformed body as "qauth is unavailable" and fail closed. Never put the secret in a log line or an error message.
 
-Roles and permissions: qauth owns identity and which role someone holds at which scope. **Your product** decides what each role may do (the permission names it registered with qauth, or its own rules). Resolve "may this person do X here" from `roles` with your own mapping.
+Roles and permissions: for a registered app (a project), qauth owns identity only. **Your product** keeps its own roles and permissions, keyed on `sub`. The `roles` list in the answer is present only for the instance-wide secret, for products built on the library that use qauth's own roles.
 
 ## 4. Errors a client may see
 

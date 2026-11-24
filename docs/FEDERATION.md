@@ -9,7 +9,7 @@ By default every product has its own accounts. If you want people to sign in onc
    browser ── product C ─┘     one set of accounts, MFA, security log
 ```
 
-Each product keeps its **own** sessions, its own roles and its own data. The central instance only proves who the person is (and tells the product which roles they hold there, if the product asks).
+Each product keeps its **own** sessions, its own roles and its own data. The central instance only proves who the person is (it never says what they may do: that is the product's own business, keyed on `sub`).
 
 ## Turn it on at the central instance
 
@@ -23,7 +23,7 @@ Register each product (administration, needs a fresh step-up; the secret is show
 ```bash
 curl -X POST https://id.example.com/auth/admin/oidc-clients -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
   -d '{"name": "Shop", "redirect_uris": ["https://shop.example.com/auth/sso/central/callback"],
-       "scopes": ["openid", "profile", "email", "roles"],
+       "scopes": ["openid", "profile", "email"],
        "backchannel_logout_uri": "https://shop.example.com/auth/sso/central/backchannel-logout"}'
 ```
 
@@ -37,14 +37,14 @@ curl -X POST https://id.example.com/auth/admin/oidc-clients -H "Authorization: B
 ```bash
 curl -X POST https://shop.example.com/auth/admin/sso-providers ... \
   -d '{"slug": "central", "label": "Company login", "issuer": "https://id.example.com/auth/oidc",
-       "client_id": "<client id>", "client_secret": "<secret>", "scopes": "openid email profile roles"}'
+       "client_id": "<client id>", "client_secret": "<secret>", "scopes": "openid email profile"}'
 ```
 
 **Any other product** uses a standard OpenID Connect library. Discovery is at `https://id.example.com/auth/oidc/.well-known/openid-configuration`. Two things to know: ID tokens are signed with **EdDSA** (Ed25519), so the library must support it (Authlib, `openid-client` 5+ and `jose` do), and there are **no refresh tokens**: the product verifies the ID token, then opens its own session.
 
 ## What the product receives
 
-The ID token has `iss`, `sub` (the person's id), `aud`, `iat`, `exp`, `auth_time`, `nonce`, and `sid`. With scope `email`: `email`, `email_verified`. With `profile`: `name`. With `roles`: a `roles` list such as `[{"role": "member", "scope_type": "workspace", "scope_id": "w1"}]`. The product decides what each role may do in its own world. `GET /auth/oidc/userinfo` returns the same claims for the access token.
+The ID token has `iss`, `sub` (the person's id), `aud`, `iat`, `exp`, `auth_time`, `nonce`, and `sid`. With scope `email`: `email`, `email_verified`. With `profile`: `name`. There is no `roles` claim: the product decides what a person may do in its own world, keyed on `sub`. (The `roles` scope was removed; asking for it is ignored.) `GET /auth/oidc/userinfo` returns the same claims for the access token.
 
 ## Signing out
 

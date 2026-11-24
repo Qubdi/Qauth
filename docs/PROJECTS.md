@@ -42,7 +42,7 @@ QAuth keeps **separate pools of people**. Nothing is shared between pools unless
 - The same email in two pools is two separate accounts. A person of one pool cannot sign in to, be added to, be found by, or hold a token for an app of another pool.
 - Sign-in is among **one pool's** people: `POST /auth/login` and `POST /auth/forgot-password` take an optional `client_id` (the app); without it they look in QAuth's own pool. An unknown `client_id` answers like a wrong password. The sign-in page the apps are sent to (`/login?client_id=...`) does this for you.
 - **Administrators of QAuth can set an app up but cannot read its people.** They cannot list members, invitations, activity or reports (`403 pool_private`), and `/auth/admin/users*` only ever acts on QAuth's own people. Only `is_admin` accounts in QAuth's pool exist; nobody else can be made an instance administrator.
-- **Break-glass, both audited and needing a fresh step-up** (instance administrator): `POST /auth/admin/projects/{client_id}/first-admin` with `{"email", "role"}` invites the first administrator of an app's pool, who then manages the pool's people; `POST /auth/admin/projects/{client_id}/reset-password` with `{"email"}` sets a temporary password for a person who lost theirs. Nothing else about the people is visible.
+- **Break-glass, both audited and needing a fresh step-up** (instance administrator): `POST /auth/admin/projects/{client_id}/first-admin` with `{"email"}` invites the first administrator of an app's pool, who then manages the pool's people; `POST /auth/admin/projects/{client_id}/reset-password` with `{"email"}` sets a temporary password for a person who lost theirs. Nothing else about the people is visible.
 - **Moving an app** into a group, out of one, or between groups is allowed only while the pool it leaves has **no people** (`409 realm_has_users`). A group can be deleted only when it has no apps and no people.
 - **Deleting an app** that has its own pool erases that pool and its people. Deleting an app of a group leaves the group and its people.
 - **Each pool signs with its own keys.** A pool's tokens are signed by that pool's key and carry `rlm` (the pool); QAuth refuses a token whose key and pool disagree. An app uses *its pool's* addresses, shown on its Connection tab: issuer `…/auth/oidc/realms/{realm_id}`, discovery `…/auth/oidc/realms/{realm_id}/.well-known/openid-configuration`, key set `…/auth/jwks/{realm_id}` (QAuth's own pool keeps `…/auth/oidc` and `…/auth/jwks`). An app that verifies tokens with another pool's key set rejects them. `qauth rotate-keys` rotates every pool's key together.
@@ -58,8 +58,8 @@ By default a person can open **only the projects they belong to**. Belonging to 
 
 - **Joining.** An administrator adds a person on the project's page (People), or invites them *for* the project (an invitation with `project` makes the new person a member when they register). A project can instead be set to `everyone`.
 - **Refusal.** Someone who is not a member gets `access_denied` with `error_description=not_a_member` from `/auth/oidc/authorize`. Their other projects are unaffected.
-- **Roles are per project.** A role given in a project has scope `project` / `<client_id>`, so someone can be an administrator in one project and an ordinary member of another. An invitation for a project scopes its role to that project. Tokens carry only the roles held in *that* project (`roles` in the ID token and userinfo), never what the person holds elsewhere.
-- **Leaving.** Removing a person takes their access, their roles in it and their authenticator for it. Their account and other projects are untouched. Deleting a project removes its members, roles and authenticators.
+- **No roles for apps.** QAuth says who a person is, not what they may do inside an app. Your app keeps its own roles and permissions, keyed on the person's `sub`. QAuth knows one thing besides membership: whether a person is an **administrator of the app** (a flag on their membership, `administrator` in the member list), who may manage the app's settings and people here. Someone can administer one app and be an ordinary member of another. Tokens never carry roles: there is no `roles` claim or scope (a client that still asks for the `roles` scope is not refused; the scope is ignored).
+- **Leaving.** Removing a person takes their access, their administrator flag and their authenticator for it. Their account and other projects are untouched. Deleting a project removes its members and authenticators.
 - **Seeing it.** A person's page lists their projects; the Two-step (2FA) page lists theirs (`GET /auth/projects`).
 
 ## A different authenticator, and QR code, for every project
@@ -77,7 +77,7 @@ The authenticator under *Your account* (`/auth/mfa/*`) is separate: it protects 
 |---|---|
 | `GET /auth/projects` | signed-in person: the projects they can open |
 | `GET`, `POST .../mfa/enroll`, `confirm`, `verify`, `disable` under `/auth/projects/{client_id}/mfa` | signed-in member |
-| `GET`/`POST /auth/admin/projects/{client_id}/members` | user management permission `qauth.user.manage` (step-up to add); body `{"email", "role"}`; the answer (the member list) is the same whether or not the email has an account, so the call cannot be used to find out which addresses exist (nothing is added when there is no such account) |
+| `GET`/`POST /auth/admin/projects/{client_id}/members` | user management permission `qauth.user.manage` (step-up to add); body `{"email", "administrator"}` (`administrator` is optional); the answer (the member list) is the same whether or not the email has an account, so the call cannot be used to find out which addresses exist (nothing is added when there is no such account) |
 | `DELETE /auth/admin/projects/{client_id}/members/{user_id}` and `.../mfa` | same |
 | `GET /auth/admin/users/{user_id}/projects` | user management permission |
 
@@ -92,21 +92,21 @@ The switcher at the top left ("QAuth ▾") moves between QAuth itself and your p
 
 | Screen | For | What it does |
 |---|---|---|
-| Overview | members | Your role here, whether your authenticator is on, and (for administrators) the last 7 days |
+| Overview | members | Whether you administer it, whether your authenticator is on, and (for administrators) the last 7 days |
 | My two-step | members | Your authenticator and QR code for this project |
-| People | project administrators | Who may open it, add or remove people, their role *here*, reset a lost authenticator |
-| Invitations | project administrators | Invite people to this project only; the role applies here |
+| People | project administrators | Who may open it, add or remove people, make or unmake administrators, reset a lost authenticator |
+| Invitations | project administrators | Invite people to this project only (optionally as administrators) |
 | Sign-in settings | project administrators | Access, two-step, single sign-on and email for this project |
 | Activity, Reports | project administrators | This project's sign-ins and changes only |
 | Connection | project administrators | Client ID, addresses, secret (a QAuth administrator rotates or deletes) |
 
-**Project administrators.** A person who holds the `admin` role *in a project* (scope `project`/`<client_id>`) manages that project from inside it, and nothing else: the project screens check the permissions held in that project (`qauth.user.manage`, `qauth.settings.manage`, `qauth.invitation.manage`, `qauth.audit.read`), so they get `403` for any other project and for every QAuth-level screen. They cannot give a role that holds more than their own (`cannot_grant_more_than_you_hold`). Creating projects, rotating a secret and deleting a project stay with QAuth administrators. Changes need a fresh step-up, as at the QAuth level.
+**Project administrators.** A person with the administrator flag *in a project* manages that project from inside it, and nothing else: the project screens check the flag for that project (it stands for the settings, people, invitation and activity permissions), so they get `403` for any other project and for every QAuth-level screen. Only an administrator of the project can make another one (`PUT /auth/admin/projects/{client_id}/members/{user_id}/administrator` with `{"administrator": true|false}`, or `administrator` when adding a person or inviting one). Creating projects, rotating a secret and deleting a project stay with QAuth administrators. Changes need a fresh step-up, as at the QAuth level.
 
-Role definitions (admin, member, viewer and custom roles) are shared by the instance; each project only decides who holds which role.
+QAuth's own roles (owner, admin, custom roles) are for the people who run QAuth itself.
 
 | Method and path | Needs, in the project |
 |---|---|
-| `GET /auth/projects` | signed in: your projects, with `can_manage` and your roles there |
+| `GET /auth/projects` | signed in: your projects, with `can_manage` and `administrator` |
 | `GET`/`PATCH /auth/admin/projects/{client_id}`, `PUT .../email`, `POST .../email/test` | `qauth.settings.manage` |
 | `GET`/`POST /auth/admin/projects/{client_id}/members`, `DELETE .../members/{user_id}` and `.../mfa` | `qauth.user.manage` |
 | `GET`/`POST /auth/admin/projects/{client_id}/invitations`, `DELETE .../invitations/{id}` | `qauth.invitation.manage` (at most 50 uses each; refused while sign-up is closed) |

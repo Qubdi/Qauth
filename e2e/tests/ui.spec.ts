@@ -24,7 +24,7 @@ test("the first administrator is created from the sign-in page, and then anonymo
   // nobody has an account yet: the sign-in page offers to create the first administrator
   await page.goto("/login");
   await expect(page.getByRole("heading", { name: "Set up" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Sign in" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toHaveCount(0);
   await page.getByLabel("Setup token").fill("not the token");
   await page.getByLabel("Email").fill(ADMIN);
   await page.getByLabel("Your name").fill("Root");
@@ -41,7 +41,7 @@ test("the first administrator is created from the sign-in page, and then anonymo
   await page.getByLabel("Repeat the password").fill(PASSWORD);
   await page.getByRole("button", { name: "Create administrator" }).click();
   await expect(page).toHaveURL(/\/login\?notice=registered/);
-  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible(); // the first-run form is gone for good
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible(); // the first-run form is gone for good
   await expect(page.getByRole("heading", { name: "Set up" })).toHaveCount(0);
   const again = await request.post("/auth/bootstrap", { data: { email: "other@example.com", password: PASSWORD, setup_token: SETUP_TOKEN } });
   expect(again.status()).toBe(403); // it works once
@@ -101,7 +101,9 @@ test("the keyboard can do everything on the sign-in page", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible(); // the screen is drawn
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
-  await page.keyboard.press("Tab"); // the sign-in page has no top bar, so the form comes right after the skip link
+  await page.keyboard.press("Tab"); // the sign-in page has no top bar: the passkey button, then the form, come right after the skip link
+  await expect(page.getByRole("button", { name: "Sign in with a passkey" })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(page.getByLabel("Email")).toBeFocused();
   await page.keyboard.type(ADMIN);
   await page.keyboard.press("Tab");
@@ -118,7 +120,7 @@ test("a hostile next address is ignored instead of breaking navigation", async (
   await page.goto("/login?next=%2F%09%2Fevil.example"); // "/", a tab, "/evil.example": the browser reads it as //evil.example
   await page.getByLabel("Email").fill(ADMIN);
   await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(/\/account$/);
   expect(new URL(page.url()).hostname).not.toBe("evil.example");
   expect(errors).toEqual([]);
@@ -225,13 +227,13 @@ test("a security key can be added and used to sign in (virtual authenticator)", 
   await page.goto("/login");
   await page.getByLabel("Email").fill(ADMIN);
   await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.getByLabel("Code").fill(nextRecovery());
   await page.getByRole("button", { name: "Verify" }).click();
   await expect(page).toHaveURL(/\/account$/);
 
   await page.goto("/account/two-step");
-  await page.getByLabel("Name for the new key").fill("Test key");
+  await page.getByLabel("Name for the new passkey or key").fill("Test key");
   await page.getByRole("button", { name: "Add a security key" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible(); // adding a key needs a fresh confirmation
@@ -470,7 +472,7 @@ test("registration is chosen from the screen; projects are members-only with the
   await expect(anon).toHaveURL(/\/login\?notice=registered/);
   await anon.getByLabel("Email").fill("visitor@example.org");
   await anon.getByLabel("Password").fill("A-long-unusual-passphrase-42!");
-  await anon.getByRole("button", { name: "Sign in" }).click();
+  await anon.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(anon).toHaveURL(/\/account$/);
   await visitor.close();
 
@@ -545,7 +547,7 @@ test("registration is chosen from the screen; projects are members-only with the
   await expect(bp.getByText(/account is ready/i)).toBeVisible();
   await bp.getByLabel("Email").fill("boss@shop.example.org");
   await bp.getByLabel("Password").fill(PASSWORD);
-  await bp.getByRole("button", { name: "Sign in" }).click();
+  await bp.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(bp).toHaveURL(/\/account$/);
   await bp.getByRole("button", { name: /QAuth/ }).first().click(); // the switcher
   await expect(bp.locator(".menu").getByRole("link", { name: "Docs" })).toHaveCount(0); // only her own pool's app
@@ -580,7 +582,7 @@ test("registration is chosen from the screen; projects are members-only with the
   await expect(dp).toHaveURL(/\/login\?notice=registered&client_id=/);
   await dp.getByLabel("Email").fill("dana@shop.example.org");
   await dp.getByLabel("Password").fill(PASSWORD);
-  await dp.getByRole("button", { name: "Sign in" }).click();
+  await dp.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(dp).toHaveURL(/\/account$/);
   await dp.getByRole("button", { name: /QAuth/ }).first().click();
   await dp.locator(".menu").getByRole("link", { name: "Shop" }).click();

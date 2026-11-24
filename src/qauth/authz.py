@@ -3,6 +3,10 @@
 
 Because `can` reads the assignments from the database each time, a role change applies on the
 very next request: no sign-out, no cache to wait for.
+
+Roles are only for the people who run QAuth itself. An app's or group's own administrators are not
+given a role: a flag on their membership of the app (`ProjectMember.is_admin`) counts as the built-in
+`admin` role at that app's scope (`Scope("project", client_id)`), and nothing else is held there.
 """
 
 from __future__ import annotations
@@ -22,7 +26,7 @@ from . import events
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError, Conflict, Forbidden, NotFound
-from .models import CustomRole, RoleAssignment, User
+from .models import CustomRole, ProjectMember, RoleAssignment, User
 from .principal import Principal
 from .rbac import RegistryError, matches
 
@@ -39,6 +43,7 @@ class Scope:
 
 
 INSTANCE = Scope()
+APP_ADMIN_ROLE = "admin"  # what the administrator flag of an app stands for
 
 
 def _pairs(scope: Scope, parents: Iterable[Scope]) -> set[tuple[str, str]]:
@@ -257,7 +262,19 @@ class Rbac:
                 RoleAssignment.user_id == user_id
             )
         )
-        return {role for role, st, sid in rows.all() if (st, sid) in wanted}
+        roles = {role for role, st, sid in rows.all() if (st, sid) in wanted}
+        apps = [sid for st, sid in wanted if st == "project"]
+        if apps:
+            flagged = await session.execute(
+                select(ProjectMember.client_id).where(
+                    ProjectMember.user_id == user_id,
+                    ProjectMember.client_id.in_(apps),
+                    ProjectMember.is_admin.is_(True),
+                )
+            )
+            if flagged.first() is not None:
+                roles.add(APP_ADMIN_ROLE)
+        return roles
 
     async def effective_patterns(
         self,
@@ -330,6 +347,17 @@ class Rbac:
         for role, st, sid in rows.all():
             held.setdefault((st, sid), set()).add(role)
         everywhere = held.get((INSTANCE.type, INSTANCE.id), set())
+        apps = [s.id for s in scopes if s.type == "project"]
+        if apps:
+            flagged = await session.execute(
+                select(ProjectMember.client_id).where(
+                    ProjectMember.user_id == principal.user_id,
+                    ProjectMember.client_id.in_(apps),
+                    ProjectMember.is_admin.is_(True),
+                )
+            )
+            for (client_id,) in flagged.all():
+                held.setdefault(("project", client_id), set()).add(APP_ADMIN_ROLE)
         return {
             s: self.q.registry.role_grants(everywhere | held.get((s.type, s.id), set()), permission)
             for s in scopes
@@ -420,6 +448,9 @@ class Rbac:
         """Give someone a role at a scope. Returns False if they already had it. Pass `granter`
         (the caller) to enforce that nobody grants more than they hold."""
         q = self.q
+        if scope.type == "project":
+            # an app keeps its own roles; QAuth only knows who administers it
+            raise AuthError("roles_are_not_kept_for_apps", status=422)
         await self.sync_roles(session)
         if not q.registry.has_role(role):
             raise AuthError("unknown_role", status=422)

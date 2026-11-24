@@ -44,7 +44,7 @@ describe("introspector", () => {
       if (r.active) {
         assert.equal(r.sub, "u1");
         assert.equal(r.token_type, "user");
-        assert.equal(r.roles[0]?.role, "member");
+        assert.equal(r.roles?.[0]?.role, "member");
       }
       assert.equal(seen.auth, `Bearer ${SECRET}`);
       assert.deepEqual(JSON.parse(seen.body!), { token: "good" });

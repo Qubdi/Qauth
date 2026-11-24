@@ -224,6 +224,7 @@ class InvitationOut(BaseModel):
     scope_type: str
     scope_id: str
     make_admin: bool
+    administrator: bool = False  # an invitation to an app: the person becomes its administrator
     email: str | None
     expires_at: datetime
     max_uses: int
@@ -509,7 +510,7 @@ class ProjectOut(BaseModel):
     two_step_required: bool
     two_step: bool
     can_manage: bool
-    roles: list[str]
+    administrator: bool = False  # an administrator of this app
     same_pool: bool = True  # false for QAuth's administrator: they set the app up but are not its people
 
 
@@ -631,7 +632,7 @@ class PasswordChoiceIn(Body):
 
 class ProjectInvitationIn(Body):
     email: str | None = Field(default=None, max_length=320)
-    role: str | None = Field(default=None, max_length=64)
+    administrator: bool = False  # the person becomes an administrator of the app
     ttl_days: int = Field(default=7, ge=1, le=365)
     max_uses: int = Field(default=1, ge=1, le=1000)
     send_email: bool = False
@@ -641,7 +642,6 @@ class FirstAdminIn(Body):
     """Break-glass: invite the first administrator of an app's pool."""
 
     email: str = Field(max_length=320)
-    role: str = Field(max_length=64)
     ttl_days: int = Field(default=7, ge=1, le=30)
     send_email: bool = False
 
@@ -652,7 +652,11 @@ class PoolPasswordResetIn(Body):
 
 class MemberIn(Body):
     email: str = Field(max_length=320)
-    role: str | None = Field(default=None, max_length=64)
+    administrator: bool | None = None  # also set or clear their flag as an administrator of the app
+
+
+class AdministratorIn(Body):
+    administrator: bool
 
 
 class ProjectPolicyIn(Body):
@@ -665,7 +669,6 @@ class ProjectPolicyIn(Body):
 
 class SignupIO(Body):
     mode: str = Field(pattern="^(invite_only|open|closed)$")
-    role: str | None = Field(default=None, max_length=64)
     domains: list[str] = Field(default_factory=list, max_length=100)
     require_verified: bool = False
 
@@ -726,6 +729,7 @@ class ExportProvider(BaseModel):
 class ExportMembership(BaseModel):
     client_id: str
     since: str
+    administrator: bool = False
 
 
 class ExportAuthenticator(BaseModel):
@@ -775,26 +779,18 @@ class UserExportOut(BaseModel):
 
 class SignupSettingsOut(BaseModel):
     mode: str
-    role: str | None
     domains: list[str]
     require_verified: bool
 
 
-class SignupViewOut(SignupSettingsOut):
-    roles: list[str]
-
-
 class PoolSignupIn(Body):
     mode: str = Field(max_length=16)  # invite_only | open
-    role: str | None = Field(default=None, max_length=64)
     domains: list[str] = Field(default_factory=list, max_length=100)
 
 
 class PoolSignupOut(BaseModel):
     mode: str
-    role: str | None
     domains: list[str]
-    roles: list[str]  # the roles a person who signs up may be given
     email_ready: bool  # sign-up can only be opened when email works for this app
 
 
@@ -808,7 +804,7 @@ class ProjectInvitationOut(BaseModel):
     id: str
     token: str | None  # shown once; none when the link was emailed (only the mailbox gets it)
     email: str | None
-    role: str | None
+    administrator: bool = False
 
 
 class MemberOut(BaseModel):
@@ -816,7 +812,7 @@ class MemberOut(BaseModel):
     email: str
     display_name: str
     status: str
-    roles: list[str]
+    administrator: bool
     two_step: bool
     since: str
     member: bool
@@ -852,7 +848,6 @@ class ProjectViewOut(BaseModel):
     mfa_required: bool
     mfa_default: str
     providers: list[ProjectProviderOut]
-    roles: list[str]
     sso: ProjectSsoOut
     sso_effective: list[str]
     email: str

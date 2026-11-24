@@ -74,7 +74,8 @@ export interface ActiveIntrospection {
   is_admin: boolean;
   /** True while the person still owes MFA enrollment: signed in, but allowed to do nothing else. */
   restricted: boolean;
-  roles: RoleGrant[];
+  /** QAuth's own roles. Absent when asked as an app: an app keeps its own roles, keyed on `sub`. */
+  roles?: RoleGrant[];
   /** Absent for API tokens. */
   sid?: string;
   /** Only during impersonation. */

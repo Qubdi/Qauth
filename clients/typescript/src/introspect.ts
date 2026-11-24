@@ -112,7 +112,7 @@ function parse(body: unknown): Introspection {
     (b.token_type !== "user" && b.token_type !== "token") ||
     typeof b.is_admin !== "boolean" ||
     typeof b.restricted !== "boolean" ||
-    !Array.isArray(b.roles)
+    (b.roles !== undefined && !Array.isArray(b.roles))
   ) {
     throw bad();
   }

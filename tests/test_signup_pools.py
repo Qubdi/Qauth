@@ -47,7 +47,6 @@ async def test_people_join_a_group_with_a_company_address_once_it_is_verified(id
     one, two = await app_in(idp, "One", realm), await app_in(idp, "Two", realm)
     root, boss = await pool_boss(idp, one)
     base = f"/auth/admin/projects/{one.client_id}/signup"
-    role = idp.q.signup.assignable_roles()[0]
 
     # by default nobody joins without an invitation, and QAuth's own administrators cannot change it
     assert (await idp.get("/auth/config", params={"client_id": one.client_id})).json()[
@@ -58,7 +57,7 @@ async def test_people_join_a_group_with_a_company_address_once_it_is_verified(id
     assert (await idp.put(base, headers=bearer(root), json={"mode": "open"})).status_code == 403
 
     opened = await idp.put(
-        base, headers=bearer(boss), json={"mode": "open", "domains": ["@Acme.com"], "role": role}
+        base, headers=bearer(boss), json={"mode": "open", "domains": ["@Acme.com"]}
     )
     assert opened.status_code == 200 and opened.json()["domains"] == ["acme.com"]
     # the whole group is open, and QAuth's own sign-up is not
@@ -90,13 +89,8 @@ async def test_people_join_a_group_with_a_company_address_once_it_is_verified(id
             ).scalars()
         )
         assert joined == {one.client_id, two.client_id}
-        roles = await idp.q.rbac.list_assignments(
-            s, user_id=(await idp.q.accounts.get_by_email(s, "ann@acme.com", realm)).id
-        )
-        assert {(r.role, r.scope_id) for r in roles} == {
-            (role, one.client_id),
-            (role, two.client_id),
-        }
+        # no role is given: an app decides what the person may do
+        assert await idp.q.rbac.list_assignments(s) == []
 
 
 async def test_opening_sign_up_needs_working_email(idp) -> None:  # type: ignore[no-untyped-def]

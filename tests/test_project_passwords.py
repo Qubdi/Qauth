@@ -178,8 +178,7 @@ async def test_rules_over_http_for_the_sign_in_page_and_the_pools_own_admin(make
             type("C", (), {"factory": session_factory, "q": q})(), "dana@example.com",
             realm_id=shop.realm_id, must_change_password=False,
         )
-        await q.projects.add_member(s, shop.client_id, dana.id)
-        await q.rbac.assign(s, dana.id, "admin", __import__("qauth").Scope("project", shop.client_id))
+        await q.projects.add_member(s, shop.client_id, dana.id, administrator=True)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=web), base_url="http://test") as c:
         plain = (await c.get("/auth/config")).json()["password_rules"]
         asked = (await c.get("/auth/config", params={"client_id": shop.client_id})).json()["password_rules"]

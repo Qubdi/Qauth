@@ -139,28 +139,28 @@ export async function projectView(body, box, clientId, notice, part = "settings"
   // ---- who can open it ----
   const access = choices("access", p.access, [
     ["members", "Only people I add", "Nobody can open this project unless they were added to it (or invited to it). Belonging to another project gives no access here."],
-    ["everyone", "Everyone on this instance", "Any signed-in person can open it. Roles and two-step still apply."]]);
+    ["everyone", "Everyone on this instance", "Any signed-in person can open it. Two-step still applies."]]);
   const peopleBox = h("div", {});
   const drawPeople = async () => {
     const rows = await api(`/admin/projects/${clientId}/members`);
-    const roles = p.roles;
     mount(peopleBox,
-      rows.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Person", "Role here", "Two-step", ""].map((t) => h("th", {}, t)))),
+      rows.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Person", "Administrator", "Two-step", ""].map((t) => h("th", {}, t)))),
         h("tbody", {}, rows.map((m) => h("tr", {},
           h("td", {}, h("strong", {}, m.display_name || m.email), h("br", {}), m.email),
-          h("td", {}, m.roles.length ? m.roles.map((r) => h("span", { class: "badge" }, r)) : h("span", { class: "hint" }, "none")),
+          h("td", {}, m.administrator ? h("span", { class: "badge ok" }, "yes") : h("span", { class: "hint" }, "no")),
           h("td", {}, m.two_step ? h("span", { class: "badge ok" }, "on") : h("span", { class: "badge off" }, "off")),
           h("td", {}, h("div", { class: "row" },
+            h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api(`/admin/projects/${clientId}/members/${m.user_id}/administrator`, { method: "PUT", body: { administrator: !m.administrator } })); drawPeople(); }) }, m.administrator ? "Remove as administrator" : "Make administrator"),
             m.two_step ? h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api(`/admin/projects/${clientId}/members/${m.user_id}/mfa`, { method: "DELETE" })); mount(out, message("ok", "Their authenticator for this project was cleared. They can set up a new one.")); drawPeople(); }) }, "Reset two-step") : null,
             h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api(`/admin/projects/${clientId}/members/${m.user_id}`, { method: "DELETE" })); drawPeople(); }) }, "Remove")))))))) : h("p", { class: "empty" }, "Nobody belongs to this project yet."),
       h("form", { class: "subform", onsubmit: action(out, async () => {
-        await withStepUp(() => api(`/admin/projects/${clientId}/members`, { method: "POST", body: { email: v("mem-email").trim(), role: v("mem-role") || null } }));
+        await withStepUp(() => api(`/admin/projects/${clientId}/members`, { method: "POST", body: { email: v("mem-email").trim(), administrator: document.getElementById("mem-admin").checked } }));
         await drawPeople();
         mount(out, message("ok", "Done. If that email belongs to an account, the person is now listed."));
       }) }, h("h3", {}, "Add a person"),
       h("div", { class: "grid-2" }, field("mem-email", "Their email (they need an account here)", { type: "email", required: true }),
-        h("div", {}, h("label", { for: "mem-role" }, "Role in this project"), h("select", { id: "mem-role" }, h("option", { value: "" }, "No role"), roles.map((r) => h("option", { value: r }, r))))),
-      h("p", { class: "hint" }, "The role applies in this project only. The same person can be an administrator here and an ordinary member of another project."),
+        h("label", { class: "check" }, h("input", { type: "checkbox", id: "mem-admin" }), " Administrator of this project")),
+      h("p", { class: "hint" }, "Administrators manage this project's settings and people. What a person may do inside the app is decided by the app itself."),
       h("p", {}, h("button", { type: "submit" }, "Add to this project"))));
   };
   const peopleCard = h("div", { class: "card" }, h("h2", {}, "People"),
@@ -219,11 +219,9 @@ async function signupCard(box, out, clientId, p, inGroup) {
     h("div", {}, h("label", { for: "su-domains" }, "Only these email domains (one per line)"),
       h("textarea", { id: "su-domains", rows: "3", class: "mono", placeholder: "company.com" }, s.domains.join("\n")),
       h("p", { class: "hint" }, "Leave empty to let anyone with a verified email address join. For a company app, list the company's domain.")),
-    h("div", {}, h("label", { for: "su-role" }, "Role they get"),
-      h("select", { id: "su-role" }, h("option", { value: "" }, "No role"), s.roles.map((r) => h("option", { value: r, selected: r === s.role }, r)))),
     h("p", {}, h("button", { type: "button", class: "primary", onclick: action(out, async () => {
       const domains = v("su-domains").split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
-      await withStepUp(() => api(base, { method: "PUT", body: { mode: mode.value(), role: v("su-role") || null, domains } }));
+      await withStepUp(() => api(base, { method: "PUT", body: { mode: mode.value(), domains } }));
       await redraw(); mount(out, message("ok", "Sign-up choice saved."));
     }) }, "Save"))));
 }

@@ -28,6 +28,7 @@ from .models import (
     InstanceSetting,
     Invitation,
     InvitationRedemption,
+    ProjectMember,
     RoleAssignment,
     User,
 )
@@ -312,19 +313,19 @@ class Accounts:
         assigned = False
         await self.q.rbac.sync_roles(session)
         scope_type, scope_id = inv.scope_type, inv.scope_id
-        if (
-            inv.project
-        ):  # an invitation to a project makes the person a member, and roles apply there
-            from .models import ProjectMember
-
+        if inv.project:  # an invitation to an app makes the person a member (and maybe its administrator)
             session.add(
                 ProjectMember(
-                    user_id=user.id, client_id=inv.project, created_at=now, added_by=inv.created_by
+                    user_id=user.id,
+                    client_id=inv.project,
+                    is_admin=inv.project_admin,
+                    created_at=now,
+                    added_by=inv.created_by,
                 )
             )
-            if scope_type == "instance":
-                scope_type, scope_id = "project", inv.project
-        if inv.role and self.q.registry.has_role(inv.role):
+            if inv.project_admin:
+                self.start_mfa_grace(user, "admin")
+        elif inv.role and self.q.registry.has_role(inv.role):  # QAuth's own people only
             self.start_mfa_grace(user, inv.role)
             session.add(
                 RoleAssignment(
@@ -339,7 +340,12 @@ class Accounts:
             ctx=ctx,
             target_type="user",
             target_id=str(user.id),
-            details={"invitation_id": str(inv.id), "role": inv.role, "is_admin": inv.make_admin},
+            details={
+                "invitation_id": str(inv.id),
+                "role": inv.role,
+                "is_admin": inv.make_admin,
+                "app_administrator": inv.project_admin,
+            },
         )
         self.q.audit.write(
             session,
@@ -422,7 +428,18 @@ class Accounts:
                 .limit(1)
             )
         ).first()
-        return held is not None
+        if held is not None:
+            return True
+        if "admin" in cfg.mfa_required_roles:  # the administrator flag of an app counts as `admin`
+            flagged = (
+                await session.execute(
+                    select(ProjectMember.user_id)
+                    .where(ProjectMember.user_id == user.id, ProjectMember.is_admin.is_(True))
+                    .limit(1)
+                )
+            ).first()
+            return flagged is not None
+        return False
 
     def start_mfa_grace(self, user: User, role: str | None = None) -> None:
         """Give someone who just became subject to MFA (admin, or a required role) time to enroll."""
@@ -645,6 +662,7 @@ class Invitations:
         scope_type: str = "instance",
         scope_id: str = "",
         make_admin: bool = False,
+        project_admin: bool = False,
         email: str | None = None,
         ttl_days: int | None = None,
         max_uses: int = 1,
@@ -659,6 +677,10 @@ class Invitations:
         await self.q.rbac.sync_roles(session)
         if role is not None and not self.q.registry.has_role(role):
             raise AuthError("unknown_role", status=422)
+        if project is not None and role is not None:
+            raise AuthError("invalid_invitation_scope", status=422)  # an app keeps its own roles
+        if project_admin and project is None:
+            raise AuthError("invalid_invitation_scope", status=422)
         if not 1 <= max_uses <= 10_000:
             raise AuthError("invalid_max_uses", status=422)
         if project is not None and not await self.q.projects.exists(session, project):
@@ -675,6 +697,7 @@ class Invitations:
             scope_type=scope_type,
             scope_id=scope_id,
             make_admin=make_admin,
+            project_admin=project_admin,
             project=project,
             expires_at=now + timedelta(days=days),
             max_uses=max_uses,
@@ -703,6 +726,7 @@ class Invitations:
             details={
                 "role": role,
                 "make_admin": make_admin,
+                "project_admin": project_admin,
                 "max_uses": max_uses,
                 "bound": bool(email),
             },
