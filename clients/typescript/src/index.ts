@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-export { createVerifier, REFETCH_MIN_INTERVAL_MS } from "./verifier.js";
+export { createVerifier, jwksUrlFor, REFETCH_MIN_INTERVAL_MS } from "./verifier.js";
 export type { Verifier, VerifierOptions } from "./verifier.js";
 export { createIntrospector } from "./introspect.js";
 export type { Introspector, IntrospectorOptions } from "./introspect.js";

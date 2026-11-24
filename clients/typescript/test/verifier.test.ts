@@ -2,7 +2,7 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { SignJWT } from "jose";
-import { TokenError, createVerifier } from "../src/index.js";
+import { TokenError, createVerifier, jwksUrlFor } from "../src/index.js";
 import type { Verifier } from "../src/index.js";
 import { b64url, makeIssuer, sign, startServer } from "./helpers.js";
 import type { Issuer, TestServer } from "./helpers.js";
@@ -83,6 +83,25 @@ describe("verifier conformance (TOKEN-CONTRACT section 5)", () => {
 
   it("rejects the wrong iss", async () => {
     await rejects(mk(), await sign(issuer, now(), { iss: "someone-else" }));
+  });
+
+  it("builds the key set address of a pool, or of QAuth itself", () => {
+    assert.equal(jwksUrlFor("https://qauth.example"), "https://qauth.example/auth/jwks");
+    assert.equal(jwksUrlFor("https://qauth.example/"), "https://qauth.example/auth/jwks");
+    assert.equal(
+      jwksUrlFor("https://qauth.example", "9b8e81f4-6ae1-4802-a849-10906faa4dbf"),
+      "https://qauth.example/auth/jwks/9b8e81f4-6ae1-4802-a849-10906faa4dbf",
+    );
+  });
+
+  it("returns the pool a token belongs to, and checks it when realmId is set", async () => {
+    const pool = "9b8e81f4-6ae1-4802-a849-10906faa4dbf";
+    const claims = await mk({ realmId: pool }).verify(await sign(issuer, now(), { rlm: pool }));
+    assert.equal(claims.rlm, pool);
+    // a token of QAuth's own people has no pool: fine without realmId, refused with it
+    assert.equal((await mk().verify(await sign(issuer, now()))).rlm, undefined);
+    await rejects(mk({ realmId: pool }), await sign(issuer, now()));
+    await rejects(mk({ realmId: pool }), await sign(issuer, now(), { rlm: "another-pool" }));
   });
 
   it("rejects typ other than access", async () => {

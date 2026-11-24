@@ -5,9 +5,25 @@ import { readJson } from "./body.js";
 import { KeySetError, TokenError } from "./errors.js";
 import type { AccessClaims, FetchLike } from "./types.js";
 
+/**
+ * The key set of one pool of people: `https://qauth.example/auth/jwks/<realm id>`. Without a realm
+ * id it is QAuth's own key set (`/auth/jwks`). An app whose people live in their own pool or group
+ * uses its pool's address (shown on the app's Connection tab).
+ */
+export function jwksUrlFor(baseUrl: string, realmId?: string): string {
+  const base = baseUrl.replace(/\/+$/, "");
+  return realmId ? `${base}/auth/jwks/${encodeURIComponent(realmId)}` : `${base}/auth/jwks`;
+}
+
 export interface VerifierOptions {
-  /** `https://qauth.example/auth/jwks` */
+  /** `https://qauth.example/auth/jwks`, or your pool's `.../auth/jwks/<realm id>` (see `jwksUrlFor`). */
   jwksUrl: string;
+  /**
+   * The id of your pool of people. When set, a token must carry `rlm` equal to it. The key set
+   * already refuses another pool's tokens (each pool has its own keys); this is a second check, for
+   * the case that the wrong key set is configured by mistake.
+   */
+  realmId?: string;
   /** Expected `iss` (the qauth instance's `issuer` setting, default `qauth`). */
   issuer: string;
   /** Clock leeway for exp/iat. Default 30. */
@@ -38,7 +54,7 @@ interface KeySet {
 }
 
 export function createVerifier(options: VerifierOptions): Verifier {
-  const { jwksUrl, issuer } = options;
+  const { jwksUrl, issuer, realmId } = options;
   const leeway = options.leewaySeconds ?? 30;
   const cacheMs = Math.min(options.cacheSeconds ?? MAX_CACHE_SECONDS, MAX_CACHE_SECONDS) * 1000;
   const doFetch: FetchLike | undefined =
@@ -174,6 +190,7 @@ export function createVerifier(options: VerifierOptions): Verifier {
     ) {
       throw new TokenError("invalid_token");
     }
+    if (realmId !== undefined && payload.rlm !== realmId) throw new TokenError("invalid_token");
     return payload as unknown as AccessClaims;
   }
 

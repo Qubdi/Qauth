@@ -475,6 +475,7 @@ class ProjectOut(BaseModel):
     two_step: bool
     can_manage: bool
     roles: list[str]
+    same_pool: bool = True  # false for QAuth's administrator: they set the app up but are not its people
 
 
 class WebAuthnStateOut(BaseModel):

@@ -78,6 +78,8 @@ export interface SignOptions {
   kid?: string;
   /** Leave `iat` out of the token. */
   noIat?: boolean;
+  /** The pool the person belongs to (the `rlm` claim). */
+  rlm?: string;
 }
 
 export async function sign(issuer: Issuer, nowMs: number, o: SignOptions = {}): Promise<string> {
@@ -87,6 +89,7 @@ export async function sign(issuer: Issuer, nowMs: number, o: SignOptions = {}): 
     sid: "sid-1",
     sv: 1,
     jti: crypto.randomUUID(),
+    ...(o.rlm ? { rlm: o.rlm } : {}),
   };
   const jwt = new SignJWT(claims)
     .setProtectedHeader({ alg: "EdDSA", kid: o.kid ?? issuer.kid })

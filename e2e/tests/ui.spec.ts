@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { PASSWORD, SETUP_TOKEN, signIn, totp, watchCsp } from "./helpers";
+import { PASSWORD, SETUP_TOKEN, signIn, signInAt, totp, watchCsp } from "./helpers";
 
 test.describe.configure({ mode: "serial" });
 
@@ -18,11 +18,33 @@ const nextRecovery = () => {
   return code;
 };
 
-test("the first administrator is created, and anonymous visitors get the sign-in page", async ({ page, request }) => {
+test("the first administrator is created from the sign-in page, and then anonymous visitors get the sign-in form", async ({ page, request }) => {
   const denied = await request.post("/auth/bootstrap", { data: { email: ADMIN, password: PASSWORD } });
   expect(denied.status()).toBe(403); // the setup token is required
-  const made = await request.post("/auth/bootstrap", { data: { email: ADMIN, password: PASSWORD, display_name: "Root", setup_token: SETUP_TOKEN } });
-  expect(made.status()).toBe(201);
+  // nobody has an account yet: the sign-in page offers to create the first administrator
+  await page.goto("/login");
+  await expect(page.getByRole("heading", { name: "Set up" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in" })).toHaveCount(0);
+  await page.getByLabel("Setup token").fill("not the token");
+  await page.getByLabel("Email").fill(ADMIN);
+  await page.getByLabel("Your name").fill("Root");
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.getByLabel("Repeat the password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Create administrator" }).click();
+  await expect(page.getByRole("alert")).toBeVisible(); // a wrong token is refused
+  await page.getByLabel("Setup token").fill(SETUP_TOKEN);
+  await page.getByLabel("Password", { exact: true }).fill("weak");
+  await page.getByLabel("Repeat the password").fill("weak");
+  await page.getByRole("button", { name: "Create administrator" }).click();
+  await expect(page.getByRole("alert")).toBeVisible(); // a password that breaks the rules is refused
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.getByLabel("Repeat the password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Create administrator" }).click();
+  await expect(page).toHaveURL(/\/login\?notice=registered/);
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible(); // the first-run form is gone for good
+  await expect(page.getByRole("heading", { name: "Set up" })).toHaveCount(0);
+  const again = await request.post("/auth/bootstrap", { data: { email: "other@example.com", password: PASSWORD, setup_token: SETUP_TOKEN } });
+  expect(again.status()).toBe(403); // it works once
   await page.goto("/account");
   await expect(page).toHaveURL(/\/login\?next=/);
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
@@ -66,7 +88,7 @@ test("pages have no serious accessibility problems", async ({ page }) => {
   }
   await signIn(page, ADMIN);
   await expect(page).toHaveURL(/\/account$/); // sign-in finished
-  for (const path of ["/account", "/account/security", "/account/two-step", "/account/sessions", "/admin", "/admin/invitations", "/admin/audit", "/admin/reports", "/admin/settings/sign-up"]) {
+  for (const path of ["/account", "/account/security", "/account/two-step", "/account/sessions", "/admin", "/admin/invitations", "/admin/audit", "/admin/reports", "/admin/settings/sign-up", "/admin/settings/password-rules", "/admin/settings/shared-login"]) {
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await page.waitForLoadState("networkidle");
@@ -302,6 +324,7 @@ async function confirmIfAsked(page: Page) {
 test("the settings screens: email, single sign-on, shared login, log delivery, password sign-in, health", async ({ page, browser }) => {
   const csp = await watchCsp(page);
   await adminSignIn(page);
+  await refillRecoveryIfLow(page, 8); // single-use codes run out over a long suite
 
   // without email set up the account page offers no email controls
   await expect(page.getByText("not verified")).toBeVisible();
@@ -364,15 +387,14 @@ test("the settings screens: email, single sign-on, shared login, log delivery, p
   await card("Two-step verification (2FA)").getByRole("button", { name: "Save" }).click();
   await confirmIfAsked(page);
   await expect(page.getByText("Two-step verification choice saved.")).toBeVisible();
-  await card("Single sign-on").getByRole("radio", { name: /No single sign-on/ }).check();
-  await card("Single sign-on").getByRole("button", { name: "Save" }).click();
-  await expect(page.getByText("Single sign-on choice saved.")).toBeVisible();
+  // single sign-on signs in QAuth's own people only, so an app has no choice to make about it
+  await expect(card("Single sign-on").getByText(/sign in QAuth's own people only/)).toBeVisible();
+  await expect(card("Single sign-on").getByRole("radio")).toHaveCount(0);
   await card("Email").getByRole("radio", { name: /No email for this app/ }).check();
   await card("Email").getByRole("button", { name: "Save email choice" }).click();
   await expect(page.getByText("Email choice saved.")).toBeVisible();
   await page.reload();
   await expect(card("Two-step verification (2FA)").getByRole("radio", { name: /Required for this app/ })).toBeChecked();
-  await expect(card("Single sign-on").getByRole("radio", { name: /No single sign-on/ })).toBeChecked();
   await expect(card("Email").getByRole("radio", { name: /No email for this app/ })).toBeChecked();
   await page.goto("/admin/settings/shared-login");
   await page.getByRole("button", { name: "Delete" }).click();
@@ -437,15 +459,15 @@ test("registration is chosen from the screen; projects are members-only with the
   await anon.getByRole("link", { name: "Create an account" }).click();
   await expect(anon.getByRole("heading", { level: 1, name: "Create your account" })).toBeVisible(); // the sign-in form is gone
   await anon.getByLabel("Email").fill("visitor@gmail.com");
-  await anon.getByLabel("Password", { exact: true }).fill("a long unusual passphrase 42");
-  await anon.getByLabel("Repeat the password").fill("a long unusual passphrase 42");
+  await anon.getByLabel("Password", { exact: true }).fill("A-long-unusual-passphrase-42!");
+  await anon.getByLabel("Repeat the password").fill("A-long-unusual-passphrase-42!");
   await anon.getByRole("button", { name: "Create account" }).click();
   await expect(anon.getByRole("alert")).toContainText(/certain email domains/);
   await anon.getByLabel("Email").fill("visitor@example.org");
   await anon.getByRole("button", { name: "Create account" }).click();
   await expect(anon).toHaveURL(/\/login\?notice=registered/);
   await anon.getByLabel("Email").fill("visitor@example.org");
-  await anon.getByLabel("Password").fill("a long unusual passphrase 42");
+  await anon.getByLabel("Password").fill("A-long-unusual-passphrase-42!");
   await anon.getByRole("button", { name: "Sign in" }).click();
   await expect(anon).toHaveURL(/\/account$/);
   await visitor.close();
@@ -472,13 +494,7 @@ test("registration is chosen from the screen; projects are members-only with the
   expect(csv).toContain("visitor@example.org");
   expect(csv).toContain("open sign-up");
 
-  // ---- projects are independent: members only, each with its own authenticator and QR code ----
-  // Ann was disabled by the earlier test: switch her back on
-  await page.goto("/admin");
-  await page.getByRole("row", { name: /ann@example.com/ }).getByRole("button", { name: "Enable" }).click();
-  await expect(page.getByRole("row", { name: /ann@example.com/ }).getByRole("button", { name: "Disable" })).toBeVisible();
-
-  // two projects
+  // ---- apps: each has its own people, and QAuth's administrators cannot see them ----
   for (const name of ["Shop", "Docs"]) {
     await page.goto("/admin/settings/shared-login");
     await page.getByLabel("Name", { exact: true }).fill(name);
@@ -488,33 +504,88 @@ test("registration is chosen from the screen; projects are members-only with the
     await expect(page.locator(".msg.ok .secret")).toBeVisible();
   }
 
-  // Ann is added to Shop only. Docs (listed first) starts with nobody and isolated access
+  // QAuth's administrator can set an app up, but its people are not theirs to see
   await page.goto("/admin/settings/shared-login");
-  await page.getByRole("link", { name: "Open" }).first().click();
-  await page.getByRole("link", { name: "People" }).click();
-  await expect(page.getByRole("radio", { name: /Only people I add/ })).toBeChecked(); // isolated by default
-  await expect(page.getByText("Nobody belongs to this project yet.")).toBeVisible();
-  await page.goto("/admin/settings/shared-login");
-  await page.getByRole("link", { name: "Open" }).nth(1).click(); // Shop
-  await page.getByRole("link", { name: "People" }).click();
-  await page.getByLabel(/Their email/).fill("ann@example.com");
-  await page.getByRole("button", { name: "Add to this project" }).click();
-  await confirmIfAsked(page);
-  await expect(page.getByRole("row", { name: /ann@example.com/ })).toBeVisible();
+  await expect(page.getByText("Its own people").first()).toBeVisible(); // each app has a pool of its own
+  await page.getByRole("link", { name: "Open" }).nth(1).click(); // Shop (Docs is listed first)
+  const shopPath = new URL(page.url()).pathname;
+  const shopId = shopPath.split("/").pop()!;
+  const sections = page.getByRole("navigation", { name: /sections/ });
+  await expect(sections.getByRole("link", { name: "People", exact: true })).toHaveCount(0);
+  await expect(sections.getByRole("link", { name: "My two-step", exact: true })).toHaveCount(0);
+  await expect(sections.getByRole("link", { name: "Connection", exact: true })).toBeVisible();
+  await page.goto(`${shopPath}/people`);
+  await expect(page.getByText(/QAuth's administrators cannot see/)).toBeVisible();
+  await page.goto(`${shopPath}/connection`);
+  await expect(page.getByText(/This app has its own people/)).toBeVisible();
+  await expect(page.getByText("0 people")).toBeVisible();
+  await expect(page.getByText("Key set (JWKS)")).toBeVisible(); // its own issuer and key set
+  expect(await axeProblems(page), "connection").toEqual([]);
 
-  // Ann sees Shop, not Docs, and goes inside Shop to set up an authenticator that belongs to it alone
-  const guest = await browser.newContext();
-  const ap = await guest.newPage();
-  await signIn(ap, "ann@example.com");
-  await expect(ap).toHaveURL(/\/account$/); // signed in before going on
-  await expect(ap.getByRole("heading", { name: "Your projects" })).toHaveCount(0); // not on the account page any more
-  await ap.getByRole("button", { name: /QAuth/ }).first().click(); // the switcher
-  await expect(ap.locator(".menu").getByRole("link", { name: "Docs" })).toHaveCount(0);
-  await ap.locator(".menu").getByRole("link", { name: "Shop" }).click();
-  await expect(ap.getByRole("heading", { level: 1, name: /Overview/ })).toBeVisible();
-  await expect(ap.getByRole("link", { name: "People" })).toHaveCount(0); // she is a member, not an administrator here
-  await ap.getByRole("link", { name: "My two-step" }).click();
-  const shop = ap.locator(".card", { has: ap.getByRole("heading", { name: "Shop", exact: true }) });
+  // an empty pool has nobody to run it: invite its first administrator (a link, shown once)
+  await page.locator("#fa-email").fill("boss@shop.example.org");
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
+  await confirmIfAsked(page);
+  const bossLink = page.locator(".msg.ok .secret");
+  await expect(bossLink).toContainText("/register?invite=");
+  const bossPath = (await bossLink.innerText()).trim().replace(/^https?:\/\/[^/]+/, "");
+
+  // the first administrator registers and signs in at QAuth, among Shop's people
+  const bossCtx = await browser.newContext();
+  const bp = await bossCtx.newPage();
+  await bp.goto(bossPath);
+  await bp.getByLabel("Email").fill("boss@shop.example.org");
+  await bp.getByLabel("Your name").fill("Boss");
+  await bp.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await bp.getByLabel("Repeat the password").fill(PASSWORD);
+  await bp.getByRole("button", { name: "Create account" }).click();
+  await expect(bp).toHaveURL(/\/login\?notice=registered&client_id=/); // sent on to Shop's sign-in
+  await expect(bp.getByText(/account is ready/i)).toBeVisible();
+  await bp.getByLabel("Email").fill("boss@shop.example.org");
+  await bp.getByLabel("Password").fill(PASSWORD);
+  await bp.getByRole("button", { name: "Sign in" }).click();
+  await expect(bp).toHaveURL(/\/account$/);
+  await bp.getByRole("button", { name: /QAuth/ }).first().click(); // the switcher
+  await expect(bp.locator(".menu").getByRole("link", { name: "Docs" })).toHaveCount(0); // only her own pool's app
+  await bp.locator(".menu").getByRole("link", { name: "Shop" }).click();
+  await expect(bp.getByRole("link", { name: "People" })).toBeVisible(); // she runs this app
+  await bp.goto("/admin"); // but not QAuth
+  await expect(bp.getByText(/only administrators/i)).toBeVisible();
+
+  // the same address in another pool is another person: Ann of QAuth cannot sign in to Shop
+  const stranger = await browser.newContext();
+  const sp = await stranger.newPage();
+  await signInAt(sp, "ann@example.com", shopId);
+  await expect(sp.getByRole("alert")).toBeVisible();
+  await expect(sp).toHaveURL(/\/login/);
+  await stranger.close();
+
+  // the first administrator invites a member of Shop, who sets up an authenticator that belongs to Shop alone
+  await bp.goto(`${shopPath}/invitations`);
+  await bp.getByRole("button", { name: "Create invitation" }).click();
+  try { await bp.getByRole("dialog").waitFor({ state: "visible", timeout: 2500 }); await confirmWithPassword(bp); } catch { /* no confirmation was needed */ }
+  const danaLink = bp.locator(".msg.ok .secret");
+  await expect(danaLink).toContainText("/register?invite=");
+  const danaPath = (await danaLink.innerText()).trim().replace(/^https?:\/\/[^/]+/, "");
+  const danaCtx = await browser.newContext();
+  const dp = await danaCtx.newPage();
+  await dp.goto(danaPath);
+  await dp.getByLabel("Email").fill("dana@shop.example.org");
+  await dp.getByLabel("Your name").fill("Dana");
+  await dp.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await dp.getByLabel("Repeat the password").fill(PASSWORD);
+  await dp.getByRole("button", { name: "Create account" }).click();
+  await expect(dp).toHaveURL(/\/login\?notice=registered&client_id=/);
+  await dp.getByLabel("Email").fill("dana@shop.example.org");
+  await dp.getByLabel("Password").fill(PASSWORD);
+  await dp.getByRole("button", { name: "Sign in" }).click();
+  await expect(dp).toHaveURL(/\/account$/);
+  await dp.getByRole("button", { name: /QAuth/ }).first().click();
+  await dp.locator(".menu").getByRole("link", { name: "Shop" }).click();
+  await expect(dp.getByRole("heading", { level: 1, name: /Overview/ })).toBeVisible();
+  await expect(dp.getByRole("link", { name: "People" })).toHaveCount(0); // a member, not an administrator here
+  await dp.getByRole("link", { name: "My two-step" }).click();
+  const shop = dp.locator(".card", { has: dp.getByRole("heading", { name: "Shop", exact: true }) });
   await shop.getByRole("button", { name: "Set up for Shop" }).click();
   const qr = shop.getByRole("img", { name: /QR code for Shop/ });
   await expect(qr).toBeVisible();
@@ -523,42 +594,36 @@ test("registration is chosen from the screen; projects are members-only with the
   await shop.getByLabel("Code from the app").fill(totp(secret));
   await shop.getByRole("button", { name: "Turn it on" }).click();
   await expect(shop.getByText("Save these recovery codes now")).toBeVisible();
-  await ap.goto("/admin"); // she is not a QAuth administrator
-  await expect(ap.getByText(/only administrators/i)).toBeVisible();
-  await guest.close();
 
-  // the administrator sees it, and can reset it
-  await page.reload();
-  await expect(page.getByRole("row", { name: /ann@example.com/ })).toContainText("on");
-  await page.getByRole("button", { name: "Reset two-step" }).click();
-  await confirmIfAsked(page);
-  await expect(page.getByText(/authenticator for this project was cleared/)).toBeVisible();
+  // the first administrator sees it, and can reset it
+  await bp.goto(`${shopPath}/people`);
+  await expect(bp.getByRole("row", { name: /dana@shop.example.org/ })).toContainText("on");
+  await bp.getByRole("button", { name: "Reset two-step" }).click();
+  try { await bp.getByRole("dialog").waitFor({ state: "visible", timeout: 2500 }); await confirmWithPassword(bp); } catch { /* no confirmation was needed */ }
+  await expect(bp.getByText(/authenticator for this project was cleared/)).toBeVisible();
 
-  // the administrator makes Ann an administrator of Shop only: she can now manage it from inside
-  await page.getByLabel(/Their email/).fill("ann@example.com");
-  await page.locator("#mem-role").selectOption("admin");
-  await page.getByRole("button", { name: "Add to this project" }).click();
-  await confirmIfAsked(page);
-  await expect(page.getByRole("row", { name: /ann@example.com/ })).toContainText("admin");
-  const guest2 = await browser.newContext();
-  const ap2 = await guest2.newPage();
-  await signIn(ap2, "ann@example.com");
-  await expect(ap2).toHaveURL(/\/account$/);
-  await ap2.getByRole("button", { name: /QAuth/ }).first().click();
-  await ap2.locator(".menu").getByRole("link", { name: "Shop" }).click();
-  await ap2.getByRole("link", { name: "People" }).click();
-  await expect(ap2.getByRole("row", { name: /ann@example.com/ })).toBeVisible();
-  await ap2.getByRole("link", { name: "Reports" }).click();
-  await expect(ap2.getByText("Sign-ins", { exact: true }).first()).toBeVisible();
-  for (const name of ["Overview", "My two-step", "People", "Invitations", "Sign-in settings", "Activity", "Reports", "Connection"]) { // every page of the project area, not just the last
-    await ap2.getByRole("navigation", { name: /sections/ }).getByRole("link", { name, exact: true }).click();
-    await expect(ap2.getByRole("heading", { level: 1 })).toBeVisible();
-    await expect(ap2.getByRole("navigation", { name: /sections/ }).getByRole("link", { name, exact: true })).toHaveAttribute("aria-current", "page"); // the page has switched
-    expect(await axeProblems(ap2), name).toEqual([]);
+  // every page of the project area, for the pool's own administrator
+  for (const name of ["Overview", "My two-step", "People", "Invitations", "Sign-in settings", "Activity", "Reports", "Connection"]) {
+    await bp.getByRole("navigation", { name: /sections/ }).getByRole("link", { name, exact: true }).click();
+    await expect(bp.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(bp.getByRole("navigation", { name: /sections/ }).getByRole("link", { name, exact: true })).toHaveAttribute("aria-current", "page");
+    expect(await axeProblems(bp), name).toEqual([]);
   }
-  await ap2.goto("/admin/settings/sign-up"); // administrating Shop is not administrating QAuth
-  await expect(ap2.getByText(/only administrators/i)).toBeVisible();
-  await guest2.close();
+
+  // a lost password: QAuth's administrator resets it without seeing anyone, and it is on the record
+  await page.goto(`${shopPath}/connection`);
+  await page.locator("#rp-email").fill("dana@shop.example.org");
+  await page.getByRole("button", { name: "Reset password" }).click();
+  await confirmIfAsked(page);
+  const temporary = (await page.locator(".msg.ok .secret").innerText()).trim();
+  await signInAt(dp, "dana@shop.example.org", shopId, temporary);
+  await expect(dp).toHaveURL(/\/account\/security\?notice=password/); // she must choose her own at once
+  await page.goto("/admin/audit");
+  await expect(page.getByText(ADMIN).first()).toBeVisible();
+  await expect(page.getByText("boss@shop.example.org")).toHaveCount(0); // QAuth's log is about QAuth's people
+  await expect(page.getByText("dana@shop.example.org")).toHaveCount(0);
+  await bossCtx.close();
+  await danaCtx.close();
 
   // clean up both projects
   await page.goto("/admin/settings/shared-login");
@@ -581,6 +646,7 @@ test("registration is chosen from the screen; projects are members-only with the
 
 test("roles, a person's page, administrator rights, support sign-in and deleting an account", async ({ page }) => {
   await adminSignIn(page);
+  await refillRecoveryIfLow(page, 6);
 
   // a custom role from the permission picker
   await page.goto("/admin/roles");
@@ -589,6 +655,7 @@ test("roles, a person's page, administrator rights, support sign-in and deleting
   await page.getByLabel("Description").fill("Reads the security log");
   await page.locator('input.perm[value="qauth.audit.read"]').check();
   await page.getByRole("button", { name: "Save role" }).click();
+  await confirmIfAsked(page);
   await expect(page.getByRole("row", { name: /auditor/ })).toBeVisible();
   await expect(page.getByRole("row", { name: /auditor/ })).toContainText("qauth.audit.read");
   await expect(page.getByRole("row", { name: /owner/ }).getByText("built in")).toBeVisible();
@@ -625,8 +692,8 @@ test("roles, a person's page, administrator rights, support sign-in and deleting
   await expect(page.getByText(/You are signed in as eve@example.com for support/).first()).toBeVisible();
   await page.getByRole("link", { name: "Security" }).click(); // in-app: an impersonated session cannot survive a reload
   await page.getByLabel("Current password").fill("x");
-  await page.getByLabel("New password", { exact: true }).fill("another long passphrase");
-  await page.getByLabel("Repeat the new password").fill("another long passphrase");
+  await page.getByLabel("New password", { exact: true }).fill("Another-long-passphrase-3!");
+  await page.getByLabel("Repeat the new password").fill("Another-long-passphrase-3!");
   await page.getByRole("button", { name: "Change password" }).click();
   await expect(page.getByRole("alert")).toBeVisible(); // changing her password is blocked while impersonating
   await page.getByRole("button", { name: "Stop and go back to your own account" }).click();
@@ -643,6 +710,93 @@ test("roles, a person's page, administrator rights, support sign-in and deleting
   await page.getByLabel("Search").fill("eve");
   await page.getByRole("button", { name: "Search" }).click();
   await expect(page.getByText("0 account(s)")).toBeVisible();
+});
+
+/** Single-use recovery codes run out: make ten new ones when few are left. */
+async function refillRecoveryIfLow(page: Page, atLeast = 5) {
+  if (recovery.length >= atLeast) return;
+  await page.goto("/account/two-step");
+  await page.getByRole("button", { name: "New recovery codes" }).click();
+  await page.locator("#rc-code").fill(nextRecovery());
+  await page.getByRole("button", { name: "Make new recovery codes" }).click();
+  await expect(page.getByText(/recovery codes now/i)).toBeVisible();
+  recovery = (await page.locator("ul.mono li").allInnerTexts()).map((c) => c.trim());
+  expect(recovery).toHaveLength(10);
+  await page.goto("/account"); // back where the caller was
+}
+
+test("QAuth's own password rules are changed on the settings page and reset to the server settings", async ({ page }) => {
+  const csp = await watchCsp(page);
+  await adminSignIn(page);
+  await refillRecoveryIfLow(page);
+  const rules = async () => (await (await page.request.get("/auth/config")).json()).password_rules;
+  await page.goto("/admin/settings/password-rules");
+  await expect(page.getByRole("heading", { name: "Password rules for QAuth" })).toBeVisible();
+  await expect(page.getByText("From the server settings (.env)")).toBeVisible();
+  expect(await axeProblems(page), "password rules").toEqual([]);
+  await page.getByLabel("Minimum length").fill("14");
+  await page.getByLabel("A symbol").uncheck();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await confirmIfAsked(page);
+  await expect(page.getByText(/Password rules saved/)).toBeVisible();
+  await expect(page.getByText("Changed here")).toBeVisible();
+  expect(await rules()).toMatchObject({ min_length: 14, symbol: false, capital: true });
+  await page.getByRole("button", { name: "Reset to the server settings" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Reset", exact: true }).click();
+  await confirmIfAsked(page);
+  await expect(page.getByText("Back to the server settings.")).toBeVisible();
+  await expect(page.getByText("From the server settings (.env)")).toBeVisible();
+  expect(await rules()).toMatchObject({ min_length: 12, symbol: true });
+  expect(csp).toEqual([]);
+});
+
+test("a group shares its people between apps, and an app moves only while its pool is empty", async ({ page }) => {
+  const csp = await watchCsp(page);
+  await adminSignIn(page);
+  await refillRecoveryIfLow(page);
+  await page.goto("/admin/settings/shared-login");
+  await expect(page.getByText("No groups. Every app has its own people.")).toBeVisible();
+  await page.locator("#rg-name").fill("Suite");
+  await page.getByRole("button", { name: "Create group" }).click();
+  await confirmIfAsked(page);
+  await expect(page.getByText(/0 people · no apps yet/)).toBeVisible();
+  for (const name of ["Alpha", "Beta"]) {
+    await page.getByLabel("Name", { exact: true }).fill(name);
+    await page.locator("#oc-uris").fill(`https://${name.toLowerCase()}.example.test/callback`);
+    await page.locator("#oc-realm").selectOption({ index: 1 }); // the group
+    await page.getByRole("button", { name: "Add product" }).click();
+    await confirmIfAsked(page);
+    await expect(page.locator(".msg.ok .secret")).toBeVisible();
+  }
+  await expect(page.getByText(/0 people · Alpha, Beta/)).toBeVisible();
+  const apps = page.locator(".card", { has: page.getByRole("heading", { name: "Apps that sign in here" }) });
+  await expect(apps.getByText("Group: Suite")).toHaveCount(2);
+
+  // Alpha shares its people with the group, and can leave while the group has nobody
+  await apps.locator(".app-item", { hasText: "Alpha" }).getByRole("link", { name: "Open" }).click();
+  const alphaId = new URL(page.url()).pathname.split("/").pop()!;
+  await page.goto(`/p/${alphaId}/connection`);
+  await expect(page.getByText(/shares its people with the group/)).toBeVisible();
+  await expect(page.locator("#mv-realm")).toBeEnabled();
+  await page.locator("#mv-realm").selectOption("");
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  await confirmIfAsked(page);
+  await expect(page.getByText(/This app has its own people/)).toBeVisible();
+  await page.goto("/admin/settings/shared-login");
+  await expect(page.getByText(/0 people · Beta/)).toBeVisible(); // the group now holds Beta only
+
+  // clean up: the apps, then the empty group
+  for (const name of ["Alpha", "Beta"]) {
+    await apps.locator(".app-item", { hasText: name }).last().getByRole("button", { name: "Delete" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Delete project" }).click();
+    await confirmIfAsked(page);
+    await expect(apps.locator(".app-item", { hasText: name })).toHaveCount(0);
+  }
+  await page.getByRole("button", { name: "Delete", exact: true }).click(); // the only one left: the group's
+  await page.getByRole("dialog").getByRole("button", { name: "Delete group" }).click();
+  await confirmIfAsked(page);
+  await expect(page.getByText("No groups. Every app has its own people.")).toBeVisible();
+  expect(csp).toEqual([]);
 });
 
 test("forgot password explains when email is not set up", async ({ page }) => {

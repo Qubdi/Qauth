@@ -83,10 +83,13 @@ const SIDEBAR = [
 function projectSidebar(p) {
   const base = `/p/${p.client_id}`;
   const path = location.pathname.replace(/\/+$/, "") || "/";
-  const groups = [{ label: p.name, items: [[base, "Overview", "home"], [`${base}/two-step`, "My two-step", "shield"]] }];
+  // QAuth's administrators set an app up but are not its people: no two-step, people or activity here
+  const groups = [{ label: p.name, items: p.same_pool === false ? [[base, "Overview", "home"]] : [[base, "Overview", "home"], [`${base}/two-step`, "My two-step", "shield"]] }];
   if (p.can_manage) groups.push({ label: "Manage", items: [
-    [`${base}/people`, "People", "users"], [`${base}/invitations`, "Invitations", "invite"], [`${base}/settings`, "Sign-in settings", "sliders"],
-    [`${base}/activity`, "Activity", "list"], [`${base}/reports`, "Reports", "chart"], [`${base}/connection`, "Connection", "link"]] });
+    ...(p.same_pool === false ? [] : [[`${base}/people`, "People", "users"], [`${base}/invitations`, "Invitations", "invite"]]),
+    [`${base}/settings`, "Sign-in settings", "sliders"],
+    ...(p.same_pool === false ? [] : [[`${base}/activity`, "Activity", "list"], [`${base}/reports`, "Reports", "chart"]]),
+    [`${base}/connection`, "Connection", "link"]] });
   return h("nav", { class: "sidebar", "aria-label": `${p.name} sections` },
     h("a", { class: "back-link", href: "/account", "data-link": true }, icon("back"), h("span", {}, "Back to QAuth")),
     groups.map((g) => h("div", { class: "side-group" }, h("p", { class: "side-label" }, g.label),
