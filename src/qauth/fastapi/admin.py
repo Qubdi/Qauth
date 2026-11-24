@@ -87,10 +87,20 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     ManagerStepUp = Annotated[Principal, Depends(manager_with_step_up)]
     RoleManager = Annotated[Principal, Depends(kit.require("qauth.role.manage"))]
+    role_manage = kit.require("qauth.role.manage")
+
+    async def role_manager_with_step_up(
+        principal: Annotated[Principal, Depends(role_manage)],
+    ) -> Principal:
+        """Every change to who holds which permission, or what a role gives, needs a fresh step-up."""
+        q.stepup.require(principal)
+        return principal
+
+    RoleManagerStepUp = Annotated[Principal, Depends(role_manager_with_step_up)]
     AuditReaderPlain = Annotated[Principal, Depends(kit.require("qauth.audit.read"))]
 
     def actor_of(p: Principal) -> Actor:
-        return Actor("user", str(p.user_id), p.email)
+        return Actor.of(p)
 
     async def target_of(session: Any, manager: Principal, user_id: uuid.UUID) -> User:
         """The user an admin action is about. Only instance admins may act on instance admins,
@@ -112,6 +122,18 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         if not manager.is_admin:
             scope = Scope("project", client_id)
             for a in await q.rbac.list_assignments(session, user_id=user.id, scope=scope):
+                if not await q.rbac.may_grant(session, manager, a.role, scope):
+                    raise Forbidden("cannot_manage_admin")
+        return user
+
+    async def credential_target(session: Any, manager: Principal, user_id: uuid.UUID) -> User:
+        """Like `target_of`, for actions that take over a login (reset a password or MFA, hand out a
+        reset link): a non-admin user manager may not do it to anyone whose roles hold more than
+        the manager does, or the weaker account could be used to become the stronger one."""
+        user = await target_of(session, manager, user_id)
+        if not manager.is_admin:
+            for a in await q.rbac.list_assignments(session, user_id=user.id):
+                scope = Scope(a.scope_type, a.scope_id)
                 if not await q.rbac.may_grant(session, manager, a.role, scope):
                     raise Forbidden("cannot_manage_admin")
         return user
@@ -238,7 +260,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     async def reset_mfa(
         user_id: uuid.UUID, manager: ManagerStepUp, session: SessionDep, ctx: CtxDep
     ) -> Response:
-        user = await target_of(session, manager, user_id)
+        user = await credential_target(session, manager, user_id)
         await q.mfa.admin_reset(session, user.id, actor=actor_of(manager), ctx=ctx)
         return Response(status_code=204)
 
@@ -246,7 +268,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     async def temporary_password(
         user_id: uuid.UUID, manager: ManagerStepUp, session: SessionDep, ctx: CtxDep
     ) -> sc.TempPasswordOut:
-        user = await target_of(session, manager, user_id)
+        user = await credential_target(session, manager, user_id)
         password = await q.credentials.admin_reset_password(
             session, user.id, actor=actor_of(manager), ctx=ctx
         )
@@ -292,7 +314,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         user_id: uuid.UUID, manager: ManagerStepUp, session: SessionDep, ctx: CtxDep
     ) -> sc.LinkOut:
         """A one-time password reset link to hand over (the reset path when no SMTP is set up)."""
-        user = await target_of(session, manager, user_id)
+        user = await credential_target(session, manager, user_id)
         link = await q.recovery.admin_reset_link(session, user.id, actor=actor_of(manager), ctx=ctx)
         return sc.LinkOut(link=link)
 
@@ -864,7 +886,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.post("/roles/assignments", status_code=201)
     async def assign_role(
-        body: sc.RoleAssignmentIn, manager: RoleManager, session: SessionDep, ctx: CtxDep
+        body: sc.RoleAssignmentIn, manager: RoleManagerStepUp, session: SessionDep, ctx: CtxDep
     ) -> sc.RoleAssignmentOut:
         await q.rbac.assign(
             session,
@@ -879,7 +901,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.delete("/roles/assignments", status_code=204)
     async def remove_role(
-        body: sc.RoleAssignmentIn, manager: RoleManager, session: SessionDep, ctx: CtxDep
+        body: sc.RoleAssignmentIn, manager: RoleManagerStepUp, session: SessionDep, ctx: CtxDep
     ) -> Response:
         scope = Scope(body.scope_type, body.scope_id)
         if not await q.rbac.may_grant(session, manager, body.role, scope):
@@ -902,7 +924,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.post("/roles", status_code=201)
     async def create_role(
-        body: sc.RoleIn, manager: RoleManager, session: SessionDep, ctx: CtxDep
+        body: sc.RoleIn, manager: RoleManagerStepUp, session: SessionDep, ctx: CtxDep
     ) -> sc.RoleOut:
         await q.rbac.create_role(
             session,
@@ -919,7 +941,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.patch("/roles/{name}")
     async def update_role(
-        name: str, body: sc.RolePatchIn, manager: RoleManager, session: SessionDep, ctx: CtxDep
+        name: str, body: sc.RolePatchIn, manager: RoleManagerStepUp, session: SessionDep, ctx: CtxDep
     ) -> sc.RoleOut:
         await q.rbac.update_role(
             session,
@@ -934,10 +956,8 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.delete("/roles/{name}", status_code=204)
     async def delete_role(
-        name: str, manager: RoleManager, session: SessionDep, ctx: CtxDep, force: bool = False
+        name: str, manager: RoleManagerStepUp, session: SessionDep, ctx: CtxDep, force: bool = False
     ) -> Response:
-        if force:
-            q.stepup.require(manager)  # removes the role from everyone who holds it
         await q.rbac.delete_role(
             session, name, force=force, granter=manager, actor=actor_of(manager), ctx=ctx
         )

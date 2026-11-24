@@ -314,3 +314,20 @@ async def test_erasure_clears_the_address_from_the_outbox_invitations_and_redemp
         row = inv
         assert row.email != user.email and row.revoked_at is not None
         assert (await s.execute(select(InvitationRedemption))).first() is None
+
+
+async def test_self_erasure_row_brings_back_no_identity(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        user = await q.accounts.create_user(
+            s, email="ann@example.com", password=PW, must_change_password=False
+        )
+        login = await q.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
+        principal = await q.sessions.authenticate(s, login.tokens.access_token)
+        await q.privacy.delete_self(s, principal, password=PW, ctx=HOME)
+        rows = (await s.execute(select(AuditLog))).scalars().all()
+        gone = next(r for r in rows if r.event == "user.deleted")
+        assert gone.actor_id.startswith("deleted:") and gone.actor_id == gone.target_id
+        assert gone.actor_email == "" and gone.ip == "" and gone.user_agent == ""
+        everything = str([(r.actor_id, r.actor_email, r.target_id, r.ip, r.user_agent) for r in rows])
+        assert str(user.id) not in everything and "ann@example.com" not in everything
+        assert HOME.ip not in everything

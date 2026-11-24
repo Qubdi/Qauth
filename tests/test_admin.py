@@ -227,6 +227,48 @@ async def test_only_instance_admins_may_manage_instance_admins(web) -> None:  # 
     assert r.status_code == 403 and r.json()["error"]["code"] == "cannot_manage_admin"
 
 
+async def test_a_user_manager_cannot_take_over_a_stronger_login(web) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(web)
+    web.q.registry.set_role("userdesk", ["qauth.user.manage"])
+    web.q.registry.set_role("lead", ["qauth.user.manage", "qauth.audit.read"])
+    _, desk = await staff(web, "desk@example.com", "userdesk")
+    boss, _ = await staff(web, "boss@example.com", "lead")
+    plain, _ = await _plain(web)
+    await step_up(web, desk)
+    for path in ("reset-mfa", "temporary-password", "reset-link"):
+        r = await web.post(f"/auth/admin/users/{boss.id}/{path}", headers=bearer(desk))
+        assert r.status_code == 403 and r.json()["error"]["code"] == "cannot_manage_admin", path
+    for path in ("reset-mfa", "temporary-password", "reset-link"):  # someone with no roles: fine
+        r = await web.post(f"/auth/admin/users/{plain.id}/{path}", headers=bearer(desk))
+        assert r.status_code in (200, 204), path
+    # a peer holding exactly the same role is allowed (nothing is gained)
+    peer, _ = await staff(web, "peer@example.com", "userdesk")
+    assert (
+        await web.post(f"/auth/admin/users/{peer.id}/reset-mfa", headers=bearer(desk))
+    ).status_code == 204
+
+
+async def test_role_changes_need_a_fresh_step_up(web) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(web)
+    target, _ = await _plain(web)
+    admin = await signed_in(web)
+    body = {"user_id": str(target.id), "role": "owner", "scope_type": "instance", "scope_id": ""}
+    calls = [
+        ("POST", "/auth/admin/roles/assignments", body),
+        ("DELETE", "/auth/admin/roles/assignments", body),
+        ("POST", "/auth/admin/roles", {"name": "triager", "permissions": ["qplan.issue.create"]}),
+        ("PATCH", "/auth/admin/roles/triager", {"description": "x"}),
+        ("DELETE", "/auth/admin/roles/triager", None),
+    ]
+    for method, path, payload in calls:
+        r = await web.request(method, path, headers=bearer(admin), json=payload)
+        assert r.status_code == 403 and r.json()["error"]["code"] == "step_up_required", path
+    await step_up(web, admin)
+    assert (
+        await web.post("/auth/admin/roles/assignments", headers=bearer(admin), json=body)
+    ).status_code == 201
+
+
 async def test_dangerous_actions_need_a_fresh_step_up(web) -> None:  # type: ignore[no-untyped-def]
     await bootstrap(web)
     user, _ = await _plain(web)
@@ -297,6 +339,7 @@ async def test_role_assignment_api_and_no_escalation(web) -> None:  # type: igno
         "scope_type": "workspace",
         "scope_id": "w1",
     }
+    await step_up(web, keeper)
     ok = await web.post("/auth/admin/roles/assignments", headers=bearer(keeper), json=body)
     assert ok.status_code == 201
     too_much = await web.post(
