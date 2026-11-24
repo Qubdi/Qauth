@@ -560,11 +560,14 @@ class OidcClientIn(Body):
     scopes: list[str] = Field(default_factory=lambda: ["openid", "profile", "email"], max_length=8)
     public: bool = False
     backchannel_logout_uri: str | None = Field(default=None, max_length=500)
+    post_logout_redirect_uris: list[str] = Field(default_factory=list, max_length=10)
     lifecycle_uri: str | None = Field(default=None, max_length=500)
 
 
 class OidcClientPatchIn(Body):
     redirect_uris: list[str] | None = Field(default=None, max_length=10)
+    post_logout_redirect_uris: list[str] | None = Field(default=None, max_length=10)
+    scopes: list[str] | None = Field(default=None, max_length=8)
     lifecycle_uri: str | None = Field(default=None, max_length=500)  # "": stop sending events
     enabled: bool | None = None
     rotate_secret: bool = False
@@ -578,6 +581,7 @@ class OidcClientOut(BaseModel):
     public: bool
     enabled: bool
     backchannel_logout_uri: str | None
+    post_logout_redirect_uris: list[str] = Field(default_factory=list)
     lifecycle_uri: str | None = None
     realm_id: uuid.UUID
     client_secret: str | None = None  # shown once, when created or rotated
@@ -855,6 +859,8 @@ class ProjectViewOut(BaseModel):
     client_id: str
     name: str
     redirect_uris: list[str]
+    post_logout_redirect_uris: list[str] = Field(default_factory=list)
+    scopes: list[str] = Field(default_factory=list)
     public: bool
     enabled: bool
     access: str

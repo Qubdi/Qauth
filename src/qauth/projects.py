@@ -147,6 +147,8 @@ class ProjectService:
             "client_id": client.client_id,
             "name": client.name,
             "redirect_uris": list(client.redirect_uris or []),
+            "post_logout_redirect_uris": list(client.post_logout_redirect_uris or []),
+            "scopes": list(client.scopes or []),
             "public": client.secret_hash is None,
             "enabled": client.enabled,
             "access": policy["access"],

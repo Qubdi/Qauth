@@ -222,7 +222,12 @@ async function connection(body, box, p) {
       row("Issuer", h("span", { class: "mono" }, `${location.origin}${prefix}/oidc/realms/${c.realm.id}`)),
       row("Discovery address", h("span", { class: "mono" }, `${location.origin}${prefix}/oidc/realms/${c.realm.id}/.well-known/openid-configuration`)),
       row("Key set (JWKS)", h("span", { class: "mono" }, `${location.origin}${prefix}/jwks/${c.realm.id}`)),
+      row("Token address", h("span", { class: "mono" }, `${location.origin}${prefix}/oidc/token`)),
+      row("Logout address", h("span", { class: "mono" }, `${location.origin}${prefix}/oidc/logout`)),
+      row("Revocation address", h("span", { class: "mono" }, `${location.origin}${prefix}/oidc/revoke`)),
       row("Redirect addresses", h("span", { class: "mono" }, c.redirect_uris.join(", "))),
+      row("After logout", c.post_logout_redirect_uris.length ? h("span", { class: "mono" }, c.post_logout_redirect_uris.join(", ")) : h("span", { class: "hint" }, "None. The app cannot send the browser anywhere after it ends the session here.")),
+      row("Stays signed in", c.scopes.includes("offline_access") ? h("span", { class: "badge ok" }, "refresh tokens allowed") : h("span", { class: "hint" }, "No refresh tokens: the app has the short access token only.")),
       row("People events", c.lifecycle_uri ? h("span", {}, h("span", { class: "mono" }, c.lifecycle_uri), " ", eventsBadges(c.events)) : h("span", { class: "hint" }, "Not sent. The app is not told when someone is created, disabled or deleted.")),
       row("Client secret", c.public ? "None (a public client relies on PKCE)" : "Kept hidden. An instance administrator can issue a new one."),
       row("Status", c.enabled ? h("span", { class: "badge ok" }, "on") : h("span", { class: "badge off" }, "off"))))),
@@ -232,6 +237,21 @@ async function connection(body, box, p) {
       connection(body, box, p);
     }) },
       field("lc-uri", "Address for people events", { type: "url", value: c.lifecycle_uri || "", placeholder: "https://app.example.com/qauth/events" }, "The app is told here when a person of its pool is created, disabled, enabled or deleted, in a signed message it can check with the pool's key set. Leave empty to turn it off."),
+      h("p", {}, h("button", { type: "submit" }, "Save"))) : null,
+    admin ? h("form", { class: "subform", onsubmit: action(out, async (e) => {
+      e.preventDefault();
+      const uris = vv("pl-uris").split(/\n/).map((x) => x.trim()).filter(Boolean);
+      const scopes = c.scopes.filter((x) => x !== "offline_access");
+      if (document.getElementById("pl-offline").checked) scopes.push("offline_access");
+      await patch({ post_logout_redirect_uris: uris, scopes });
+      connection(body, box, p);
+    }) },
+      h("h3", {}, "Signing out and staying signed in"),
+      h("div", {}, h("label", { for: "pl-uris" }, "Addresses the app may send the browser to after it signs the person out (one per line)"),
+        h("textarea", { id: "pl-uris", rows: "2", class: "mono" }, c.post_logout_redirect_uris.join("\n")),
+        h("p", { class: "hint" }, "The app ends the session here with the logout address above and its id_token_hint; the person then comes back to one of these.")),
+      h("label", { class: "check" }, h("input", { type: "checkbox", id: "pl-offline", checked: c.scopes.includes("offline_access") }), " Allow refresh tokens (the offline_access scope)"),
+      h("p", { class: "hint" }, "The app stays signed in past the short access token while the person's sign-in here lives. It ends when they sign out, change their password or are disabled."),
       h("p", {}, h("button", { type: "submit" }, "Save"))) : null,
     admin ? h("div", { class: "row" },
       c.public ? null : h("button", { type: "button", onclick: action(out, async () => { const r = await patch({ rotate_secret: true }); mount(out, h("div", { class: "msg ok" }, h("p", {}, h("strong", {}, "New secret. Copy it now. It is shown only once.")), h("p", { class: "secret mono" }, r.client_secret))); }) }, "New secret"),
