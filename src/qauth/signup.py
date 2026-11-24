@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from . import events
 from .accounts import normalize_email
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
+from .audit import realm_of as _realm_of
 from .config import RequestContext
 from .errors import AuthError, Conflict, Forbidden
 from .models import InstanceSetting, RoleAssignment, User
@@ -186,7 +187,7 @@ class SignupService:
         q.audit.write(
             session,
             Events.REGISTERED,
-            actor=Actor("user", str(user.id), user.email),
+            actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)),
             ctx=ctx,
             target_type="user",
             target_id=str(user.id),

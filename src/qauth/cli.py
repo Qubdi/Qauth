@@ -27,6 +27,7 @@ from .audit import Actor, Events
 from .errors import AuthError
 from .maintenance import run_maintenance
 from .migrations import migrate
+from .models import INSTANCE_REALM_ID
 
 CLI_ACTOR = Actor("system", "cli", "")
 
@@ -114,12 +115,26 @@ async def _command(q: Qauth, session: AsyncSession, args: argparse.Namespace) ->
             for old in [k for k in ring.keys if k != kid]:
                 await q.keys.retire(session, old)
                 retired.append(old)
+        # every pool of people has its own keys: they are rotated together
+        others = [r for r in await q.keys.realms_with_keys(session) if r != INSTANCE_REALM_ID]
+        for realm_id in others:
+            new = await q.keys.rotate(session, realm_id)
+            if args.retire_old:
+                ring = await q.keys.ring(session, realm_id)
+                for old in [k for k in ring.keys if k != new]:
+                    await q.keys.retire(session, old)
+                    retired.append(old)
         q.audit.write(
-            session, Events.KEY_ROTATED, actor=CLI_ACTOR, details={"kid": kid, "retired": retired}
+            session,
+            Events.KEY_ROTATED,
+            actor=CLI_ACTOR,
+            details={"kid": kid, "retired": retired, "pools": len(others)},
         )
         await session.commit()
         print(
-            f"new signing key {kid}" + (f"; retired {len(retired)} old key(s)" if retired else "")
+            f"new signing key {kid}"
+            + (f" (and for {len(others)} other pool(s))" if others else "")
+            + (f"; retired {len(retired)} old key(s)" if retired else "")
         )
     elif args.command == "send-outbox":
         sent, failed = await q.email.process(session, limit=args.limit)
@@ -144,6 +159,10 @@ async def _command(q: Qauth, session: AsyncSession, args: argparse.Namespace) ->
     elif args.command == "retire-keys":
         ring = await q.keys.ring(session)
         old = [k for k in ring.keys if k != ring.active]
+        for realm_id in await q.keys.realms_with_keys(session):  # and every other pool's
+            if realm_id != INSTANCE_REALM_ID:
+                other = await q.keys.ring(session, realm_id)
+                old += [k for k in other.keys if k != other.active]
         for kid in old:
             await q.keys.retire(session, kid)
         q.audit.write(

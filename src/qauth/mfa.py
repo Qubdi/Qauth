@@ -20,6 +20,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
+from .audit import realm_of as _realm_of
 from .config import RequestContext
 from .errors import AuthError, Conflict, InvalidCredentials, InvalidToken, NotFound
 from .impersonation import forbid_impersonated
@@ -43,7 +44,7 @@ class EnrollmentStart:
 
 
 def _user_actor(user: User) -> Actor:
-    return Actor("user", str(user.id), user.email)
+    return Actor("user", str(user.id), user.email, realm_id=_realm_of(user))
 
 
 def new_recovery_code() -> str:

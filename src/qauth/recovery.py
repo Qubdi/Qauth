@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .accounts import canonical_email, normalize_email
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
+from .audit import realm_of as _realm_of
 from .config import RequestContext
 from .errors import AuthError, Conflict, NotFound
 from .impersonation import forbid_impersonated
@@ -148,7 +149,7 @@ class Recovery:
             ctx=ctx,
             target_type="user",
             target_id=str(user.id),
-            actor=Actor("user", str(user.id), user.email),
+            actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)),
             details={"role": role} if role else None,
         )
         await session.commit()
@@ -256,6 +257,7 @@ class Recovery:
             session,
             Events.RESET_REQUESTED,
             ctx=job.ctx,
+            realm_id=job.realm_id,
             identifier=job.email_norm,
             details={"sent": bool(eligible)},
         )
@@ -328,7 +330,7 @@ class Recovery:
             )
             .values(used_at=q.clock())
         )
-        actor = Actor("user", str(user.id), user.email)
+        actor = Actor("user", str(user.id), user.email, realm_id=_realm_of(user))
         revoked = await q.sessions.revoke_user_sessions(
             session, user.id, "password_reset", ctx=ctx, actor=actor, commit=False
         )
@@ -412,7 +414,7 @@ class Recovery:
                 session,
                 Events.EMAIL_CHANGED,
                 outcome="failure",
-                actor=Actor("user", str(user.id), user.email),
+                actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)),
                 ctx=ctx,
                 target_type="user",
                 target_id=str(user.id),

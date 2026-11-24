@@ -28,7 +28,7 @@ from ..authz import INSTANCE, Scope
 from ..config import RequestContext
 from ..errors import AuthError, Forbidden, InvalidToken
 from ..impersonation import forbid_impersonated
-from ..models import Invitation
+from ..models import INSTANCE_REALM_ID, Invitation
 from ..oidc_provider import OidcError
 from ..principal import Principal
 from ..sessions import LoginResult
@@ -415,6 +415,14 @@ class AuthKit:
         async def get_jwks(session: SessionDep) -> dict[str, Any]:
             return await q.keys.jwks(session)
 
+        @router.get("/jwks/{realm_id}")
+        async def get_realm_jwks(realm_id: uuid.UUID, session: SessionDep) -> dict[str, Any]:
+            """The public keys of one pool of people (an app's own, or a group's): the keys that
+            sign the tokens of the people in it, and no others."""
+            if realm_id != INSTANCE_REALM_ID:
+                await q.realms.get(session, realm_id)  # 404 for a pool that does not exist
+            return await q.keys.jwks(session, realm_id)
+
         @router.post("/bootstrap", status_code=201)
         async def bootstrap(body: sc.BootstrapIn, session: SessionDep, ctx: CtxDep) -> sc.UserOut:
             user = await q.accounts.bootstrap(
@@ -665,6 +673,22 @@ class AuthKit:
                     "token_endpoint": f"{base}/oidc/token",
                     "userinfo_endpoint": f"{base}/oidc/userinfo",
                     "jwks_uri": f"{base}/jwks",
+                },
+            )
+
+        @router.get("/oidc/realms/{realm_id}/.well-known/openid-configuration")
+        async def oidc_realm_discovery(realm_id: uuid.UUID, session: SessionDep) -> dict[str, Any]:
+            """Discovery for the apps of one pool: its own issuer and key set, the same endpoints."""
+            if realm_id != INSTANCE_REALM_ID:
+                await q.realms.get(session, realm_id)
+            base = site("") + kit.prefix
+            return q.oidc.discovery(
+                q.oidc.issuer_for(q.oidc_issuer, realm_id),
+                {
+                    "authorization_endpoint": f"{base}/oidc/authorize",
+                    "token_endpoint": f"{base}/oidc/token",
+                    "userinfo_endpoint": f"{base}/oidc/userinfo",
+                    "jwks_uri": f"{base}/jwks/{realm_id}",
                 },
             )
 

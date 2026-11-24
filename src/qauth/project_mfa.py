@@ -21,6 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .audit import NO_CONTEXT, Actor, Events
+from .audit import realm_of as _realm_of
 from .config import RequestContext
 from .errors import AuthError, Conflict, InvalidCredentials, NotFound
 from .impersonation import forbid_impersonated
@@ -109,7 +110,7 @@ class ProjectMfaService:
             session,
             Events.MFA_FAILED,
             outcome="failure",
-            actor=Actor("user", str(user.id), user.email),
+            actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)),
             ctx=ctx,
             target_type="oidc_client",
             target_id=client_id,
@@ -196,7 +197,7 @@ class ProjectMfaService:
         self.q.audit.write(
             session,
             Events.PROJECT_MFA,
-            actor=Actor("user", str(user.id), user.email),
+            actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)),
             ctx=ctx,
             target_type="oidc_client",
             target_id=client_id,
@@ -259,7 +260,7 @@ class ProjectMfaService:
         self.q.audit.write(
             session,
             Events.PROJECT_MFA,
-            actor=Actor("user", str(user.id), user.email),
+            actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)),
             ctx=ctx,
             target_type="oidc_client",
             target_id=client_id,
@@ -289,7 +290,7 @@ class ProjectMfaService:
         self.q.audit.write(
             session,
             Events.PROJECT_MFA,
-            actor=Actor("user", str(user.id), user.email),
+            actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)),
             ctx=ctx,
             target_type="oidc_client",
             target_id=client_id,

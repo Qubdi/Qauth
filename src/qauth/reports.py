@@ -132,6 +132,7 @@ class ReportService:
             await session.execute(
                 select(day_col, AuditLog.event, method_col, func.count())
                 .where(
+                    AuditLog.realm_id == INSTANCE_REALM_ID,  # QAuth's own people, not an app's
                     AuditLog.occurred_at >= since,
                     AuditLog.event.in_((Events.SIGN_IN, Events.SIGN_IN_FAILED)),
                 )
@@ -155,7 +156,11 @@ class ReportService:
             await session.execute(
                 select(func.count())
                 .select_from(AuditLog)
-                .where(AuditLog.occurred_at >= since, AuditLog.event == Events.LOCKOUT)
+                .where(
+                    AuditLog.realm_id == INSTANCE_REALM_ID,
+                    AuditLog.occurred_at >= since,
+                    AuditLog.event == Events.LOCKOUT,
+                )
             )
         ).scalar_one()
         return {
@@ -203,7 +208,11 @@ class ReportService:
                 await session.execute(
                     select(func.count())
                     .select_from(AuditLog)
-                    .where(AuditLog.occurred_at >= since, AuditLog.event == name)
+                    .where(
+                        AuditLog.realm_id == INSTANCE_REALM_ID,
+                        AuditLog.occurred_at >= since,
+                        AuditLog.event == name,
+                    )
                 )
             ).scalar_one()
 
@@ -285,7 +294,7 @@ class ReportService:
         rows = (
             await session.execute(
                 select(AuditLog.event, AuditLog.outcome, func.count())
-                .where(AuditLog.occurred_at >= since)
+                .where(AuditLog.realm_id == INSTANCE_REALM_ID, AuditLog.occurred_at >= since)
                 .group_by(AuditLog.event, AuditLog.outcome)
             )
         ).all()
