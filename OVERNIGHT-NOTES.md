@@ -286,3 +286,26 @@ Decisions were taken without the user (asleep); each is listed with the default 
 - SEC-019 fixed: `BodyLimit` ASGI middleware (installed by `AuthKit.install`, only for the auth prefix) plus `read_capped` for the two form routes; new setting `max_body_bytes` (1 MiB) answers `413 body_too_large`. A chunked body over the cap is counted while read (FastAPI may report that as 400). Test. Products that mount the router without `install` get the cap on the form routes only.
 - SEC-055 fixed: new setting `allow_open_bootstrap` (default false); `Accounts.bootstrap` refuses with `setup_token_required` when no `setup_token`. CLI `create-admin` unaffected. Breaking for deployments with neither: documented in CONFIGURATION.md, ERRORS.md, CHANGELOG.md. Test fixtures default it on; server test_ui sets it.
 - SEC-056 fixed: both invitation create routes return `token: null` when the invitation was emailed (UI shows "was emailed"); the redeemer of an emailed link still gets a verified address, which is now only reachable from the mailbox. Library `invitations.create` still returns the token (the caller decides). Test.
+
+## Medium: batch 3 (rev 5)
+
+- SEC-057 fixed: with email configured, open sign-up grants its role only after the mailbox is verified (`Signup.grant_pending_role`, on verify-email or reset link); without email it is granted at once. Role re-checked, granted once.
+- SEC-058 fixed: `credential_target` guard on reset-mfa, temporary-password, reset-link; non-admin managers cannot act on anyone holding more permissions at any scope.
+- SEC-059 fixed: `Rbac._may_grant` also requires the API token's own scopes to cover every pattern of the granted role.
+- SEC-060 / SEC-061 fixed: role mutations and invitation `make_admin` need a fresh step-up (UI wrapped); API tokens cannot change roles over HTTP.
+- SEC-062 fixed for HTTP routes: `Actor.impersonator_id` and `Actor.of(principal)`; audit rows carry `details.impersonator_id`. Library paths building an Actor from a bare user id cannot see impersonation.
+- SEC-063 fixed: self-erasure row uses the pseudonym and no email, IP or user agent.
+- SEC-064 PARTLY: docs (DESIGN, THREAT-MODEL, audit.py docstrings) corrected; the separate maintenance DB role is not built, since the app role needs UPDATE/DELETE for erasure and retention. Stays open.
+- SEC-065 fixed: with Redis, `claim` succeeds only if Redis and Postgres both agree (one extra write per claim).
+- SEC-066 fixed: fallback throttle reads Postgres too while active and for `overlap` seconds after. A lock Redis set that this process never saw stays invisible during an outage.
+- SEC-067 fixed: oversize audit details truncated per value; if still too big only `identifier_hash`, `impersonator_id`, `truncated` are kept.
+- REPO-001 fixed: new `.github/workflows/security.yml` (pip-audit, npm audit, bandit, gitleaks, trivy). Not yet run; first CI run may surface existing findings.
+- REPO-002 fixed: all actions in all workflows pinned to full SHAs (resolved from the GitHub API). gitleaks Docker image is pinned by tag only.
+- REPO-014 fixed: publish only from a tag ref; each publish step checks its tag prefix.
+- REPO-015 fixed in code: client job uses an `npm` environment and trusted publishing (OIDC), no NPM_TOKEN. TODO for the owner: register the workflow as trusted publisher on npmjs.com and create the `npm` environment.
+- REPO-019 fixed: compose `env_file: .env` (`required: false`); needs Compose 2.24+.
+- CLI-020 already fixed (`verifier.ts` clamps to 600 s); no change.
+- SRV-013 fixed: mailer-less outbox rows pushed back 5 minutes. SRV-014: row marked `sending` and committed before SMTP; crash repeats at most one message after `outbox_send_timeout` (600 s). SRV-015: sinks send only events older than `sink_commit_lag_seconds` (default 10).
+- DB-001 fixed: advisory lock around migrations. DB-002 fixed, BREAKING: `QAUTH_AUTO_MIGRATE` defaults to false (documented; compose, smoke, e2e, load scripts set true). DB-003/004: maintenance purges sessions, email tokens, API tokens, invitations. DB-005/006: SQL aggregation, caps and paging. DB-007/008: pool and Redis timeout settings. DB-009/010 already fixed (tests added). DB-022: migration 0003 deactivates extra active keys and adds a partial unique index.
+- Outside the audit: `Reports.project()` still loads every matching audit row into memory.
+- Verified: `scripts/test.sh` on the merged tree, 676 passed, 15 skipped, ruff clean. Docker smoke/e2e scripts and the new CI workflows were not run. audit/*.html pages not regenerated.
