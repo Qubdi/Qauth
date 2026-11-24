@@ -359,9 +359,9 @@ async def test_T7_no_secret_is_stored_in_plaintext_anywhere(web) -> None:  # typ
         json={"current_password": PW, "new_password": NEW, "mfa_code": codes[1]},
     )
     await web.post(
-        "/auth/login", json={"email": "root@example.com", "password": "a password nobody has"}
+        "/auth/login", json={"email": "root@example.com", "password": "A-password-nobody-has-7!"}
     )
-    secrets["wrong password"] = "a password nobody has"
+    secrets["wrong password"] = "A-password-nobody-has-7!"
     async with web.factory() as s:
         _, admin_temp_invite = await web.q.invitations.create(s)
         secrets["second invitation"] = admin_temp_invite

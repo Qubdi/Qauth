@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Password hashing (argon2id) and password rules.
 
-The rule IDs are qauth's own until they are checked against QBase's `checkPassword`; the shape (a
-list of broken rule IDs) is final. The common-password list is `data/common_passwords.txt`.
+The rules are QBase's `checkPassword` (length, a capital, a number, a symbol, not the email) plus
+qauth's own extras (common-password list, one repeated character). The shape is a list of broken
+rule IDs; `uppercase`, `number` and `symbol` use the same IDs as QBase. The common-password list is
+`data/common_passwords.txt`.
 """
 
 from __future__ import annotations
@@ -24,6 +26,38 @@ RULE_TOO_LONG = "too_long"
 RULE_CONTAINS_EMAIL = "contains_email_name"
 RULE_TOO_COMMON = "too_common"
 RULE_ALL_SAME = "all_same_char"
+RULE_UPPERCASE = "uppercase"
+RULE_NUMBER = "number"
+RULE_SYMBOL = "symbol"
+
+MIN_LOCAL_PART = 3  # a shorter part before the @ would match almost any password
+
+
+def _has_capital(text: str) -> bool:
+    return any(unicodedata.category(c) == "Lu" for c in text)
+
+
+def _has_number(text: str) -> bool:
+    return any(unicodedata.category(c) == "Nd" for c in text)
+
+
+def _has_symbol(text: str) -> bool:
+    """Anything that is not a letter, a number or whitespace (a space is allowed in a password
+    but does not count as a symbol)."""
+    return any(unicodedata.category(c)[0] not in "LN" and not c.isspace() for c in text)
+
+
+def generate_password(length: int = 16) -> str:
+    """A random password that meets every rule (a capital, a number and a symbol included), for the
+    temporary passwords an admin hands over."""
+    upper, lower = "ABCDEFGHJKLMNPQRSTUVWXYZ", "abcdefghijkmnopqrstuvwxyz"
+    digits, symbols = "23456789", "!#$%&*+-=?@^_"
+    pool = upper + lower + digits + symbols
+    chars = [secrets.choice(c) for c in (upper, lower, digits, symbols)]
+    chars += [secrets.choice(pool) for _ in range(max(length, 12) - len(chars))]
+    secrets.SystemRandom().shuffle(chars)
+    return "".join(chars)
+
 
 def _load_common() -> frozenset[str]:
     """The common-password list shipped with the package (lower-case, one per line), read once."""
@@ -42,7 +76,7 @@ def normalize_password(password: str) -> str:
 
 @dataclass(frozen=True)
 class PasswordPolicy:
-    min_length: int = 10
+    min_length: int = 12
     max_length: int = MAX_PASSWORD_LENGTH
     extra_common: frozenset[str] = field(default_factory=frozenset)  # product-specific bans
 
@@ -56,9 +90,16 @@ class PasswordPolicy:
         if len(password) > self.max_length:
             broken.append(RULE_TOO_LONG)
         lowered = password.lower()
-        local = email.split("@")[0].lower()
-        if len(local) >= 4 and local in lowered:
+        address = email.strip().lower()
+        local = address.split("@")[0]
+        if address and (address in lowered or (len(local) >= MIN_LOCAL_PART and local in lowered)):
             broken.append(RULE_CONTAINS_EMAIL)
+        if not _has_capital(password):
+            broken.append(RULE_UPPERCASE)
+        if not _has_number(password):
+            broken.append(RULE_NUMBER)
+        if not _has_symbol(password):
+            broken.append(RULE_SYMBOL)
         if lowered in _COMMON or lowered in {c.lower() for c in self.extra_common}:
             broken.append(RULE_TOO_COMMON)
         if len(password) > 1 and len(set(password)) == 1:

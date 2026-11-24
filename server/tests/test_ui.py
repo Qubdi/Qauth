@@ -7,7 +7,7 @@ import pytest
 from qauth_server.app import create_app
 from qauth_server.settings import Settings
 
-PW = "correct horse battery"
+PW = "Correct-horse-battery-9"
 ASSETS = Path(__file__).parent.parent / "src" / "qauth_server" / "ui_assets"
 
 

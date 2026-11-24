@@ -77,7 +77,7 @@ function security(body, box) {
         document.querySelector("form").reset();
       }) },
         field("current", "Current password", { type: "password", autocomplete: "current-password", required: true }),
-        field("new", "New password", { type: "password", autocomplete: "new-password", required: true }, `At least ${policy.minLength} characters.`),
+        field("new", "New password", { type: "password", autocomplete: "new-password", required: true }, policy.hint()),
         field("again", "Repeat the new password", { type: "password", autocomplete: "new-password", required: true }),
         u.mfa_enabled ? field("pwcode", "Authenticator or recovery code", { autocomplete: "one-time-code" }) : null,
         h("p", {}, h("button", { class: "primary", type: "submit" }, "Change password")))),

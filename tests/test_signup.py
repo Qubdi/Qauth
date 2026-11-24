@@ -23,7 +23,7 @@ async def admin_sets(c, admin, **body):  # type: ignore[no-untyped-def]
     return await c.put("/auth/admin/signup", headers=bearer(admin), json=body)
 
 
-def join(email="new@example.com", password="a long unusual passphrase 42", **kw):  # type: ignore[no-untyped-def]
+def join(email="new@example.com", password="A-long-unusual-passphrase-42!", **kw):  # type: ignore[no-untyped-def]
     return {"email": email, "password": password, "display_name": "New", **kw}
 
 

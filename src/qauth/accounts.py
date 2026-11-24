@@ -68,6 +68,19 @@ class Accounts:
 
     # ---- bootstrap ----
 
+    async def bootstrap_open(self, session: AsyncSession) -> bool:
+        """True while the first administrator can still be created through `bootstrap`: nobody
+        has claimed it and either a setup token is set or open bootstrap is allowed."""
+        cfg = self.q.config
+        if cfg.setup_token is None and not cfg.allow_open_bootstrap:
+            return False
+        if (await session.execute(select(func.count()).select_from(User))).scalar_one() > 0:
+            return False
+        claimed = await session.execute(
+            select(InstanceSetting.key).where(InstanceSetting.key == "bootstrapped")
+        )
+        return claimed.first() is None
+
     async def bootstrap(
         self,
         session: AsyncSession,

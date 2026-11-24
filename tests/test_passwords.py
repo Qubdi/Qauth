@@ -9,7 +9,7 @@ from qauth.passwords import (
 )
 
 FAST = {"time_cost": 1, "memory_cost": 8, "parallelism": 1}
-GOOD = "correct horse battery"
+GOOD = "Correct-horse-battery-9"
 
 
 def test_good_password_passes() -> None:
@@ -25,6 +25,10 @@ def test_good_password_passes() -> None:
         ("Password123", "", "too_common"),
         ("QWERTYUIOP", "", "too_common"),
         ("aaaaaaaaaaaa", "", "all_same_char"),
+        ("lowercase-only-pass-1!", "", "uppercase"),
+        ("NoNumbersInHere-pass!", "", "number"),
+        ("NoSymbolsInHere12345", "", "symbol"),
+        ("Xq-ann@example.com-9", "ann@example.com", "contains_email_name"),
     ],
 )
 def test_each_rule_reports_its_id(password: str, email: str, rule: str) -> None:
@@ -32,27 +36,39 @@ def test_each_rule_reports_its_id(password: str, email: str, rule: str) -> None:
 
 
 def test_all_broken_rules_are_listed_together() -> None:
-    assert PasswordPolicy().check("aaa") == ["min_length", "all_same_char"]
+    assert PasswordPolicy().check("aaa") == [
+        "min_length",
+        "uppercase",
+        "number",
+        "symbol",
+        "all_same_char",
+    ]
+
+
+def test_spaces_do_not_count_as_symbols_and_other_scripts_count() -> None:
+    assert "symbol" in PasswordPolicy().check("Correct horse battery 9")
+    assert PasswordPolicy().check("\u0416\u0443\u0440\u0430\u0432\u043b\u044c-9-\u0417\u0430\u043c\u043e\u043a") == []
 
 
 def test_short_email_name_is_not_a_rule() -> None:
-    assert PasswordPolicy().check("some-bob-secret-1", "bob@example.com") == []
+    assert PasswordPolicy().check("Some-bo-secret-1!", "bo@example.com") == []
+    assert "contains_email_name" in PasswordPolicy().check("Some-bob-secret-1!", "bob@example.com")
 
 
 def test_min_length_is_configurable() -> None:
     assert PasswordPolicy(min_length=30).check(GOOD) == ["min_length"]
-    assert PasswordPolicy(min_length=5).check("xk3pq") == []
+    assert PasswordPolicy(min_length=5).check("Xk3p!") == []
 
 
 def test_product_can_ban_extra_words() -> None:
-    policy = PasswordPolicy(extra_common=frozenset({"CompanyName2026"}))
-    assert policy.check("companyname2026") == ["too_common"]
+    policy = PasswordPolicy(extra_common=frozenset({"CompanyName2026!"}))
+    assert policy.check("Companyname2026!") == ["too_common"]
 
 
 def test_assert_ok_raises_with_rule_ids() -> None:
     with pytest.raises(WeakPassword) as err:
         PasswordPolicy().assert_ok("short")
-    assert err.value.rules == ["min_length"]
+    assert err.value.rules == ["min_length", "uppercase", "number", "symbol"]
     PasswordPolicy().assert_ok(GOOD)
 
 
@@ -72,9 +88,8 @@ def test_the_same_password_in_another_unicode_form_is_the_same_password() -> Non
     assert not h.verify(hashed, "cafe au lait 2024")
     legacy = h._hasher.hash(decomposed)  # made before normalisation, over the raw text
     assert h.verify(legacy, decomposed)
-    assert PasswordPolicy().check("".join(chr(ord(c) + 0xFEE0) for c in "password123")) == [
-        "too_common"
-    ]
+    fullwidth = "".join(chr(ord(c) + 0xFEE0) for c in "password123")  # normalised first
+    assert "too_common" in PasswordPolicy().check(fullwidth)
 
 
 def test_same_password_hashes_differently() -> None:
@@ -135,4 +150,4 @@ def test_the_shipped_common_password_list_is_used() -> None:
     policy = PasswordPolicy()
     for weak in ("Password2024!", "iloveyou2024", "QWERTYUIOP123", "1q2w3e4r5t6y", "ｐａｓｓｗｏｒｄ１２３４"):
         assert "too_common" in policy.check(weak), weak
-    assert "too_common" not in policy.check("correct horse battery staple")
+    assert "too_common" not in policy.check("Correct-horse-battery-staple-7")

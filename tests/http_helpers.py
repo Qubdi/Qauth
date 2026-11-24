@@ -10,8 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from qauth import Principal, Scope
 from qauth.fastapi import AuthKit
 
-PW = "correct horse battery"
-NEW = "a different long passphrase"
+PW = "Correct-horse-battery-9"
+NEW = "A-different-long-passphrase-2"
 Factory = async_sessionmaker[AsyncSession]
 
 

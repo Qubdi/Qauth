@@ -66,9 +66,11 @@ class ConfigOut(BaseModel):
     mfa_required_for_admins: bool
     email: bool
     password_reset: bool
-    password_min_length: int = 10  # for the "at least N characters" hint
+    password_min_length: int = 12  # for the "at least N characters" hint
     impersonation: bool = False
     oidc_provider: bool = False
+    setup: bool = False  # no administrator yet: the sign-in page offers to create the first one
+    setup_token_required: bool = False  # ...and asks for the setup token while this is true
     project: str | None = None  # the app named by ?client_id=, if any
     sso: list[str]
     sso_providers: list[dict[str, str]] = Field(default_factory=list)

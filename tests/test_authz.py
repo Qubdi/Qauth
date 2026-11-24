@@ -11,7 +11,7 @@ from qauth.models import AuditLog
 from qauth.principal import Principal
 from qauth.rbac import RegistryError
 
-PW = "correct horse battery"
+PW = "Correct-horse-battery-9"
 Factory = async_sessionmaker[AsyncSession]
 W1, W2 = Scope("workspace", "w1"), Scope("workspace", "w2")
 P1 = Scope("project", "p1")

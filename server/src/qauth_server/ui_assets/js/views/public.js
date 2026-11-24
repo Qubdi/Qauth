@@ -25,6 +25,7 @@ export async function loginView({ query }) {
   if (state.me) return navigate("/account", { replace: true });
   const box = h("div", {});
   const body = h("div", {});
+  if (state.config.setup) return setupView(box, body);
   const sso = state.config.sso_providers || [];
   if (query.get("error")) mount(box, message("error", explain({ code: query.get("error"), extra: {} })));
   if (query.get("notice") === "registered") mount(box, message("ok", "Your account is ready. Sign in."));
@@ -83,6 +84,24 @@ export async function loginView({ query }) {
   return { title: "Sign in", lead: "Welcome back. Enter your details to continue.", hero: true, nodes: [box, body] };
 }
 
+/** First run: nobody has an account yet, so the sign-in page offers to create the administrator. */
+function setupView(box, body) {
+  const v = (id) => document.getElementById(id).value;
+  mount(body, h("form", { onsubmit: action(box, async () => {
+    if (v("password") !== v("again")) throw new Error("The two passwords are not the same.");
+    await api("/bootstrap", { method: "POST", auth: false, body: { email: v("email"), password: v("password"), display_name: v("name"), setup_token: state.config.setup_token_required ? v("token").trim() : undefined } });
+    await loadConfig();
+    return navigate("/login?notice=registered", { replace: true });
+  }) },
+    state.config.setup_token_required ? field("token", "Setup token", { autocomplete: "off", required: true }, "The value of QAUTH_SETUP_TOKEN in the server's settings.") : null,
+    field("email", "Email", { type: "email", autocomplete: "username", required: true }),
+    field("name", "Your name", { autocomplete: "name" }),
+    field("password", "Password", { type: "password", autocomplete: "new-password", required: true }, policy.hint()),
+    field("again", "Repeat the password", { type: "password", autocomplete: "new-password", required: true }),
+    h("p", {}, h("button", { class: "primary", type: "submit" }, "Create administrator"))));
+  return { title: "Set up", lead: "Nobody has an account yet. Create the first administrator.", hero: true, nodes: [box, body] };
+}
+
 export async function registerView({ query }) {
   await loadConfig();
   const invite = query.get("invite") || "";
@@ -98,7 +117,7 @@ export async function registerView({ query }) {
   }) },
     field("email", "Email", { type: "email", autocomplete: "username", required: true }),
     field("name", "Your name", { autocomplete: "name" }),
-    field("password", "Password", { type: "password", autocomplete: "new-password", required: true }, `At least ${policy.minLength} characters.`),
+    field("password", "Password", { type: "password", autocomplete: "new-password", required: true }, policy.hint()),
     field("again", "Repeat the password", { type: "password", autocomplete: "new-password", required: true }),
     h("p", {}, h("button", { class: "primary", type: "submit" }, "Create account")));
   return { title: "Create your account", lead: invite ? "You were invited. Choose how you will sign in." : "It takes a minute.", narrow: true, nodes: [box, form] };
@@ -126,7 +145,7 @@ export async function resetView({ query }) {
     await api("/reset-password", { method: "POST", auth: false, body: { token, new_password: v("password") } });
     return navigate("/login?notice=reset", { replace: true });
   }) },
-  field("password", "New password", { type: "password", autocomplete: "new-password", required: true }, `At least ${policy.minLength} characters.`),
+  field("password", "New password", { type: "password", autocomplete: "new-password", required: true }, policy.hint()),
   field("again", "Repeat the password", { type: "password", autocomplete: "new-password", required: true }),
   h("p", {}, h("button", { class: "primary", type: "submit" }, "Change password")));
   return { title: "Choose a new password", narrow: true, nodes: [box, token ? form : h("p", {}, "This link is incomplete. Request a new one.")] };

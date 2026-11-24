@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import asyncio
-import secrets
 from typing import TYPE_CHECKING
 
 from sqlalchemy import delete, select
@@ -15,6 +14,7 @@ from .config import RequestContext
 from .errors import AuthError, Conflict, InvalidCredentials, NotFound, WeakPassword
 from .impersonation import forbid_impersonated
 from .models import PasswordHistory, User
+from .passwords import generate_password
 from .principal import Principal
 
 if TYPE_CHECKING:
@@ -219,7 +219,7 @@ class Credentials:
         if user.password_hash is None:  # an SSO-only account must not quietly gain password login
             await session.rollback()
             raise Conflict("no_password_account")
-        password = new_password or secrets.token_urlsafe(max(12, q.config.password_min_length))
+        password = new_password or generate_password(max(16, q.config.password_min_length))
         await self.apply_password(session, user, password, temporary=True)
         revoked = await q.sessions.revoke_user_sessions(
             session, user.id, "password_reset", ctx=ctx, actor=actor, commit=False

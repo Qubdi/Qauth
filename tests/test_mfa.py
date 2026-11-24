@@ -11,8 +11,8 @@ from qauth.config import RequestContext
 from qauth.errors import AuthError, Conflict, InvalidCredentials, InvalidToken
 from qauth.models import AuditLog, AuthSession, KnownAddress, RecoveryCode, User
 
-PW = "correct horse battery"
-NEW = "a different long passphrase"
+PW = "Correct-horse-battery-9"
+NEW = "A-different-long-passphrase-2"
 EMAIL = "ann@example.com"
 HOME = RequestContext(ip="198.51.100.1")
 Factory = async_sessionmaker[AsyncSession]

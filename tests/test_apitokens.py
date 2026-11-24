@@ -13,7 +13,7 @@ from qauth.models import ApiToken, AuditLog
 from qauth.principal import Principal
 from qauth.tokens import hash_token
 
-PW = "correct horse battery"
+PW = "Correct-horse-battery-9"
 HOME = RequestContext(ip="198.51.100.1")
 W1, W2 = Scope("workspace", "w1"), Scope("workspace", "w2")
 Factory = async_sessionmaker[AsyncSession]

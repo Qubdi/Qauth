@@ -14,8 +14,8 @@ from qauth.errors import AuthError, InvalidCredentials, WeakPassword
 from qauth.models import AuditLog, InstanceSetting, OutboxMessage, User
 from qauth.recovery import LinkInvalid
 
-PW = "correct horse battery"
-NEW = "a different long passphrase"
+PW = "Correct-horse-battery-9"
+NEW = "A-different-long-passphrase-2"
 HOME = RequestContext(ip="198.51.100.1")
 Factory = async_sessionmaker[AsyncSession]
 
@@ -503,7 +503,7 @@ async def test_reset_password_finishes_the_job(qm, session_factory: Factory, mai
         with pytest.raises(InvalidCredentials):
             await qm.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
         with pytest.raises(LinkInvalid):  # one use only
-            await qm.recovery.reset_password(s, link, "yet another long passphrase")
+            await qm.recovery.reset_password(s, link, "Yet-another-long-passphrase-4!")
         assert "Your password was reset" in (await outbox(s))[-1].subject
         assert api.id and user.id and events == ["password_reset"]
 
@@ -619,7 +619,7 @@ async def test_email_change_needs_the_new_address_to_confirm(qm, session_factory
         )
         await qm.recovery.confirm_email_change(s, token_in(to_new), ctx=HOME)
         with pytest.raises(LinkInvalid):  # a reset link sent to the old address is retired too
-            await qm.recovery.reset_password(s, old_reset, "another long passphrase 1")
+            await qm.recovery.reset_password(s, old_reset, "Another-long-passphrase-1!")
         changed = await s.get(User, user.id)
         assert changed.email == "new@example.com" and changed.email_verified
         assert any(
@@ -729,7 +729,7 @@ async def test_password_history_blocks_reuse(make_qauth, session_factory: Factor
         await person(q, s)
         login = await q.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
         principal = await q.sessions.authenticate(s, login.tokens.access_token)
-        p2, p3, p4 = "second long passphrase", "third long passphrase", "fourth long passphrase"
+        p2, p3, p4 = "Second-long-passphrase-1!", "Third-long-passphrase-2!", "Fourth-long-passphrase-3!"
         await q.credentials.change_password(s, principal, current_password=PW, new_password=p2)
         await q.credentials.change_password(s, principal, current_password=p2, new_password=p3)
         with pytest.raises(WeakPassword) as err:
@@ -754,7 +754,7 @@ async def test_password_history_keeps_only_the_configured_number(  # type: ignor
         login = await q.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
         principal = await q.sessions.authenticate(s, login.tokens.access_token)
         old = PW
-        for new in ("second long passphrase", "third long passphrase", "fourth long passphrase"):
+        for new in ("Second-long-passphrase-1!", "Third-long-passphrase-2!", "Fourth-long-passphrase-3!"):
             clock.advance(minutes=1)
             await q.credentials.change_password(s, principal, current_password=old, new_password=new)
             old = new
@@ -796,7 +796,7 @@ async def test_a_reset_on_an_unverified_account_drops_factors_set_before_the_own
         user.mfa_enabled, user.mfa_secret_enc = True, "y"  # now it is the owner's: kept
         await s.commit()
         link = await q.recovery.admin_reset_link(s, user.id)
-        await q.recovery.reset_password(s, link.split("token=")[1], "yet another long passphrase")
+        await q.recovery.reset_password(s, link.split("token=")[1], "Yet-another-long-passphrase-4!")
         await s.refresh(user)
         assert user.mfa_enabled is True
 

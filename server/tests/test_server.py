@@ -8,7 +8,7 @@ from qauth_server.background import Workers, _every
 from qauth_server.headers import CSP
 from qauth_server.settings import Settings
 
-PW = "correct horse battery"
+PW = "Correct-horse-battery-9"
 
 
 def settings(tmp_path, **extra: str) -> Settings:  # type: ignore[no-untyped-def]
