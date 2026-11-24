@@ -315,3 +315,37 @@ Decisions were taken without the user (asleep); each is listed with the default 
 ## High (rev 5)
 - SEC-001 fixed: SSO never links by email to an account that joined by open sign-up and has not verified its email (`account_email_unverified`). Once the mailbox is verified the link works.
 - SEC-054 fixed: (a) adding, changing, deleting or testing an identity provider and the password-login switch need an instance admin plus step-up (`instance_admin_required`), not just settings.manage; (b) an admin is never linked by email (`admin_needs_linked_identity`); (c) new `POST /auth/sso/{slug}/link` / `sso.begin_link`: a signed-in, stepped-up user attaches a provider after re-authenticating at the IdP (auth_time within 120 s), so admins can still get SSO. Breaking for admins who relied on email linking. Project-level SSO settings (`sso_providers` in the project settings route) were not changed. UI has no "link" button yet (API only). Tests added in test_sso.py and test_sso_http.py.
+
+---
+
+# The todo run (items 1 to 13), branch `overnight/todo`
+
+Everything is committed on `overnight/todo` (nothing pushed). The QBase side is on its branch `integration/qauth`. `task.md` has the checklist and one row per commit with the test result.
+
+## What was done
+1. Roles for apps and groups removed; an administrator flag on the membership instead (migration `0010`, breaking, in the changelog).
+2. Domain ownership proof by DNS TXT (migration `0011`).
+3. `qauth rotate-secret` with `QAUTH_SECRET_KEY_PREVIOUS`, a `--check` mode and a documented rollback.
+4. One app of a group can ask for two-step / members-only on top of its group.
+5. OpenID Connect: `offline_access` refresh tokens, RP-initiated logout, revocation (migration `0012`). QBase: signs people in through QAuth's REST API (`AUTH_PROVIDER=qauth`) and keeps its own roles; `tools/qauth-integration/run.sh` in QBase drives a real QAuth and a real QBase in Docker (35 checks: sign-in, two-step at QAuth, QBase roles, password change, a sign-in ended at QAuth, logout, OIDC with PKCE/refresh/revoke/logout, CORS).
+6. Mail links that point to the app (migration `0013`).
+7. Allowed origins per app, CORS (migration `0014`).
+8. `docs/OWN-SCREENS.md` and a typed example, run against a real server.
+9 to 13. One commit for the five UI items, because they rewrite the same screens (vocabulary, group page, settings tabs, scope label, side panel, defaults for new apps).
+
+## Decisions I made without asking
+- **Item 1:** the flag is stored on `qauth_project_members.is_admin`; at an app's scope it stands for the built-in `admin` role in the permission checks. `Rbac.assign` now refuses `Scope("project", …)`. A client that asks for the `roles` scope is not refused: the scope is ignored. Open sign-up (QAuth's own too) gives no role at all.
+- **Item 2:** a list with domains but none verified accepts nobody (never "anyone"). QAuth's own pool is not subject to it. After upgrading, existing domain rules stop working until verified. DNS is asked with a small stdlib resolver (`qauth/dns.py`), not a new dependency.
+- **Item 3:** the rotation re-encrypts in one transaction; recovery-code hashes and audit identifier hashes cannot be re-keyed, so they are looked up under both keys while the previous key is set (documented).
+- **Item 5:** a refresh token is bound to the QAuth session it came from (it lives while that session does; using it counts as activity). Access tokens cannot be revoked individually (`unsupported_token_type`). A logout request needs `id_token_hint`. QBase uses the REST way because you asked for its own sign-in screens to stay; its OIDC redirect mode was not built (QAuth's OIDC side is covered by tests and the live check).
+- **Item 6:** a template must stay on an origin the app registered. A group with several apps: the oldest app with a template is used when no `client_id` is known.
+- **Item 7:** no credentials and no wildcard, ever; pages keep tokens themselves (needs `refresh_in_body`). The allowed set is cached ten seconds per process.
+- **Items 9 to 13:** `PROJECTS.md` is renamed `APPS.md`. The instance default for two-step is now **copied** into new apps and groups; existing apps still on `inherit` keep following it. Internal names (URLs, API fields, `rlm`, JS identifiers like `projectView`) were left.
+
+## Things to check when you are back
+- **Migration `0010` is destructive** for roles other than administrators at an app's scope (dropped, as the todo says). Back up before upgrading a real instance. It was run against Postgres only on an empty database (the e2e server start); the data path is covered on SQLite by a test.
+- The secret rotation and the domain re-check were tested on SQLite; the SQL is plain, but not run on Postgres with data.
+- Item 6 was not exercised against QBase: QBase has no verify/reset pages of its own in QAuth mode (QAuth's own pages do that), so only QAuth's side is tested.
+- `docs/` outside the user-facing ones (`DESIGN.md`, `PLAN.md`, `QPLAN-INTEGRATION.md`, `THREAT-MODEL.md`, `UPGRADING.md`) still say "product" for a program that embeds the library; I left those on purpose.
+- Two old browser tests were stale before my work (a passkey button on the sign-in page, a renamed field) and are fixed.
+- In QBase, drizzle's `meta/0032_snapshot.json` was not generated (the journal and the SQL are there; run `npm run db:generate` once to refresh the snapshot).
