@@ -193,6 +193,9 @@ async def _command(q: Qauth, session: AsyncSession, args: argparse.Namespace) ->
             f"removed {removed} audit row(s) older than {days} days "
             "(a group or app that chose its own retention keeps its own number)"
         )
+    elif args.command == "recheck-domains":
+        lost = await q.domains.recheck(session)
+        print(f"{lost} email domain(s) stopped being verified")
     elif args.command == "maintenance":
         r = await run_maintenance(q, session)
         print(
@@ -241,6 +244,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("purge-audit", help="delete audit rows past retention")
     p.add_argument("--days", type=int, help="keep this many days (at least 1)")
     p.add_argument("--yes", action="store_true", help="confirm the deletion")
+    sub.add_parser(
+        "recheck-domains",
+        help="look again at verified email domains (the server does this by itself every hour)",
+    )
     sub.add_parser("maintenance", help="purge old audit rows, expired marks and refresh tokens")
     return parser
 

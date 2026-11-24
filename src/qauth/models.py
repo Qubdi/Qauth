@@ -518,6 +518,24 @@ class ProjectMember(Base):
     __table_args__ = (Index("ix_qauth_project_members_client", "client_id"),)
 
 
+class PoolDomain(Base):
+    """A company email domain a pool lists (for self sign-up, or as a provider's allowed domains),
+    and whether its owner has proved it by publishing `token` in a DNS TXT record. A domain rule
+    counts only for a verified domain."""
+
+    __tablename__ = "qauth_pool_domains"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
+    realm_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("qauth_realms.id", ondelete="CASCADE"))
+    domain: Mapped[str] = mapped_column(String(253))
+    token: Mapped[str] = mapped_column(String(64))  # what is published in DNS
+    verified_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+    checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+    __table_args__ = (UniqueConstraint("realm_id", "domain", name="uq_qauth_pool_domain"),)
+
+
 class ProjectMfa(Base):
     """A person's own authenticator app for one project: its own secret and recovery codes, so
     the QR code is different for every project."""

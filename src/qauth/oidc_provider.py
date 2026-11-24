@@ -40,6 +40,7 @@ from .models import (
     Invitation,
     OidcClient,
     OidcGrant,
+    PoolDomain,
     ProjectMember,
     ProjectMfa,
     Realm,
@@ -274,6 +275,7 @@ class OidcProvider:
             )
             for user_id in ids:
                 await self.q.privacy.delete_user(session, user_id, actor=actor, ctx=ctx)
+            await session.execute(delete(PoolDomain).where(PoolDomain.realm_id == realm_id))
             await session.delete(realm)
             await session.commit()
 

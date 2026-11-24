@@ -61,6 +61,8 @@ class Events:
     REALM_FIRST_ADMIN = "realm.first_admin_invited"
     REALM_PASSWORD_RESET = "realm.password_reset"
     SIGNUP_SETTINGS = "signup.settings_changed"
+    DOMAIN_VERIFIED = "domain.verified"
+    DOMAIN_UNVERIFIED = "domain.unverified"
     PROJECT_MEMBER = "project.member_changed"
     PROJECT_MFA = "project.mfa_changed"
     PASSWORD_LOGIN = "auth.password_login_changed"
@@ -146,6 +148,8 @@ CATEGORIES: dict[str, tuple[str, ...]] = {
         Events.PASSWORD_RESET_BY_ADMIN,
         Events.REALM_PASSWORD_RESET,
         Events.REALM_FIRST_ADMIN,
+        Events.DOMAIN_VERIFIED,
+        Events.DOMAIN_UNVERIFIED,
         Events.MFA_ENROLLED,
         Events.MFA_DISABLED,
         Events.MFA_RESET,
