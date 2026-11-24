@@ -136,6 +136,21 @@ export async function projectView(body, box, clientId, notice, part = "settings"
     ["inherit", "Follow the instance", state.config?.email ? "Uses the instance's mail server." : "The instance has no email set up, so this app sends none."],
     ["own", "This app's own mail server", "Invitations for this app are sent from its own address."],
     ["off", "No email for this app", "Invitations are only shown as a link to copy."]]);
+  // where the links in this app's mail lead: its own screens, on an address it registered
+  const ml = p.mail_links || {};
+  const mailLinksCard = h("div", { class: "card" },
+    h("h2", {}, "Links in the mail"),
+    h("p", { class: "hint" }, "By default the links in verification, password reset and invitation mail lead to QAuth's own pages. An app with its own sign-in screens says where they should lead instead. Each address holds {token} once and must be on an address this app registered."),
+    [["verify", "Verify email address", "https://app.example.com/verify-email?token={token}"],
+     ["reset", "Reset password", "https://app.example.com/reset-password?token={token}"],
+     ["invite", "Invitation", "https://app.example.com/join?invite={token}"],
+     ["email_change", "Confirm a new email address", "https://app.example.com/confirm-email?token={token}"]].map(([k, label, ph]) =>
+      field(`ml-${k}`, label, { type: "url", value: ml[k] || "", placeholder: ph, class: "mono" })),
+    h("p", {}, h("button", { type: "button", class: "primary", onclick: action(out, async () => {
+      const body = {}; for (const k of ["verify", "reset", "invite", "email_change"]) body[k] = v(`ml-${k}`).trim() || null;
+      await withStepUp(() => api(`/admin/projects/${clientId}/mail-links`, { method: "PUT", body }));
+      await redraw("Mail links saved.");
+    }) }, "Save")));
   const emailCard = h("div", { class: "card" },
     h("h2", {}, "Email"),
     groupNote,
@@ -211,7 +226,7 @@ export async function projectView(body, box, clientId, notice, part = "settings"
   mount(body, out,
     h("div", { class: "card tone" }, h("p", { class: "hint" }, "Nothing here is global unless you leave it on “Follow the instance”. A choice made here applies to this project only.")),
     mfaCard,
-    ssoArea, passwordCard, emailCard);
+    ssoArea, passwordCard, emailCard, mailLinksCard);
 }
 
 /** The company email domains this pool lists (for sign-up and for providers). A domain rule counts

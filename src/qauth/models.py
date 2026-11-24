@@ -473,6 +473,11 @@ class OidcClient(Base):
     redirect_uris: Mapped[list[str]] = mapped_column(JSON, default=list)
     scopes: Mapped[list[str]] = mapped_column(JSON, default=list)
     backchannel_logout_uri: Mapped[str | None] = mapped_column(String(500), default=None)
+    # where the links in the mail to this app's people lead: `{kind: template}` for kind in verify,
+    # reset, invite, email_change; a template holds `{token}`. Missing: QAuth's own page.
+    mail_links: Mapped[dict[str, str]] = mapped_column(
+        JSON, default=dict, server_default=text("'{}'")
+    )
     # where the app may send the browser after it ends the session here (RP-initiated logout)
     post_logout_redirect_uris: Mapped[list[str]] = mapped_column(
         JSON, default=list, server_default=text("'[]'")

@@ -663,6 +663,15 @@ class AdministratorIn(Body):
     administrator: bool
 
 
+class MailLinksIO(Body):
+    """Where the links in an app's mail lead: a template holding `{token}`, or nothing for QAuth's page."""
+
+    verify: str | None = Field(default=None, max_length=500)
+    reset: str | None = Field(default=None, max_length=500)
+    invite: str | None = Field(default=None, max_length=500)
+    email_change: str | None = Field(default=None, max_length=500)
+
+
 class ProjectPolicyIn(Body):
     access: str | None = Field(default=None, pattern="^(members|everyone)$")
     mfa: str | None = Field(default=None, pattern="^(inherit|required|off)$")
@@ -860,6 +869,7 @@ class ProjectViewOut(BaseModel):
     name: str
     redirect_uris: list[str]
     post_logout_redirect_uris: list[str] = Field(default_factory=list)
+    mail_links: dict[str, str] = Field(default_factory=dict)
     scopes: list[str] = Field(default_factory=list)
     public: bool
     enabled: bool
