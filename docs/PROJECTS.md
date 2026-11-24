@@ -36,7 +36,7 @@ QAuth keeps **separate pools of people**. Nothing is shared between pools unless
 | Pool | Who is in it | Apps |
 |---|---|---|
 | **QAuth itself** | QAuth's own administrators | none: it is not an app |
-| **A group** | everyone who signs in to any of the group's apps | several apps: one sign-in, the same people |
+| **A group** (Admin → Groups) | everyone who signs in to any of the group's apps | several apps: one sign-in, the same people |
 | **Standalone** | the people of one app | exactly one app (the default for a new app) |
 
 - The same email in two pools is two separate accounts. A person of one pool cannot sign in to, be added to, be found by, or hold a token for an app of another pool.
@@ -47,7 +47,10 @@ QAuth keeps **separate pools of people**. Nothing is shared between pools unless
 - **Deleting an app** that has its own pool erases that pool and its people. Deleting an app of a group leaves the group and its people.
 - **Each pool signs with its own keys.** A pool's tokens are signed by that pool's key and carry `rlm` (the pool); QAuth refuses a token whose key and pool disagree. An app uses *its pool's* addresses, shown on its Connection tab: issuer `…/auth/oidc/realms/{realm_id}`, discovery `…/auth/oidc/realms/{realm_id}/.well-known/openid-configuration`, key set `…/auth/jwks/{realm_id}` (QAuth's own pool keeps `…/auth/oidc` and `…/auth/jwks`). An app that verifies tokens with another pool's key set rejects them. `qauth rotate-keys` rotates every pool's key together.
 - **The audit log is per pool.** Every row names the pool it is about. QAuth's administrators read only QAuth's own rows (the audit page, exports, reports and log delivery), including the break-glass actions they took for an app; an app's activity page shows its pool's rows and those break-glass actions.
-- Not shared per pool yet: single sign-on providers (QAuth's own pool only). See `plan.md`.
+- **Limits to know about:**
+  - Single sign-on providers sign in QAuth's own people only. An app's sign-in page lists none, and an SSO login cannot open an app.
+  - Open sign-up creates accounts in QAuth's own pool only. The people of an app join by invitation.
+  - A browser holds one session on QAuth's sign-in page, so signing in to another pool replaces the current login there (apps keep their own sessions).
 
 ## Membership: projects are independent
 
