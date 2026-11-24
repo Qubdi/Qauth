@@ -262,8 +262,11 @@ class AuditLog(Base):
     user_agent: Mapped[str] = mapped_column(String(400), default="")
     request_id: Mapped[str] = mapped_column(String(64), default="")
     details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    # the pool the event is about: QAuth's administrators read only rows of QAuth's own pool
+    realm_id: Mapped[uuid.UUID] = mapped_column(Uuid, default=INSTANCE_REALM_ID)
 
     __table_args__ = (
+        Index("ix_qauth_audit_realm", "realm_id", "id"),
         Index("ix_qauth_audit_event_time", "event", "occurred_at"),
         Index("ix_qauth_audit_actor", "actor_id", "id"),
         Index("ix_qauth_audit_target", "target_id", "id"),
@@ -274,16 +277,17 @@ class SigningKey(Base):
     __tablename__ = "qauth_signing_keys"
 
     kid: Mapped[str] = mapped_column(String(32), primary_key=True)
+    realm_id: Mapped[uuid.UUID] = mapped_column(Uuid, default=INSTANCE_REALM_ID)  # whose tokens it signs
     private_enc: Mapped[str] = mapped_column(String(1024))
     active: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
     retired_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
 
     __table_args__ = (
-        # at most one signing key is active at a time
+        # at most one signing key is active per pool at a time
         Index(
             "uq_qauth_signing_keys_active",
-            "active",
+            "realm_id",
             unique=True,
             postgresql_where=text("active"),
             sqlite_where=text("active"),

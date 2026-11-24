@@ -10,6 +10,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
+from .audit import realm_of as _realm_of
 from .config import RequestContext
 from .errors import AuthError, Conflict, InvalidCredentials, NotFound, WeakPassword
 from .impersonation import forbid_impersonated
@@ -112,7 +113,7 @@ class Credentials:
             session,
             event,
             outcome="failure",
-            actor=Actor("user", str(user.id), user.email),
+            actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)),
             ctx=ctx,
             target_type="user",
             target_id=str(user.id),
@@ -158,7 +159,7 @@ class Credentials:
                 session,
                 Events.PASSWORD_CHANGED,
                 outcome="failure",
-                actor=Actor("user", str(user.id), user.email),
+                actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)),
                 ctx=ctx,
                 details={"reason": "locked" if locked else "bad_current_password"},
             )
@@ -173,21 +174,21 @@ class Credentials:
             "password_changed",
             keep=principal.session_id,
             ctx=ctx,
-            actor=Actor("user", str(user.id), user.email),
+            actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)),
             commit=False,
         )
         tokens = await q.api_tokens.revoke_all_for_user(
             session,
             user.id,
             reason="password_changed",
-            actor=Actor("user", str(user.id), user.email),
+            actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)),
             ctx=ctx,
             commit=False,
         )
         q.audit.write(
             session,
             Events.PASSWORD_CHANGED,
-            actor=Actor("user", str(user.id), user.email),
+            actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)),
             ctx=ctx,
             target_type="user",
             target_id=str(user.id),

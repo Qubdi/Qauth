@@ -35,7 +35,7 @@ There are no roles, e-mail or permissions in the token, because they change whil
 
 ### The key set
 
-`GET <qauth>/auth/jwks` (public, no authentication) returns a JWKS:
+`GET <qauth>/auth/jwks` (public, no authentication) returns the JWKS of QAuth's own pool. **An app whose people live in their own pool or group uses that pool's key set: `GET <qauth>/auth/jwks/{realm_id}`** (the address is on the app's Connection tab). Tokens of a pool are signed only by that pool's keys and carry `rlm` (the pool id), so another pool's tokens do not verify. The JWKS looks like this:
 
 ```json
 {"keys": [{"kty": "OKP", "crv": "Ed25519", "alg": "EdDSA", "use": "sig", "kid": "9f3a…", "x": "<base64url of the 32-byte public key>"}]}

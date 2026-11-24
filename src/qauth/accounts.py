@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import events
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
+from .audit import realm_of as _realm_of
 from .config import RequestContext
 from .errors import AuthError, Conflict, Forbidden, NotFound
 from .models import (
@@ -60,7 +61,7 @@ class InvitationInvalid(AuthError):
 
 
 def _user_actor(user: User) -> Actor:
-    return Actor("user", str(user.id), user.email)
+    return Actor("user", str(user.id), user.email, realm_id=_realm_of(user))
 
 
 class Accounts:
@@ -246,11 +247,15 @@ class Accounts:
         elif email_verified is False:
             reason = "email_unverified"  # an IdP sign-up needs an email the IdP vouches for
         if reason is not None:
+            rejected_in = (
+                await self.q.realms.of_client(session, inv.project) if inv and inv.project else None
+            )
             self.q.audit.write(
                 session,
                 Events.INVITATION_REJECTED,
                 outcome="failure",
                 ctx=ctx,
+                realm_id=rejected_in,
                 target_type="invitation",
                 target_id=str(inv.id) if inv else "",
                 details={"reason": reason},

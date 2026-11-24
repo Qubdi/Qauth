@@ -29,10 +29,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .assurance import acr_for, amr_for
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
+from .audit import realm_of as _realm_of
 from .authz import Scope
 from .config import RequestContext
 from .errors import AuthError, Conflict, InvalidToken, NotFound
 from .models import (
+    INSTANCE_REALM_ID,
     AuthSession,
     InstanceSetting,
     Invitation,
@@ -269,6 +271,12 @@ class OidcProvider:
 
     # ---- discovery ----
 
+    @staticmethod
+    def issuer_for(base: str, realm_id: uuid.UUID) -> str:
+        """The issuer of one pool's tokens: each pool is its own issuer with its own key set, so an
+        app configures its pool's address and a token of another pool cannot pass as its own."""
+        return base if realm_id == INSTANCE_REALM_ID else f"{base}/realms/{realm_id}"
+
     def discovery(self, issuer: str, endpoints: dict[str, str]) -> dict[str, Any]:
         self._require_enabled()
         return {
@@ -368,7 +376,7 @@ class OidcProvider:
             return AuthorizeResult("upgrade")
         if problem:
             return back("access_denied", problem)
-        ring = await self.q.keys.ring(session)
+        ring = await self.q.keys.ring(session, user.realm_id)
         code = self.q.keys.issue(
             ring,
             sub=str(user.id),
@@ -424,6 +432,7 @@ class OidcProvider:
                 Events.OIDC_FAILED,
                 outcome="failure",
                 ctx=ctx,
+                realm_id=await self.q.realms.of_client(session, client_id) or INSTANCE_REALM_ID,
                 target_type="oidc_client",
                 target_id=client_id[:64],
                 details={
@@ -485,6 +494,7 @@ class OidcProvider:
 
         now = int(q.clock().timestamp())
         scope: list[str] = claims["sc"]
+        issuer = self.issuer_for(issuer, user.realm_id)
         id_claims: dict[str, Any] = {
             "iss": issuer,
             "sub": str(user.id),
@@ -506,7 +516,7 @@ class OidcProvider:
             id_claims["name"] = user.display_name
         if "roles" in scope:
             id_claims["roles"] = await self._roles_in(session, user.id, client.client_id)
-        ring = await q.keys.ring(session)
+        ring = await q.keys.ring(session, user.realm_id)  # the key of this person's pool
         id_token = self._sign(ring, id_claims)
         access_token = q.keys.issue(
             ring,
@@ -530,7 +540,7 @@ class OidcProvider:
         q.audit.write(
             session,
             Events.OIDC_TOKEN,
-            actor=Actor("user", str(user.id), user.email),
+            actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)),
             ctx=ctx,
             target_type="oidc_client",
             target_id=client.client_id,
@@ -639,13 +649,16 @@ class OidcProvider:
             ).all()
             if not rows:
                 return
-            ring = await self.q.keys.ring(session)
             now = int(self.q.clock().timestamp())
+            rings = {
+                realm_id: await self.q.keys.ring(session, realm_id)
+                for realm_id in {client.realm_id for _, client in rows}
+            }  # each app's logout token is signed by its own pool's key
             tokens = [
                 self._sign(
-                    ring,
+                    rings[client.realm_id],
                     {
-                        "iss": self.q.oidc_issuer,
+                        "iss": self.issuer_for(self.q.oidc_issuer, client.realm_id),
                         "aud": client.client_id,
                         "iat": now,
                         "jti": uuid.uuid4().hex,
@@ -668,6 +681,7 @@ class OidcProvider:
                     session,
                     Events.OIDC_LOGOUT_SENT,
                     outcome="success" if ok else "failure",
+                    realm_id=client.realm_id,
                     target_type="oidc_client",
                     target_id=client.client_id,
                     details={"reason": reason},

@@ -85,7 +85,7 @@ class Impersonation:
         )
         session.add(sess)
         await session.flush()
-        ring = await q.keys.ring(session)
+        ring = await q.keys.ring(session, target.realm_id)
         token = q.keys.issue(
             ring,
             sub=str(target.id),

@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .crypto import SecretBox
 from .errors import AuthError, InvalidToken
-from .models import SigningKey
+from .models import INSTANCE_REALM_ID, SigningKey
 
 REFRESH_INTERVAL = 60.0  # seconds before a process re-reads the key table
 UNKNOWN_KID_RELOAD = 5.0  # an unknown key id forces a re-read at most this often
@@ -38,8 +38,11 @@ IAT_LEEWAY = 30  # seconds a token may be dated in the future (TOKEN-CONTRACT.md
 
 @dataclass
 class KeyRing:
+    """The signing keys of one pool of people (QAuth's own, or an app's or group's)."""
+
     keys: dict[str, Ed25519PrivateKey] = field(default_factory=dict)
     active: str = ""
+    realm_id: uuid.UUID = INSTANCE_REALM_ID
 
 
 def _b64(data: bytes) -> str:
@@ -47,25 +50,35 @@ def _b64(data: bytes) -> str:
 
 
 class KeyStore:
+    """Each pool of people signs with its own keys and publishes its own key set, so a token of one
+    pool does not verify with another pool's keys. The issuer name is shared; a token of a pool
+    also carries `rlm` (the pool), which must match the pool of the key that signed it."""
+
     def __init__(self, box: SecretBox, issuer: str, clock: Callable[[], datetime]) -> None:
         self._box = box
         self._issuer = issuer
         self._clock = clock
-        self._ring: KeyRing | None = None
+        self._rings: dict[uuid.UUID, KeyRing] = {}
+        self._kid_realm: dict[str, uuid.UUID] = {}
         self._loaded_at = 0.0
         self._forced_at = -UNKNOWN_KID_RELOAD - 1.0
 
     # ---- persistence ----
 
-    async def ring(self, session: AsyncSession) -> KeyRing:
-        """The key ring, created on first use and re-read every minute (so a rotation made by
-        another process is picked up)."""
-        if self._ring is None or time.monotonic() - self._loaded_at > REFRESH_INTERVAL:
-            await self.reload(session)
-        assert self._ring is not None
-        return self._ring
+    async def ring(
+        self, session: AsyncSession, realm_id: uuid.UUID = INSTANCE_REALM_ID
+    ) -> KeyRing:
+        """The key ring of one pool, created on first use and re-read every minute (so a rotation
+        made by another process is picked up)."""
+        if time.monotonic() - self._loaded_at > REFRESH_INTERVAL or realm_id not in self._rings:
+            await self.reload(session, ensure=realm_id)
+        return self._rings[realm_id]
 
-    async def reload(self, session: AsyncSession) -> KeyRing:
+    async def reload(
+        self, session: AsyncSession, ensure: uuid.UUID = INSTANCE_REALM_ID
+    ) -> KeyRing:
+        """Read every pool's keys. `ensure` is a pool that must have a key afterwards (one is made
+        if it has none). Returns that pool's ring."""
         rows = (
             (
                 await session.execute(
@@ -77,52 +90,72 @@ class KeyStore:
             .scalars()
             .all()
         )
-        if not rows:
+        if not any(r.realm_id == ensure for r in rows):
             try:
-                await self._create(session)
+                await self._create(session, ensure)
                 await session.commit()
             except IntegrityError:  # another process made the first key at the same moment
                 await session.rollback()
-            return await self.reload(session)
-        ring = KeyRing()
+            return await self.reload(session, ensure)
+        rings: dict[uuid.UUID, KeyRing] = {}
         for row in rows:
+            ring = rings.setdefault(row.realm_id, KeyRing(realm_id=row.realm_id))
             key = load_pem_private_key(self._box.decrypt(row.private_enc).encode(), password=None)
             if not isinstance(key, Ed25519PrivateKey):
                 raise AuthError("bad_signing_key", status=500)
             ring.keys[row.kid] = key
-        # newest active key signs (two processes creating the first key at once is harmless)
-        ring.active = next((r.kid for r in rows if r.active), rows[0].kid)
-        self._ring, self._loaded_at = ring, time.monotonic()
-        return ring
+            # newest active key signs (two processes creating the first key at once is harmless)
+            if row.active and not ring.active:
+                ring.active = row.kid
+        for realm_id, ring in rings.items():
+            if not ring.active:
+                ring.active = next(r.kid for r in rows if r.realm_id == realm_id)
+        self._rings = rings
+        self._kid_realm = {kid: r for r, ring in rings.items() for kid in ring.keys}
+        self._loaded_at = time.monotonic()
+        return rings[ensure]
 
-    async def _create(self, session: AsyncSession) -> str:
+    async def _create(self, session: AsyncSession, realm_id: uuid.UUID = INSTANCE_REALM_ID) -> str:
         key = Ed25519PrivateKey.generate()
         pem = key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()).decode()
         kid = uuid.uuid4().hex[:16]
-        await session.execute(update(SigningKey).values(active=False))
+        await session.execute(
+            update(SigningKey).where(SigningKey.realm_id == realm_id).values(active=False)
+        )
         session.add(
             SigningKey(
-                kid=kid, private_enc=self._box.encrypt(pem), active=True, created_at=self._clock()
+                kid=kid,
+                realm_id=realm_id,
+                private_enc=self._box.encrypt(pem),
+                active=True,
+                created_at=self._clock(),
             )
         )
         await session.flush()
         return kid
 
-    async def rotate(self, session: AsyncSession) -> str:
-        """New active key. The old keys keep verifying until they are retired."""
+    async def realms_with_keys(self, session: AsyncSession) -> list[uuid.UUID]:
+        await self.ring(session)
+        return list(self._rings)
+
+    async def rotate(
+        self, session: AsyncSession, realm_id: uuid.UUID = INSTANCE_REALM_ID
+    ) -> str:
+        """New active key for a pool. The old keys keep verifying until they are retired."""
         try:
-            kid = await self._create(session)
+            kid = await self._create(session, realm_id)
             await session.commit()
         except IntegrityError:  # a concurrent rotation holds the one active slot: try once more
             await session.rollback()
-            kid = await self._create(session)
+            kid = await self._create(session, realm_id)
             await session.commit()
-        await self.reload(session)
+        await self.reload(session, ensure=realm_id)
         return kid
 
     async def retire(self, session: AsyncSession, kid: str) -> None:
-        ring = await self.ring(session)
-        if kid == ring.active:
+        await self.ring(session)
+        realm_id = self._kid_realm.get(kid)
+        if realm_id is not None and kid == self._rings[realm_id].active:
             raise AuthError("cannot_retire_active_key", status=409)
         await session.execute(
             update(SigningKey).where(SigningKey.kid == kid).values(retired_at=self._clock())
@@ -147,6 +180,7 @@ class KeyStore:
             "iss": self._issuer,
             "sub": sub,
             "typ": typ,
+            **({"rlm": str(ring.realm_id)} if ring.realm_id != INSTANCE_REALM_ID else {}),
             "iat": now,
             "exp": now + ttl,
             "jti": uuid.uuid4().hex,
@@ -165,14 +199,20 @@ class KeyStore:
         if header.get("alg") != "EdDSA":
             raise InvalidToken()
         kid = header.get("kid", "")
-        ring = await self.ring(session)
-        if kid not in ring.keys and time.monotonic() - self._forced_at > UNKNOWN_KID_RELOAD:
+        await self.ring(session)
+        if kid not in self._kid_realm and time.monotonic() - self._forced_at > UNKNOWN_KID_RELOAD:
             self._forced_at = time.monotonic()  # one forced read per interval, whatever is sent
-            ring = await self.reload(session)  # may have been rotated by another process
-        key = ring.keys.get(kid)
-        if key is None:
+            await self.reload(session)  # may have been rotated by another process
+        realm_id = self._kid_realm.get(kid)
+        key = self._rings[realm_id].keys.get(kid) if realm_id is not None else None
+        if realm_id is None or key is None:
             raise InvalidToken()
-        return self._decode(token, key.public_key(), typ)
+        claims = self._decode(token, key.public_key(), typ)
+        # a key signs only for its own pool: the pool in the token must be the key's pool
+        claimed = claims.get("rlm")
+        if claimed != (None if realm_id == INSTANCE_REALM_ID else str(realm_id)):
+            raise InvalidToken()
+        return claims
 
     def _decode(self, token: str, public: Ed25519PublicKey, typ: str) -> dict[str, Any]:
         try:
@@ -201,9 +241,11 @@ class KeyStore:
             raise InvalidToken("token_expired")
         return claims
 
-    async def jwks(self, session: AsyncSession) -> dict[str, Any]:
-        """Public keys in JWKS form, for products that verify tokens themselves."""
-        ring = await self.ring(session)
+    async def jwks(
+        self, session: AsyncSession, realm_id: uuid.UUID = INSTANCE_REALM_ID
+    ) -> dict[str, Any]:
+        """One pool's public keys in JWKS form, for products that verify tokens themselves."""
+        ring = await self.ring(session, realm_id)
         return {
             "keys": [
                 {

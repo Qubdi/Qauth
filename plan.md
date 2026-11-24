@@ -51,16 +51,24 @@ Status key: `[ ]` todo, `[~]` in progress, `[x]` done. Update this file with eve
 - [x] Card on the app page (a group's apps share it); hints follow `password_rules` from `/auth/config?client_id=` and `/auth/me`
 - [x] Tests (`tests/test_project_passwords.py`, 10), docs, changelog
 
+## Step 4 - audit log and signing keys per pool  `[x]` (browser check by the owner pending)
+
+- [x] `AuditLog.realm_id` (migration 0006); `Actor.realm_id` and `write(realm_id=)`; failures and system events name their pool explicitly
+- [x] QAuth's audit page, export, reports and log delivery show QAuth's own pool only; an app's activity page shows its pool plus the break-glass actions about it
+- [x] `SigningKey.realm_id` (migration 0006): one active key per pool, made on first use; tokens carry `rlm` and are refused when key and pool disagree
+- [x] Per-pool key sets (`GET /auth/jwks/{realm_id}`) and issuers (`/auth/oidc/realms/{realm_id}` with its own discovery); the Connection tab shows them; `rotate-keys`/`retire-keys` cover every pool
+- [x] Tests: `tests/test_realm_keys_audit.py` (8); docs and changelog
+- [x] Postgres + Redis run: 1271 passed, 8 skipped
+
 ## Known gaps (not in this plan unless the owner asks)
 
-- Signing keys and the issuer are shared by all realms (a token still names its app as audience and only that pool's users can get one).
-- Audit log is instance-wide; entries about pool users are visible to instance admins until audit gets a realm column.
 - Single sign-on providers are instance-wide: only the instance realm can use them.
 - Open sign-up (`signup`) creates accounts in the instance realm only.
 - A browser holds one session: signing in to another pool replaces the current one.
 
 ## Change log
 
+- Step 4: audit rows and signing keys carry a pool (migration `0006`); per-pool JWKS and OIDC issuer/discovery; `Actor.realm_id`; readers (audit page, export, reports, log delivery) limited to QAuth's pool; UI Connection tab shows the pool's issuer and key set. 717 tests pass on SQLite.
 - Step 1: `qauth_realms` table, `User.realm_id` (email unique per realm), `OidcClient.realm_id`; migration `0004_realms` (existing apps each get a standalone pool, existing people stay in QAuth's).
 - Step 1: `src/qauth/realms.py` (`RealmService`: groups, standalone pools, move only when empty, delete empty group); `create_client(realm_id=)`; deleting a standalone app erases its pool and people, deleting a group's app keeps the group.
 - Step 1: `login`, `forgot_password`, `register`, `create_user`, `get_by_email`, `list_users` take a realm; `POST /auth/login` and `/auth/forgot-password` take `client_id`; unknown app answers like a wrong password; the OIDC login redirect carries `client_id` and the UI signs in among that app's people.

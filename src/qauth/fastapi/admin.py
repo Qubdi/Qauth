@@ -809,7 +809,13 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         before_id: Annotated[int | None, Query(ge=1)] = None,
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
     ) -> sc.AuditPage:
-        rows = await fetch_audit(session, project=client_id, before_id=before_id, limit=limit)
+        rows = await fetch_audit(
+            session,
+            project=client_id,
+            realm_id=await q.realms.of_client(session, client_id),
+            before_id=before_id,
+            limit=limit,
+        )
         return sc.AuditPage(
             items=[_audit_out(r) for r in rows],
             next_before_id=rows[-1].id if len(rows) == limit else None,
@@ -1165,7 +1171,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.get("/audit")
     async def read_audit(
-        _: AuditReader,
+        principal: AuditReader,
         session: SessionDep,
         event: Annotated[Text | None, Query(max_length=64)] = None,
         outcome: Annotated[str | None, Query(pattern="^(success|failure)$")] = None,
@@ -1178,6 +1184,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     ) -> sc.AuditPage:
         rows = await fetch_audit(
             session,
+            realm_id=principal.realm_id,  # one pool's rows: QAuth's administrators see their own
             event=event,
             outcome=outcome,
             actor_id=actor_id,
@@ -1205,6 +1212,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     ) -> Response:
         rows = await fetch_audit(
             session,
+            realm_id=principal.realm_id,
             event=event,
             outcome=outcome,
             scope_type=scope_type,
@@ -1215,6 +1223,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         while len(rows) == 1000 and len(collected) < MAX_EXPORT_ROWS:
             rows = await fetch_audit(
                 session,
+                realm_id=principal.realm_id,
                 event=event,
                 outcome=outcome,
                 scope_type=scope_type,
