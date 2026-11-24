@@ -23,6 +23,7 @@ def build_stores(
     prefix: str = "qauth:",
     revocation_ttl: int = 60,
     cooldown: float = 5.0,
+    timeout: float = 2.0,
 ) -> Stores:
     """Postgres stores by default. With `redis_url`, Redis takes over the fast jobs and falls back
     to Postgres if it is unreachable. Importing redis happens only here, so it stays optional."""
@@ -44,7 +45,9 @@ def build_stores(
             "redis_url is set but the redis package is missing: pip install qubdi-qubdi-qauth[redis]"
         ) from exc
 
-    client = Redis.from_url(redis_url)
+    # without timeouts a Redis that accepts connections but never answers would hang every
+    # sign-in instead of failing over to Postgres
+    client = Redis.from_url(redis_url, socket_timeout=timeout, socket_connect_timeout=timeout)
 
     async def ping() -> bool:
         try:

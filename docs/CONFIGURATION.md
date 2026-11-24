@@ -82,6 +82,8 @@ Email is off until an admin saves SMTP settings (`PUT /auth/admin/email`) and a 
 | `verify_token_hours` | `24` | Life of verification and email-change links |
 | `reset_token_minutes` | `60` | Life of password reset links |
 | `outbox_max_attempts` | `6` | Delivery attempts (with backoff) before a message is marked failed |
+| `outbox_send_timeout` | `600` s | A message being sent is marked "sending" and its row is released; if the sender dies, it is queued again after this long |
+| `sink_commit_lag_seconds` | `10` | Audit sinks send only events older than this, so an event written by a slow transaction is not skipped by the cursor. Raise it if your transactions can stay open longer; `0` sends at once |
 
 Send queued mail with `qauth send-outbox` every minute or so.
 
@@ -146,6 +148,7 @@ Webhook URL and secret are saved by an admin (`PUT /auth/admin/audit-webhook`); 
 | `redis_prefix` | `"qauth:"` | Key prefix |
 | `revocation_cache_ttl` | `60` s | Cap on how long an "active" cache entry lives |
 | `redis_cooldown` | `5.0` s | After a Redis failure, skip Redis for this long and use Postgres |
+| `redis_timeout` | `2.0` s | Connect timeout and per-command timeout. A Redis that stops answering counts as a failure after this long |
 
 Install with `pip install "qubdi-qauth[redis]"`.
 
@@ -161,6 +164,7 @@ Install with `pip install "qubdi-qauth[redis]"`.
 | Setting | Default | Meaning |
 |---|---|---|
 | `audit_retention_days` | `365` | Used by `qauth purge-audit` (needs `--days` of at least 1 and `--yes`) and `qauth maintenance` |
+| `expired_retention_days` | `30` | `qauth maintenance` deletes dead sessions, used or expired email tokens, expired or revoked API tokens and spent invitations once they are this old |
 
 ## `AuthKit` options
 

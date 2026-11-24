@@ -17,6 +17,7 @@ import socket
 import time
 import uuid
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any, Protocol
 from urllib.parse import urlsplit
 
@@ -397,6 +398,10 @@ class AuditSinks:
                             select(SinkState).where(SinkState.name == sink.name).with_for_update()
                         )
                     ).scalar_one()
+            # ids are handed out when a row is inserted but become visible when its transaction
+            # commits, so a later id can be seen first. Read only rows old enough that every
+            # earlier writer has committed, or the cursor would step over a late one.
+            settled = self.q.clock() - timedelta(seconds=self.q.config.sink_commit_lag_seconds)
             rows = (
                 (
                     await session.execute(
@@ -409,6 +414,11 @@ class AuditSinks:
                 .scalars()
                 .all()
             )
+            # stop at the first row that is too new: nothing after it may be sent yet either
+            for cut, row in enumerate(rows):
+                if row.occurred_at > settled:
+                    rows = rows[:cut]
+                    break
             if rows:
                 try:
                     await sink.send([row_to_dict(r) for r in rows])

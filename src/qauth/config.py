@@ -55,12 +55,15 @@ _POSITIVE = (
     "verify_token_hours",
     "reset_token_minutes",
     "outbox_max_attempts",
+    "outbox_send_timeout",
     "impersonation_ttl",
     "oidc_code_ttl",
     "oidc_id_token_ttl",
     "audit_retention_days",
+    "expired_retention_days",
 )
 _NOT_NEGATIVE = (
+    "sink_commit_lag_seconds",
     "refresh_grace",
     "refresh_grace_max_replays",
     "last_seen_interval",
@@ -122,6 +125,7 @@ class QauthConfig:
     redis_prefix: str = "qauth:"
     revocation_cache_ttl: int = 60  # seconds, only used with Redis
     redis_cooldown: float = 5.0  # seconds to skip Redis after a failure
+    redis_timeout: float = 2.0  # seconds to connect to Redis, and to wait for each answer
 
     # Proxies whose X-Forwarded-For header is believed (IP addresses or CIDR ranges). With none,
     # the socket address is used, so a client cannot choose its own "address".
@@ -136,6 +140,12 @@ class QauthConfig:
     verify_token_hours: int = 24
     reset_token_minutes: int = 60
     outbox_max_attempts: int = 6
+    # Sinks deliver only events older than this, so one written by a slow transaction that commits
+    # after a later one is not skipped (the log is read by id).
+    sink_commit_lag_seconds: int = 10
+    # How long a message claimed by a sender may stay "sending" before it is queued again
+    # (a crashed worker leaves it so).
+    outbox_send_timeout: int = 600
 
     breached_password_check: bool = False  # ask Have I Been Pwned (k-anonymity); needs network
     password_history: int = 0  # refuse reusing the last N passwords (0 = only the current one)
@@ -164,6 +174,9 @@ class QauthConfig:
     oidc_id_token_ttl: int = 300
 
     audit_retention_days: int = 365
+    # how long a dead session, used or expired email token, API token or invitation is kept
+    # before housekeeping deletes it (kept briefly so support can still see what happened)
+    expired_retention_days: int = 30
     allow_private_webhooks: bool = False  # let the audit webhook reach private network addresses
     clock: Callable[[], datetime] = field(default=utcnow, repr=False)
 
@@ -192,6 +205,8 @@ class QauthConfig:
         for name in _POSITIVE:
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be at least 1")
+        if self.redis_timeout <= 0:
+            raise ValueError("redis_timeout must be greater than 0")
         for name in _NOT_NEGATIVE:
             if getattr(self, name) < 0:
                 raise ValueError(f"{name} must not be negative")

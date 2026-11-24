@@ -24,6 +24,7 @@ from cryptography.hazmat.primitives.serialization import (
     load_pem_private_key,
 )
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .crypto import SecretBox
@@ -77,8 +78,11 @@ class KeyStore:
             .all()
         )
         if not rows:
-            await self._create(session)
-            await session.commit()
+            try:
+                await self._create(session)
+                await session.commit()
+            except IntegrityError:  # another process made the first key at the same moment
+                await session.rollback()
             return await self.reload(session)
         ring = KeyRing()
         for row in rows:
@@ -106,8 +110,13 @@ class KeyStore:
 
     async def rotate(self, session: AsyncSession) -> str:
         """New active key. The old keys keep verifying until they are retired."""
-        kid = await self._create(session)
-        await session.commit()
+        try:
+            kid = await self._create(session)
+            await session.commit()
+        except IntegrityError:  # a concurrent rotation holds the one active slot: try once more
+            await session.rollback()
+            kid = await self._create(session)
+            await session.commit()
         await self.reload(session)
         return kid
 

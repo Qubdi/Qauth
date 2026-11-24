@@ -22,6 +22,11 @@ SERVER_ONLY = {
     "HOST",
     "PORT",
     "AUTO_MIGRATE",
+    "DB_POOL_SIZE",
+    "DB_MAX_OVERFLOW",
+    "DB_POOL_RECYCLE",
+    "DB_POOL_TIMEOUT",
+    "DB_CONNECT_TIMEOUT",
     "BACKGROUND",
     "COOKIE_SECURE",
     "REFRESH_IN_BODY",
@@ -91,7 +96,12 @@ class Settings:
     database_url: str
     host: str = "0.0.0.0"
     port: int = 8080
-    auto_migrate: bool = True
+    auto_migrate: bool = False  # run `qauth migrate` at deploy; true is for a single instance
+    db_pool_size: int = 5
+    db_max_overflow: int = 10
+    db_pool_recycle: int = 1800  # seconds; connections older than this are replaced
+    db_pool_timeout: int = 30  # seconds to wait for a free connection
+    db_connect_timeout: int = 10  # seconds to open a new connection
     background: bool = True
     cookie_secure: bool = True
     refresh_in_body: bool = False
@@ -134,6 +144,11 @@ class Settings:
             ("host", str),
             ("port", int),
             ("auto_migrate", bool),
+            ("db_pool_size", int),
+            ("db_max_overflow", int),
+            ("db_pool_recycle", int),
+            ("db_pool_timeout", int),
+            ("db_connect_timeout", int),
             ("background", bool),
             ("cookie_secure", bool),
             ("refresh_in_body", bool),
@@ -152,4 +167,9 @@ class Settings:
                 f"QAUTH_LOG_LEVEL: expected one of {', '.join(sorted(LOG_LEVELS))}, got {level!r}"
             )
         extra["log_level"] = level
+        for name in ("db_pool_size", "db_pool_timeout", "db_pool_recycle", "db_connect_timeout"):
+            if int(extra.get(name, 1)) < 1:  # type: ignore[call-overload]
+                raise SettingsError(f"QAUTH_{name.upper()}: must be at least 1")
+        if int(extra.get("db_max_overflow", 0)) < 0:  # type: ignore[call-overload]
+            raise SettingsError("QAUTH_DB_MAX_OVERFLOW: must not be negative")
         return cls(config=config, database_url=database_url, **extra)  # type: ignore[arg-type]
