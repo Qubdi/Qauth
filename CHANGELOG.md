@@ -5,6 +5,9 @@ All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) an
 
 ## [Unreleased]
 
+### A guide for building your own sign-in screens
+- `docs/OWN-SCREENS.md` explains how an app uses `/auth/login`, `/auth/register`, the email flows, two-step and tokens from its own interface, what only the redirect way can do (passkeys, single sign-on), and how the allowed origins, mail links and refresh-in-body settings fit in. `examples/own-screens/qauth-screens.ts` is a typed, dependency-free wrapper of those calls; it is type-checked and was run against a real server.
+
 ### Allowed origins per app (CORS)
 - Nothing answered CORS before. Now an app lists the websites whose pages may call the API from a browser (`PUT /auth/admin/projects/{client_id}/origins`; `allowed_origins` in the view; a "Websites that may call the API" card on its Sign-in settings). Exact origins only (https, or http for localhost), no wildcard, no credentials: a page keeps its tokens itself (`refresh_in_body`). Others get no CORS headers. New migration `0014_app_allowed_origins`, new `qauth.fastapi.cors.OriginsMiddleware` (the server installs it). See `docs/PROJECTS.md`.
 
