@@ -27,7 +27,7 @@ from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError, Conflict, Forbidden, NotFound
 from .invalidation import ROLES
-from .models import CustomRole, ProjectMember, RoleAssignment, User
+from .models import INSTANCE_REALM_ID, CustomRole, ProjectMember, RoleAssignment, User
 from .principal import Principal
 from .tenancy.rbac import RegistryError, matches
 
@@ -100,7 +100,14 @@ class Rbac:
     async def _check_may_hold(
         self, session: AsyncSession, granter: Principal | None, permissions: Iterable[str]
     ) -> None:
-        if granter is None or granter.is_admin:
+        if granter is None:
+            return
+        permissions = list(permissions)
+        if granter.kind == "token":  # a narrow API token holds only its scopes, whatever its owner may do
+            scopes = granter.scopes or frozenset()
+            if not all(matches(scopes, p) for p in permissions):
+                raise Forbidden("cannot_grant_more_than_you_hold")
+        if granter.is_admin:
             return
         held = await self.effective_patterns(session, granter)
         if not all(matches(held, p) for p in permissions):
@@ -174,7 +181,7 @@ class Rbac:
                 perms = q.registry.validate_permissions(permissions)
             except RegistryError as exc:
                 raise AuthError("invalid_permission", status=422, scope=str(exc)[:100]) from exc
-            await self._check_may_hold(session, granter, set(perms) - set(row.permissions))
+            await self._check_may_hold(session, granter, set(perms) ^ set(row.permissions))  # adding and stripping both
             row.permissions = perms
         if description is not None:
             row.description = description.strip()[:300]
@@ -465,6 +472,8 @@ class Rbac:
         user = await session.get(User, user_id, with_for_update=True)
         if user is None:
             raise NotFound("user_not_found")
+        if user.realm_id != INSTANCE_REALM_ID:
+            raise NotFound("user_not_found")  # instance roles are for the instance's own people
         if granter is not None and not await self._may_grant(
             session, granter, role, scope, parents
         ):

@@ -262,7 +262,11 @@ class Accounts:
                     select(Invitation.project).where(Invitation.token_hash == hash_token(token))
                 )
             ).scalar_one_or_none()
-            pool = (await self.q.realms.of_client(session, project) if project else None) or INSTANCE_REALM_ID
+            pool = INSTANCE_REALM_ID
+            if project:
+                pool = await self.q.realms.of_client(session, project)
+                if pool is None:  # never fall back to the instance's own pool
+                    raise InvitationInvalid()
             if not await self.q.sso.password_login_enabled(session, pool):
                 raise Forbidden("password_login_disabled")  # a pool that requires single sign-on
             rules = await self.q.realms.password_rules_of_client(session, project)
@@ -309,7 +313,11 @@ class Accounts:
 
         realm_id = INSTANCE_REALM_ID
         if inv.project:  # an invitation to an app puts the person in that app's pool
-            realm_id = await self.q.realms.of_client(session, inv.project) or INSTANCE_REALM_ID
+            found = await self.q.realms.of_client(session, inv.project)
+            if found is None:
+                await session.commit()
+                raise InvitationInvalid()
+            realm_id = found
         user = self._new_user(
             email,
             password,
@@ -553,7 +561,12 @@ class Accounts:
             await session.execute(
                 select(func.count())
                 .select_from(User)
-                .where(User.is_admin.is_(True), User.status == "active", User.id != user.id)
+                .where(
+                    User.is_admin.is_(True),
+                    User.status == "active",
+                    User.id != user.id,
+                    User.realm_id == INSTANCE_REALM_ID,  # a pool's administrator is not one of ours
+                )
             )
         ).scalar_one()
         if others == 0:
@@ -576,6 +589,8 @@ class Accounts:
         user = await session.get(User, user_id, with_for_update=True)
         if user is None:
             raise NotFound("user_not_found")
+        if user.realm_id != INSTANCE_REALM_ID:
+            raise NotFound("user_not_found")  # instance administration is for the instance's people
         if user.is_admin != is_admin:
             if not is_admin:
                 await self._require_another_admin(session, user)
@@ -785,7 +800,10 @@ class Invitations:
             raise AuthError("too_many_rows", status=422)
         realm_id = INSTANCE_REALM_ID
         if project:
-            realm_id = await self.q.realms.of_client(session, project) or INSTANCE_REALM_ID
+            found = await self.q.realms.of_client(session, project)
+            if found is None:
+                raise NotFound("not_found")
+            realm_id = found
         out: list[BulkInviteResult] = []
         seen: set[str] = set()
         for raw in addresses:

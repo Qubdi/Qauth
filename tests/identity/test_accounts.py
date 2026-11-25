@@ -59,7 +59,7 @@ async def test_bootstrap_works_only_once(q, session_factory: Factory) -> None:  
 async def test_bootstrap_needs_the_setup_token_when_configured(  # type: ignore[no-untyped-def]
     make_qauth, session_factory: Factory
 ) -> None:
-    q = make_qauth(setup_token="s3cret-setup-token")
+    q = make_qauth(setup_token="s3cret-setup-token-0123456789abcdef")
     async with session_factory() as s:
         for bad in (None, "", "wrong"):
             with pytest.raises(Forbidden) as err:
@@ -67,7 +67,7 @@ async def test_bootstrap_needs_the_setup_token_when_configured(  # type: ignore[
             assert err.value.code == "setup_token_invalid"
         assert await count(s, User) == 0
         assert (await audit_events(s)).count("user.bootstrap") == 3  # failures are recorded
-        await bootstrap(q, s, setup_token="s3cret-setup-token")
+        await bootstrap(q, s, setup_token="s3cret-setup-token-0123456789abcdef")
         assert await count(s, User) == 1
 
 
@@ -85,13 +85,13 @@ async def test_bootstrap_is_refused_without_a_setup_token_unless_allowed(  # typ
 async def test_setup_token_guesses_are_limited_per_address(  # type: ignore[no-untyped-def]
     make_qauth, session_factory: Factory
 ) -> None:
-    q = make_qauth(setup_token="s3cret-setup-token", login_attempts=3)
+    q = make_qauth(setup_token="s3cret-setup-token-0123456789abcdef", login_attempts=3)
     async with session_factory() as s:
         for _ in range(3):
             with pytest.raises(Forbidden):
                 await bootstrap(q, s, setup_token="wrong")
         with pytest.raises(AuthError) as err:  # the right token is not even compared now
-            await bootstrap(q, s, setup_token="s3cret-setup-token")
+            await bootstrap(q, s, setup_token="s3cret-setup-token-0123456789abcdef")
         assert err.value.code == "rate_limited" and err.value.status == 429
         assert await count(s, User) == 0
 

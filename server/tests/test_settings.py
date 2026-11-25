@@ -49,7 +49,7 @@ def test_every_config_field_is_settable_with_the_right_type() -> None:
         QAUTH_REDIS_COOLDOWN="2.5",
         QAUTH_PASSWORD_MAX_AGE_DAYS="90",
         QAUTH_REDIS_URL="redis://redis:6379/0",
-        QAUTH_SETUP_TOKEN="a-long-setup-token",
+        QAUTH_SETUP_TOKEN="a-long-setup-token-0123456789abcdef0123",
     )
     c = s.config
     assert (
@@ -60,7 +60,7 @@ def test_every_config_field_is_settable_with_the_right_type() -> None:
     assert c.trusted_proxies == ("10.0.0.0/8", "192.168.0.0/16")
     assert c.mfa_required_roles == frozenset({"owner", "admin", "billing"})
     assert c.max_sessions == 3 and c.redis_cooldown == 2.5 and c.password_max_age_days == 90
-    assert c.redis_url == "redis://redis:6379/0" and c.setup_token == "a-long-setup-token"
+    assert c.redis_url == "redis://redis:6379/0" and c.setup_token == "a-long-setup-token-0123456789abcdef0123"
 
 
 def test_optional_values_can_be_cleared() -> None:
@@ -110,6 +110,7 @@ def test_secrets_can_come_from_files(tmp_path) -> None:  # type: ignore[no-untyp
         ({**BASE, "QAUTH_SECRET_KEY": "short"}, "at least 32"),
         ({**BASE, "QAUTH_ACCESS_TTL": "ten minutes"}, "QAUTH_ACCESS_TTL: expected a number"),
         ({**BASE, "QAUTH_COOKIE_SECURE": "maybe"}, "QAUTH_COOKIE_SECURE: expected true or false"),
+        ({**BASE, "QAUTH_COOKIE_SECURE": "false", "QAUTH_PUBLIC_URL": "https://a.example.com"}, "drops the __Host-"),
         ({**BASE, "QAUTH_SIGNUP_MODE": "anyone"}, "signup_mode"),
         ({**BASE, "QAUTH_SECRT_KEY": "typo"}, "QAUTH_SECRT_KEY: unknown setting"),
         ({**BASE, "QAUTH_CLOCK": "x"}, "unknown setting"),

@@ -148,7 +148,7 @@ function setupView(box, body) {
     await loadConfig();
     return navigate("/login?notice=registered", { replace: true });
   }) },
-    state.config.setup_token_required ? field("token", "Setup token", { autocomplete: "off", required: true }, "The value of QAUTH_SETUP_TOKEN in the server's settings.") : null,
+    state.config.setup_token_required ? field("token", "Setup token", { autocomplete: "off", required: true }, "The setup token from the server settings.") : null,
     field("email", "Email", { type: "email", autocomplete: "username", required: true }),
     field("name", "Your name", { autocomplete: "name" }),
     field("password", "Password", { type: "password", autocomplete: "new-password", required: true }, policy.hint()),

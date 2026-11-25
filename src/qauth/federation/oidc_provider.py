@@ -65,6 +65,7 @@ SCOPES = ("openid", "profile", "email", "offline_access")
 RETIRED_SCOPES = ("roles",)  # an app keeps its own roles; asking for the scope is ignored
 BACKCHANNEL_EVENT = "http://schemas.openid.net/event/backchannel-logout"
 _VERIFIER = re.compile(r"[A-Za-z0-9\-._~]{43,128}")
+ID_HINT_MAX_AGE = 86400  # an ID token is a good id_token_hint for a day
 
 
 class OidcError(AuthError):
@@ -182,6 +183,7 @@ class OidcProvider:
             target_type="oidc_client",
             target_id=client.client_id,
             details={"name": client.name, "action": "created", "public": public},
+            realm_id=client.realm_id,
         )
         await session.commit()
         return client, secret
@@ -216,6 +218,7 @@ class OidcProvider:
         if client is None:
             raise NotFound("client_not_found")
         secret = None
+        before = {"redirect_uris": list(client.redirect_uris or []), "scopes": list(client.scopes or [])}
         if redirect_uris is not None:
             if (
                 not redirect_uris
@@ -256,7 +259,11 @@ class OidcProvider:
                 "enabled": client.enabled,
                 "rotated": rotate_secret,
                 "lifecycle": client.lifecycle_uri is not None,
+                "redirect_uris": list(client.redirect_uris or []),
+                "scopes": list(client.scopes or []),
+                "previous": before,
             },
+            realm_id=client.realm_id,
         )
         await session.commit()
         await self.q.invalidation.announce(ORIGINS)  # an app turned on or off changes who may call
@@ -423,6 +430,8 @@ class OidcProvider:
             return AuthorizeResult("enroll")
         if problem == "aal2_required" and params.get("prompt") != "none":
             return AuthorizeResult("upgrade")
+        if problem in ("two_step_required", "aal2_required"):
+            return back("interaction_required", problem)  # prompt=none: the person must act
         if problem:
             return back("access_denied", problem)
         ring = await self.q.keys.ring(session, user.realm_id)
@@ -453,6 +462,30 @@ class OidcProvider:
     # ---- token ----
 
     async def _authenticate_client(
+        self,
+        session: AsyncSession,
+        client_id: str,
+        secret: str | None,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> OidcClient:
+        q, cfg = self.q, self.q.config
+        key = f"oidc:client:{q.keyed.hash(client_id)}:{q.keyed.hash(ctx.ip_key)}"
+        if await q.stores.throttle.check(session, key, q.clock()) is not None:
+            raise OidcError("invalid_client", status=401)  # too many wrong secrets from this address
+        try:
+            return await self._check_client(session, client_id, secret)
+        except OidcError:
+            await q.stores.throttle.fail(
+                session,
+                key,
+                limit=cfg.login_attempts,
+                window=cfg.login_window,
+                lockout=cfg.lockout_seconds,
+                now=q.clock(),
+            )
+            raise
+
+    async def _check_client(
         self, session: AsyncSession, client_id: str, secret: str | None
     ) -> OidcClient:
         client = await self._client(session, client_id)
@@ -510,7 +543,7 @@ class OidcProvider:
         if grant not in ("authorization_code", "refresh_token"):
             raise OidcError("unsupported_grant_type")
         try:
-            client = await self._authenticate_client(session, client_id, secret)
+            client = await self._authenticate_client(session, client_id, secret, ctx)
         except OidcError as exc:
             raise await self._fail(session, "client_authentication", client_id, ctx, exc) from None
         if grant == "refresh_token":
@@ -536,6 +569,14 @@ class OidcProvider:
             session, f"oidc-code:{claims['jti']}", ttl=q.config.oidc_code_ttl + 60, now=q.clock()
         ):
             bad = "code_reused"  # a code is good once
+        if bad == "code_reused":
+            # a code used twice means a copy leaked: what the first use handed out is withdrawn
+            await session.execute(
+                delete(OidcRefreshToken).where(
+                    OidcRefreshToken.session_id == uuid.UUID(claims["sid"]),
+                    OidcRefreshToken.client_id == client.client_id,
+                )
+            )
         if bad is not None:
             raise await self._fail(session, bad, client_id, ctx, OidcError("invalid_grant"))
         user = await session.get(User, uuid.UUID(claims["sub"]))
@@ -694,7 +735,11 @@ class OidcProvider:
             raise await refuse("refresh_session_gone")
         if await q.projects.check_sign_in(session, client, user, sess.auth_method, sess.proofs):
             raise await refuse("refresh_not_allowed")  # the app's rules changed: sign in again
-        scope: list[str] = list(row.scope)
+        # narrowing the app's scopes (or taking offline_access away) applies to a token already issued
+        allowed_scopes = {*(client.scopes or []), "openid"}
+        scope: list[str] = [x for x in row.scope if x in allowed_scopes]
+        if "offline_access" not in allowed_scopes:
+            raise await refuse("refresh_not_allowed")
         if form.get("scope"):
             asked = form["scope"].split()
             if not set(asked) <= set(scope):
@@ -768,7 +813,7 @@ class OidcProvider:
         client_id = basic[0] if basic else form.get("client_id", "")
         secret = basic[1] if basic else form.get("client_secret")
         try:
-            client = await self._authenticate_client(session, client_id, secret)
+            client = await self._authenticate_client(session, client_id, secret, ctx)
         except OidcError as exc:
             raise await self._fail(session, "client_authentication", client_id, ctx, exc) from None
         token = form.get("token", "")
@@ -839,11 +884,16 @@ class OidcProvider:
                 ring.keys[kid].public_key(),
                 algorithms=["EdDSA"],
                 audience=client.client_id,
-                # a token that has expired still says who it was; only the signature and audience matter
+                # a token that has expired still says who it was (for a day, checked below)
                 options={"verify_exp": False, "verify_iat": False, "verify_nbf": False},
             )
         except (jwt.PyJWTError, ValueError):
             raise OidcError("invalid_request", "id_token_hint is not valid") from None
+        if "typ" in claims:  # an access or logout token of ours is not an ID token
+            raise OidcError("invalid_request", "id_token_hint is not an ID token")
+        issued = claims.get("iat")
+        if not isinstance(issued, int) or self.q.clock().timestamp() - issued > ID_HINT_MAX_AGE:
+            raise OidcError("invalid_request", "id_token_hint is too old")
         if params.get("client_id") and params["client_id"] != client.client_id:
             raise OidcError("invalid_request", "client_id does not match id_token_hint")
         target = params.get("post_logout_redirect_uri")

@@ -154,7 +154,9 @@ async def test_the_whole_flow_gives_a_verifiable_id_token_without_roles(idp) -> 
     user = await sign_in_here(idp)
     async with idp.factory() as s:
         scope = __import__("qauth").Scope
-        await idp.q.rbac.assign(s, user.id, "member", scope("workspace", "w1"))  # QAuth's own roles
+        with __import__("pytest").raises(__import__("qauth").errors.NotFound):
+            # QAuth's own roles are not handed to a pool's people (and never reach an app)
+            await idp.q.rbac.assign(s, user.id, "member", scope("workspace", "w1"))
     code = await get_code(idp, client.client_id)
     r = await token(idp, client, secret, code)
     assert r.status_code == 200 and r.headers["cache-control"] == "no-store"

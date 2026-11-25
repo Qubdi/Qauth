@@ -8,8 +8,9 @@ import re
 import uuid
 from collections.abc import Iterable
 
-from fastapi import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from fastapi import Request
 
 from ..config import RequestContext
 from ..errors import AuthError
@@ -61,6 +62,30 @@ class BodyLimit:
             return message
 
         await self.app(scope, counted, send)
+
+
+class NoStore:
+    """Pure ASGI middleware: every answer under `prefix` that does not say how it may be cached
+    gets `Cache-Control: no-store`, also one a route built itself (the router-level dependency
+    only reaches the response FastAPI makes)."""
+
+    def __init__(self, app: ASGIApp, *, prefix: str) -> None:
+        self.app, self.prefix = app, prefix.rstrip("/") + "/"
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not (scope.get("path", "") + "/").startswith(self.prefix):
+            await self.app(scope, receive, send)
+            return
+
+        async def guarded(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                if not any(k.lower() == b"cache-control" for k, _ in headers):
+                    headers.append((b"cache-control", b"no-store"))
+                    message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, guarded)
 
 
 async def read_capped(request: Request, limit: int) -> bytes:
@@ -124,14 +149,14 @@ def device_of(request: Request, claimed: str | None = None) -> str:
     """The device id of a request: the cookie, else an id the client sent (an app with its own
     screens has no cookie). Anything that is not a well-formed id is no device."""
     for value in (claimed, *(request.cookies.get(n) for n in DEVICE_COOKIES)):
-        if value and _DEVICE.match(value):
+        if value and _DEVICE.fullmatch(value):
             return value
     return ""
 
 
 def country_of(request: Request, header: str | None) -> str:
     value = (request.headers.get(header, "") if header else "").strip()
-    return value.upper() if _COUNTRY.match(value) and value.upper() not in ("XX", "ZZ", "T1") else ""
+    return value.upper() if _COUNTRY.fullmatch(value) and value.upper() not in ("XX", "ZZ", "T1") else ""
 
 
 def request_context(

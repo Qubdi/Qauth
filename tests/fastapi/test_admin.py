@@ -502,3 +502,16 @@ async def test_force_deleting_a_role_needs_step_up_and_holding_what_it_gives(web
     await step_up(web, admin)
     r = await web.delete("/auth/admin/roles/triager?force=true", headers=bearer(admin))
     assert r.status_code == 204
+
+
+async def test_a_pool_member_cannot_be_made_an_instance_admin(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    import uuid
+
+    from qauth.errors import NotFound
+
+    async with session_factory() as s:
+        user = await q.accounts.create_user(s, email="pool@example.com", password=PW)
+        user.realm_id = uuid.uuid4()
+        await s.flush()
+        with pytest.raises(NotFound):
+            await q.accounts.set_admin(s, user.id, True)

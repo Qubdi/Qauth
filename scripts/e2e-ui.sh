@@ -17,7 +17,7 @@ docker network create "$NET" >/dev/null
 docker run -d --name "$DB" --network "$NET" -e POSTGRES_USER=qauth -e POSTGRES_PASSWORD=e2e -e POSTGRES_DB=qauth postgres:19@sha256:766ddae4967301b9802b341bb596905f11dd5c558149690a7a4d80c2f61bbcf9 >/dev/null
 for _ in $(seq 1 40); do docker exec "$DB" pg_isready -U qauth -d qauth >/dev/null 2>&1 && break; sleep 1; done; sleep 2
 APP_ENV=(-e QAUTH_DATABASE_URL=postgresql+asyncpg://qauth:e2e@$DB:5432/qauth -e QAUTH_SECRET_KEY=e2e-secret-key-0123456789abcdef0123
-  -e QAUTH_SETUP_TOKEN=e2e-setup-token-123456 -e QAUTH_AUTO_MIGRATE=true -e QAUTH_COOKIE_SECURE=false -e QAUTH_PUBLIC_URL=http://localhost:8080
+  -e QAUTH_SETUP_TOKEN=e2e-setup-token-0123456789abcdef0123 -e QAUTH_AUTO_MIGRATE=true -e QAUTH_COOKIE_SECURE=false -e QAUTH_PUBLIC_URL=http://localhost:8080
   -e QAUTH_BACKGROUND=false -e QAUTH_OIDC_PROVIDER_ENABLED=true -e QAUTH_IMPERSONATION_ENABLED=true
   -e QAUTH_ALLOW_PRIVATE_IDP=true -e QAUTH_ALLOW_PRIVATE_WEBHOOKS=true)
 wait_ready() { for _ in $(seq 1 60); do docker exec "$1" python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/auth/ready',timeout=2)" >/dev/null 2>&1 && return 0; sleep 1; done; return 1; }

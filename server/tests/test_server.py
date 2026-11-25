@@ -19,7 +19,7 @@ def settings(tmp_path, **extra: str) -> Settings:  # type: ignore[no-untyped-def
         "QAUTH_BACKGROUND": "false",
         "QAUTH_AUTO_MIGRATE": "true",
         "QAUTH_UI": "false",
-        "QAUTH_SETUP_TOKEN": "setup-token-123456",
+        "QAUTH_SETUP_TOKEN": "setup-token-123456-0123456789abcdef",
         **extra,
     }
     return Settings.from_env(env)
@@ -49,7 +49,7 @@ async def test_the_first_admin_needs_the_setup_token(client) -> None:  # type: i
         "code"
     ] == "setup_token_invalid"
     assert (
-        await client.post("/auth/bootstrap", json={**body, "setup_token": "setup-token-123456"})
+        await client.post("/auth/bootstrap", json={**body, "setup_token": "setup-token-123456-0123456789abcdef"})
     ).status_code == 201
     login = await client.post("/auth/login", json=body)
     assert login.status_code == 200 and login.json()["access_token"]

@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from ..audit import realm_of as _realm_of
 from ..config import RequestContext
-from ..errors import AuthError, Conflict, NotFound
+from ..errors import AuthError, Conflict, Forbidden, NotFound
 from ..models import INSTANCE_REALM_ID, EmailToken, RecoveryCode, User, WebAuthnCredential
 from ..principal import Principal
 from ..tokens import hash_token, new_opaque_token
@@ -167,7 +167,7 @@ class Recovery:
     ) -> None:
         row = await self._consume(session, token, VERIFY)
         user = await session.get(User, row.user_id)
-        if user is None:
+        if user is None or user.status != "active":
             await session.commit()
             raise LinkInvalid()
         user.email_verified = True
@@ -425,6 +425,19 @@ class Recovery:
         user = await session.get(User, principal.user_id, with_for_update=True)
         if user is None:
             raise NotFound("user_not_found")
+        # the sign-up domain list holds for a new address too
+        cfg = (
+            await q.signup.settings(session)
+            if user.realm_id == INSTANCE_REALM_ID
+            else await q.signup.pool_settings(session, user.realm_id)
+        )
+        allowed = (
+            await q.domains.effective(session, user.realm_id, cfg["domains"])
+            if user.realm_id != INSTANCE_REALM_ID
+            else (cfg["domains"] or None)
+        )
+        if allowed is not None and new_email.rpartition("@")[2] not in allowed:
+            raise Forbidden("email_domain_not_allowed")
         await q.credentials.check_current_password(
             session, user, password, event=Events.EMAIL_CHANGED, ctx=ctx
         )
@@ -476,7 +489,7 @@ class Recovery:
         q = self.q
         row = await self._consume(session, token, CHANGE)
         user = await session.get(User, row.user_id, with_for_update=True)
-        if user is None or not row.new_email:
+        if user is None or not row.new_email or user.status != "active":
             await session.commit()
             raise LinkInvalid()
         old = user.email
