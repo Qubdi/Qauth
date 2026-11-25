@@ -77,6 +77,8 @@ class Credentials:
                         user_id=user.id, password_hash=user.password_hash, created_at=q.clock()
                     )
                 )
+        else:  # history was lowered to 0: old hashes must not linger
+            await session.execute(delete(PasswordHistory).where(PasswordHistory.user_id == user.id))
         user.password_hash = await asyncio.to_thread(q.hasher.hash, new_password)
         user.password_changed_at = q.clock()
         user.must_change_password = temporary

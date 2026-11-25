@@ -731,23 +731,20 @@ class Sessions:
         """Mark the sessions that are still active as revoked and write audit rows. No commit."""
         if not sids:
             return []
+        # the guard in the UPDATE itself means a concurrent revoke is audited by one side only
         live = (
             (
                 await session.execute(
-                    select(AuthSession.id).where(
-                        AuthSession.id.in_(sids), AuthSession.revoked_at.is_(None)
-                    )
+                    update(AuthSession)
+                    .where(AuthSession.id.in_(sids), AuthSession.revoked_at.is_(None))
+                    .values(revoked_at=self.q.clock(), revoke_reason=reason)
+                    .returning(AuthSession.id)
                 )
             )
             .scalars()
             .all()
         )
         if live:
-            await session.execute(
-                update(AuthSession)
-                .where(AuthSession.id.in_(live))
-                .values(revoked_at=self.q.clock(), revoke_reason=reason)
-            )
             for sid in live:
                 self.q.audit.write(
                     session,
