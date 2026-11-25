@@ -462,6 +462,30 @@ class OidcProvider:
     # ---- token ----
 
     async def _authenticate_client(
+        self,
+        session: AsyncSession,
+        client_id: str,
+        secret: str | None,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> OidcClient:
+        q, cfg = self.q, self.q.config
+        key = f"oidc:client:{q.keyed.hash(client_id)}:{q.keyed.hash(ctx.ip_key)}"
+        if await q.stores.throttle.check(session, key, q.clock()) is not None:
+            raise OidcError("invalid_client", status=401)  # too many wrong secrets from this address
+        try:
+            return await self._check_client(session, client_id, secret)
+        except OidcError:
+            await q.stores.throttle.fail(
+                session,
+                key,
+                limit=cfg.login_attempts,
+                window=cfg.login_window,
+                lockout=cfg.lockout_seconds,
+                now=q.clock(),
+            )
+            raise
+
+    async def _check_client(
         self, session: AsyncSession, client_id: str, secret: str | None
     ) -> OidcClient:
         client = await self._client(session, client_id)
@@ -519,7 +543,7 @@ class OidcProvider:
         if grant not in ("authorization_code", "refresh_token"):
             raise OidcError("unsupported_grant_type")
         try:
-            client = await self._authenticate_client(session, client_id, secret)
+            client = await self._authenticate_client(session, client_id, secret, ctx)
         except OidcError as exc:
             raise await self._fail(session, "client_authentication", client_id, ctx, exc) from None
         if grant == "refresh_token":
@@ -789,7 +813,7 @@ class OidcProvider:
         client_id = basic[0] if basic else form.get("client_id", "")
         secret = basic[1] if basic else form.get("client_secret")
         try:
-            client = await self._authenticate_client(session, client_id, secret)
+            client = await self._authenticate_client(session, client_id, secret, ctx)
         except OidcError as exc:
             raise await self._fail(session, "client_authentication", client_id, ctx, exc) from None
         token = form.get("token", "")
