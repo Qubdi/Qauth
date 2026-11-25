@@ -39,6 +39,7 @@ from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .audit import realm_of as _realm_of
 from .config import RequestContext
 from .errors import AuthError, Conflict, InvalidToken, NotFound
+from .invalidation import ORIGINS
 from .models import (
     INSTANCE_REALM_ID,
     AuthSession,
@@ -258,6 +259,7 @@ class OidcProvider:
             },
         )
         await session.commit()
+        await self.q.invalidation.announce(ORIGINS)  # an app turned on or off changes who may call
         return client, secret
 
     async def delete_client(
@@ -298,6 +300,7 @@ class OidcProvider:
         )
         realm_id = client.realm_id
         await session.commit()
+        await self.q.invalidation.announce(ORIGINS)
         # An app's own pool goes with it, people included (they could not be used anywhere else).
         # A group stays: its other apps and its people are still there.
         realm = await session.get(Realm, realm_id)

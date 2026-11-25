@@ -34,6 +34,7 @@ from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .authz import APP_ADMIN_ROLE, Scope
 from .config import RequestContext
 from .errors import AuthError, Forbidden
+from .invalidation import ORIGINS
 from .models import (
     INSTANCE_REALM_ID,
     InstanceSetting,
@@ -148,7 +149,11 @@ class ProjectService:
             details={"name": client.name, "allowed_origins": clean},
         )
         await session.commit()
+        await self.q.invalidation.announce(ORIGINS)  # after the commit: others read the new list
         return clean
+
+    def forget_origins(self) -> None:
+        self._origins_cache = None
 
     async def allowed_origins(self, session: AsyncSession) -> frozenset[str]:
         """Every origin some enabled app allows. Kept for a few seconds, so a browser's request does

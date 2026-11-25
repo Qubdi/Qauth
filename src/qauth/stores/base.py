@@ -10,6 +10,7 @@ a fake clock. `session` is the caller's database session; stores that do not use
 from __future__ import annotations
 
 import uuid
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
@@ -99,6 +100,17 @@ class EphemeralStore(Protocol):
     async def claim(self, session: AsyncSession, key: str, *, ttl: int, now: datetime) -> bool:
         """True the first time a key is claimed within its `ttl`, False while the claim is held.
         Used for one-time marks (MFA ticket, TOTP step) and for throttling housekeeping writes."""
+
+
+class Bus(Protocol):
+    """A broadcast channel between the copies of one instance, for "something changed, forget what
+    you remember". Messages are best effort: a copy that misses one falls back to its caches'
+    expiry times, so nothing depends on delivery."""
+
+    async def publish(self, message: str) -> None: ...
+
+    def subscribe(self) -> AsyncIterator[str]:
+        """Messages published after the call, from every copy (this one included), until closed."""
 
 
 @dataclass(frozen=True)

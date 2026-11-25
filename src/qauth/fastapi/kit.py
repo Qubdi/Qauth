@@ -110,6 +110,7 @@ class AuthKit:
         prefix: str = "/auth",
         cookie_secure: bool = True,
         refresh_in_body: bool = False,
+        get_read_session: Callable[..., Any] | None = None,
     ) -> None:
         self.q = q
         self.prefix = prefix
@@ -134,6 +135,9 @@ class AuthKit:
         if q.config.public_url:
             q.oidc_issuer = f"{q.config.public_url.rstrip('/')}{prefix}/oidc"
         self.SessionDep = Annotated[AsyncSession, Depends(get_session)]
+        # for routes that only read and can wait a few seconds for the newest rows (reports, the activity log):
+        # a read replica when the product has one, else the same session as everything else
+        self.ReadSessionDep = Annotated[AsyncSession, Depends(get_read_session or get_session)]
 
         def get_ctx(request: Request) -> RequestContext:
             return request_context(

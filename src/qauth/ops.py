@@ -110,6 +110,9 @@ class Ops:
             "status": status,
             "backend": q.stores.backend,
             "redis": "disabled" if q.stores.ping is None else ("ok" if status == "ok" else "down"),
+            # whether this copy hears the others' changes at once ("local": no Redis, one copy)
+            "replica": q.replica_status() if q.replica_status is not None else {"state": "disabled"},
+            "changes": "local" if q.stores.bus is None else ("listening" if q.invalidation.listening else "not listening"),
             "email": {
                 "enabled": await q.email.enabled(session),
                 "outbox": await q.email.stats(session),

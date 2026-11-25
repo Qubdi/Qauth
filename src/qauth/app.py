@@ -26,6 +26,7 @@ from .errors import WeakPassword
 from .events import EventBus
 from .impersonation import Impersonation
 from .introspection import Introspection
+from .invalidation import KEYS, ORIGINS, ROLES, Invalidation
 from .key_rotation import KeyRotation
 from .keys import KeyStore
 from .mfa import Mfa
@@ -100,6 +101,7 @@ class Qauth:
         self.auth_prefix = "/auth"  # the web kit sets the prefix it is mounted at
         self.oidc_issuer = (config.public_url or "").rstrip("/") + "/auth/oidc"
         self.session_factory: Any = None
+        self.replica_status: Any = None  # set by the server when it has a read replica: () -> dict
         self.oidc_http: Any = None
         self.mailer = mailer  # injected mailer (tests, custom providers); else SMTP settings
         self.clock = config.clock
@@ -123,6 +125,9 @@ class Qauth:
         self.box = SecretBox(config.secret_key, config.secret_key_previous)
         self.keyed = KeyedHasher(config.secret_key, config.secret_key_previous)
         self.keys = KeyStore(self.box, config.issuer, self.clock)
+        self.invalidation = Invalidation(self)
+        self.keys.on_change = lambda: self.invalidation.announce(KEYS)
+        self.invalidation.on(KEYS, self.keys.forget)
         self.key_rotation = KeyRotation(self)
         self.secret_rotation = SecretRotation(self)
         self.app_events = AppEvents(self)
@@ -136,6 +141,7 @@ class Qauth:
         self.mfa = Mfa(self)
         self.stepup = StepUp(self)
         self.rbac = Rbac(self)
+        self.invalidation.on(ROLES, self.rbac.forget_roles)
         self.api_tokens = ApiTokens(self)
         self.recovery = Recovery(self)
         self.sinks = AuditSinks(self)
@@ -147,6 +153,7 @@ class Qauth:
         self.passkeys = Passkeys(self)
         self.oidc = OidcProvider(self)
         self.projects = ProjectService(self)
+        self.invalidation.on(ORIGINS, self.projects.forget_origins)
         self.realms = RealmService(self)
         self.project_mfa = ProjectMfaService(self)
         self.signup = SignupService(self)

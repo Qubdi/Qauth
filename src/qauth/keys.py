@@ -9,7 +9,7 @@ from __future__ import annotations
 import base64
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -62,6 +62,11 @@ class KeyStore:
         self._kid_realm: dict[str, uuid.UUID] = {}
         self._loaded_at = 0.0
         self._forced_at = -UNKNOWN_KID_RELOAD - 1.0
+        self.on_change: Callable[[], Awaitable[None]] | None = None  # told after a rotation or retirement
+
+    def forget(self) -> None:
+        """Read the key table again on the next use (another copy rotated or retired a key)."""
+        self._loaded_at = 0.0
 
     # ---- persistence ----
 
@@ -150,6 +155,8 @@ class KeyStore:
             kid = await self._create(session, realm_id)
             await session.commit()
         await self.reload(session, ensure=realm_id)
+        if self.on_change is not None:
+            await self.on_change()
         return kid
 
     async def retire(self, session: AsyncSession, kid: str) -> None:
@@ -162,6 +169,8 @@ class KeyStore:
         )
         await session.commit()
         await self.reload(session)
+        if self.on_change is not None:
+            await self.on_change()
 
     # ---- tokens ----
 

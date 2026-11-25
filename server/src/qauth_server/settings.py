@@ -38,6 +38,8 @@ SERVER_ONLY = {
     "UI_THEME",
     "METRICS_TOKEN",
     "REPLICATED",
+    "REPLICA_DATABASE_URL",
+    "REPLICA_MAX_LAG",
     "SHUTDOWN_DELAY",
     "SHUTDOWN_TIMEOUT",
 }
@@ -127,6 +129,10 @@ class Settings:
     # balancer stops sending it requests, and then stops accepting; unset: 5 when replicated, else 0
     shutdown_delay: int | None = None
     shutdown_timeout: int = 25  # seconds the requests in flight get to finish once it stops accepting
+    # a read replica of the database for the heavy read-only admin queries (reports, the activity log, /metrics):
+    # used only while its heartbeat is at most `replica_max_lag` seconds old, else the primary answers (docs/SCALING.md)
+    replica_database_url: str | None = None
+    replica_max_lag: int = 5
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -162,6 +168,11 @@ class Settings:
             if len(metrics_token) < 32:
                 raise SettingsError("QAUTH_METRICS_TOKEN: use at least 32 characters")
             extra["metrics_token"] = metrics_token
+        replica_url = _read(env, "REPLICA_DATABASE_URL")
+        if replica_url:
+            if replica_url.split(":", 1)[0].split("+", 1)[0] != database_url.split(":", 1)[0].split("+", 1)[0]:
+                raise SettingsError("QAUTH_REPLICA_DATABASE_URL: must be the same kind of database as QAUTH_DATABASE_URL")
+            extra["replica_database_url"] = replica_url
         maintenance_url = _read(env, "MAINTENANCE_DATABASE_URL")
         if maintenance_url:
             extra["maintenance_database_url"] = maintenance_url
@@ -185,6 +196,7 @@ class Settings:
             ("replicated", bool),
             ("shutdown_delay", int),
             ("shutdown_timeout", int),
+            ("replica_max_lag", int),
         ):
             raw = _read(env, attr.upper())
             if raw is not None:
@@ -200,6 +212,8 @@ class Settings:
                 raise SettingsError(f"QAUTH_{name.upper()}: must be at least 1")
         if int(extra.get("db_max_overflow", 0)) < 0:  # type: ignore[call-overload]
             raise SettingsError("QAUTH_DB_MAX_OVERFLOW: must not be negative")
+        if int(extra.get("replica_max_lag", 5)) < 1:  # type: ignore[call-overload]
+            raise SettingsError("QAUTH_REPLICA_MAX_LAG: must be at least 1 second")
         for name in ("shutdown_delay", "shutdown_timeout"):
             if name in extra and int(extra[name]) < 0:  # type: ignore[call-overload]
                 raise SettingsError(f"QAUTH_{name.upper()}: must not be negative")
