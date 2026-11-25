@@ -13,8 +13,8 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from qauth import Qauth, QauthConfig
+from qauth.identity.passwords import PasswordHasher
 from qauth.migrations import migrate
-from qauth.passwords import PasswordHasher
 from qauth.stores import MemoryEphemeralStore, MemoryThrottleStore, NullRevocationCache
 from qauth.stores.factory import Stores
 

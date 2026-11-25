@@ -69,7 +69,7 @@ def clock() -> FakeClock:
 def make_qauth(clock: FakeClock):  # type: ignore[no-untyped-def]
     """Build a Qauth with a fake clock, in-memory stores and a cheap password hasher."""
     from qauth import Qauth, QauthConfig
-    from qauth.passwords import PasswordHasher
+    from qauth.identity.passwords import PasswordHasher
     from qauth.stores import (
         MemoryEphemeralStore,
         MemoryThrottleStore,

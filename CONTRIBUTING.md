@@ -22,6 +22,20 @@ bash scripts/load.sh                    # load test with an HTML report (a menu:
 
 The TypeScript client is in `clients/typescript` (`npm ci && npm test`).
 
+## Where the code is
+
+`src/qauth/` holds the shared core at the top (`app`, `config`, `models`, `errors`, `audit`, `authz`, `keys`, `email` ...), the HTTP layer in `fastapi/`, and the features in subpackages:
+
+| Package | What is in it |
+|---|---|
+| `identity/` | accounts, credentials, passwords, sessions, sign-up, recovery, API tokens, impersonation |
+| `security/` | two-step verification, passkeys, step-up, sign-in risk, key and secret rotation |
+| `federation/` | single sign-on, the OpenID Connect provider, domains, SCIM, token introspection |
+| `tenancy/` | projects, realms (groups), roles, app lifecycle events |
+| `operations/` | maintenance, audit retention, reports, privacy, event sinks, the ops report |
+
+`tests/` mirrors it: `tests/identity/`, `tests/security/` and so on, `tests/core/` for the shared modules, and `tests/integration/` for tests that go through HTTP or span several features. Put a new module and its test in the matching folders.
+
 ## Code style
 
 - Python 3.12 or newer, formatted and linted by `ruff` (line length 100). `scripts/test.sh` runs it; CI fails on any warning.

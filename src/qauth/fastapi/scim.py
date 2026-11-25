@@ -9,8 +9,8 @@ from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import JSONResponse
 
 from ..errors import AuthError
+from ..federation.scim import MAX_PAGE, SCHEMA_LIST, SCHEMA_USER, Scim, ScimError
 from ..models import ScimToken
-from ..scim import MAX_PAGE, SCHEMA_LIST, SCHEMA_USER, Scim, ScimError
 
 MEDIA = "application/scim+json"
 

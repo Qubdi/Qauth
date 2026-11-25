@@ -1,0 +1,307 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Account export and deletion (privacy requests)."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import delete, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .. import events
+from ..audit import NO_ACTOR, NO_CONTEXT, Actor, Events
+from ..audit import realm_of as _realm_of
+from ..config import RequestContext
+from ..errors import InvalidCredentials, NotFound
+from ..identity.impersonation import forbid_impersonated
+from ..models import (
+    ApiToken,
+    AuditLog,
+    AuthIdentity,
+    AuthSession,
+    EmailToken,
+    Invitation,
+    InvitationRedemption,
+    KnownAddress,
+    KnownSignal,
+    OutboxMessage,
+    PasswordHistory,
+    ProjectMember,
+    ProjectMfa,
+    RecoveryCode,
+    RefreshToken,
+    RoleAssignment,
+    User,
+    WebAuthnCredential,
+)
+from ..principal import Principal
+
+log = logging.getLogger(__name__)
+
+if TYPE_CHECKING:
+    from ..app import Qauth
+
+EXPORT_AUDIT_PAGE = 1000  # rows read at a time; the export holds all of them
+
+
+class Privacy:
+    def __init__(self, q: Qauth) -> None:
+        self.q = q
+
+    async def export_user(self, session: AsyncSession, user_id: uuid.UUID) -> dict[str, Any]:
+        """Everything qauth holds about a person, as plain data. Never includes password hashes,
+        MFA secrets, recovery codes or token secrets (they are not readable even to us)."""
+        user = await session.get(User, user_id)
+        if user is None:
+            raise NotFound("user_not_found")
+
+        async def rows(model: Any, *where: Any) -> list[Any]:
+            return list((await session.execute(select(model).where(*where))).scalars())
+
+        # every row where the person acts or is the subject, a page at a time
+        audit_rows: list[AuditLog] = []
+        before: int | None = None
+        while True:
+            stmt = (
+                select(AuditLog)
+                .where(or_(AuditLog.actor_id == str(user_id), AuditLog.target_id == str(user_id)))
+                .order_by(AuditLog.id.desc())
+                .limit(EXPORT_AUDIT_PAGE)
+            )
+            if before is not None:
+                stmt = stmt.where(AuditLog.id < before)
+            page = list((await session.execute(stmt)).scalars())
+            audit_rows.extend(page)
+            if len(page) < EXPORT_AUDIT_PAGE:
+                break
+            before = page[-1].id
+        return {
+            "exported_at": self.q.clock().isoformat(),
+            "profile": {
+                "id": str(user.id),
+                "email": user.email,
+                "display_name": user.display_name,
+                "status": user.status,
+                "is_admin": user.is_admin,
+                "email_verified": user.email_verified,
+                "mfa_enabled": user.mfa_enabled,
+                "created_at": user.created_at.isoformat(),
+                "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
+                "password_changed_at": user.password_changed_at.isoformat()
+                if user.password_changed_at
+                else None,
+            },
+            "roles": [
+                {"role": r.role, "scope_type": r.scope_type, "scope_id": r.scope_id}
+                for r in await rows(RoleAssignment, RoleAssignment.user_id == user_id)
+            ],
+            "sessions": [
+                {
+                    "id": str(s.id),
+                    "created_at": s.created_at.isoformat(),
+                    "last_seen_at": s.last_seen_at.isoformat(),
+                    "ip": s.ip,
+                    "user_agent": s.user_agent,
+                    "revoked_at": s.revoked_at.isoformat() if s.revoked_at else None,
+                }
+                for s in await rows(AuthSession, AuthSession.user_id == user_id)
+            ],
+            "api_tokens": [
+                {
+                    "id": str(t.id),
+                    "name": t.name,
+                    "scopes": t.scopes,
+                    "created_at": t.created_at.isoformat(),
+                    "revoked": t.revoked_at is not None,
+                }
+                for t in await rows(ApiToken, ApiToken.user_id == user_id)
+            ],
+            "security_keys": [
+                {"name": w.name, "created_at": w.created_at.isoformat()}
+                for w in await rows(WebAuthnCredential, WebAuthnCredential.user_id == user_id)
+            ],
+            "sign_in_providers": [
+                {"provider_id": str(i.provider_id), "email": i.email}
+                for i in await rows(AuthIdentity, AuthIdentity.user_id == user_id)
+            ],
+            "project_memberships": [
+                {"client_id": m.client_id, "since": m.created_at.isoformat(), "administrator": m.is_admin}
+                for m in await rows(ProjectMember, ProjectMember.user_id == user_id)
+            ],
+            "project_authenticators": [
+                {"client_id": m.client_id, "enabled": m.enabled}
+                for m in await rows(ProjectMfa, ProjectMfa.user_id == user_id)
+            ],
+            "invitations_redeemed": [
+                {"invitation_id": str(r.invitation_id), "at": r.redeemed_at.isoformat()}
+                for r in await rows(InvitationRedemption, InvitationRedemption.user_id == user_id)
+            ],
+            "invitations_created": [
+                {"id": str(i.id), "role": i.role, "created_at": i.created_at.isoformat()}
+                for i in await rows(Invitation, Invitation.created_by == user_id)
+            ],
+            "audit_events": [
+                {
+                    "id": r.id,
+                    "occurred_at": r.occurred_at.isoformat(),
+                    "event": r.event,
+                    "outcome": r.outcome,
+                    "as": "actor" if r.actor_id == str(user_id) else "subject",
+                    # another person's address and browser are not this person's data
+                    "ip": r.ip if r.actor_id == str(user_id) else "",
+                    "user_agent": r.user_agent if r.actor_id == str(user_id) else "",
+                }
+                for r in audit_rows
+            ],
+        }
+
+    async def delete_self(
+        self,
+        session: AsyncSession,
+        principal: Principal,
+        *,
+        password: str,
+        mfa_code: str | None = None,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> None:
+        """A person erases their own account: password (throttled) and, with MFA, a code. An
+        account with no password (single sign-on only) proves itself with a fresh step-up, which
+        for such a person means signing in again at the identity provider."""
+        forbid_impersonated(principal)
+        q, cfg = self.q, self.q.config
+        user = await session.get(User, principal.user_id, with_for_update=True)
+        if user is None:
+            raise NotFound("user_not_found")
+        if user.password_hash is None:
+            q.stepup.require(principal)
+            await q.mfa.require_code(session, user, mfa_code, ctx, principal)
+            await self.delete_user(
+                session, user.id, actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)), ctx=ctx
+            )
+            return
+        key = f"selfdelete:{user.id.hex}"
+        now = q.clock()
+        locked = await q.stores.throttle.check(session, key, now)
+        if locked is not None or not await asyncio.to_thread(q.hasher.verify_or_dummy, user.password_hash, password):
+            if locked is None:
+                await q.stores.throttle.fail(
+                    session,
+                    key,
+                    limit=cfg.login_attempts,
+                    window=cfg.login_window,
+                    lockout=cfg.lockout_seconds,
+                    now=now,
+                )
+            await session.commit()
+            raise InvalidCredentials()
+        await q.mfa.require_code(session, user, mfa_code, ctx, principal)
+        await self.delete_user(
+            session, user.id, actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)), ctx=ctx
+        )
+
+    async def delete_user(
+        self,
+        session: AsyncSession,
+        user_id: uuid.UUID,
+        *,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> None:
+        """Erase an account. Its sessions, tokens, roles, MFA and identities are removed, and the
+        audit trail is kept but anonymized: the person's id and email become a one-way pseudonym
+        and their address and browser details are blanked. Never the last active admin."""
+        q = self.q
+        await q.accounts.lock_admins(session)
+        user = await session.get(User, user_id, with_for_update=True)
+        if user is None:
+            raise NotFound("user_not_found")
+        if user.is_admin and user.status == "active":
+            await q.accounts._require_another_admin(session, user)
+        pseudonym = "deleted:" + q.keyed.hash(str(user_id))[:20]
+        sids = list(
+            (
+                await session.execute(select(AuthSession.id).where(AuthSession.user_id == user_id))
+            ).scalars()
+        )
+        live = list(
+            (
+                await session.execute(
+                    select(AuthSession.id).where(
+                        AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None)
+                    )
+                )
+            ).scalars()
+        )
+        if sids:
+            await session.execute(delete(RefreshToken).where(RefreshToken.session_id.in_(sids)))
+        for model in (
+            AuthSession,
+            RecoveryCode,
+            KnownAddress,
+            KnownSignal,
+            ApiToken,
+            RoleAssignment,
+            EmailToken,
+            PasswordHistory,
+            WebAuthnCredential,
+            AuthIdentity,
+            ProjectMember,
+            ProjectMfa,
+        ):
+            await session.execute(delete(model).where(model.user_id == user_id))  # type: ignore[attr-defined]
+        await session.execute(
+            update(ProjectMember).where(ProjectMember.added_by == user_id).values(added_by=None)
+        )
+        # the audit rows are anonymised below (failed sign-ins keep a keyed hash of the address
+        # typed, which is dropped for this person too)
+        mine = q.keyed.hashes(user.email)  # under the previous secret key too, while it is rotated
+        separate = q.audit.maintenance_factory is not None
+        if not separate:
+            await q.audit.anonymise(session, user_id, pseudonym, mine)
+        await session.execute(
+            update(Invitation).where(Invitation.created_by == user_id).values(created_by=None)
+        )
+        # the address sits in other tables too: queued and sent mail, invitations made out to it,
+        # and the record of which invitations this person redeemed
+        await session.execute(delete(OutboxMessage).where(OutboxMessage.to_address == user.email))
+        await session.execute(
+            update(Invitation)
+            .where(Invitation.email == user.email, Invitation.revoked_at.is_(None))
+            .values(revoked_at=q.clock())
+        )
+        await session.execute(
+            update(Invitation).where(Invitation.email == user.email).values(email=pseudonym)
+        )
+        await session.execute(
+            delete(InvitationRedemption).where(InvitationRedemption.user_id == user_id)
+        )
+        await q.app_events.enqueue(session, user, "user.deleted")  # before the person is gone
+        await session.delete(user)
+        if actor.id == str(user_id):
+            # self-erasure: the row about it must not bring back the id, address or IP just removed
+            actor = Actor("user", pseudonym)
+            ctx = NO_CONTEXT
+        q.audit.write(
+            session,
+            Events.USER_DELETED,
+            actor=actor,
+            ctx=ctx,
+            target_type="user",
+            target_id=pseudonym,
+            details={"sessions_ended": len(live)},
+        )
+        await session.commit()
+        if separate:
+            # the audit rows are rewritten under the maintenance role once the account is gone; if
+            # that fails the account stays erased and the error is logged for the operator
+            try:
+                async with q.audit.maintenance_factory() as maintenance:
+                    await q.audit.anonymise(maintenance, user_id, pseudonym, mine)
+                    await maintenance.commit()
+            except Exception:
+                log.exception("audit anonymising failed after erasing %s", pseudonym)
+        await q.sessions.notify_revoked(live, user_id, "user_deleted")
+        await q.events.emit(events.USER_DELETED, user_id=user_id)

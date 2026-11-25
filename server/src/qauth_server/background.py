@@ -17,7 +17,7 @@ from collections.abc import Awaitable, Callable
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from qauth import Qauth
-from qauth.maintenance import run_maintenance
+from qauth.operations.maintenance import run_maintenance
 
 log = logging.getLogger("qauth_server.background")
 

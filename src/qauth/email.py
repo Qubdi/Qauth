@@ -290,7 +290,7 @@ class EmailService:
         ctx: RequestContext = NO_CONTEXT,
     ) -> None:
         """Send a real message with the saved settings. Only a success turns email on."""
-        from .accounts import normalize_email
+        from .identity.accounts import normalize_email
 
         to = normalize_email(to)
         data = await self.settings(session, key)
