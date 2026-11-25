@@ -27,7 +27,7 @@ def env(tmp_path, **extra: str) -> dict[str, str]:  # type: ignore[no-untyped-de
         "QAUTH_BACKGROUND": "false",
         "QAUTH_AUTO_MIGRATE": "true",
         "QAUTH_UI": "false",
-        "QAUTH_SETUP_TOKEN": "setup-token-123456",
+        "QAUTH_SETUP_TOKEN": "setup-token-123456-0123456789abcdef",
         "QAUTH_MFA_ADMINS_REQUIRED": "false",
         **extra,
     }
@@ -62,7 +62,7 @@ async def test_reports_come_from_the_replica_only_while_it_is_fresh(tmp_path) ->
     monitor.clock = lambda: now["t"]
     async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         monitor.interval = 3600  # the test decides when it probes
-        await c.post("/auth/bootstrap", json={"email": "root@example.com", "password": PW, "setup_token": "setup-token-123456"})
+        await c.post("/auth/bootstrap", json={"email": "root@example.com", "password": PW, "setup_token": "setup-token-123456-0123456789abcdef"})
         token = (await c.post("/auth/login", json={"email": "root@example.com", "password": PW})).json()["access_token"]
         auth = {"Authorization": f"Bearer {token}"}
 

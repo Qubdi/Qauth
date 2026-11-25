@@ -246,6 +246,8 @@ _SENSITIVE = re.compile(
     r"|(^|_)sig(_|$)",
     re.IGNORECASE,
 )
+# keys that match the pattern above by accident: counts and ids, not credentials
+_HARMLESS_KEYS = frozenset({"api_tokens_revoked", "passkey"})
 # values that are credentials whatever their key is called: a JWT, a bearer header
 _SENSITIVE_VALUE = re.compile(r"eyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*|bearer\s+\S{8,}", re.IGNORECASE)
 _MAX_DETAILS_CHARS = 4000
@@ -269,7 +271,9 @@ def redact(value: Any) -> Any:
     """Strip anything that looks like a credential from a `details` payload."""
     if isinstance(value, dict):
         return {
-            str(k): "[redacted]" if _SENSITIVE.search(str(k)) else redact(v)
+            str(k): "[redacted]"
+            if _SENSITIVE.search(str(k)) and str(k) not in _HARMLESS_KEYS
+            else redact(v)
             for k, v in value.items()
         }
     if isinstance(value, (list, tuple)):
