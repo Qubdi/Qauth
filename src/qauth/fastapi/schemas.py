@@ -888,7 +888,7 @@ class SignupSettingsOut(BaseModel):
 
 
 class PoolSignupIn(Body):
-    mode: str = Field(max_length=16)  # invite_only | open
+    mode: str = Field(pattern="^(invite_only|open)$")
     domains: list[str] = Field(default_factory=list, max_length=100)
 
 

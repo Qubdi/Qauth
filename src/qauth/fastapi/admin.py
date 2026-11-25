@@ -472,7 +472,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.get("/reports")
     async def reports(
-        _: AuditReaderPlain, session: ReadSessionDep, days: Annotated[int, Query()] = 30
+        _: AuditReaderPlain, session: ReadSessionDep, days: Annotated[int, Query(ge=1, le=90)] = 30
     ) -> dict[str, Any]:
         return await q.reports.overview(session, days)
 
@@ -482,7 +482,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         session: SessionDep,
         ctx: CtxDep,
         kind: Annotated[str, Query(max_length=16)],
-        days: Annotated[int, Query()] = 30,
+        days: Annotated[int, Query(ge=1, le=90)] = 30,
     ) -> Response:
         if kind == "people":  # the list of everyone with emails and who is an administrator
             await q.rbac.require(session, principal, "qauth.user.manage")
@@ -961,7 +961,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         client_id: str,
         _: ProjectAuditor,
         session: ReadSessionDep,
-        days: Annotated[int, Query()] = 30,
+        days: Annotated[int, Query(ge=1, le=90)] = 30,
     ) -> dict[str, Any]:
         return await q.reports.project(session, client_id, days)
 
@@ -1782,6 +1782,8 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         before_id: Annotated[int | None, Query(ge=1)] = None,
         limit: Annotated[int, Query(ge=1, le=500)] = 100,
     ) -> sc.AuditPage:
+        if scope_id and not scope_type:
+            raise AuthError("invalid_request", status=422)
         rows = await fetch_audit(
             session,
             realm_id=principal.realm_id,  # one pool's rows: QAuth's administrators see their own

@@ -367,6 +367,20 @@ async def test_role_assignment_api_and_no_escalation(web) -> None:  # type: igno
 # ---- HTTP: audit ----
 
 
+async def test_audit_rejects_scope_id_without_scope_type_and_reserved_role_name(web) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(web)
+    admin = await signed_in(web)
+    r = await web.get("/auth/admin/audit?scope_id=w1", headers=bearer(admin))
+    assert r.status_code == 422
+    await web.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
+    r = await web.post(
+        "/auth/admin/roles",
+        json={"name": "assignments", "permissions": ["qauth.audit.read"]},
+        headers=bearer(admin),
+    )
+    assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_role_name"
+
+
 async def test_audit_is_filterable_pageable_and_permissioned(web) -> None:  # type: ignore[no-untyped-def]
     await bootstrap(web)
     _, plain = await _plain(web)
