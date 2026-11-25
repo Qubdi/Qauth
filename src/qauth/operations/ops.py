@@ -124,12 +124,18 @@ class Ops:
             "failed_sign_ins_last_hour": await scalar(
                 select(func.count())
                 .select_from(AuditLog)
-                .where(AuditLog.event == "auth.sign_in_failed", AuditLog.occurred_at >= hour)
+                .where(AuditLog.event == "auth.sign_in_failed",
+                    AuditLog.occurred_at >= hour,
+                    AuditLog.realm_id == INSTANCE_REALM_ID,
+                )
             ),
             "lockouts_last_hour": await scalar(
                 select(func.count())
                 .select_from(AuditLog)
-                .where(AuditLog.event == "auth.lockout", AuditLog.occurred_at >= hour)
+                .where(AuditLog.event == "auth.lockout",
+                    AuditLog.occurred_at >= hour,
+                    AuditLog.realm_id == INSTANCE_REALM_ID,
+                )
             ),
             "audit_sink_lag": await q.sinks.lag(session),
         }

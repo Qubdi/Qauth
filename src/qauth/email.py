@@ -354,14 +354,17 @@ class EmailService:
                         await self.q.projects.email_mode(session, project) if project else "inherit"
                     )
                     if mode == "own":
-                        mailers[project] = self._mailer(
-                            await self.settings(
-                                session, await self.q.projects.email_key(session, project or "")
-                            ),
-                            own=True,
+                        data = await self.settings(
+                            session, await self.q.projects.email_key(session, project or "")
                         )
                     else:
-                        mailers[project] = self._mailer(await self.settings(session))
+                        data = await self.settings(session)
+                    # disabled or untested settings must not send queued mail
+                    if (self.q.mailer is None or mode == "own") and not (
+                        data and data.get("enabled")
+                    ):
+                        raise AuthError("not_available", status=404)
+                    mailers[project] = self._mailer(data, own=mode == "own")
                 except AuthError:
                     mailers[project] = None
             return mailers[project]

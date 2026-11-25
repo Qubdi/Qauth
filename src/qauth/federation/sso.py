@@ -24,7 +24,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 import httpx
 import jwt
@@ -104,6 +104,16 @@ def _password_key(realm_id: uuid.UUID) -> str:
         if realm_id == INSTANCE_REALM_ID
         else f"{PASSWORD_LOGIN_SETTING}:{realm_id}"
     )
+
+
+def _clean_domains(values: list[str]) -> list[str]:
+    """`@Acme.com.` and `acme.com` are the same domain; lists are deduplicated and capped."""
+    out: list[str] = []
+    for value in values:
+        d = value.strip().lower().removeprefix("@").rstrip(".")
+        if d and len(d) <= 253 and d not in out:
+            out.append(d)
+    return out
 
 
 class SsoService:
@@ -245,7 +255,7 @@ class SsoService:
         if "openid" not in scopes.split():
             raise AuthError("invalid_provider", status=422)
         await self._check_issuer(issuer)
-        domains = [d.lower().strip() for d in (allowed_domains or []) if d.strip()]
+        domains = _clean_domains(allowed_domains or [])
         if auto_create and not domains:
             raise AuthError("auto_create_needs_domains", status=422)  # never "anyone the provider vouches for"
         provider = SsoProvider(
@@ -313,7 +323,7 @@ class SsoService:
                 raise AuthError("invalid_provider", status=422)
             provider.scopes = scopes[:300]
         if allowed_domains is not None:
-            provider.allowed_domains = [d.lower().strip() for d in allowed_domains if d.strip()]
+            provider.allowed_domains = _clean_domains(allowed_domains)
             await self.q.domains.track(session, realm_id, provider.allowed_domains)
         if auto_create is not None:
             provider.auto_create = auto_create
@@ -452,7 +462,7 @@ class SsoService:
         if cached and time.monotonic() - cached[0] < DISCOVERY_TTL:
             return cached[1]
         doc = await self._get_json(provider.issuer + "/.well-known/openid-configuration")
-        if doc.get("issuer", "").rstrip("/") != provider.issuer:
+        if str(doc.get("issuer", "")).rstrip("/") != provider.issuer:
             raise ValueError("issuer mismatch in discovery document")
         for key in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
             if not str(doc.get(key, "")).startswith("https://"):
@@ -496,7 +506,7 @@ class SsoService:
             key,
             algorithms=[alg],
             audience=provider.client_id,
-            issuer=provider.issuer,
+            issuer=[provider.issuer, provider.issuer + "/"],  # IdPs differ on a trailing slash
             options={
                 "require": require,
                 "verify_exp": False,
@@ -750,25 +760,34 @@ class SsoService:
         try:
             provider = await self._provider(session, slug)
             doc = await self.discovery(provider)
-        except (NotFound, ValueError, httpx.HTTPError):
+        except (NotFound, ValueError, TypeError, AttributeError, httpx.HTTPError):
             raise await self._fail(session, slug, "provider_unavailable", ctx) from None
 
         # 1. exchange the code (with the PKCE verifier) for tokens
         try:
+            secret = q.box.decrypt(provider.client_secret_enc)
+            form = {
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": self._redirect_uri(slug),
+                "client_id": provider.client_id,
+                "code_verifier": saved["cv"],
+            }
+            methods = doc.get("token_endpoint_auth_methods_supported")
+            extra: dict[str, Any] = {}
+            if isinstance(methods, list) and "client_secret_basic" in methods and (
+                "client_secret_post" not in methods
+            ):  # the provider only takes the secret in an Authorization header
+                extra["auth"] = httpx.BasicAuth(
+                    quote(provider.client_id, safe=""), quote(secret, safe="")
+                )
+            else:
+                form["client_secret"] = secret
             token_doc = await self._json_request(
-                "POST",
-                doc["token_endpoint"],
-                data={
-                    "grant_type": "authorization_code",
-                    "code": code,
-                    "redirect_uri": self._redirect_uri(slug),
-                    "client_id": provider.client_id,
-                    "client_secret": q.box.decrypt(provider.client_secret_enc),
-                    "code_verifier": saved["cv"],
-                },
+                "POST", doc["token_endpoint"], data=form, **extra
             )
             id_token = token_doc.get("id_token")
-        except (httpx.HTTPError, ValueError):
+        except (httpx.HTTPError, ValueError, TypeError, AttributeError):
             raise await self._fail(session, slug, "token_exchange_failed", ctx) from None
         if not isinstance(id_token, str):
             raise await self._fail(session, slug, "no_id_token", ctx)
@@ -778,7 +797,7 @@ class SsoService:
             claims = await self._verify_jwt(
                 provider, id_token, require=["exp", "iat", "sub", "iss", "aud", "nonce"]
             )
-        except (jwt.PyJWTError, ValueError, httpx.HTTPError, KeyError):
+        except (jwt.PyJWTError, ValueError, httpx.HTTPError, KeyError, TypeError, AttributeError):
             raise await self._fail(session, slug, "invalid_id_token", ctx) from None
         except SsoFailed:
             raise await self._fail(session, slug, "unknown_signing_key", ctx) from None
@@ -866,15 +885,22 @@ class SsoService:
                 # the account's own page while signed in, or with an invitation
                 if existing.is_admin:
                     raise await self._fail(session, slug, "admin_needs_linked_identity", ctx)
-                session.add(
-                    AuthIdentity(
-                        user_id=existing.id,
-                        provider_id=provider.id,
-                        subject=subject,
-                        email=email,
-                        created_at=q.clock(),
-                    )
-                )
+                if existing.status != "active":  # fail before the link is saved, not after
+                    raise await self._fail(session, slug, "user_disabled", ctx)
+                try:
+                    async with session.begin_nested():
+                        session.add(
+                            AuthIdentity(
+                                user_id=existing.id,
+                                provider_id=provider.id,
+                                subject=subject,
+                                email=email,
+                                created_at=q.clock(),
+                            )
+                        )
+                        await session.flush()
+                except IntegrityError:
+                    return existing  # a concurrent callback linked it first: same person
                 q.audit.write(
                     session,
                     Events.SSO_LINKED,

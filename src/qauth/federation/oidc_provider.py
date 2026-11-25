@@ -339,6 +339,7 @@ class OidcProvider:
             "subject_types_supported": ["public"],
             "id_token_signing_alg_values_supported": ["EdDSA"],
             "scopes_supported": list(SCOPES),
+            "response_modes_supported": ["query"],
             "code_challenge_methods_supported": ["S256"],
             "acr_values_supported": ["aal1", "aal2"],
             "token_endpoint_auth_methods_supported": [
@@ -727,7 +728,7 @@ class OidcProvider:
         ).scalar_one_or_none()
         if row is None or row.client_id != client.client_id:
             raise await refuse("bad_refresh_token")
-        sess = await session.get(AuthSession, row.session_id, with_for_update=True)
+        sess = await session.get(AuthSession, row.session_id, with_for_update={"key_share": True})
         user = await session.get(User, sess.user_id) if sess is not None else None
         if sess is None or user is None or sess.revoked_at is not None or row.expires_at <= now:
             raise await refuse("refresh_session_gone")
@@ -1069,6 +1070,6 @@ class OidcProvider:
                 )
             finally:
                 await client.aclose()
-            return response.status_code == 200
+            return 200 <= response.status_code < 300
         except Exception:  # noqa: BLE001  (a client that is down must never block a logout)
             return False

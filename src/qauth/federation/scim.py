@@ -373,9 +373,22 @@ class Scim:
                     changes["displayName"] = ""
                 continue  # removing anything else changes nothing here
             if "." in path and path.split(".", 1)[0] == "name":
-                changes.setdefault("name", {})[path.split(".", 1)[1]] = value
+                if not isinstance(changes.get("name"), dict):
+                    changes["name"] = {}
+                changes["name"][path.split(".", 1)[1]] = value
             else:
                 changes[path] = value
+        part = changes.get("name")
+        if (
+            isinstance(part, dict)
+            and "displayName" not in changes
+            and not part.get("formatted")
+            and not ("givenName" in part and "familyName" in part)
+        ):
+            # one part changed (familyName only): keep the other part of the stored name
+            given, _, family = user.display_name.partition(" ")
+            part = {"givenName": given, "familyName": family, **part}
+            changes["name"] = part
         name = _name_of(changes)
         active = _truthy(changes["active"]) if "active" in changes else None
         email = _email_of(changes) if ("userName" in changes or "emails" in changes) else None
