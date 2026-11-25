@@ -79,14 +79,21 @@ async def test_copies_take_turns_at_each_job(tmp_path) -> None:  # type: ignore[
 
         a, b = copy(True), copy(True)
         a.start(), b.start()
-        await asyncio.sleep(0.4)
+        for _ in range(100):  # until every job has run, with a deadline
+            if len(set(ran)) == 5:
+                break
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.2)  # long enough for a wrongly doubled run to show
         await asyncio.gather(a.stop(), b.stop())
         assert sorted(ran) == sorted(["_outbox", "_sinks", "_app_events", "_domains", "_maintenance"])  # once each, not twice
 
         ran.clear()
         c, d = copy(False), copy(False)  # one copy per instance: no claims, every job runs
         c.start(), d.start()
-        await asyncio.sleep(0.4)
+        for _ in range(100):
+            if len(ran) >= 10:
+                break
+            await asyncio.sleep(0.05)
         await asyncio.gather(c.stop(), d.stop())
         assert len(ran) == 10
 
