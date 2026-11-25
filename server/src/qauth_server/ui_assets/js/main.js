@@ -26,6 +26,6 @@ window.addEventListener("unhandledrejection", (e) => {
 });
 
 // A page load: if the refresh cookie is still good, we are signed in already.
-await loadConfig();
-if (await refresh()) await loadMe();
+const [, signedIn] = await Promise.all([loadConfig(), refresh()]); // independent requests: run together
+if (signedIn) await loadMe();
 await render();

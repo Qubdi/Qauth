@@ -21,7 +21,12 @@ export function bulkInviteCard(box, path, { call = (f) => f(), extra = () => ({}
   const v = (id) => document.getElementById(`${prefix}-${id}`).value;
   const csvText = h("textarea", { id: `${prefix}-list`, rows: "5", class: "mono", placeholder: "ann@example.com\nbo@example.com" });
   const file = h("input", { type: "file", id: `${prefix}-file`, accept: ".csv,.txt,text/csv,text/plain",
-    onchange: async (e) => { const f = e.target.files[0]; if (f) csvText.value = await f.text(); } });
+    onchange: async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      if (f.size > 256 * 1024) { mount(out, message("error", "That file is too large. Keep it under 256 KB, or split it.")); e.target.value = ""; return; }
+      csvText.value = await f.text();
+    } });
   const show = (r) => {
     const links = r.results.filter((x) => x.token);
     const rows = r.results.filter((x) => x.status !== "invited" || x.token);

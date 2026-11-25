@@ -434,6 +434,7 @@ test("the settings screens: email, single sign-on, shared login, log delivery, p
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText(/Sending to https:\/\/logs\.example\.test\/qauth/)).toBeVisible();
   await page.getByRole("button", { name: "Remove" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click(); // asks first
   await expect(page.getByText("Not set up.")).toBeVisible();
 
   // password sign-in (read only here: switching it off would lock the test out)

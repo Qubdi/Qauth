@@ -53,6 +53,7 @@ def _shell(settings: Any, custom_css: bool) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
+<meta name="text-scale" content="scale">
 <meta name="qauth-prefix" content="{prefix}">
 <meta name="qauth-name" content="{name}">
 <title>{name}</title>
