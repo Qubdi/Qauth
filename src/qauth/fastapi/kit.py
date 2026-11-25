@@ -627,7 +627,7 @@ class AuthKit:
                         await q.sessions.logout(session, principal, ctx=ctx)
                     except InvalidToken:
                         pass  # already signed out
-            reply = Response(status_code=204)
+            reply = Response(status_code=204, headers={"Clear-Site-Data": '"cache", "storage"'})
             kit._clear_cookies(request, reply)
             return reply
 
@@ -964,7 +964,7 @@ class AuthKit:
         @router.post("/logout-all", status_code=204)
         async def logout_all(principal: UserSession, session: SessionDep, ctx: CtxDep) -> Response:
             await q.sessions.logout_all(session, principal, ctx=ctx)
-            return Response(status_code=204)
+            return Response(status_code=204, headers={"Clear-Site-Data": '"cache", "storage"'})
 
         @router.get("/sessions")
         async def list_sessions(principal: UserSession, session: SessionDep) -> list[sc.SessionOut]:
