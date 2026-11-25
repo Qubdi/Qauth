@@ -64,6 +64,19 @@ Ask for a second step on a new device or country, and notify people about suspic
 ### 21. Breached-password re-check at sign-in (small)
 Check against known breaches when someone signs in, not only when they set a password.
 
+### 22. Run several copies of one instance (replication) (medium to large)
+One instance has a limit on what a single server process can handle, and larger users will need more. Support running several copies of the server against the same database natively, so capacity grows by adding copies, not by buying a bigger machine.
+
+What to do:
+- Find everything that lives in one process's memory and make it safe with several copies: rate limits and failed-sign-in counters, the cached allowed origins (10 seconds), the cached settings, one-time state for sign-in flows, and anything else kept in a dict or lru_cache.
+- Background work (hourly domain re-check, maintenance purge, event delivery to apps, mail sending) must run once, not once per copy: a database lock or lease so one copy takes each job, and the others skip it.
+- Migrations: only one copy runs them at start (a lock), and an upgrade works with old and new copies running side by side for a short time.
+- Signing keys and `QAUTH_SECRET_KEY` are shared by all copies; key rotation and `qauth rotate-secret` must not leave a copy on the old key (say how to roll it out).
+- Database: use a connection pool sized per copy, document read replicas as an option (reads of public keys, introspection) and what must stay on the primary.
+- Health and readiness endpoints for a load balancer, and a graceful shutdown that finishes requests.
+- Document the setup (Docker Compose and Kubernetes examples with 2 to 3 copies behind a proxy) and show the real client address behind the proxy.
+- Test it: run the browser and live checks against two copies, kill one during a sign-in, and measure throughput with one, two and four copies (a load test script in `tools/`), so "improves performance" is a number in the docs.
+
 ## Later
 
 - A sandbox mode for developers.
