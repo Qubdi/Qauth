@@ -452,7 +452,7 @@ class SsoService:
         if cached and time.monotonic() - cached[0] < DISCOVERY_TTL:
             return cached[1]
         doc = await self._get_json(provider.issuer + "/.well-known/openid-configuration")
-        if doc.get("issuer", "").rstrip("/") != provider.issuer:
+        if str(doc.get("issuer", "")).rstrip("/") != provider.issuer:
             raise ValueError("issuer mismatch in discovery document")
         for key in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
             if not str(doc.get(key, "")).startswith("https://"):
@@ -496,7 +496,7 @@ class SsoService:
             key,
             algorithms=[alg],
             audience=provider.client_id,
-            issuer=provider.issuer,
+            issuer=[provider.issuer, provider.issuer + "/"],  # IdPs differ on a trailing slash
             options={
                 "require": require,
                 "verify_exp": False,
@@ -750,7 +750,7 @@ class SsoService:
         try:
             provider = await self._provider(session, slug)
             doc = await self.discovery(provider)
-        except (NotFound, ValueError, httpx.HTTPError):
+        except (NotFound, ValueError, TypeError, AttributeError, httpx.HTTPError):
             raise await self._fail(session, slug, "provider_unavailable", ctx) from None
 
         # 1. exchange the code (with the PKCE verifier) for tokens
@@ -768,7 +768,7 @@ class SsoService:
                 },
             )
             id_token = token_doc.get("id_token")
-        except (httpx.HTTPError, ValueError):
+        except (httpx.HTTPError, ValueError, TypeError, AttributeError):
             raise await self._fail(session, slug, "token_exchange_failed", ctx) from None
         if not isinstance(id_token, str):
             raise await self._fail(session, slug, "no_id_token", ctx)
@@ -778,7 +778,7 @@ class SsoService:
             claims = await self._verify_jwt(
                 provider, id_token, require=["exp", "iat", "sub", "iss", "aud", "nonce"]
             )
-        except (jwt.PyJWTError, ValueError, httpx.HTTPError, KeyError):
+        except (jwt.PyJWTError, ValueError, httpx.HTTPError, KeyError, TypeError, AttributeError):
             raise await self._fail(session, slug, "invalid_id_token", ctx) from None
         except SsoFailed:
             raise await self._fail(session, slug, "unknown_signing_key", ctx) from None
