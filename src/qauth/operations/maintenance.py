@@ -19,6 +19,7 @@ from ..models import (
     KnownSignal,
     OidcRefreshToken,
     RefreshToken,
+    ScimToken,
 )
 from ..stores.db import DbEphemeralStore, DbThrottleStore
 
@@ -125,6 +126,9 @@ async def run_maintenance(q: Qauth, session: AsyncSession) -> dict[str, int]:
             Invitation.revoked_at < old,
             and_(Invitation.uses >= Invitation.max_uses, Invitation.created_at < old),
         ),
+    )
+    removed["revoked_scim_tokens"] = await delete_batched(
+        session, ScimToken, ScimToken.id, ScimToken.revoked_at < old
     )
     removed["app_events"] = await q.app_events.purge(session)
     removed.update(await q.key_rotation.run_due(session))

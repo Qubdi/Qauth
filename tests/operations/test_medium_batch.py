@@ -19,6 +19,7 @@ from qauth.models import (
     EmailToken,
     Invitation,
     OutboxMessage,
+    ScimToken,
     SigningKey,
 )
 from qauth.operations.maintenance import run_maintenance
@@ -296,6 +297,9 @@ async def test_maintenance_removes_what_has_been_dead_for_a_while(  # type: igno
                 Invitation(token_hash="i2", revoked_at=long_ago, expires_at=soon,
                            created_at=long_ago),
                 Invitation(token_hash="i3", expires_at=soon, created_at=now),
+                ScimToken(realm_id=uuid.uuid4(), name="old", token_hash="s1",
+                          revoked_at=long_ago, created_at=long_ago),
+                ScimToken(realm_id=uuid.uuid4(), name="live", token_hash="s2", created_at=now),
             ]
         )  # fmt: skip
         await s.commit()
@@ -305,6 +309,7 @@ async def test_maintenance_removes_what_has_been_dead_for_a_while(  # type: igno
         assert removed["spent_email_tokens"] == 2
         assert removed["dead_api_tokens"] == 2
         assert removed["old_invitations"] == 2
+        assert removed["revoked_scim_tokens"] == 1
 
         async def count(model):  # type: ignore[no-untyped-def]
             return (await s.execute(select(func.count()).select_from(model))).scalar_one()
@@ -313,3 +318,4 @@ async def test_maintenance_removes_what_has_been_dead_for_a_while(  # type: igno
         assert await count(EmailToken) == 1
         assert await count(ApiToken) == 1
         assert await count(Invitation) == 1
+        assert await count(ScimToken) == 1
