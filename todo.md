@@ -32,8 +32,8 @@ Decided:
 - `.claude/`, `audit/` and `design/` stay in the repository and public for now.
 - History was rewritten to remove the personal author emails and force-pushed. Old commits stay reachable on GitHub by hash until GitHub Support purges them.
 
-### 15. Browser tests in CI (small to medium)
-Run the Playwright suite in CI and check the new pages (group settings, passkeys, activity log, signing keys).
+### 15. Browser tests in CI - done
+The Playwright suite already ran in CI (`ci-e2e.yml`, job `browser`, via `scripts/e2e-ui.sh`). It now also covers the signing keys page (rotate now, new active key, automatic schedule) and an accessibility scan of every account and settings page, 24 tests in all, passing against the real image and Postgres 19. Passkeys (virtual authenticator), the activity log export and group settings were already covered.
 
 ### 16. External security review and real-provider trials
 Try Google, Microsoft, Okta and Keycloak as providers, and have the code reviewed from outside. As open source, other people will rely on the code, so do this before or at the release, not long after.
