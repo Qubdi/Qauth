@@ -1024,7 +1024,7 @@ class AuthKit:
 
         @router.get("/me/export")
         async def export_me(
-            principal: UserSession, session: SessionDep, ctx: CtxDep
+            principal: UserSession, session: SessionDep, ctx: CtxDep, response: Response
         ) -> sc.UserExportOut:
             """Everything qauth holds about the caller, as JSON."""
             forbid_impersonated(principal)
@@ -1040,6 +1040,7 @@ class AuthKit:
                 details={"kind": "user_data", "self": True},
             )
             await session.commit()
+            response.headers["Cache-Control"] = "no-store"  # everything about the person: never kept by a cache
             return sc.UserExportOut(**data)
 
         @router.delete("/me", status_code=204)
