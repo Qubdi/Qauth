@@ -167,7 +167,7 @@ class Recovery:
     ) -> None:
         row = await self._consume(session, token, VERIFY)
         user = await session.get(User, row.user_id)
-        if user is None:
+        if user is None or user.status != "active":
             await session.commit()
             raise LinkInvalid()
         user.email_verified = True
@@ -476,7 +476,7 @@ class Recovery:
         q = self.q
         row = await self._consume(session, token, CHANGE)
         user = await session.get(User, row.user_id, with_for_update=True)
-        if user is None or not row.new_email:
+        if user is None or not row.new_email or user.status != "active":
             await session.commit()
             raise LinkInvalid()
         old = user.email

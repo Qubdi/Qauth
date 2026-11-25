@@ -553,7 +553,12 @@ class Accounts:
             await session.execute(
                 select(func.count())
                 .select_from(User)
-                .where(User.is_admin.is_(True), User.status == "active", User.id != user.id)
+                .where(
+                    User.is_admin.is_(True),
+                    User.status == "active",
+                    User.id != user.id,
+                    User.realm_id == INSTANCE_REALM_ID,  # a pool's administrator is not one of ours
+                )
             )
         ).scalar_one()
         if others == 0:
@@ -576,6 +581,8 @@ class Accounts:
         user = await session.get(User, user_id, with_for_update=True)
         if user is None:
             raise NotFound("user_not_found")
+        if user.realm_id != INSTANCE_REALM_ID:
+            raise NotFound("user_not_found")  # instance administration is for the instance's people
         if user.is_admin != is_admin:
             if not is_admin:
                 await self._require_another_admin(session, user)
