@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # qauth-server: run it as a service
 
-The library in a container, with a web UI and the background jobs, for apps that are not written in Python or that want one place for sign-in. By default each app runs **its own** server with **its own** database, so nothing is shared. Several apps share one only if you point them at it ([FEDERATION.md](FEDERATION.md)).
+QAuth as a container, with a web UI and the background jobs. Apps in any language connect to it with OpenID Connect or the REST API, and check the signed tokens it issues. By default each app runs **its own** server with **its own** database, so nothing is shared. Several apps share one only if you point them at it ([FEDERATION.md](FEDERATION.md)).
 
 ## Quick start
 

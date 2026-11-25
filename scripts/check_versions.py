@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Make sure the version numbers agree, and that a release tag matches the code it names.
 
-python scripts/check_versions.py              # the library, server and client versions are consistent
-python scripts/check_versions.py lib-v0.1.0   # ... and the tag names the version in the code
+python scripts/check_versions.py                # the code, server and client versions are consistent
+python scripts/check_versions.py server-v0.1.0  # ... and the tag names the version in the code
 """
 
 from __future__ import annotations
@@ -48,9 +48,9 @@ def check(tag: str | None = None) -> list[str]:
             f"server: pyproject says {found['server']} but __version__ says {found['server (in code)']}"
         )
     if tag:
-        match = re.fullmatch(r"(lib|server|client)-v(.+)", tag)
+        match = re.fullmatch(r"(server|client)-v(.+)", tag)
         if not match:
-            problems.append(f"tag {tag!r} is not lib-v*, server-v* or client-v*")
+            problems.append(f"tag {tag!r} is not server-v* or client-v*")
         elif found[match.group(1)] != match.group(2):
             problems.append(
                 f"tag {tag} but the {match.group(1)} version in the code is {found[match.group(1)]}"

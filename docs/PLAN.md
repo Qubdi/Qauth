@@ -1,5 +1,8 @@
 # qauth: Build Plan (for review and approval)
 
+> **Decision, November 2026: QAuth is shipped as a product, not as a library.** The release is the `qauth-server` image and the TypeScript client. The Python code is not published to PyPI and has no stability promise; apps connect to the server with OpenID Connect or the REST API ([SERVER.md](SERVER.md), [FEDERATION.md](FEDERATION.md), [OWN-SCREENS.md](OWN-SCREENS.md)). The sections below that speak of an embedded library, `pip install` and mounting the routers in a product are the original plan and are kept as history; using the code in-process is described in [EMBEDDING.md](EMBEDDING.md).
+
+
 **Status:** DRAFT, waiting for approval. No feature code is built yet.
 Already on disk (scaffold only, can be changed or thrown away): `pyproject.toml`, `src/qauth/{errors,config,types,models}.py`, and a copy of the design as `docs/DESIGN.md`.
 

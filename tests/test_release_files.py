@@ -18,10 +18,9 @@ def test_version_numbers_agree_everywhere() -> None:
 
 def test_a_tag_must_name_the_version_in_the_code() -> None:
     found = check_versions.versions()
-    assert check_versions.check(f"lib-v{found['lib']}") == []
     assert check_versions.check(f"server-v{found['server']}") == []
     assert check_versions.check(f"client-v{found['client']}") == []
-    for bad in ("lib-v9.9.9", "server-v0.0.1", "v0.1.0", "lib-0.1.0", "release-1"):
+    for bad in ("lib-v0.1.0", "server-v0.0.1", "client-v9.9.9", "v0.1.0", "release-1"):  # the Python code is not released, so no lib tag either
         assert check_versions.check(bad), bad
 
 
@@ -29,7 +28,7 @@ def test_the_package_names_do_not_collide_with_the_public_index_name() -> None:
     import tomllib
 
     names = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["name"]
-    assert names == "qubdi-auth"  # an unrelated package called "qauth" exists on PyPI
+    assert names == "qubdi-auth"  # an unrelated package called "qauth" exists on PyPI; the image installs our own wheel by path
 
 
 @pytest.mark.parametrize("path", sorted((ROOT / ".github" / "workflows").glob("*.yml")))

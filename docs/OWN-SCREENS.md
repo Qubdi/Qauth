@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Building your own sign-in screens
 
-An app can use QAuth in two ways, and both stay supported (see [INTEGRATION.md](INTEGRATION.md) and [FEDERATION.md](FEDERATION.md)):
+An app can use QAuth in two ways, and both stay supported (see [SERVER.md](SERVER.md) and [FEDERATION.md](FEDERATION.md)):
 
 | | OpenID Connect (redirect) | REST API (your own screens) |
 |---|---|---|

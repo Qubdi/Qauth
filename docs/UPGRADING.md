@@ -57,12 +57,12 @@ Stable from 1.0: the names in `qauth`, `qauth.fastapi`, `qauth.migrations`; the 
 
 ## Package names
 
-The names on the public package indexes are not the import names:
+QAuth is released as two things: the Docker image and the TypeScript client. The Python code is not published.
 
-| What | Install name | Import / command |
+| What | Name | Import / command |
 |---|---|---|
-| Library | `qubdi-auth` (`pip install "qubdi-auth[fastapi,postgres]"`) | `import qauth` |
-| Server | `qauth-server` | `qauth-server` command, Docker image `qauth-server` |
+| Server | Docker image `qauth-server` (the `qauth-server` command inside it) | the `qauth` command for administration (`qauth migrate`, `qauth rotate-secret`, ...) |
 | TypeScript client | `@qubdi/qauth-client` (you need to own the `@qubdi` npm scope to publish it) | `import … from "@qubdi/qauth-client"` |
+| Python code (internal) | `qubdi-auth`, built from this repository into the image; not on PyPI | `import qauth` (no stability promise, see [EMBEDDING.md](EMBEDDING.md)) |
 
-A different, unrelated package called `qauth` already exists on PyPI, which is why the library is published as `qubdi-auth`. Never `pip install qauth`. The server's Dockerfile installs this repository's own wheel by path before anything else, so a lookalike on the public index can never be picked up.
+A different, unrelated package called `qauth` exists on PyPI. Never `pip install qauth`. The server's Dockerfile installs this repository's own wheel by path before anything else, so a lookalike on the public index can never be picked up.
