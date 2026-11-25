@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 import asyncio
 
-import pyotp
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from flows import code_at
 from qauth.audit import Actor
 from qauth.config import RequestContext
 from qauth.errors import AuthError, Conflict, InvalidCredentials, InvalidToken
@@ -17,9 +17,6 @@ EMAIL = "ann@example.com"
 HOME = RequestContext(ip="198.51.100.1")
 Factory = async_sessionmaker[AsyncSession]
 
-
-def code_at(secret: str, clock, offset: int = 0) -> str:  # type: ignore[no-untyped-def]
-    return pyotp.TOTP(secret).at(int(clock().timestamp()) + offset * 30)
 
 async def unused_codes(s: AsyncSession, user_id) -> int:  # type: ignore[no-untyped-def]
     """Recovery codes still unspent (what the person has left, read from the table)."""

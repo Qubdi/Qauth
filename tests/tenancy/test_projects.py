@@ -7,17 +7,17 @@ from typing import ClassVar
 import httpx
 import pytest
 from sqlalchemy import select
-from test_isolation import project_admin
-from test_mfa import code_at
-from test_oidc_provider import (
+
+from flows import (
     ISSUER_HOST,
     REDIRECT,
     authorize_params,
+    code_at,
     location,
+    project_admin,
     register,
     sign_in_here,
 )
-
 from http_helpers import PW, Factory, bearer, bootstrap, build, csrf, signed_in
 from qauth.errors import AuthError
 from qauth.models import (

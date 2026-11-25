@@ -2,39 +2,38 @@
 """qauth as an OpenID Connect provider, and a second qauth signing people in through it."""
 
 import base64
-import hashlib
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs
 
 import httpx
 import jwt
 import pytest
 from sqlalchemy import select
 
+from flows import (
+    ISSUER,
+    ISSUER_HOST,
+    REDIRECT,
+    VERIFIER,
+    authorize_params,
+    get_code,
+    issuer_for,
+    location,
+    register,
+    sign_in_here,
+    token,
+    verify_id_token,
+)
 from http_helpers import (
     PW,
     Factory,
     bearer,
     bootstrap,
     build,
-    group_id,
     make_user,
-    pool_user,
     signed_in,
 )
 from qauth.errors import AuthError, Conflict, NotFound
 from qauth.models import AuditLog, OidcGrant
-
-ISSUER_HOST = "https://id.example.com"
-ISSUER = f"{ISSUER_HOST}/auth/oidc"
-REDIRECT = "https://shop.example.com/callback"
-VERIFIER = "v" * 64
-
-
-def b64(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
-
-
-CHALLENGE = b64(hashlib.sha256(VERIFIER.encode()).digest())
 
 
 @pytest.fixture
@@ -44,105 +43,6 @@ async def idp(make_qauth, session_factory: Factory):  # type: ignore[no-untyped-
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ISSUER_HOST) as c:
         c.q, c.factory, c.kit = q, session_factory, kit  # type: ignore[attr-defined]
         yield c
-
-
-async def register(idp, **kw):  # type: ignore[no-untyped-def]
-    async with idp.factory() as s:
-        args = {
-            "name": "Shop",
-            "redirect_uris": [REDIRECT],
-            "scopes": ["openid", "profile", "email"],
-        }
-        made = await idp.q.oidc.create_client(
-            s, **{**args, "realm_id": await group_id(idp), **kw}
-        )
-        # most of these tests are about the protocol, not membership: let everyone in
-        await idp.q.projects.update(s, made[0].client_id, access="everyone")
-        idp.last_client = made[0].client_id  # people sign in among its pool
-        return made
-
-
-def authorize_params(client_id: str, **kw: str) -> dict[str, str]:
-    params = {
-        "response_type": "code",
-        "client_id": client_id,
-        "redirect_uri": REDIRECT,
-        "scope": "openid email",
-        "state": "st-1",
-        "nonce": "no-1",
-        "code_challenge": CHALLENGE,
-        "code_challenge_method": "S256",
-    }
-    params.update(kw)
-    return {k: v for k, v in params.items() if v is not None}
-
-
-async def sign_in_here(idp, email="ann@example.com", *, verified=False):  # type: ignore[no-untyped-def]
-    # with an app registered the person belongs to its pool; without one, to QAuth's own
-    make = pool_user if getattr(idp, "last_client", None) else make_user
-    user = await make(idp, email, must_change_password=False)
-    if verified:  # what the central instance vouches for in its ID tokens
-        async with idp.factory() as s:
-            await idp.q.recovery.admin_mark_verified(s, user.id)
-    r = await idp.post(
-        "/auth/login",
-        json={"email": email, "password": PW, "client_id": getattr(idp, "last_client", None)},
-    )
-    assert r.status_code == 200, r.text
-    return user
-
-
-def location(response: httpx.Response) -> tuple[str, dict[str, str]]:
-    parts = urlsplit(response.headers["location"])
-    return f"{parts.scheme}://{parts.netloc}{parts.path}", {
-        k: v[0] for k, v in parse_qs(parts.query).items()
-    }
-
-
-async def get_code(idp, client_id: str, **kw: str) -> str:  # type: ignore[no-untyped-def]
-    r = await idp.get("/auth/oidc/authorize", params=authorize_params(client_id, **kw))
-    assert r.status_code == 302, r.text
-    url, query = location(r)
-    assert url == REDIRECT and query["state"] == "st-1"
-    return query["code"]
-
-
-async def token(idp, client, secret, code, **kw):  # type: ignore[no-untyped-def]
-    form = {
-        "grant_type": "authorization_code",
-        "code": code,
-        "redirect_uri": REDIRECT,
-        "code_verifier": VERIFIER,
-        **kw,
-    }
-    if secret is not None and "client_secret" not in kw:
-        form["client_secret"] = secret
-    form["client_id"] = client.client_id
-    return await idp.post("/auth/oidc/token", data=form)
-
-
-def issuer_for(realm_id):  # type: ignore[no-untyped-def]
-    """The issuer a pool's tokens carry (QAuth's own pool uses the plain one)."""
-    from qauth.models import INSTANCE_REALM_ID
-
-    return ISSUER if realm_id == INSTANCE_REALM_ID else f"{ISSUER}/realms/{realm_id}"
-
-
-def verify_id_token(idp, token_str: str, client_id: str) -> dict:  # type: ignore[no-untyped-def,type-arg]
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
-    kid = jwt.get_unverified_header(token_str)["kid"]
-    realm_id = idp.q.keys._kid_realm[kid]  # the pool whose key signed it
-    key = idp.q.keys._rings[realm_id].keys[kid].public_key()
-    assert isinstance(key, Ed25519PublicKey)
-    return jwt.decode(
-        token_str,
-        key,
-        algorithms=["EdDSA"],
-        audience=client_id,
-        issuer=issuer_for(realm_id),  # each pool is its own issuer
-        options={"verify_exp": False, "verify_iat": False},
-    )
 
 
 # ---- off by default, discovery ----

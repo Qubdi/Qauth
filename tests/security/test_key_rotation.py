@@ -8,10 +8,9 @@ from datetime import timedelta
 import httpx
 import pytest
 from sqlalchemy import select
-from test_oidc_provider import ISSUER_HOST
-from test_realms import app_in
 
-from http_helpers import PW, Factory, bearer, bootstrap, build, signed_in
+from flows import ISSUER_HOST, app_in, pool_boss
+from http_helpers import Factory, bearer, bootstrap, build
 from qauth.models import INSTANCE_REALM_ID, AuditLog
 
 
@@ -22,23 +21,6 @@ async def idp(make_qauth, session_factory: Factory):  # type: ignore[no-untyped-
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ISSUER_HOST) as c:
         c.q, c.factory, c.kit = q, session_factory, kit  # type: ignore[attr-defined]
         yield c
-
-
-async def pool_boss(idp, shop):  # type: ignore[no-untyped-def]
-    root = await signed_in(idp)
-    await idp.post("/auth/step-up", headers=bearer(root), json={"password": PW})
-    inv = await idp.post(
-        f"/auth/admin/projects/{shop.client_id}/first-admin",
-        headers=bearer(root),
-        json={"email": "boss@shop.example.com"},
-    )
-    await idp.post(
-        "/auth/register",
-        json={"token": inv.json()["token"], "email": "boss@shop.example.com", "password": PW},
-    )
-    boss = await signed_in(idp, "boss@shop.example.com", shop.client_id)
-    await idp.post("/auth/step-up", headers=bearer(boss), json={"password": PW})
-    return root, boss
 
 
 async def kids(idp, path):  # type: ignore[no-untyped-def]

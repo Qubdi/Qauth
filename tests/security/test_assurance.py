@@ -4,16 +4,8 @@
 import httpx
 import pytest
 from sqlalchemy import select
-from test_mfa import code_at
-from test_oidc_provider import (
-    ISSUER_HOST,
-    get_code,
-    register,
-    sign_in_here,
-    token,
-    verify_id_token,
-)
 
+from flows import ISSUER_HOST, code_at, get_code, register, sign_in_here, token, verify_id_token
 from http_helpers import PW, Factory, bearer, build, csrf
 from qauth import Principal
 from qauth.models import AuthSession

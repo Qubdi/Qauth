@@ -166,8 +166,7 @@ async def test_over_http_the_browser_keeps_its_device_cookie(make_qauth, session
 
 
 async def test_an_app_or_groups_own_administrators_choose_for_their_people(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
-    from test_isolation import project_admin
-    from test_oidc_provider import ISSUER_HOST, register
+    from flows import ISSUER_HOST, project_admin, register
 
     q = make_qauth(mailer=MemoryMailer(), oidc_provider_enabled=True, public_url=ISSUER_HOST)
     app, _kit = build(q, session_factory)

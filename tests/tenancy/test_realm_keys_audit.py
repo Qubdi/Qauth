@@ -8,17 +8,18 @@ import httpx
 import jwt
 import pytest
 from sqlalchemy import select
-from test_oidc_provider import (
+
+from flows import (
     ISSUER,
     ISSUER_HOST,
+    app_in,
     get_code,
     issuer_for,
+    person,
     sign_in_here,
     token,
     verify_id_token,
 )
-from test_realms import app_in, person
-
 from http_helpers import PW, Factory, bearer, bootstrap, build, login, signed_in
 from qauth.audit import CATEGORIES
 from qauth.errors import InvalidToken

@@ -4,9 +4,8 @@
 import httpx
 import pytest
 from sqlalchemy import select
-from test_passkeys import add_key
-from test_passkeys import signed_in as service_signed_in
 
+from flows import add_key, service_signed_in
 from http_helpers import PW, Factory, bearer, bootstrap, build, signed_in
 from qauth import RequestContext
 from qauth.email import MemoryMailer

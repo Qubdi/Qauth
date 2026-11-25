@@ -7,17 +7,18 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 from sqlalchemy import select
-from test_mfa import code_at
-from test_oidc_provider import (
+
+from flows import (
     ISSUER_HOST,
     REDIRECT,
     authorize_params,
+    code_at,
     get_code,
+    project_admin,
     sign_in_here,
     token,
     verify_id_token,
 )
-
 from http_helpers import (
     PW,
     Factory,
@@ -306,15 +307,6 @@ async def test_deleting_a_project_removes_its_members_and_authenticators(idp) ->
 
 
 # ---- inside one project: its own administrators ----
-
-
-async def project_admin(idp, *clients):  # type: ignore[no-untyped-def]
-    """Dana: an administrator of the given projects only. Not an instance administrator."""
-    dana = await pool_user(idp, "dana@example.com", must_change_password=False)
-    async with idp.factory() as s:
-        for c in clients:
-            await idp.q.projects.add_member(s, c.client_id, dana.id, administrator=True)
-    return dana, await signed_in(idp, "dana@example.com", idp.last_client)
 
 
 async def test_a_project_administrator_manages_that_project_and_no_other(idp) -> None:  # type: ignore[no-untyped-def]

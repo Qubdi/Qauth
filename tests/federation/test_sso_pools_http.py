@@ -1,13 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
 """The pool's own administrators connect an identity provider for their app; QAuth's cannot."""
 
+import httpx
 import pytest
-from test_key_rotation import idp, pool_boss  # noqa: F401  (the HTTP fixture and the first-admin flow)
-from test_realms import app_in, group
 
 from fake_idp import FakeIdp
-from http_helpers import bearer, bootstrap
+from flows import ISSUER_HOST, app_in, group, pool_boss
+from http_helpers import Factory, bearer, bootstrap, build
 from qauth.errors import AuthError
+
+
+@pytest.fixture
+async def idp(make_qauth, session_factory: Factory):  # type: ignore[no-untyped-def]
+    q = make_qauth(oidc_provider_enabled=True, public_url=ISSUER_HOST)
+    app, kit = build(q, session_factory)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ISSUER_HOST) as c:
+        c.q, c.factory, c.kit = q, session_factory, kit  # type: ignore[attr-defined]
+        yield c
+
 
 BODY = {
     "slug": "shop-login",
@@ -18,7 +28,7 @@ BODY = {
 }
 
 
-async def test_a_pool_admin_connects_a_provider_and_qauths_admins_cannot(idp) -> None:  # type: ignore[no-untyped-def]  # noqa: F811
+async def test_a_pool_admin_connects_a_provider_and_qauths_admins_cannot(idp) -> None:  # type: ignore[no-untyped-def]
     idp.q.config.allow_private_idp = True
     await bootstrap(idp)
     shop = await app_in(idp, "Shop")
@@ -49,7 +59,7 @@ async def test_a_pool_admin_connects_a_provider_and_qauths_admins_cannot(idp) ->
     assert (await idp.delete(f"{base}/shop-login", headers=bearer(boss))).status_code == 204
 
 
-async def test_in_a_group_single_sign_on_is_the_groups_not_one_apps(idp) -> None:  # type: ignore[no-untyped-def]  # noqa: F811
+async def test_in_a_group_single_sign_on_is_the_groups_not_one_apps(idp) -> None:  # type: ignore[no-untyped-def]
     idp.q.config.allow_private_idp = True
     realm = await group(idp)
     one, two = await app_in(idp, "One", realm), await app_in(idp, "Two", realm)
@@ -81,7 +91,7 @@ async def test_in_a_group_single_sign_on_is_the_groups_not_one_apps(idp) -> None
     assert await shown(one) == ["acme", "other"] and await shown(alone) == []
 
 
-async def test_the_sign_in_page_and_endpoint_for_an_sso_only_app(idp) -> None:  # type: ignore[no-untyped-def]  # noqa: F811
+async def test_the_sign_in_page_and_endpoint_for_an_sso_only_app(idp) -> None:  # type: ignore[no-untyped-def]
     idp.q.config.allow_private_idp = True
     await bootstrap(idp)
     shop = await app_in(idp, "Shop")
