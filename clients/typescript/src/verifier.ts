@@ -55,6 +55,9 @@ interface KeySet {
 
 export function createVerifier(options: VerifierOptions): Verifier {
   const { jwksUrl, issuer, realmId } = options;
+  if (typeof issuer !== "string" || issuer === "") {
+    throw new Error("createVerifier: issuer must be a non-empty string");
+  }
   const leeway = options.leewaySeconds ?? 30;
   const cacheMs = Math.min(options.cacheSeconds ?? MAX_CACHE_SECONDS, MAX_CACHE_SECONDS) * 1000;
   const doFetch: FetchLike | undefined =
