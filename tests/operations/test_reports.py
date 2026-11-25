@@ -130,3 +130,10 @@ async def test_the_people_export_needs_user_management_and_every_export_is_recor
     kinds = sorted(r.details["kind"] for r in rows)
     assert kinds == ["audit", "report:events", "report:people", "user_data"]
     assert [r.target_id for r in rows if r.details["kind"] == "user_data"] == [str(ann.id)]
+
+
+async def test_exports_are_not_cached(c) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(c)
+    admin = await signed_in(c)
+    r = await c.get("/auth/admin/reports/export?kind=events", headers=bearer(admin))
+    assert r.headers["cache-control"] == "no-store"
