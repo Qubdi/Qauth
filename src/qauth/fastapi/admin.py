@@ -1281,6 +1281,45 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         )
         return sc.ProjectViewOut(**await q.projects.view(session, client_id))
 
+    # --- risk-based sign-in: what a sign-in from a new device or country leads to ---
+
+    @router.get("/risk")
+    async def get_risk(_: SettingsReader, session: SessionDep) -> sc.RiskOut:
+        return sc.RiskOut(**await q.risk.policy(session, INSTANCE_REALM_ID))
+
+    @router.put("/risk")
+    async def put_risk(
+        body: sc.RiskIn, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+    ) -> sc.RiskOut:
+        return sc.RiskOut(
+            **await q.risk.set_policy(
+                session, INSTANCE_REALM_ID, body.mode, actor=actor_of(admin), ctx=ctx
+            )
+        )
+
+    # an app's or group's own people: their own administrators choose
+    @router.get("/projects/{client_id}/risk")
+    async def get_project_risk(
+        client_id: str, _: ProjectSsoReader, session: SessionDep
+    ) -> sc.RiskOut:
+        realm = await q.realms.of_client(session, client_id)
+        assert realm is not None
+        return sc.RiskOut(**await q.risk.policy(session, realm))
+
+    @router.put("/projects/{client_id}/risk")
+    async def put_project_risk(
+        client_id: str,
+        body: sc.RiskIn,
+        admin: ProjectSsoWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> sc.RiskOut:
+        realm = await q.realms.of_client(session, client_id)
+        assert realm is not None
+        return sc.RiskOut(
+            **await q.risk.set_policy(session, realm, body.mode, actor=actor_of(admin), ctx=ctx)
+        )
+
     # --- SCIM: a key for a company directory to keep one pool of people in step ---
 
     def scim_out(row: Any, token: str | None = None) -> sc.ScimTokenOut:

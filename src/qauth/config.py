@@ -141,6 +141,10 @@ class QauthConfig:
     trusted_proxies: tuple[str, ...] = ()
     # accept requests that carry no client address (a unix socket); they share one rate-limit key
     allow_unknown_client_address: bool = False
+    # a header a trusted proxy sets to the client's country (for example `CF-IPCountry` behind
+    # Cloudflare): it makes a sign-in from a new country unusual. Unset: country is not looked at.
+    # Set it only behind a proxy that overwrites the header, or a client could choose its country.
+    country_header: str | None = None
 
     # Email (all optional; without SMTP the email flows are simply unavailable)
     public_url: str | None = None  # base of links in emails, e.g. https://app.example.com
@@ -244,6 +248,8 @@ class RequestContext:
     ip: str = ""
     user_agent: str = ""
     request_id: str = ""
+    device: str = ""  # the browser's device cookie (or the id a client sends): "" when it has none
+    country: str = ""  # two letters, from the proxy's header, when one is configured
 
     @property
     def ip_key(self) -> str:

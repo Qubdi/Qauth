@@ -109,6 +109,8 @@ class LoginIn(Body):
     email: str = Field(max_length=320)
     password: str = Field(max_length=2048)
     client_id: str | None = Field(default=None, max_length=64)  # sign in among this app's people
+    # an app with its own screens (no cookie): the id it was given at an earlier sign-in
+    device_id: str | None = Field(default=None, max_length=64)
 
 
 class LoginOut(BaseModel):
@@ -119,6 +121,7 @@ class LoginOut(BaseModel):
     must_change_password: bool = False
     mfa_enrollment_required: bool = False
     refresh_token: str | None = None  # only when the deployment returns it in the body
+    device_id: str | None = None  # keep it and send it as `device_id` at the next sign-in (no cookie needed)
 
 
 class MfaRequiredOut(BaseModel):
@@ -132,6 +135,7 @@ class MfaVerifyIn(Body):
     ticket: str = Field(max_length=4096)
     code: str | None = Field(default=None, max_length=64)
     webauthn: dict[str, Any] | None = None  # the browser's signed assertion, instead of a code
+    device_id: str | None = Field(default=None, max_length=64)  # as at /login
 
 
 class RefreshIn(Body):
@@ -550,6 +554,15 @@ class SsoProviderOut(BaseModel):
     enabled: bool
     auto_create: bool = False
     secret_set: bool = True
+
+
+class RiskIn(Body):
+    mode: str = Field(pattern="^(off|notify|challenge)$")
+
+
+class RiskOut(BaseModel):
+    mode: str  # off | notify | challenge
+    country_known: bool  # the server can see a country (QAUTH_COUNTRY_HEADER is set)
 
 
 class RetentionIn(Body):

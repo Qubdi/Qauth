@@ -49,7 +49,7 @@ QauthConfig(secret_key="...", product="myapp", setup_token="...", trusted_proxie
 | `login_window` | `300` s | The counting window |
 | `account_ceiling_multiplier` | `5` | Failures per account across all addresses, as a multiple of `login_attempts`. The owner's usual address is exempt |
 | `lockout_seconds` | `900` | How long a lockout lasts |
-| `known_address_days` | `30` | How long a successful sign-in address counts as "usual" |
+| `known_address_days` | `30` | How long a successful sign-in address, device or country counts as "usual" |
 | `rate_limit_per_minute` | `30` | Sign-in attempts per address per minute, any outcome |
 | `redeem_attempts` | `10` | Invitation redemptions per address per window |
 
@@ -162,6 +162,7 @@ Install with `pip install "qubdi-auth[redis]"`.
 | Setting | Default | Meaning |
 |---|---|---|
 | `trusted_proxies` | `()` | IP addresses or CIDR ranges whose `X-Forwarded-For` header is believed. With none, the socket address is used. Set it to exactly your proxies, or clients can choose their own address |
+| `country_header` | unset | Env `QAUTH_COUNTRY_HEADER`. A header a trusted proxy fills in with the client's two-letter country (for example `CF-IPCountry` behind Cloudflare). With it a sign-in from a new country is unusual (see `docs/RISK.md`). Set it only behind a proxy that overwrites the header, or a client could choose its country |
 | `allow_unknown_client_address` | `False` | Env `QAUTH_ALLOW_UNKNOWN_CLIENT_ADDRESS`. A request with no client address (the server listens on a unix socket and no trusted proxy forwards one) is refused with `400 client_address_unknown`, because every such caller would share one rate-limit key. Turn it on only for a unix-socket deployment you accept that for; better, put a trusted proxy in front and list it in `trusted_proxies` |
 
 ## Audit

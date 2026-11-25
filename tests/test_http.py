@@ -116,7 +116,7 @@ async def test_secure_cookies_use_the_host_prefix(q, session_factory: Factory) -
         await bootstrap(c)
         r = await login(c)
     names = [h.split("=")[0] for h in r.headers.get_list("set-cookie")]
-    assert names == ["__Host-qauth_refresh", "__Host-qauth_csrf"]
+    assert names == ["__Host-qauth_refresh", "__Host-qauth_csrf", "__Host-qauth_device"]
     for header in r.headers.get_list("set-cookie"):
         assert "Secure" in header and "Path=/" in header and "Domain" not in header
 

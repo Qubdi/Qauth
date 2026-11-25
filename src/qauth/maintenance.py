@@ -16,6 +16,7 @@ from .models import (
     EmailToken,
     Invitation,
     KnownAddress,
+    KnownSignal,
     OidcRefreshToken,
     RefreshToken,
 )
@@ -45,6 +46,26 @@ async def _purge_known_addresses(session: AsyncSession, cutoff: datetime) -> int
             return total
 
 
+async def _purge_known_signals(session: AsyncSession, cutoff: datetime) -> int:
+    total = 0
+    while True:
+        keys = (
+            select(KnownSignal.user_id, KnownSignal.kind, KnownSignal.value_hash)
+            .where(KnownSignal.last_success < cutoff)
+            .limit(BATCH)
+        )
+        result = await session.execute(
+            delete(KnownSignal).where(
+                tuple_(KnownSignal.user_id, KnownSignal.kind, KnownSignal.value_hash).in_(keys)
+            )
+        )
+        removed = int(result.rowcount or 0)  # type: ignore[attr-defined]
+        await session.commit()
+        total += removed
+        if removed < BATCH:
+            return total
+
+
 async def run_maintenance(q: Qauth, session: AsyncSession) -> dict[str, int]:
     """Remove what has outlived its purpose. Never touches accounts. Safe to run often, and from
     several instances at once."""
@@ -61,6 +82,9 @@ async def run_maintenance(q: Qauth, session: AsyncSession) -> dict[str, int]:
     removed["idle_throttle_counters"] = await DbThrottleStore().purge(session, now, idle)
     # KnownAddress has a two-column key, so it is deleted by the one the batch helper can use
     removed["stale_known_addresses"] = await _purge_known_addresses(
+        session, now - timedelta(days=cfg.known_address_days)
+    )
+    removed["stale_known_devices"] = await _purge_known_signals(
         session, now - timedelta(days=cfg.known_address_days)
     )
     removed["sent_messages"] = await q.email.purge(session)

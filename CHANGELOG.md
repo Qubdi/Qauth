@@ -5,6 +5,9 @@ All notable changes. The library (`qubdi-auth`), the server (`qauth-server`) and
 
 ## [Unreleased]
 
+### Sign-ins from somewhere new (risk-based sign-in)
+- QAuth remembers each person's devices (a `qauth_device` cookie, or a `device_id` an app with its own screens sends back) and countries (from the header `country_header` / `QAUTH_COUNTRY_HEADER` names) next to the known addresses. Each group of people chooses what a sign-in from somewhere new leads to: an email notice (the default, as before for a new address, now also for a new country), an emailed six-digit code for someone without two-step verification on a new device or country, or nothing (`GET|PUT /auth/admin/risk`, `/auth/admin/projects/{client_id}/risk`; a card on the sign-in settings). `POST /auth/login` accepts and returns `device_id`; a sign-in that needs the code answers `mfa_required` with `methods: ["email"]`. New migration `0017_known_signals`, events `auth.risk_challenge` and `risk.settings_changed`, error `invalid_risk_mode`, maintenance step `stale_known_devices`. A new `qauth_device` cookie is set at every completed password sign-in. See `docs/RISK.md`.
+
 ### Passkeys in the browser's autofill
 - On QAuth's sign-in page the email field now offers the passkeys the browser holds for this site (conditional UI, `autocomplete="username webauthn"`), so a person finds one without pressing a button. A quiet request waits for a pick and is renewed before its 5-minute challenge runs out; typing a password sign-in or pressing "Sign in with a passkey" takes over. Browsers without conditional mediation see the page as before. No server change: the existing `POST /auth/passkey/options` and `/auth/passkey/login` serve it.
 
