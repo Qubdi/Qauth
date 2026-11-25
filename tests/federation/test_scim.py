@@ -4,9 +4,8 @@
 import httpx
 import pytest
 from sqlalchemy import select
-from test_isolation import project_admin
-from test_oidc_provider import ISSUER_HOST, register
 
+from flows import ISSUER_HOST, project_admin, register
 from http_helpers import PW, Factory, bearer, bootstrap, build, make_user, signed_in
 from qauth.models import AuditLog, User
 

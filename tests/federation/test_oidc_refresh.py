@@ -8,16 +8,8 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 from sqlalchemy import select
-from test_oidc_provider import (
-    ISSUER,
-    REDIRECT,
-    get_code,
-    register,
-    sign_in_here,
-    token,
-    verify_id_token,
-)
 
+from flows import ISSUER, REDIRECT, get_code, register, sign_in_here, token, verify_id_token
 from http_helpers import Factory, bearer, build
 from qauth.models import AuditLog, AuthSession, OidcRefreshToken
 

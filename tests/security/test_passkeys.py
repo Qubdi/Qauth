@@ -3,6 +3,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from flows import add_key, service_signed_in
 from qauth import RequestContext
 from qauth.email import MemoryMailer
 from qauth.errors import AuthError, Conflict, InvalidCredentials, InvalidToken, NotFound
@@ -19,27 +20,6 @@ def qk(make_qauth):  # type: ignore[no-untyped-def]
     return make_qauth(public_url="https://app.example.com", mailer=MemoryMailer())
 
 
-async def signed_in(q, s, email="ann@example.com", step_up=True, **kw):  # type: ignore[no-untyped-def]
-    user = await q.accounts.create_user(
-        s, email=email, password=PW, must_change_password=False, send_verification=False, **kw
-    )
-    login = await q.sessions.login(s, email=email, password=PW, ctx=HOME)
-    principal = await q.sessions.authenticate(s, login.tokens.access_token)
-    if step_up:
-        await q.stepup.perform(s, principal, password=PW)
-        principal = await q.sessions.authenticate(s, login.tokens.access_token)
-    return user, principal, login.tokens
-
-
-async def add_key(q, s, principal, authenticator=None, name="YubiKey"):  # type: ignore[no-untyped-def]
-    authenticator = authenticator or VirtualAuthenticator()
-    options, state = await q.passkeys.registration_options(s, principal)
-    done = await q.passkeys.register(
-        s, principal, state=state, credential=authenticator.create(options), name=name
-    )
-    return authenticator, done
-
-
 async def mfa_login(q, s, email="ann@example.com"):  # type: ignore[no-untyped-def]
     result = await q.sessions.login(s, email=email, password=PW, ctx=HOME)
     assert result.status == "mfa_required"
@@ -51,7 +31,7 @@ async def mfa_login(q, s, email="ann@example.com"):  # type: ignore[no-untyped-d
 
 async def test_not_available_without_a_public_url(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
-        _, principal, _ = await signed_in(q, s)
+        _, principal, _ = await service_signed_in(q, s)
         with pytest.raises(AuthError) as err:
             await q.passkeys.registration_options(s, principal)
         assert (err.value.code, err.value.status) == ("webauthn_not_configured", 404)
@@ -60,7 +40,7 @@ async def test_not_available_without_a_public_url(q, session_factory: Factory) -
 
 async def test_adding_a_key_needs_a_fresh_step_up(qk, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
-        _, principal, _ = await signed_in(qk, s, step_up=False)
+        _, principal, _ = await service_signed_in(qk, s, step_up=False)
         with pytest.raises(AuthError) as err:
             await qk.passkeys.registration_options(s, principal)
         assert err.value.code == "step_up_required"
@@ -70,7 +50,7 @@ async def test_the_first_key_turns_mfa_on_and_gives_recovery_codes(
     qk, session_factory: Factory
 ) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
-        user, principal, _ = await signed_in(qk, s)
+        user, principal, _ = await service_signed_in(qk, s)
         options, _state = await qk.passkeys.registration_options(s, principal)
         assert (
             options["rp"]["id"] == "app.example.com"
@@ -103,8 +83,8 @@ async def test_the_first_key_turns_mfa_on_and_gives_recovery_codes(
 
 async def test_registration_refuses_anything_unproven(qk, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
-        _, principal, _ = await signed_in(qk, s)
-        _, other, _ = await signed_in(qk, s, "bob@example.com")
+        _, principal, _ = await service_signed_in(qk, s)
+        _, other, _ = await service_signed_in(qk, s, "bob@example.com")
         key = VirtualAuthenticator()
 
         async def attempt(credential_for, state_for=principal, **kw):  # type: ignore[no-untyped-def]
@@ -154,7 +134,7 @@ async def test_registration_refuses_anything_unproven(qk, session_factory: Facto
 
 async def test_at_most_ten_keys(qk, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
-        _, principal, _ = await signed_in(qk, s)
+        _, principal, _ = await service_signed_in(qk, s)
         for i in range(10):
             await add_key(qk, s, principal, name=f"key{i}")
         with pytest.raises(AuthError) as err:
@@ -167,7 +147,7 @@ async def test_at_most_ten_keys(qk, session_factory: Factory) -> None:  # type: 
 
 async def test_a_key_completes_the_login(qk, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
-        _, principal, _ = await signed_in(qk, s)
+        _, principal, _ = await service_signed_in(qk, s)
         key, _ = await add_key(qk, s, principal)
         first = await mfa_login(qk, s)
         assert first.mfa_methods == ("webauthn", "recovery") and first.webauthn_options
@@ -200,7 +180,7 @@ async def test_login_refuses_every_bad_assertion(make_qauth, session_factory: Fa
         public_url="https://app.example.com", mfa_attempts=50
     )  # six bad tries must not lock
     async with session_factory() as s:
-        _, principal, _ = await signed_in(qk, s)
+        _, principal, _ = await service_signed_in(qk, s)
         key, _ = await add_key(qk, s, principal)
         attacker = VirtualAuthenticator()
         prime = await mfa_login(qk, s)  # one real sign-in, so the key's counter is above zero
@@ -246,7 +226,7 @@ async def test_a_ticket_without_keys_cannot_be_answered_with_one(
     import pyotp
 
     async with session_factory() as s:
-        _, principal, _ = await signed_in(qk, s)
+        _, principal, _ = await service_signed_in(qk, s)
         start = await qk.mfa.begin_enrollment(s, principal)
         await qk.mfa.confirm_enrollment(
             s, principal, pyotp.TOTP(start.secret).at(int(qk.clock().timestamp()))
@@ -265,7 +245,7 @@ async def test_wrong_assertions_are_throttled_like_wrong_codes(
 ) -> None:  # type: ignore[no-untyped-def]
     q = make_qauth(public_url="https://app.example.com", mfa_attempts=3)
     async with session_factory() as s:
-        _, principal, _ = await signed_in(q, s)
+        _, principal, _ = await service_signed_in(q, s)
         key, _ = await add_key(q, s, principal)
         attacker = VirtualAuthenticator()
         ticket = await mfa_login(q, s)
@@ -287,7 +267,7 @@ async def test_a_key_only_account_can_still_use_a_recovery_code(
     qk, session_factory: Factory
 ) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
-        _, principal, _ = await signed_in(qk, s)
+        _, principal, _ = await service_signed_in(qk, s)
         _, done = await add_key(qk, s, principal)
         ticket = await mfa_login(qk, s)
         with pytest.raises(InvalidCredentials):
@@ -305,7 +285,7 @@ async def test_a_key_only_account_can_still_use_a_recovery_code(
 
 async def test_step_up_with_a_key_and_what_it_unlocks(qk, session_factory: Factory, clock) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
-        user, principal, tokens = await signed_in(qk, s)
+        user, principal, tokens = await service_signed_in(qk, s)
         key, _ = await add_key(qk, s, principal)
         clock.advance(minutes=6)  # the first step-up is stale
         principal = await qk.sessions.authenticate(s, tokens.access_token)
@@ -342,9 +322,9 @@ async def test_step_up_with_a_key_and_what_it_unlocks(qk, session_factory: Facto
 
 async def test_a_state_answers_once_and_belongs_to_one_person(qk, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
-        _, principal, tokens = await signed_in(qk, s)
+        _, principal, tokens = await service_signed_in(qk, s)
         key, _ = await add_key(qk, s, principal)
-        _, bob, _ = await signed_in(qk, s, "bob@example.com")
+        _, bob, _ = await service_signed_in(qk, s, "bob@example.com")
         options, state = await qk.passkeys.assertion_state(s, principal)
         good = key.get(options)
         await qk.stepup.perform(s, principal, password=PW, webauthn_state=state, webauthn=good)
@@ -366,8 +346,8 @@ async def test_a_state_answers_once_and_belongs_to_one_person(qk, session_factor
 
 async def test_removing_keys(qk, session_factory: Factory, clock) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
-        user, principal, tokens = await signed_in(qk, s)
-        _, bob, bob_tokens = await signed_in(qk, s, "bob@example.com")
+        user, principal, tokens = await service_signed_in(qk, s)
+        _, bob, bob_tokens = await service_signed_in(qk, s, "bob@example.com")
         k1, _ = await add_key(qk, s, principal, name="one")
         await add_key(qk, s, principal, name="two")
         rows = await qk.passkeys.credentials(s, user.id)
@@ -403,7 +383,7 @@ async def test_removing_the_last_key_keeps_mfa_when_an_app_is_set_up(
     import pyotp
 
     async with session_factory() as s:
-        user, principal, _ = await signed_in(qk, s)
+        user, principal, _ = await service_signed_in(qk, s)
         await add_key(qk, s, principal)
         start = await qk.mfa.begin_enrollment(s, principal)  # a key-only person may add an app
         await qk.mfa.confirm_enrollment(
@@ -420,11 +400,11 @@ async def test_disabling_mfa_or_an_admin_reset_removes_the_keys(
     qk, session_factory: Factory
 ) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
-        user, principal, _ = await signed_in(qk, s)
+        user, principal, _ = await service_signed_in(qk, s)
         _, done = await add_key(qk, s, principal)
         await qk.mfa.admin_reset(s, user.id)
         assert await qk.passkeys.credentials(s, user.id) == []
-        ann2, p2, _ = await signed_in(qk, s, "bob@example.com")
+        ann2, p2, _ = await service_signed_in(qk, s, "bob@example.com")
         await add_key(qk, s, p2)
         await qk.mfa.disable(s, p2, password=PW, code="")  # a fresh step-up stands in for a code
         assert (
@@ -438,7 +418,7 @@ async def test_export_lists_keys_by_name_only_and_deleting_the_account_removes_t
     qk, session_factory: Factory
 ) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
-        user, principal, _ = await signed_in(qk, s)
+        user, principal, _ = await service_signed_in(qk, s)
         key, _ = await add_key(qk, s, principal, name="Work key")
         export = await qk.privacy.export_user(s, user.id)
         assert export["security_keys"][0]["name"] == "Work key"

@@ -4,8 +4,8 @@
 import httpx
 import pytest
 from sqlalchemy import select
-from test_oidc_provider import ISSUER_HOST, REDIRECT, authorize_params, location
 
+from flows import ISSUER_HOST, REDIRECT, app_in, authorize_params, group, location, person
 from http_helpers import PW, Factory, bearer, bootstrap, build, login, make_user, signed_in
 from qauth.errors import AuthError, Conflict
 from qauth.models import AuditLog, Realm, User
@@ -18,24 +18,6 @@ async def idp(make_qauth, session_factory: Factory):  # type: ignore[no-untyped-
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ISSUER_HOST) as c:
         c.q, c.factory, c.kit = q, session_factory, kit  # type: ignore[attr-defined]
         yield c
-
-
-async def app_in(idp, name, realm_id=None):  # type: ignore[no-untyped-def]
-    async with idp.factory() as s:
-        client, _ = await idp.q.oidc.create_client(
-            s, name=name, redirect_uris=[REDIRECT], scopes=["openid", "email"], realm_id=realm_id
-        )
-        await idp.q.projects.update(s, client.client_id, access="everyone")
-        return client
-
-
-async def group(idp, name="Suite"):  # type: ignore[no-untyped-def]
-    async with idp.factory() as s:
-        return (await idp.q.realms.create_group(s, name)).id
-
-
-async def person(idp, email, realm_id, **kw):  # type: ignore[no-untyped-def]
-    return await make_user(idp, email, realm_id=realm_id, must_change_password=False, **kw)
 
 
 async def opens(idp, client):  # type: ignore[no-untyped-def]
@@ -365,7 +347,7 @@ async def test_members_only_for_one_app_of_a_group_keeps_a_non_member_out_of_tha
 
 
 async def test_the_extras_are_set_by_the_app_administrators_over_http(idp) -> None:  # type: ignore[no-untyped-def]
-    from test_key_rotation import pool_boss
+    from flows import pool_boss
 
     await bootstrap(idp)
     realm = await group(idp)

@@ -6,10 +6,8 @@ import struct
 import httpx
 import pytest
 from sqlalchemy import select
-from test_key_rotation import pool_boss
-from test_oidc_provider import ISSUER_HOST
-from test_realms import app_in, group
 
+from flows import ISSUER_HOST, app_in, group, pool_boss
 from http_helpers import PW, Factory, bearer, bootstrap, build
 from qauth.email import MemoryMailer
 from qauth.errors import AuthError, Conflict
