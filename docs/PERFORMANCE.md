@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # How many requests it takes
 
-`bash load.sh perf` answers "how many requests can the server take?" one kind of request at a time: sign-in, sign-out, session checks, token validation and the rest. For each kind, 48 clients send that request one after the other, as fast as the server answers, for 20 seconds (the first 3 are not counted). The figure is the requests per second the server completed **without an error**; p95 is how long the slowest 5 % of them took. The result is a page, `scripts/load/results/report.html`, with a bar chart and a table.
+`bash scripts/load.sh perf` answers "how many requests can the server take?" one kind of request at a time: sign-in, sign-out, session checks, token validation and the rest. For each kind, 48 clients send that request one after the other, as fast as the server answers, for 20 seconds (the first 3 are not counted). The figure is the requests per second the server completed **without an error**; p95 is how long the slowest 5 % of them took. The result is a page, `scripts/load/results/report.html`, with a bar chart and a table.
 
 ## What was measured
 
@@ -31,10 +31,10 @@ One copy of the server limited to **1 CPU and 2 GB**, Postgres 19 and (in the se
 ## Run it yourself
 
 ```bash
-bash load.sh perf                   # all ten kinds of request, on one copy, without and with Redis (about 15 minutes)
-bash load.sh perf quick             # three of them, short
-OPS="me login" bash load.sh perf    # only these
-REPLICAS_LIST="1 2 4" CPUS_LIST=1 bash load.sh perf     # the same with 1, 2 and 4 copies (Redis is on for several)
+bash scripts/load.sh perf                   # all ten kinds of request, on one copy, without and with Redis (about 15 minutes)
+bash scripts/load.sh perf quick             # three of them, short
+OPS="me login" bash scripts/load.sh perf    # only these
+REPLICAS_LIST="1 2 4" CPUS_LIST=1 bash scripts/load.sh perf     # the same with 1, 2 and 4 copies (Redis is on for several)
 ```
 
 Choose with `OPS` from `health config jwks me introspect sessions refresh admin_users logout login`; `CPUS_LIST`, `MEM_LIST`, `DURATION` and `OPS_VUS` (clients, 48; sign-in uses `LOGIN_VUS`, 16) change the plan. The header of `load.sh` lists everything.

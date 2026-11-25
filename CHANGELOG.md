@@ -5,6 +5,10 @@ All notable changes. The server (the `qauth-server` image) and the TypeScript cl
 
 ## [Unreleased]
 
+### Repository layout
+
+- `test.sh` and `load.sh` moved into `scripts/` (`scripts/test-menu.sh`, `scripts/load.sh`; run `bash scripts/load.sh`), and `Dockerfile.dev` to `scripts/Dockerfile.dev`. A root `Makefile` lists the everyday commands (`make test`, `make smoke`, `make e2e`, `make load`); `bash run.sh` stays at the top for the quickstart. `docs/README.md` is an index of the guides. `.vscode/` is no longer tracked.
+
 ### `run.sh`: build, run and push from one script
 - `bash run.sh` is a menu (or name the command: `start`, `setup`, `build`, `rebuild`, `up`, `down`, `down -v`, `push`, `test`, `load`, `admin`, `ps`, `logs`), the same way `run.sh` works in QBase. `start` makes `.env` with random secrets (it never changes a value you set), builds the image from the checkout, starts it and prints the setup token; `--redis` adds Redis. `push <version>` pushes `qubdi/qauth-server:<version>` to Docker Hub (asks first, moves `latest` unless the version is a prerelease, `--all-platforms` for amd64 and arm64); another name or registry with `QAUTH_IMAGE`. `docker-compose.yml` now names its image `${QAUTH_IMAGE}:${QAUTH_VERSION}` (default `qubdi/qauth-server:local`), and `.env.example` no longer turns Redis on by itself.
 

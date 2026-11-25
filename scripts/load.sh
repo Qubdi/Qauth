@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Load-test QAuth by hand, from this checkout, and get an HTML report. The host needs Docker, curl and python3
-# (standard library only). It sits next to test.sh, which runs the tests.
+# (standard library only). test-menu.sh next to it runs the tests.
 #
-#   bash load.sh                   a menu
-#   bash load.sh perf              how many requests of each kind it takes: sign-in, sign-out, sessions, session check,
+#   bash scripts/load.sh                   a menu
+#   bash scripts/load.sh perf              how many requests of each kind it takes: sign-in, sign-out, sessions, session check,
 #                                  token validation, ... on one copy, with and without Redis (about 15 minutes)
-#   bash load.sh perf quick        three of them, short (about 4 minutes)
-#   bash load.sh compare           1, 2 and 4 copies of the server behind a load balancer (about 30 to 40 minutes)
-#   bash load.sh quick             1 and 2 copies, two load levels (about 8 minutes): to see that it all works
-#   bash load.sh one               one run; set USERS CPUS MEM REDIS REPLICAS DURATION
-#                                  e.g. USERS=2400 CPUS=0.5 MEM=512m REPLICAS=2 DURATION=30s bash load.sh one
-#   bash load.sh matrix            every combination of the *_LIST variables (the full plan is 252 runs, hours)
-#   bash load.sh report            make the HTML again from the last results, run nothing
-#   bash load.sh down              remove the test stack if a run was interrupted
+#   bash scripts/load.sh perf quick        three of them, short (about 4 minutes)
+#   bash scripts/load.sh compare           1, 2 and 4 copies of the server behind a load balancer (about 30 to 40 minutes)
+#   bash scripts/load.sh quick             1 and 2 copies, two load levels (about 8 minutes): to see that it all works
+#   bash scripts/load.sh one               one run; set USERS CPUS MEM REDIS REPLICAS DURATION
+#                                  e.g. USERS=2400 CPUS=0.5 MEM=512m REPLICAS=2 DURATION=30s bash scripts/load.sh one
+#   bash scripts/load.sh matrix            every combination of the *_LIST variables (the full plan is 252 runs, hours)
+#   bash scripts/load.sh report            make the HTML again from the last results, run nothing
+#   bash scripts/load.sh down              remove the test stack if a run was interrupted
 #
 # The page is scripts/load/results/report.html: what held, charts of the 95th percentile, every run.
 # perf: each kind of request is sent one after the other by 48 clients as fast as the server answers; the figure is
@@ -28,7 +28,7 @@
 # People x 1/THINK is the load offered in requests per second: 2400 people at THINK=30 is 80 requests per second.
 # A level that fails stops the climb for that setup (EARLY_STOP=0 runs them all). Details of one run: scripts/load/run.sh.
 set -uo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 LOAD=scripts/load
 
 need() {

@@ -25,7 +25,7 @@
 #                                   --all-platforms: build for amd64 and arm64 and push that
 #                                   --no-latest: push the version only, latest stays as it is
 #   bash run.sh test   [args]       lint and tests (scripts/test.sh); test-services for Postgres and Redis
-#   bash run.sh load   [args]       load test with an HTML report (load.sh: compare, quick, one, matrix, report, down)
+#   bash run.sh load   [args]       load test with an HTML report (scripts/load.sh: compare, quick, one, matrix, report, down)
 #   bash run.sh admin               create an administrator from a terminal (asks for a password)
 #   bash run.sh ps | logs           status, or follow the server's log
 #
@@ -325,7 +325,7 @@ run() {
             ;;
         load)
             step "Load test"
-            bash load.sh "$@"
+            bash scripts/load.sh "$@"
             ;;
         admin)
             step "Create an administrator"

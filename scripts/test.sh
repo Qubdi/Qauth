@@ -5,6 +5,6 @@
 # The container runs as your user, so files it writes into the checkout are yours, not root's.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-docker build -q -f Dockerfile.dev -t qauth-dev . >/dev/null
+docker build -q -f scripts/Dockerfile.dev -t qauth-dev . >/dev/null
 cov=(); [ "${COVERAGE:-}" = 1 ] && cov=(--cov --cov-report=term-missing:skip-covered)
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD":/app -w /app qauth-dev sh -c 'ruff check src tests server scripts && pytest "$@"' sh "${cov[@]}" "$@"
