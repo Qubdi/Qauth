@@ -462,7 +462,10 @@ async def test_a_project_introspects_only_its_own_people_and_gets_no_roles(idp) 
     access = await token_for(idp)
     async with idp.factory() as s:
         await idp.q.projects.add_member(s, client.client_id, user.id)
-        await idp.q.rbac.assign(s, user.id, "viewer", Scope("workspace", "w1"))
+        from qauth.errors import NotFound
+
+        with pytest.raises(NotFound):  # instance roles are not handed to a pool's people
+            await idp.q.rbac.assign(s, user.id, "viewer", Scope("workspace", "w1"))
 
     def basic(cid, sec):  # type: ignore[no-untyped-def]
         return {"Authorization": "Basic " + base64.b64encode(f"{cid}:{sec}".encode()).decode()}
