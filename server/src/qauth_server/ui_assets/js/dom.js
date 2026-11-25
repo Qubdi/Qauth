@@ -26,7 +26,7 @@ export const $ = (selector, root = document) => root.querySelector(selector);
 let live;
 export function message(kind, text) {
   // role=alert makes screen readers announce errors as they appear
-  return h("p", { class: `msg ${kind}`, role: kind === "error" ? "alert" : "status" }, text);
+  return h("p", { class: `msg ${kind}`, role: kind === "error" ? "alert" : "status", tabindex: kind === "error" ? "-1" : null }, text);
 }
 export function field(id, label, attrs = {}, hint) {
   // no spellchecking of emails, codes or user names; the hint is tied to the input for screen readers
@@ -43,9 +43,16 @@ export function actionsHead() { return h("th", {}, h("span", { class: "vh" }, "A
 export function copyButton(text, name) {
   return h("button", { type: "button", class: "copy", "aria-label": `Copy ${name || text}`, onclick: async (e) => {
     const b = e.currentTarget;
-    try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; } catch { b.textContent = "Select and copy"; }
+    try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; announce("Copied"); } catch { b.textContent = "Select and copy"; announce("Could not copy. Select the text and copy it."); }
     setTimeout(() => { b.textContent = "Copy"; }, 1600);
   } }, "Copy");
+}
+/** Save a blob as a file, then release the object URL. */
+export function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = h("a", { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 export function announce(text) {
   live ??= document.body.appendChild(h("div", { class: "skip", "aria-live": "polite" }));

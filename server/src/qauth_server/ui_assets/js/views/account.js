@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, mount, field, message, fmt, avatar, actionsHead, copyButton, eventName } from "../dom.js";
+import { h, mount, field, message, fmt, avatar, actionsHead, copyButton, eventName, downloadBlob } from "../dom.js";
 import { api, ApiError, prefix } from "../api.js";
 import { explain, policy } from "../strings.js";
 import { action, loadMe, navigate, state, stepUpDialog, withStepUp } from "../shell.js";
@@ -72,7 +72,7 @@ function security(body, box) {
     h("div", { class: "card" }, h("h2", {}, "Password"), pwBox,
       h("form", { onsubmit: action(pwBox, async () => {
         if (v("new") !== v("again")) throw new Error("The two new passwords are not the same.");
-        await api("/change-password", { method: "POST", body: { current_password: v("current"), new_password: v("new"), mfa_code: u.mfa_enabled && v("pwcode") ? v("pwcode") : undefined } });
+        await api("/change-password", { method: "POST", body: { current_password: v("current"), new_password: v("new"), mfa_code: (u.mfa_enabled && v("pwcode").trim()) || undefined } });
         await loadMe(); mount(box, message("ok", "Your password was changed. Your other devices were signed out."));
         document.querySelector("form").reset();
       }) },
@@ -288,7 +288,7 @@ function data(body, box) {
     h("button", { type: "button", onclick: action(out, async () => {
       const r = await withStepUp(() => api("/me/export", { raw: true }));
       const blob = new Blob([await r.text()], { type: "application/json" });
-      const a = h("a", { href: URL.createObjectURL(blob), download: "my-data.json" }); document.body.append(a); a.click(); a.remove();
+      downloadBlob(blob, "my-data.json");
     }) }, "Download")),
   h("div", { class: "card" }, h("h2", {}, "Delete your account"),
     h("p", {}, "This cannot be undone. Your sign-ins and devices are removed; the security log keeps an anonymous record."),

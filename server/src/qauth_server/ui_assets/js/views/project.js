@@ -2,7 +2,7 @@
 // Inside one project: its own people, sign-in settings, authenticator and numbers. Everything here
 // applies to this app only; outside it (at the QAuth level) the same kinds of screens apply to
 // QAuth itself.
-import { h, mount, field, message, stat, fmt, eventName, actionsHead, copyButton } from "../dom.js";
+import { h, mount, field, message, stat, fmt, eventName, actionsHead, copyButton, downloadBlob } from "../dom.js";
 import { bulkInviteCard } from "./bulk_invite.js";
 import { api, ApiError, prefix } from "../api.js";
 import { explain } from "../strings.js";
@@ -166,7 +166,7 @@ async function activity(body, box, p) {
       h("div", {}, h("button", { class: "primary", type: "submit" }, "Filter")),
       h("div", {}, h("button", { type: "button", onclick: action(box, async () => {
         const r = await withStepUp(() => api(`/admin/projects/${cid}/audit/export?format=csv${filters}`, { raw: true }));
-        const a = h("a", { href: URL.createObjectURL(await r.blob()), download: "activity.csv" }); document.body.append(a); a.click(); a.remove();
+        downloadBlob(await r.blob(), "activity.csv");
       }) }, "Download CSV")))),
     h("div", { class: "card" }, h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "What"), h("th", { class: "hide-sm" }, "Who"), h("th", { class: "hide-sm" }, "From"))), rows)), more),
     h("p", { class: "hint" }, "How long this log is kept is under ", h("a", { href: `/p/${cid}/settings/advanced`, "data-link": true }, "Settings → Advanced"), "."));

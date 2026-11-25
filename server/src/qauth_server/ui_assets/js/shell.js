@@ -58,7 +58,17 @@ setSessionLostHandler(() => {
   navigate(`/login?next=${encodeURIComponent(location.pathname)}`, { replace: true });
 });
 
+// Other tabs learn of a sign-out and drop what they show.
+const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("qauth-session") : null;
+if (channel) channel.onmessage = (e) => {
+  if (e.data !== "signed-out" || !state.me) return;
+  setToken(null); state.me = null; state.projects = [];
+  navigate("/login", { replace: true });
+};
+
 async function signOut() {
+  // during a support sign-in, end that session first: logout alone would end the administrator's own cookie session
+  if (state.me?.impersonator_id) { await stopImpersonating(); return; }
   try { await api("/logout", { method: "POST", auth: false }); }
   catch (err) {
     // never pretend to be signed out when the server did not agree
@@ -66,6 +76,7 @@ async function signOut() {
     return;
   }
   setToken(null); state.me = null;
+  channel?.postMessage("signed-out");
   navigate("/login");
 }
 
@@ -222,13 +233,16 @@ function layout(view) {
   announce(view.title);
 }
 
+let renderSeq = 0;
 export async function render() {
+  const seq = ++renderSeq;
   const path = location.pathname.replace(/\/+$/, "") || "/";
   const query = new URLSearchParams(location.search);
   for (const { pattern, handler } of state.routes) {
     const match = typeof pattern === "string" ? (pattern === path ? [] : null) : path.match(pattern);
     if (match) {
       const view = await handler({ path, query, match });
+      if (seq !== renderSeq) return; // a newer navigation started while this view loaded: do not overwrite it
       if (view) layout(view);
       return;
     }
@@ -302,7 +316,7 @@ export function stepUpDialog() {
       h("h2", { id: "su-title" }, "Confirm it is you"),
       h("p", { class: "hint" }, "This action needs a recent confirmation."),
       status,
-      field("su-password", "Password", { type: "password", autocomplete: "current-password" }),
+      field("su-password", "Password", { type: "password", autocomplete: "current-password", required: true }),
       field("su-code", "Authenticator or recovery code (if you use one)", { autocomplete: "one-time-code", inputmode: "text" }),
       h("div", { class: "row" },
         h("button", { class: "primary", type: "submit" }, "Confirm"),
@@ -340,7 +354,7 @@ export function action(box, fn, { ok, ctx } = {}) {
     event.preventDefault();
     if (button) button.disabled = true;
     try { const result = await fn(event); if (ok) mount(box, message("ok", ok)); return result; }
-    catch (err) { mount(box, message("error", err instanceof ApiError ? explain(err, ctx) : String(err.message || err))); box.scrollIntoView?.({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }
+    catch (err) { mount(box, message("error", err instanceof ApiError ? explain(err, ctx) : String(err.message || err))); box.querySelector?.(".msg.error")?.focus?.({ preventScroll: true }); box.scrollIntoView?.({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }
     finally { if (button) button.disabled = false; }
   };
 }

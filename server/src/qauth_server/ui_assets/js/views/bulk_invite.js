@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, mount, message, copyButton } from "../dom.js";
+import { h, mount, message, copyButton, downloadBlob } from "../dom.js";
 import { api } from "../api.js";
 import { action } from "../shell.js";
 
@@ -31,8 +31,7 @@ export function bulkInviteCard(box, path, { call = (f) => f(), extra = () => ({}
       links.length ? h("div", {}, h("p", {}, h("strong", {}, `${links.length} links are shown only once. Send each to its person:`)),
         h("button", { type: "button", onclick: () => {
           const csv = "email,link\n" + links.map((x) => `${csvCell(x.email)},${csvCell(`${location.origin}/register?invite=${x.token}`)}`).join("\n") + "\n";
-          const a = h("a", { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })), download: "invitation-links.csv" });
-          document.body.append(a); a.click(); a.remove();
+          downloadBlob(new Blob([csv], { type: "text/csv" }), "invitation-links.csv");
         } }, "Download the links (CSV)")) : (rows.length === 0 && r.invited ? h("p", { class: "hint" }, "Each link was sent to its address; none is shown here.") : null));
   };
   return h("form", { class: "card", onsubmit: action(out, async () => {
