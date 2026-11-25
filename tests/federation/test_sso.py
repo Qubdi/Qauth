@@ -90,7 +90,7 @@ async def failure_reason(s: AsyncSession) -> str:
 
 async def test_provider_setup_and_validation(qs, make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
-        p = await provider(qs, s, allowed_domains=[" Example.com ", ""])
+        p = await provider(qs, s, allowed_domains=[" Example.com ", "", "@example.com."])
         assert (
             p.allowed_domains == ["example.com"] and "idp-client-secret" not in p.client_secret_enc
         )
@@ -361,6 +361,17 @@ async def test_a_disabled_account_cannot_sign_in_with_sso(
         assert await failure_reason(s) == "user_disabled"
 
 
+async def test_a_disabled_account_is_not_linked_by_email(qs, idp, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        await provider(qs, s)
+        ann = await qs.accounts.create_user(s, email="ann@example.com", password=PW)
+        await qs.accounts.disable_user(s, ann.id)
+        with pytest.raises(SsoFailed):
+            await sign_in(qs, s, idp)
+        assert await failure_reason(s) == "user_disabled"
+        assert (await s.execute(select(AuthIdentity))).scalars().all() == []
+
+
 # ---- everything that must be refused ----
 
 
@@ -482,6 +493,14 @@ async def test_forged_or_misissued_identity_tokens_are_refused(
         assert await failure_reason(s) == reason
         assert (await s.execute(select(User))).scalars().all() == []  # nothing was created
         assert (await qs.invitations.list(s))[0].uses == 0
+
+
+async def test_a_provider_that_only_takes_basic_auth_is_sent_basic_auth(qs, idp, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    idp.basic_auth_only = True
+    async with session_factory() as s:
+        await provider(qs, s)
+        _, invite = await qs.invitations.create(s, max_uses=5)
+        await sign_in(qs, s, idp, invite=invite)  # raises SsoFailed if the exchange is refused
 
 
 async def test_exchange_problems(qs, idp, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]

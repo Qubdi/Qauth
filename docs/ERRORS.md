@@ -7,7 +7,7 @@ Over HTTP every error has this shape, and the HTTP status is the one in the tabl
 {"error": {"code": "weak_password", "rules": ["min_length"]}}
 ```
 
-Only `rules` (weak passwords), `scope` (an invalid API-token scope) and `holders` (how many people still hold the role, sent with `role_in_use`) ever appear besides `code`. A `401` carries `WWW-Authenticate: Bearer`. A lockout adds `Retry-After: <seconds>` to a `401 invalid_credentials`, and a throttled request returns `429 rate_limited` with the same header.
+Only `rules` (weak passwords), `scope` (an invalid API-token scope), `holders` (how many people still hold the role, sent with `role_in_use`) and `reason` (why a settings change or connection test was refused) ever appear besides `code`. A request whose parameters fail validation answers `422` with `invalid_request` and the offending `fields`. A `401` carries `WWW-Authenticate: Bearer`. A lockout adds `Retry-After: <seconds>` to a `401 invalid_credentials`, and a throttled request returns `429 rate_limited` with the same header.
 
 In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 
@@ -52,7 +52,7 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 
 ## Not found (404)
 
-`user_not_found`, `session_not_found`, `invitation_not_found`, `token_not_found`, `role_not_found`, `provider_not_found`, `security_key_not_found`, `client_not_found`, `not_available` (email flows when email is not set up). Someone else's session or token looks the same as one that does not exist. Adding an app member by email never answers `user_not_found`: the answer is the same for an unknown address.
+`user_not_found`, `session_not_found`, `invitation_not_found`, `token_not_found`, `role_not_found`, `realm_not_found`, `provider_not_found`, `security_key_not_found`, `client_not_found`, `not_available` (email flows when email is not set up). Someone else's session or token looks the same as one that does not exist. Adding an app member by email never answers `user_not_found`: the answer is the same for an unknown address.
 
 ## Conflict (409)
 
@@ -84,12 +84,13 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `link_invalid` | 400 | A verification, reset or confirmation link that is unknown, used or expired |
 | `sso_failed` | 400 | Any problem with a single sign-on attempt (the reason is only in the audit log) |
 | `sso_not_invited` | 403 | The identity provider signed the person in, but they have no account and no invitation |
+| `link_needs_user_session` | 403 | Linking an identity provider needs a signed-in person, not an API token |
 | `invalid_risk_mode` | 422 | The sign-in risk choice is not off, notify or challenge |
 | `auto_create_needs_domains` | 422 | Creating accounts on first sign-in is on (or being turned on) for a provider that lists no email domains |
 | `too_many_rows`, `too_many_scim_tokens` | 422 | A bulk invitation has more than 500 addresses, or a set of people already holds five live SCIM keys |
 | `invitation_invalid` | 400 | Unknown, expired, revoked, used-up or wrongly bound. One answer for all of them |
 | `weak_password` | 422 | `rules` lists the broken rules: `min_length`, `too_long`, `uppercase`, `number`, `symbol`, `contains_email_name`, `too_common`, `all_same_char`, `breached`, `recently_used` |
-| `invalid_email`, `invalid_code`, `invalid_name`, `invalid_scope`, `invalid_expiry`, `invalid_ttl`, `invalid_max_uses`, `invalid_role_name`, `invalid_permission`, `invalid_provider`, `invalid_issuer`, `invalid_client_settings`, `invalid_redirect_uri`, `invalid_logout_uri`, `invalid_smtp_settings`, `invalid_security_key`, `unknown_role`, `password_unchanged`, `reason_required`, `webhook_url_not_allowed`, `webhook_secret_required` | 422 | The value is not acceptable |
+| `invalid_email`, `invalid_code`, `invalid_name`, `invalid_scope`, `invalid_expiry`, `invalid_ttl`, `invalid_max_uses`, `invalid_role_name`, `invalid_permission`, `invalid_realm`, `invalid_rotation_days`, `secret_key_previous_missing`, `invalid_password_rules`, `invalid_provider`, `invalid_issuer`, `invalid_client_settings`, `invalid_redirect_uri`, `invalid_logout_uri`, `invalid_smtp_settings`, `invalid_security_key`, `unknown_role`, `password_unchanged`, `reason_required`, `webhook_url_not_allowed`, `webhook_secret_required` | 422 | The value is not acceptable |
 | `smtp_test_failed`, `sso_test_failed`, `webhook_test_failed` | 502 | The test connection failed (`reason` is shown to the admin) |
 | `invalid_project_policy` | 422 | A per-app choice is not one of the allowed values, or "only these providers" lists none |
 | `unknown_project` | 422 | An invitation names an app that is not registered |

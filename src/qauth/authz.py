@@ -57,6 +57,8 @@ def _pairs(scope: Scope, parents: Iterable[Scope]) -> set[tuple[str, str]]:
 
 CUSTOM_ROLE_REFRESH = 10.0  # seconds before a process re-reads admin-defined roles
 _ROLE_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
+# `/roles/assignments` is a route of its own; a role with this name could never be deleted.
+_RESERVED_ROLE_NAMES = frozenset({"assignments"})
 
 
 class Rbac:
@@ -128,7 +130,7 @@ class Rbac:
         they hold themselves into it."""
         q = self.q
         await self.sync_roles(session)
-        if not _ROLE_NAME.fullmatch(name):
+        if not _ROLE_NAME.fullmatch(name) or name in _RESERVED_ROLE_NAMES:
             raise AuthError("invalid_role_name", status=422)
         if q.registry.has_role(name):
             raise Conflict("role_exists")
@@ -154,7 +156,11 @@ class Rbac:
             target_id=name,
             details={"permissions": perms, "action": "created"},
         )
-        await session.commit()
+        try:
+            await session.commit()
+        except IntegrityError as exc:
+            await session.rollback()
+            raise Conflict("role_exists") from exc
         await self.load_custom_roles(session)
         await q.invalidation.announce(ROLES)
 
@@ -405,10 +411,14 @@ class Rbac:
         *,
         user_id: uuid.UUID | None = None,
         scope: Scope | None = None,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> list[RoleAssignment]:
         stmt = select(RoleAssignment).order_by(
             RoleAssignment.scope_type, RoleAssignment.scope_id, RoleAssignment.role
         )
+        if limit is not None:
+            stmt = stmt.limit(limit).offset(offset)
         if user_id is not None:
             stmt = stmt.where(RoleAssignment.user_id == user_id)
         if scope is not None:

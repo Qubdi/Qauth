@@ -77,6 +77,8 @@ class Credentials:
                         user_id=user.id, password_hash=user.password_hash, created_at=q.clock()
                     )
                 )
+        else:  # history was lowered to 0: old hashes must not linger
+            await session.execute(delete(PasswordHistory).where(PasswordHistory.user_id == user.id))
         user.password_hash = await asyncio.to_thread(q.hasher.hash, new_password)
         user.password_changed_at = q.clock()
         user.must_change_password = temporary
@@ -148,7 +150,7 @@ class Credentials:
         q, cfg = self.q, self.q.config
         now = q.clock()
         key = f"pwchange:{principal.user_id.hex}"
-        user = await session.get(User, principal.user_id, with_for_update=True)
+        user = await session.get(User, principal.user_id, with_for_update={"key_share": True})
         if user is None:
             raise NotFound("user_not_found")
         # checked only now: with the row locked, parallel guesses queue up and each sees the last
@@ -226,7 +228,7 @@ class Credentials:
         sessions and require a new password at the next sign-in. Returns the temporary password,
         which the admin hands over once. This is the reset path when no SMTP is configured."""
         q = self.q
-        user = await session.get(User, user_id, with_for_update=True)
+        user = await session.get(User, user_id, with_for_update={"key_share": True})
         if user is None:
             raise NotFound("user_not_found")
         if user.password_hash is None:  # an SSO-only account must not quietly gain password login

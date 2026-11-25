@@ -235,7 +235,14 @@ class DomainService:
             .all()
         )
         lost = 0
+        listed_by_realm: dict[uuid.UUID, dict[str, list[str]]] = {}
         for row in rows:
+            if row.realm_id not in listed_by_realm:
+                listed_by_realm[row.realm_id] = await self.listed(session, row.realm_id)
+            if row.domain not in listed_by_realm[row.realm_id]:
+                # no list names it any more: stop rechecking it, and a re-add starts afresh
+                await session.delete(row)
+                continue
             try:
                 proved = await self._proved(row.domain, row.token)
             except DnsError:
@@ -255,5 +262,6 @@ class DomainService:
                     target_id=row.domain,
                     details={"reason": "record_missing"},
                 )
+            await session.commit()  # one slow lookup must not hold up what was already learned
         await session.commit()
         return lost

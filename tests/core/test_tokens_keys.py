@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from qauth.crypto import KeyedHasher, SecretBox
-from qauth.errors import AuthError, InvalidToken
+from qauth.errors import AuthError, InvalidToken, NotFound
 from qauth.keys import KeyStore
 from qauth.models import SigningKey
 from qauth.tokens import hash_token, new_opaque_token, tokens_equal
@@ -162,6 +162,8 @@ async def test_rotation_keeps_old_tokens_valid_until_retired(
         assert jwt.get_unverified_header(new_token)["kid"] == new_kid
         with pytest.raises(AuthError):
             await ks.retire(s, new_kid)  # the active key cannot be retired
+        with pytest.raises(NotFound):
+            await ks.retire(s, "no-such-kid")
         await ks.retire(s, old_kid)
         with pytest.raises(InvalidToken):
             await ks.verify(s, old_token, typ="access")

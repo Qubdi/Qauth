@@ -191,6 +191,28 @@ async def test_a_domain_that_stops_being_verified_is_noticed_and_logged(idp) -> 
     assert (await listed(idp, one, boss))["acme.com"]["verified"] is False
 
 
+async def test_a_domain_no_list_names_any_more_is_dropped_by_the_recheck(idp) -> None:  # type: ignore[no-untyped-def]
+    from datetime import timedelta
+
+    from qauth.models import PoolDomain
+
+    realm, one, boss, fake = await setup(idp)
+    async with idp.factory() as s:
+        await idp.q.signup.update_pool(s, realm, one.client_id, mode="invite_only", domains=["acme.com"])
+    d = (await listed(idp, one, boss))["acme.com"]
+    fake.records[d["record_name"]] = [d["record_value"]]
+    await idp.post(
+        f"/auth/admin/projects/{one.client_id}/domains/acme.com/verify", headers=bearer(boss)
+    )
+    async with idp.factory() as s:
+        await idp.q.signup.update_pool(s, realm, one.client_id, mode="invite_only", domains=[])
+        assert (await s.execute(select(PoolDomain))).scalars().all()  # still tracked
+    idp.q.clock = lambda c=idp.q.clock: c() + timedelta(hours=25)
+    async with idp.factory() as s:
+        await idp.q.domains.recheck(s)
+        assert (await s.execute(select(PoolDomain))).scalars().all() == []
+
+
 async def test_a_bad_domain_name_is_refused() -> None:
     from qauth.federation.domains import clean_domain
 
