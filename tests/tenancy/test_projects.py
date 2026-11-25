@@ -123,7 +123,7 @@ async def test_a_project_can_demand_two_step_when_the_instance_does_not(idp) -> 
     assert url.endswith(f"/p/{client.client_id}/two-step") and query["notice"] == "app_mfa"
     # prompt=none cannot send them anywhere: the project is told no
     _, denied = await authorize(idp, client, prompt="none")
-    assert denied["error"] == "access_denied" and denied["error_description"] == "two_step_required"
+    assert denied["error"] == "interaction_required" and denied["error_description"] == "two_step_required"
     # they set up an authenticator for this project; that session has now passed its second step
     access = await token_for(idp)
     secret = await enroll_project(idp, access, client.client_id)

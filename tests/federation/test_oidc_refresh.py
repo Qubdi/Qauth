@@ -284,3 +284,22 @@ async def test_post_logout_addresses_are_validated_and_kept_per_client(idp) -> N
         )
         await idp.q.oidc.update_client(s, client.client_id, post_logout_redirect_uris=[])
         assert (await idp.q.oidc._client(s, client.client_id)).post_logout_redirect_uris == []
+
+
+async def test_narrowing_the_apps_scopes_applies_to_a_refresh(idp) -> None:  # type: ignore[no-untyped-def]
+    client, secret, _ = await signed_in_app(idp)
+    first = await first_tokens(idp, client, secret)
+    async with idp.factory() as s:
+        await idp.q.oidc.update_client(s, client.client_id, scopes=["openid"])
+    r = await refresh(idp, client, secret, first["refresh_token"])
+    assert r.status_code == 400  # offline_access was taken away
+
+
+async def test_a_reused_code_withdraws_what_its_first_use_issued(idp) -> None:  # type: ignore[no-untyped-def]
+    client, secret, _ = await signed_in_app(idp)
+    code = await get_code(idp, client.client_id, scope="openid email offline_access")
+    first = await token(idp, client, secret, code)
+    assert first.status_code == 200
+    assert (await token(idp, client, secret, code)).status_code == 400
+    async with idp.factory() as s:
+        assert (await s.execute(select(OidcRefreshToken))).first() is None
