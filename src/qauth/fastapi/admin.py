@@ -1281,6 +1281,77 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         )
         return sc.ProjectViewOut(**await q.projects.view(session, client_id))
 
+    # --- SCIM: a key for a company directory to keep one pool of people in step ---
+
+    def scim_out(row: Any, token: str | None = None) -> sc.ScimTokenOut:
+        base = (q.config.public_url or "").rstrip("/") + "/auth/scim/v2"
+        return sc.ScimTokenOut(
+            id=str(row.id),
+            name=row.name,
+            created_at=row.created_at,
+            last_used_at=row.last_used_at,
+            token=token,
+            base_url=base if token else None,
+        )
+
+    @router.get("/scim-tokens")
+    async def list_scim_tokens(_: InstanceAdminReader, session: SessionDep) -> list[sc.ScimTokenOut]:
+        return [scim_out(r) for r in await q.scim.tokens(session, INSTANCE_REALM_ID)]
+
+    @router.post("/scim-tokens", status_code=201)
+    async def create_scim_token(
+        body: sc.ScimTokenIn, admin: IdpWriter, session: SessionDep, ctx: CtxDep
+    ) -> sc.ScimTokenOut:
+        row, token = await q.scim.create_token(
+            session, INSTANCE_REALM_ID, body.name, actor=actor_of(admin), ctx=ctx
+        )
+        return scim_out(row, token)
+
+    @router.delete("/scim-tokens/{token_id}", status_code=204)
+    async def revoke_scim_token(
+        token_id: uuid.UUID, admin: IdpWriter, session: SessionDep, ctx: CtxDep
+    ) -> Response:
+        await q.scim.revoke_token(session, INSTANCE_REALM_ID, token_id, actor=actor_of(admin), ctx=ctx)
+        return Response(status_code=204)
+
+    # an app's pool (its group's, if it is in one): only the pool's own administrators, like its
+    # identity provider, because the directory decides who has an account there
+    @router.get("/projects/{client_id}/scim-tokens")
+    async def list_project_scim_tokens(
+        client_id: str, _: ProjectSsoReader, session: SessionDep
+    ) -> list[sc.ScimTokenOut]:
+        realm = await q.realms.of_client(session, client_id)
+        assert realm is not None
+        return [scim_out(r) for r in await q.scim.tokens(session, realm)]
+
+    @router.post("/projects/{client_id}/scim-tokens", status_code=201)
+    async def create_project_scim_token(
+        client_id: str,
+        body: sc.ScimTokenIn,
+        admin: ProjectSsoWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> sc.ScimTokenOut:
+        realm = await q.realms.of_client(session, client_id)
+        assert realm is not None
+        row, token = await q.scim.create_token(
+            session, realm, body.name, actor=actor_of(admin), ctx=ctx
+        )
+        return scim_out(row, token)
+
+    @router.delete("/projects/{client_id}/scim-tokens/{token_id}", status_code=204)
+    async def revoke_project_scim_token(
+        client_id: str,
+        token_id: uuid.UUID,
+        admin: ProjectSsoWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> Response:
+        realm = await q.realms.of_client(session, client_id)
+        assert realm is not None
+        await q.scim.revoke_token(session, realm, token_id, actor=actor_of(admin), ctx=ctx)
+        return Response(status_code=204)
+
     # --- single sign-on providers (settings permission, step-up for changes) ---
 
     def provider_out(p: Any) -> sc.SsoProviderOut:

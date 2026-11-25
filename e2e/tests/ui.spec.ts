@@ -889,6 +889,33 @@ test("many people are invited at once from a pasted list, and the odd rows are e
   expect(await axeProblems(page), "invite many").toEqual([]);
 });
 
+test("directory sync: a key is made and shown once, a directory can use it, and revoking stops it", async ({ page, request }) => {
+  await adminSignIn(page);
+  await refillRecoveryIfLow(page, 6);
+  await page.goto("/admin/settings/sso");
+  const card = page.locator(".card", { has: page.getByRole("heading", { name: "Directory sync (SCIM)" }) });
+  await card.getByLabel("Name for a new key").fill("Entra");
+  await card.getByRole("button", { name: "Create a key" }).click();
+  await confirmIfAsked(page);
+  const url = await card.locator(".msg.ok .secret").first().innerText();
+  const token = await card.locator(".msg.ok .secret").nth(1).innerText();
+  expect(url).toMatch(/\/auth\/scim\/v2$/);
+  expect(token).toMatch(/^qs_/);
+  expect(await axeProblems(page), "directory sync").toEqual([]);
+
+  const api = (path: string) => new URL(path, page.url()).toString().replace(/^(https?:\/\/[^/]+).*/, "$1") + "/auth/scim/v2" + path;
+  const headers = { Authorization: `Bearer ${token}` };
+  const made = await request.post(api("/Users"), { headers, data: { userName: "scim-person@example.com", displayName: "Scim Person" } });
+  expect(made.status()).toBe(201);
+  expect((await request.get(api("/Users"), { headers: { Authorization: "Bearer qs_wrong" } })).status()).toBe(401);
+
+  await card.getByRole("button", { name: "Revoke" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Revoke" }).click();
+  await confirmIfAsked(page);
+  await expect(card.getByText("No keys yet.")).toBeVisible();
+  expect((await request.get(api("/Users"), { headers })).status()).toBe(401);
+});
+
 test("signing keys: one key signs, rotating makes a new one, and the automatic schedule is saved", async ({ page }) => {
   await adminSignIn(page);
   await refillRecoveryIfLow(page, 6);

@@ -232,6 +232,23 @@ class ApiToken(Base):
     __table_args__ = (Index("ix_qauth_api_tokens_user", "user_id"),)
 
 
+class ScimToken(Base):
+    """A directory's key to one pool of people (SCIM provisioning). Only a hash is stored."""
+
+    __tablename__ = "qauth_scim_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
+    realm_id: Mapped[uuid.UUID] = mapped_column(Uuid)  # QAuth's own pool has no row of its own
+    name: Mapped[str] = mapped_column(String(120))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+    last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, default=None)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+    __table_args__ = (Index("ix_qauth_scim_tokens_realm", "realm_id"),)
+
+
 class RoleAssignment(Base):
     __tablename__ = "qauth_role_assignments"
 

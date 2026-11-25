@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Single sign-on providers of one app or group of people: QAuth's own, or an app's or group's.
 import { h, mount, field, message, icon, copyButton } from "../dom.js";
+import { scimCard } from "./scim.js";
 import { api, prefix } from "../api.js";
 import { action, confirmDialog, loadConfig, withStepUp } from "../shell.js";
 
@@ -85,6 +86,7 @@ export async function ssoProviders(c, out, base, { instance = false } = {}) {
       h("li", {}, h("strong", {}, "Register two addresses there"), h("span", {}, "Copy them from the form. They tell the provider where to send people back.")),
       h("li", {}, h("strong", {}, "Paste the client ID and secret"), h("span", {}, "The provider gives you both once the app is registered.")),
       h("li", {}, h("strong", {}, "Test, then people can sign in"), h("span", {}, "People still need an account or an invitation here."))),
-    h("h2", { class: "section" }, "Connected providers"), providers, form);
+    h("h2", { class: "section" }, "Connected providers"), providers, form,
+    h("h2", { class: "section" }, "Directory sync"), scimCard(base.replace(/\/sso-providers$/, "/scim-tokens")));
   drawPreview();
 }

@@ -269,6 +269,19 @@ def bulk_out(results: list[Any]) -> BulkInvitationOut:
     )
 
 
+class ScimTokenIn(Body):
+    name: str = Field(min_length=1, max_length=120)
+
+
+class ScimTokenOut(BaseModel):
+    id: str
+    name: str
+    created_at: datetime
+    last_used_at: datetime | None = None
+    token: str | None = None  # shown once, when the key is made
+    base_url: str | None = None  # where the directory is pointed
+
+
 class InvitationOut(BaseModel):
     id: uuid.UUID
     project: str | None = None
