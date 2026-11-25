@@ -78,23 +78,23 @@ When a copy gets SIGTERM it first answers `/auth/ready` with 503 for `QAUTH_SHUT
 - `scripts/replicas-live.sh` starts the Compose example with three copies, signs people in continuously from six threads, stops one copy with SIGTERM and kills another with SIGKILL. In the last run (three copies, 12 s per phase): with all copies up, 322 sign-ins succeeded and none failed; while one copy was stopped with SIGTERM, 223 succeeded and **none failed**; after another was killed with SIGKILL, 229 succeeded and 3 failed (`502`: the requests that copy was holding).
 - `REPLICAS=2 scripts/e2e-ui.sh` runs the whole browser suite (28 tests) against two copies behind the balancer, with Redis, the copies migrating at the same moment.
 - `server/tests/test_replicas.py`: Redis is required, jobs take turns, a stopping copy drains, `/auth/ready` and `/auth/health` differ while draining.
-- `bash load.sh` (next to `test.sh`) measures throughput with 1, 2 and 4 copies behind the balancer and writes an HTML report, `scripts/load/results/report.html` (what held, charts of the 95th percentile, every run). `bash load.sh quick` is a short run to see that it works, `bash load.sh report` redraws the page from the last results, and environment variables change the plan (copies, load levels, CPU and memory per copy, seconds per level; the header of the script lists them).
+- `bash load.sh compare` (next to `test.sh`) measures throughput with 1, 2 and 4 copies behind the balancer, and `bash load.sh perf` how many requests of each kind one copy takes ([PERFORMANCE.md](PERFORMANCE.md)); both write an HTML report, `scripts/load/results/report.html` (what held, charts of the 95th percentile, every run). `bash load.sh quick` is a short run to see that it works, `bash load.sh report` redraws the page from the last results, and environment variables change the plan (copies, load levels, CPU and memory per copy, seconds per level; the header of the script lists them).
 
 ## What adding copies buys
 
-Measured with `scripts/load/run.sh` on one 6-core machine that also ran the load generator, the balancer, Postgres 19 and Redis 8: every copy limited to 0.5 CPU and 512 MB, 30 s per level, 98 % token checks and 2 % sign-ins (password hashing). "Offered" is requests per second. **pass** means no errors, no dropped requests, token-check p95 under 500 ms and sign-in p95 under 1.5 s. Each cell shows the token-check p95 and the sign-in p95.
+Measured with `bash load.sh compare` on one 6-core machine that also ran the load generator, the balancer, Postgres 19 and Redis 8: every copy limited to 0.5 CPU and 512 MB, 30 s per level, 98 % token checks and 2 % sign-ins (password hashing). "Offered" is requests per second. **pass** means no errors, no dropped requests, token-check p95 under 500 ms and sign-in p95 under 1.5 s. Each cell shows the token-check p95 and the sign-in p95. A level that fails ends the climb for that setup.
 
-| Copies | 20 req/s | 40 req/s | 80 req/s | 120 req/s | 160 req/s |
-|---|---|---|---|---|---|
-| 1, Postgres only | pass, 94 ms / 1.1 s | fail, 550 ms / 1.6 s | fail, 1.8 s / 2.4 s | | fail, 51 % errors |
-| 1, with Redis | pass, 158 ms / 1.0 s | fail, 2.1 s / 2.8 s | fail, 14 % errors | | |
-| 2, with Redis | pass, 43 ms / 0.2 s | pass, 57 ms / 0.4 s | pass, 247 ms / 0.9 s | fail, 13 s queueing | fail, 14 % errors |
-| 4, with Redis | pass, 35 ms / 0.4 s | pass, 34 ms / 0.4 s | pass, 48 ms / 0.4 s | fail, 9 s queueing | fail, 5 % errors |
+| Copies | 20 req/s | 40 req/s | 80 req/s | 160 req/s |
+|---|---|---|---|---|
+| 1, Postgres only | pass, 87 ms / 0.97 s | pass, 275 ms / 0.92 s | fail, 2.6 s / 3.3 s, 73 dropped | |
+| 1, with Redis | pass, 45 ms / 0.31 s | pass, 182 ms / 0.95 s | fail, 3.2 s / 5.4 s, 17 % errors | |
+| 2, with Redis | pass, 29 ms / 0.37 s | pass, 34 ms / 0.37 s | pass, 68 ms / 0.73 s | fail, 1.4 s / 3.2 s, 52 dropped |
+| 4, with Redis | pass, 21 ms / 0.22 s | pass, 21 ms / 0.40 s | pass, 26 ms / 0.37 s | pass, 39 ms / 0.45 s |
 
 What it says, and what it does not:
 
-- One copy at 0.5 CPU held 20 req/s and not 40. Two copies held 80, so adding the second copy at least doubled, and up to quadrupled, the load held (a copy past its limit queues, so the step is bigger than the CPU added).
-- Four copies held the same 80 req/s as two with a token-check p95 five times lower (48 ms against 247 ms), but neither carried 120 on this machine. There the copies were no longer the limit: Postgres, the load generator and the balancer shared six cores with eight copy-halves of CPU. So these figures measure this test machine and its database, not a ceiling of the product; size the database together with the copies (connections above), and measure on your own hardware with the same script.
-- Redis alone did not help one small copy much (token-check p95 158 ms against 94 ms in this run, within the noise of a shared machine); it is required for copies to share their fast state, and the numbers above are what the shared state costs and buys together.
+- **Capacity grows with the copies.** One copy held 40 req/s and not 80; two held 80 and not 160; four held 160, the highest level tried, with a token-check p95 of 39 ms where one copy was already in seconds. Doubling the copies about doubled the load held.
+- **Redis is for coordination, not speed.** One copy held the same 40 req/s with and without it (a little faster at light load, with errors earlier when overloaded). It is mandatory for several copies because they share their fast state and take turns at jobs through it. How many requests one copy takes per kind of request, with and without Redis, is in [PERFORMANCE.md](PERFORMANCE.md).
+- **This is one shared machine.** The load generator, balancer, Postgres and Redis shared six cores with the copies, so these figures describe this machine, not a limit of the product, and they vary by 30 % or more from run to run. Size the database together with the copies (connections above), and measure on your own hardware.
 
 Reproduce the table with `bash load.sh compare` (about 30 to 40 minutes); one cell is `REPLICAS=2 USERS=2400 CPUS=0.5 MEM=512m DURATION=30s bash load.sh one` (USERS / 30 = offered req/s). The raw rows are in `scripts/load/results/summary.csv`.
