@@ -34,6 +34,7 @@ from ..models import (
     RecoveryCode,
     RefreshToken,
     RoleAssignment,
+    ScimToken,
     User,
     WebAuthnCredential,
 )
@@ -254,6 +255,9 @@ class Privacy:
             await session.execute(delete(model).where(model.user_id == user_id))  # type: ignore[attr-defined]
         await session.execute(
             update(ProjectMember).where(ProjectMember.added_by == user_id).values(added_by=None)
+        )
+        await session.execute(
+            update(ScimToken).where(ScimToken.created_by == user_id).values(created_by=None)
         )
         # the audit rows are anonymised below (failed sign-ins keep a keyed hash of the address
         # typed, which is dropped for this person too)

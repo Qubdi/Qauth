@@ -59,7 +59,10 @@ export function createVerifier(options: VerifierOptions): Verifier {
     throw new Error("createVerifier: issuer must be a non-empty string");
   }
   const leeway = options.leewaySeconds ?? 30;
-  const cacheMs = Math.min(options.cacheSeconds ?? MAX_CACHE_SECONDS, MAX_CACHE_SECONDS) * 1000;
+  const requested = options.cacheSeconds ?? MAX_CACHE_SECONDS;
+  // NaN would slip through Math.min and make the key set never expire; fall back to the maximum.
+  const cacheSeconds = Number.isFinite(requested) ? Math.min(Math.max(requested, 0), MAX_CACHE_SECONDS) : MAX_CACHE_SECONDS;
+  const cacheMs = cacheSeconds * 1000;
   const doFetch: FetchLike | undefined =
     options.fetch ?? (globalThis.fetch as unknown as FetchLike | undefined);
   const now = options.now ?? Date.now;
@@ -145,6 +148,14 @@ export function createVerifier(options: VerifierOptions): Verifier {
       }
       return ks.keys.get(kid);
     }
+    // Another caller is already refetching (or just did): wait for that instead of failing with a 401.
+    if (!loadedNow && inflight) {
+      try {
+        return (await inflight).keys.get(kid);
+      } catch {
+        return undefined;
+      }
+    }
     return undefined;
   }
 
@@ -189,7 +200,9 @@ export function createVerifier(options: VerifierOptions): Verifier {
       typeof payload.sub !== "string" ||
       payload.sub.length === 0 ||
       typeof payload.iat !== "number" ||
-      payload.iat > nowSec + leeway
+      payload.iat > nowSec + leeway ||
+      typeof payload.sid !== "string" ||
+      typeof payload.jti !== "string"
     ) {
       throw new TokenError("invalid_token");
     }

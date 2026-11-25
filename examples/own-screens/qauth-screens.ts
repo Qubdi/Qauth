@@ -78,7 +78,13 @@ export function createScreens(options: { baseUrl: string; clientId: string; fetc
     });
     if (response.status === 204) return undefined as T;
     const text = await response.text();
-    const data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    let data: Record<string, unknown> = {};
+    try {
+      data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    } catch {
+      // A proxy error page (502 and the like) is not JSON: keep the status, drop the body.
+      if (response.ok) throw new QauthError(response.status, "invalid_response");
+    }
     if (!response.ok) {
       const { code = "error", ...extra } = (data.error ?? {}) as { code?: string } & Record<string, unknown>;
       const retry = Number(response.headers.get("retry-after"));

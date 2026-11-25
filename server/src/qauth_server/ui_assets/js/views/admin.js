@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, mount, field, message, fmt, avatar, stat, eventName, icon, actionsHead, copyButton } from "../dom.js";
+import { h, mount, field, message, fmt, avatar, stat, eventName, icon, actionsHead, copyButton, downloadBlob } from "../dom.js";
 import { api, ApiError } from "../api.js";
 import { explain } from "../strings.js";
 import { action, navigate, state, withStepUp } from "../shell.js";
@@ -13,7 +13,7 @@ const TITLES = { "": ["Users", "Everyone who has an account here."], invitations
 const v = (id) => document.getElementById(id)?.value ?? ""; // null-safe: the first load runs before the page is on screen
 
 export async function adminView({ match }) {
-  if (!state.me) return navigate(`/login?next=${encodeURIComponent(location.pathname)}`, { replace: true });
+  if (!state.me) return navigate(`/login?next=${encodeURIComponent(location.pathname + location.search)}`, { replace: true });
   if (!state.me.user.is_admin) return { title: "Administration", nodes: [message("error", "Only administrators can open this area.")] };
   const tab = (match[1] || "").replace(/^\//, "");
   const sub = (match[2] || "").replace(/^\//, "");
@@ -25,7 +25,7 @@ export async function adminView({ match }) {
   else if (tab === "reports") run(() => reportsView(body, box));
   else if (tab === "settings") run(() => settingsView(body, box, sub));
   else if (tab === "projects" && sub) { navigate(`/p/${sub}/settings`, { replace: true }); return null; }
-  else ({ "": users, invitations, audit }[tab] || users)(body, box);
+  else run(() => ({ "": users, invitations, audit }[tab] || users)(body, box));
   const [title, lead] = TITLES[tab] || TITLES[""];
   const detail = tab === "users" && sub;
   return { title: tab === "settings" ? settingsTitle(sub) : detail ? "Account details" : title, lead: tab === "settings" ? "" : detail ? "" : lead, nodes: [box, body] };
@@ -117,7 +117,7 @@ async function audit(body, box) {
     if (!before) table.replaceChildren();
     page.items.forEach((r) => table.append(h("tr", {}, h("td", {}, fmt(r.occurred_at)), h("td", {}, eventName(r.event), r.outcome === "failure" ? [" ", h("span", { class: "badge off" }, "failed")] : null, h("br", {}), h("span", { class: "hint mono" }, r.event)),
       h("td", { class: "hide-sm" }, r.actor_email || r.actor_type), h("td", { class: "hide-sm" }, r.ip))));
-    mount(more, page.next_before_id ? h("button", { type: "button", onclick: () => load(page.next_before_id) }, "Show older") : null);
+    mount(more, page.next_before_id ? h("button", { type: "button", onclick: action(box, () => load(page.next_before_id)) }, "Show older") : null);
   }
   mount(body, h("form", { class: "card", onsubmit: (e) => { e.preventDefault(); filters = `${v("ev") ? `&event=${encodeURIComponent(v("ev"))}` : ""}${v("oc") ? `&outcome=${v("oc")}` : ""}`; action(box, () => load())(e); } },
     h("div", { class: "row end" }, h("div", {}, h("label", { for: "ev" }, "Event"), h("input", { id: "ev", placeholder: "auth.sign_in_failed" })),
@@ -125,8 +125,8 @@ async function audit(body, box) {
       h("div", {}, h("button", { id: "f", class: "primary", type: "submit" }, "Filter")),
       h("div", {}, h("button", { id: "x", type: "button", onclick: action(box, async () => {
         // api() renews an expired token and raises step_up_required, which withStepUp answers with the dialog
-        const r = await withStepUp(() => api("/admin/audit/export?format=csv", { raw: true }));
-        const a = h("a", { href: URL.createObjectURL(await r.blob()), download: "audit.csv" }); document.body.append(a); a.click(); a.remove();
+        const r = await withStepUp(() => api(`/admin/audit/export?format=csv${filters}`, { raw: true }));
+        downloadBlob(await r.blob(), "audit.csv");
       }) }, "Export CSV")))),
     h("div", { class: "card" }, h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "What"), h("th", { class: "hide-sm" }, "Who"), h("th", { class: "hide-sm" }, "Address"))), table)), more));
   await load();

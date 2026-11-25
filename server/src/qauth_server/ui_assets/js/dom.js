@@ -26,13 +26,25 @@ export const $ = (selector, root = document) => root.querySelector(selector);
 let live;
 export function message(kind, text) {
   // role=alert makes screen readers announce errors as they appear
-  return h("p", { class: `msg ${kind}`, role: kind === "error" ? "alert" : "status" }, text);
+  return h("p", { class: `msg ${kind}`, role: kind === "error" ? "alert" : "status", tabindex: kind === "error" ? "-1" : null }, text);
 }
 export function field(id, label, attrs = {}, hint) {
   // no spellchecking of emails, codes or user names; the hint is tied to the input for screen readers
   const plain = attrs.type === "email" || /^(username|one-time-code)/.test(attrs.autocomplete || "");
   const extra = { ...(plain ? { spellcheck: "false", autocapitalize: "none" } : {}), ...(hint ? { "aria-describedby": `${id}-hint` } : {}) };
-  return h("div", {}, h("label", { for: id }, label), h("input", { id, name: id, ...extra, ...attrs }), hint ? h("p", { class: "hint", id: `${id}-hint` }, hint) : null);
+  // the hint sits above the input, so the browser's autofill list does not cover it
+  return h("div", {}, h("label", { for: id }, label), hint ? h("p", { class: "hint", id: `${id}-hint` }, hint) : null, h("input", { id, name: id, ...extra, ...attrs }));
+}
+/** A password input with a show/hide toggle (one fixed label, state in aria-pressed). */
+export function passwordInput(id, label, autocomplete, hint) {
+  const input = h("input", { id, name: id, type: "password", autocomplete, required: true, ...(hint ? { "aria-describedby": `${id}-hint` } : {}) });
+  const toggle = h("button", { type: "button", class: "reveal", "aria-pressed": "false", "aria-label": "Show password", onclick: () => {
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    toggle.setAttribute("aria-pressed", String(show));
+    toggle.replaceChildren(icon(show ? "eye-off" : "eye"));
+  } }, icon("eye"));
+  return h("div", {}, h("label", { for: id }, label), hint ? h("p", { class: "hint", id: `${id}-hint` }, hint) : null, h("div", { class: "pw" }, input, toggle));
 }
 // Validation bridge: a field the browser refuses is marked aria-invalid until the person edits it.
 document.addEventListener("invalid", (e) => { if (e.target instanceof HTMLElement) e.target.setAttribute("aria-invalid", "true"); }, true);
@@ -43,9 +55,16 @@ export function actionsHead() { return h("th", {}, h("span", { class: "vh" }, "A
 export function copyButton(text, name) {
   return h("button", { type: "button", class: "copy", "aria-label": `Copy ${name || text}`, onclick: async (e) => {
     const b = e.currentTarget;
-    try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; } catch { b.textContent = "Select and copy"; }
+    try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; announce("Copied"); } catch { b.textContent = "Select and copy"; announce("Could not copy. Select the text and copy it."); }
     setTimeout(() => { b.textContent = "Copy"; }, 1600);
   } }, "Copy");
+}
+/** Save a blob as a file, then release the object URL. */
+export function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = h("a", { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 export function announce(text) {
   live ??= document.body.appendChild(h("div", { class: "skip", "aria-live": "polite" }));

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, mount, field, message, fmt, avatar, actionsHead, copyButton, eventName } from "../dom.js";
-import { api, ApiError, prefix } from "../api.js";
+import { h, mount, field, message, fmt, avatar, actionsHead, copyButton, eventName, downloadBlob } from "../dom.js";
+import { api, ApiError, prefix, setToken } from "../api.js";
 import { explain, policy } from "../strings.js";
-import { action, loadMe, navigate, state, stepUpDialog, withStepUp } from "../shell.js";
+import { action, confirmDialog, loadMe, navigate, state, stepUpDialog, withStepUp } from "../shell.js";
 import * as webauthn from "../webauthn.js";
 
 const v = (id) => document.getElementById(id).value;
@@ -18,7 +18,7 @@ const PAGES = {
 };
 
 export async function accountView({ match, query }) {
-  if (!state.me) return navigate(`/login?next=${encodeURIComponent(location.pathname)}`, { replace: true });
+  if (!state.me) return navigate(`/login?next=${encodeURIComponent(location.pathname + location.search)}`, { replace: true });
   const tab = (match[1] || "").replace(/^\//, "");
   const box = h("div", {});
   const body = h("div", {});
@@ -72,7 +72,7 @@ function security(body, box) {
     h("div", { class: "card" }, h("h2", {}, "Password"), pwBox,
       h("form", { onsubmit: action(pwBox, async () => {
         if (v("new") !== v("again")) throw new Error("The two new passwords are not the same.");
-        await api("/change-password", { method: "POST", body: { current_password: v("current"), new_password: v("new"), mfa_code: u.mfa_enabled && v("pwcode") ? v("pwcode") : undefined } });
+        await api("/change-password", { method: "POST", body: { current_password: v("current"), new_password: v("new"), mfa_code: (u.mfa_enabled && v("pwcode").trim()) || undefined } });
         await loadMe(); mount(box, message("ok", "Your password was changed. Your other devices were signed out."));
         document.querySelector("form").reset();
       }) },
@@ -223,7 +223,8 @@ async function drawKeys(box) {
   })(e);
   const rows = list.map((k) => h("tr", {}, h("td", {}, k.name, " ", k.passkey ? h("span", { class: "badge ok" }, "passkey") : null), h("td", { class: "hide-sm" }, fmt(k.created_at)), h("td", {}, fmt(k.last_used_at)),
     h("td", {}, h("button", { type: "button", class: "danger", onclick: action(out, async () => {
-      await withStepUp(() => api(`/webauthn/${k.id}`, { method: "DELETE" })); await loadMe(); drawKeys(box);
+      if (!(await confirmDialog(`Remove the security key “${k.name}”?`, "You will no longer be able to sign in with it.", "Remove"))) return;
+      await withStepUp(() => api(`/webauthn/${k.id}`, { method: "DELETE" })); await loadMe(); await drawKeys(box);
     }) }, "Remove"))));
   mount(box, out,
     list.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", { class: "hide-sm" }, "Added"), h("th", {}, "Last used"), actionsHead())), h("tbody", {}, rows))) : h("p", {}, "No passkeys or security keys yet."),
@@ -243,7 +244,7 @@ async function sessions(body, box) {
       h("tbody", {}, rows.map((s) => h("tr", {}, h("td", {}, (s.user_agent || "Unknown device").slice(0, 80), " ", s.current ? h("span", { class: "badge" }, "this device") : null),
         h("td", { class: "hide-sm" }, s.ip), h("td", {}, fmt(s.last_seen_at)),
         h("td", {}, s.current ? null : h("button", { type: "button", onclick: action(box, async () => { await api(`/sessions/${s.id}`, { method: "DELETE" }); await sessions(body, box); }) }, "Sign out"))))))),
-    h("p", {}, h("button", { type: "button", class: "danger", onclick: action(box, async () => { await api("/logout-all", { method: "POST" }); navigate("/login"); }) }, "Sign out everywhere"))));
+    h("p", {}, h("button", { type: "button", class: "danger", onclick: action(box, async () => { await api("/logout-all", { method: "POST" }); setToken(null); state.me = null; navigate("/login"); }) }, "Sign out everywhere"))));
 }
 
 async function tokens(body, box) {
@@ -275,7 +276,7 @@ async function history(body) {
   async function load(before) {
     const page = await api(`/me/history${before ? `?before_id=${before}` : ""}`);
     page.items.forEach((r) => table.append(h("tr", {}, h("td", {}, fmt(r.occurred_at)), h("td", {}, eventName(r.event), r.outcome === "failure" ? " (failed)" : ""), h("td", { class: "hide-sm" }, r.ip))));
-    mount(more, page.next_before_id ? h("button", { type: "button", onclick: () => load(page.next_before_id) }, "Show older") : null);
+    mount(more, page.next_before_id ? h("button", { type: "button", onclick: action(box, () => load(page.next_before_id)) }, "Show older") : null);
   }
   mount(body, h("div", { class: "card" }, h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "What"), h("th", { class: "hide-sm" }, "Address"))), table)), more));
   await load();
@@ -288,13 +289,14 @@ function data(body, box) {
     h("button", { type: "button", onclick: action(out, async () => {
       const r = await withStepUp(() => api("/me/export", { raw: true }));
       const blob = new Blob([await r.text()], { type: "application/json" });
-      const a = h("a", { href: URL.createObjectURL(blob), download: "my-data.json" }); document.body.append(a); a.click(); a.remove();
+      downloadBlob(blob, "my-data.json");
     }) }, "Download")),
   h("div", { class: "card" }, h("h2", {}, "Delete your account"),
     h("p", {}, "This cannot be undone. Your sign-ins and devices are removed; the security log keeps an anonymous record."),
     h("form", { onsubmit: action(out, async () => {
       if (!document.getElementById("sure").checked) throw new Error("Tick the box to confirm.");
       await withStepUp(() => api("/me", { method: "DELETE", body: { password: v("del-pw"), mfa_code: v("del-code").trim() || undefined } }));
+      setToken(null); state.me = null;
       navigate("/login");
     }) }, field("del-pw", "Password", { type: "password", autocomplete: "current-password", required: true }),
     state.me.user.mfa_enabled ? field("del-code", "Authenticator or recovery code", { autocomplete: "one-time-code" }) : h("input", { id: "del-code", type: "hidden" }),

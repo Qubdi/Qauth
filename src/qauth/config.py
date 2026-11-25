@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import math
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -63,6 +64,10 @@ _POSITIVE = (
     "audit_retention_days",
     "expired_retention_days",
 )
+_MAX_SECONDS = 10 * 365 * 24 * 3600
+_MAX_DAYS = 3650
+_SECONDS_FIELDS = ("access_ttl", "refresh_ttl", "idle_timeout", "login_window", "lockout_seconds", "session_max_age", "refresh_grace")
+_DAYS_FIELDS = ("known_address_days", "mfa_grace_days", "password_max_age_days", "api_token_max_days")
 _NOT_NEGATIVE = (
     "sink_commit_lag_seconds",
     "refresh_grace",
@@ -233,6 +238,9 @@ class QauthConfig:
         for name in _POSITIVE:
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be at least 1")
+        for name in ("redis_timeout", "redis_cooldown"):
+            if not math.isfinite(getattr(self, name)):
+                raise ValueError(f"{name} must be a finite number")
         if self.redis_timeout <= 0:
             raise ValueError("redis_timeout must be greater than 0")
         for name in _NOT_NEGATIVE:
@@ -240,6 +248,15 @@ class QauthConfig:
                 raise ValueError(f"{name} must not be negative")
         if 0 < self.idle_timeout <= self.last_seen_interval:
             raise ValueError("last_seen_interval must be less than idle_timeout")
+        # a huge integer would start fine and then overflow a timestamp at the first login
+        for name in _SECONDS_FIELDS:
+            value = getattr(self, name)
+            if value is not None and value > _MAX_SECONDS:
+                raise ValueError(f"{name} must be at most {_MAX_SECONDS} seconds (ten years)")
+        for name in _DAYS_FIELDS:
+            value = getattr(self, name)
+            if value is not None and value > _MAX_DAYS:
+                raise ValueError(f"{name} must be at most {_MAX_DAYS} days (ten years)")
         for name in ("session_max_age", "max_sessions", "password_max_age_days", "api_token_max_days"):
             value = getattr(self, name)
             if value is not None and value < 1:

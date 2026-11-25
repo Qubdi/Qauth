@@ -2,7 +2,7 @@
 // Inside one project: its own people, sign-in settings, authenticator and numbers. Everything here
 // applies to this app only; outside it (at the QAuth level) the same kinds of screens apply to
 // QAuth itself.
-import { h, mount, field, message, stat, fmt, eventName, actionsHead, copyButton } from "../dom.js";
+import { h, mount, field, message, stat, fmt, eventName, actionsHead, copyButton, downloadBlob } from "../dom.js";
 import { bulkInviteCard } from "./bulk_invite.js";
 import { api, ApiError, prefix } from "../api.js";
 import { explain } from "../strings.js";
@@ -31,7 +31,7 @@ const POOL_ONLY = new Set(["two-step", "people", "invitations", "activity", "rep
 const v = (id) => document.getElementById(id)?.value ?? "";
 
 export async function projectArea({ match, query }) {
-  if (!state.me) return navigate(`/login?next=${encodeURIComponent(location.pathname)}`, { replace: true });
+  if (!state.me) return navigate(`/login?next=${encodeURIComponent(location.pathname + location.search)}`, { replace: true });
   const cid = match[1];
   const page = (match[2] || "").replace(/^\//, "");
   if (!state.projects.length) await loadApps();
@@ -156,7 +156,7 @@ async function activity(body, box, p) {
       h("td", {}, eventName(r.event), r.outcome === "failure" ? [" ", h("span", { class: "badge off" }, "failed")] : null),
       h("td", { class: "hide-sm" }, r.actor_email || r.actor_type), h("td", { class: "hide-sm" }, r.ip))));
     if (!before && !page.items.length) rows.append(h("tr", {}, h("td", { colspan: "4" }, "Nothing matches. Try another filter.")));
-    mount(more, page.next_before_id ? h("button", { type: "button", onclick: () => load(page.next_before_id) }, "Show older") : null);
+    mount(more, page.next_before_id ? h("button", { type: "button", onclick: action(box, () => load(page.next_before_id)) }, "Show older") : null);
   }
   const query = () => `${v("pa-cat") ? `&category=${v("pa-cat")}` : ""}${v("pa-out") ? `&outcome=${v("pa-out")}` : ""}`;
   mount(body, h("form", { class: "card", onsubmit: (e) => { e.preventDefault(); filters = query(); action(box, () => load())(e); } },
@@ -166,7 +166,7 @@ async function activity(body, box, p) {
       h("div", {}, h("button", { class: "primary", type: "submit" }, "Filter")),
       h("div", {}, h("button", { type: "button", onclick: action(box, async () => {
         const r = await withStepUp(() => api(`/admin/projects/${cid}/audit/export?format=csv${filters}`, { raw: true }));
-        const a = h("a", { href: URL.createObjectURL(await r.blob()), download: "activity.csv" }); document.body.append(a); a.click(); a.remove();
+        downloadBlob(await r.blob(), "activity.csv");
       }) }, "Download CSV")))),
     h("div", { class: "card" }, h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "What"), h("th", { class: "hide-sm" }, "Who"), h("th", { class: "hide-sm" }, "From"))), rows)), more),
     h("p", { class: "hint" }, "How long this log is kept is under ", h("a", { href: `/p/${cid}/settings/advanced`, "data-link": true }, "Settings → Advanced"), "."));
@@ -212,7 +212,7 @@ async function connection(body, box, p) {
     here.kind === "standalone" ? h("p", { class: "hint" }, "Share people with other apps? ", h("a", { href: "/admin/settings/groups", "data-link": true }, "Create a group"), ", then move this app into it below.") : null,
     h("form", { class: "row end", onsubmit: action(out, async () => {
       await withStepUp(() => api(`/admin/projects/${p.client_id}/realm`, { method: "PUT", body: { realm_id: vv("mv-realm") || null } }));
-      await loadApps(); connection(body, box, p);
+      await loadApps(); await connection(body, box, p);
     }) },
       h("div", {}, h("label", { for: "mv-realm" }, "Move to"), h("select", { id: "mv-realm", disabled: !empty },
         h("option", { value: "", selected: here.kind === "standalone" }, "Its own people"),
@@ -254,7 +254,7 @@ async function connection(body, box, p) {
     admin ? h("form", { class: "row end", onsubmit: action(out, async (e) => {
       e.preventDefault();
       await patch({ lifecycle_uri: vv("lc-uri").trim() });
-      connection(body, box, p);
+      await connection(body, box, p);
     }) },
       field("lc-uri", "Address for people events", { type: "url", value: c.lifecycle_uri || "", placeholder: "https://app.example.com/qauth/events" }, "The app is told here when a person of this app is created, disabled, enabled or deleted, in a signed message it can check with its key set. Leave empty to turn it off."),
       h("p", {}, h("button", { type: "submit" }, "Save"))) : null,
@@ -264,7 +264,7 @@ async function connection(body, box, p) {
       const scopes = c.scopes.filter((x) => x !== "offline_access");
       if (document.getElementById("pl-offline").checked) scopes.push("offline_access");
       await patch({ post_logout_redirect_uris: uris, scopes });
-      connection(body, box, p);
+      await connection(body, box, p);
     }) },
       h("h3", {}, "Signing out and staying signed in"),
       h("div", {}, h("label", { for: "pl-uris" }, "Addresses the app may send the browser to after it signs the person out (one per line)"),
@@ -275,7 +275,7 @@ async function connection(body, box, p) {
       h("p", {}, h("button", { type: "submit" }, "Save"))) : null,
     admin ? h("div", { class: "row" },
       c.public ? null : h("button", { type: "button", onclick: action(out, async () => { const r = await patch({ rotate_secret: true }); mount(out, h("div", { class: "msg ok" }, h("p", {}, h("strong", {}, "New secret. Copy it now. It is shown only once.")), h("p", { class: "secret mono" }, r.client_secret))); }) }, "New secret"),
-      h("button", { type: "button", onclick: action(out, async () => { await patch({ enabled: !c.enabled }); connection(body, box, p); }) }, c.enabled ? "Turn off" : "Turn on"),
+      h("button", { type: "button", onclick: action(out, async () => { await patch({ enabled: !c.enabled }); await connection(body, box, p); }) }, c.enabled ? "Turn off" : "Turn on"),
       h("button", { type: "button", class: "danger", onclick: action(out, async () => { if (!(await confirmDialog(`Delete ${p.name}?`, "Its people, settings and sign-in connection are removed. This cannot be undone.", "Delete app"))) return; await withStepUp(() => api(`/admin/oidc-clients/${p.client_id}`, { method: "DELETE" })); await loadApps(); navigate("/admin/settings/shared-login"); }) }, "Delete app"))
       : h("p", { class: "hint" }, "Changing the secret or deleting the app is done by a QAuth administrator.")));
 }

@@ -370,3 +370,21 @@ async def test_with_a_maintenance_session_the_app_session_never_rewrites_audit_r
         assert any(r.actor_id.startswith("deleted:") for r in rows)
         await q.audit.purge(s, 0)
         assert used == ["maintenance", "maintenance"]
+
+
+async def test_erasure_clears_the_erased_admin_from_scim_token_created_by(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    import uuid
+
+    from sqlalchemy import select
+
+    from qauth.models import ScimToken
+
+    async with session_factory() as s:
+        keeper = await q.accounts.create_user(s, email="k@example.com", password=PW, must_change_password=False)
+        user, _, _ = await lived_in(q, s)
+        s.add(ScimToken(realm_id=uuid.uuid4(), name="dir", token_hash="h" * 64, created_by=user.id, created_at=q.clock()))
+        await s.commit()
+        await q.privacy.delete_user(s, user.id)
+        await s.commit()
+        assert (await s.execute(select(ScimToken.created_by))).scalar_one() is None
+        assert keeper.id

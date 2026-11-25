@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Reports: who is here, how they sign in, how strong that sign-in is, what the apps use.
-import { h, mount, message, stat, fmt, eventName } from "../dom.js";
+import { h, mount, message, stat, fmt, eventName, downloadBlob } from "../dom.js";
 import { api, ApiError } from "../api.js";
 import { explain } from "../strings.js";
 import { state } from "../shell.js";
@@ -39,10 +39,7 @@ export const table = (head, rows, empty) => rows.length
 async function download(kind, days, box) {
   try {
     const r = await api(`/admin/reports/export?kind=${kind}&days=${days}`, { raw: true });
-    const url = URL.createObjectURL(await r.blob());
-    const a = h("a", { href: url, download: `qauth-${kind}.csv` });
-    document.body.append(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadBlob(await r.blob(), `qauth-${kind}.csv`);
   } catch (err) { mount(box, message("error", err instanceof ApiError ? explain(err) : "Could not download.")); }
 }
 
@@ -88,7 +85,7 @@ export async function reportsView(body, box) {
         stat("Invitations created", g.invitations_created), stat("Invitations used", g.invitations_redeemed),
         stat("Open invitations", g.invitations_outstanding), stat("Rejected links", g.invitations_rejected))),
     h("div", { class: "card" }, h("h2", {}, "Apps"),
-      state.config?.oidc_provider === false ? h("p", { class: "hint" }, "Apps sign in here through OpenID Connect.") : null,
+      state.config?.oidc_provider ? h("p", { class: "hint" }, "Apps sign in here through OpenID Connect.") : null,
       table(["App", "Sign-ins", "Failed"], r.apps.map((x) => [h("a", { href: `/p/${x.client_id}`, "data-link": true }, x.name), x.sign_ins, x.failed]), "No apps are registered yet.")),
     h("div", { class: "grid-2" },
       h("div", { class: "card" }, h("h2", {}, "People by role"),

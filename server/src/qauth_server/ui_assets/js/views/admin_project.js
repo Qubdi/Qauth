@@ -5,7 +5,7 @@ import { h, mount, field, message, pill, copyButton } from "../dom.js";
 import { riskCard } from "./risk.js";
 import { api, ApiError } from "../api.js";
 import { explain } from "../strings.js";
-import { action, state, withStepUp } from "../shell.js";
+import { action, confirmDialog, state, withStepUp } from "../shell.js";
 import { ssoProviders } from "./sso_providers.js";
 import { keysCard } from "./admin_settings.js";  // (a cycle with that file, used only inside functions)
 
@@ -214,7 +214,7 @@ export async function projectView(body, box, clientId, notice, part = "sign-in")
   const drawPeople = async () => {
     const rows = await api(`/admin/projects/${clientId}/members`);
     mount(peopleBox,
-      rows.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Person", "Administrator", "Two-step", ""].map((t) => h("th", {}, t)))),
+      rows.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Person", "Administrator", "Two-step"].map((t) => h("th", {}, t)), actionsHead())),
         h("tbody", {}, rows.map((m) => h("tr", {},
           h("td", {}, h("strong", {}, m.display_name || m.email), h("br", {}), m.email),
           h("td", {}, m.administrator ? h("span", { class: "badge ok" }, "yes") : h("span", { class: "hint" }, "no")),
@@ -222,7 +222,7 @@ export async function projectView(body, box, clientId, notice, part = "sign-in")
           h("td", {}, h("div", { class: "row" },
             h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api(`/admin/projects/${clientId}/members/${m.user_id}/administrator`, { method: "PUT", body: { administrator: !m.administrator } })); drawPeople(); }) }, m.administrator ? "Remove as administrator" : "Make administrator"),
             m.two_step ? h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api(`/admin/projects/${clientId}/members/${m.user_id}/mfa`, { method: "DELETE" })); mount(out, message("ok", "Their authenticator for this app was cleared. They can set up a new one.")); drawPeople(); }) }, "Reset two-step") : null,
-            h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api(`/admin/projects/${clientId}/members/${m.user_id}`, { method: "DELETE" })); drawPeople(); }) }, "Remove")))))))) : h("p", { class: "empty" }, "Nobody belongs to this app yet."),
+            h("button", { type: "button", class: "danger", onclick: action(out, async () => { if (!(await confirmDialog(`Remove ${m.email} from this app?`, "They can no longer sign in to it.", "Remove"))) return; await withStepUp(() => api(`/admin/projects/${clientId}/members/${m.user_id}`, { method: "DELETE" })); await drawPeople(); }) }, "Remove")))))))) : h("p", { class: "empty" }, "Nobody belongs to this app yet."),
       h("form", { class: "subform", onsubmit: action(out, async () => {
         await withStepUp(() => api(`/admin/projects/${clientId}/members`, { method: "POST", body: { email: v("mem-email").trim(), administrator: document.getElementById("mem-admin").checked } }));
         await drawPeople();
@@ -265,7 +265,7 @@ export async function projectView(body, box, clientId, notice, part = "sign-in")
   const providersAreDeniedNote = (text) => mount(ssoBox, h("div", { class: "card" }, h("h2", {}, "Single sign-on"), h("p", { class: "hint" }, text)));
   const needsSso = ["sign-in", "access", "group"].includes(part);
   if (needsSso) {
-    api(ssoBase).then(() => {
+    api(ssoBase).then(async () => {
       const manage = h("div", {});
       if (!inGroup || onGroupPage) {
         mount(ssoBox, inGroup ? h("div", { class: "card tone" }, h("h2", {}, "Single sign-on"), h("p", { class: "hint" }, "These providers apply to everyone in the group, so they are the same for all of its apps.")) : ssoCard, manage);
@@ -275,9 +275,12 @@ export async function projectView(body, box, clientId, notice, part = "sign-in")
           h("p", {}, `Set by the group “${p.realm.name}”. People can sign in with: ${p.sso_effective.length ? p.sso_effective.join(", ") : "no single sign-on provider"}.`),
           h("p", { class: "hint" }, h("a", { href: groupHref, "data-link": true }, "Change it on the group's page"))));
       }
-      if (part !== "access") passwordLoginCard(pwBox, out, clientId, p, inGroup, onGroupPage, groupHref);
+      if (part !== "access") await passwordLoginCard(pwBox, out, clientId, p, inGroup, onGroupPage, groupHref);
       if (part !== "access" && (!inGroup || onGroupPage)) mount(riskBox, riskCard(`/admin/projects/${clientId}/risk`));
-      if (part !== "sign-in") signupCard(signBox, out, clientId, p, inGroup, onGroupPage, groupHref).then((editable) => (editable === false ? null : domainsCard(domBox, out, clientId)));
+      if (part !== "sign-in") {
+        const editable = await signupCard(signBox, out, clientId, p, inGroup, onGroupPage, groupHref);
+        if (editable !== false) await domainsCard(domBox, out, clientId);
+      }
     }).catch(() => providersAreDeniedNote(inGroup
       ? `Single sign-on for the group “${p.realm.name}” is set up by the administrators of its people. QAuth's own providers sign in QAuth's own people only.`
       : "Single sign-on for this app's people is set up by the app's own administrators. QAuth's own providers sign in QAuth's own people only."));
