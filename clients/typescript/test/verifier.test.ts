@@ -46,6 +46,12 @@ describe("verifier conformance (TOKEN-CONTRACT section 5)", () => {
     assert.ok(claims.jti);
   });
 
+  it("refuses to be created without an issuer", () => {
+    for (const bad of [undefined, "", 5]) {
+      assert.throws(() => mk({ issuer: bad }), /issuer must be a non-empty string/);
+    }
+  });
+
   it("rejects alg=none", async () => {
     const v = mk();
     const nowSec = Math.floor(now() / 1000);
