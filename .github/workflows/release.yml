@@ -28,6 +28,7 @@ jobs:
     permissions: { contents: read, packages: write, id-token: write, attestations: write }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { fetch-depth: 0 }  # all server tags, to tell whether this is the highest stable one
       - name: The tag must match the version in the code
         if: startsWith(github.ref, 'refs/tags/')
         run: python3 scripts/check_versions.py "${GITHUB_REF_NAME}"
@@ -42,7 +43,9 @@ jobs:
           image="ghcr.io/${{ github.repository_owner }}/qauth-server"
           tags="${image}:${version:-dry-run}"
           # "latest" only for a stable version (no pre-release suffix such as -rc.1)
-          case "$version" in ""|*-*) ;; *) tags="${tags}"$'\n'"${image}:latest" ;; esac
+          # and only when no higher stable server tag exists (a backport must not move it back)
+          highest=$(git tag -l 'server-v*' | sed 's/^server-v//' | grep -v -- '-' | sort -V | tail -n1)
+          case "$version" in ""|*-*) ;; *) [ "$highest" = "$version" ] && tags="${tags}"$'\n'"${image}:latest" ;; esac
           { echo "tags<<EOF"; echo "$tags"; echo "EOF"; } >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:

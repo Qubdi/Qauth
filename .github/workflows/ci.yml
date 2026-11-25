@@ -3,9 +3,9 @@
 name: ci
 on:
   push:
-    paths: ["src/**", "tests/**", "server/**", "pyproject.toml", "scripts/**", ".github/workflows/ci.yml"]
+    paths: ["src/**", "tests/**", "server/**", "pyproject.toml", "scripts/**", "examples/**", "clients/**", ".github/**"]
   pull_request:
-    paths: ["src/**", "tests/**", "server/**", "pyproject.toml", "scripts/**", ".github/workflows/ci.yml"]
+    paths: ["src/**", "tests/**", "server/**", "pyproject.toml", "scripts/**", "examples/**", "clients/**", ".github/**"]
 permissions:
   contents: read
 concurrency:

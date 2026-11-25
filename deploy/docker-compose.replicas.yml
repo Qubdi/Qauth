@@ -9,6 +9,9 @@ services:
   db:
     image: postgres:19@sha256:766ddae4967301b9802b341bb596905f11dd5c558149690a7a4d80c2f61bbcf9
     restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]  # what the image entrypoint needs to prepare its data directory and drop to postgres
+    security_opt: ["no-new-privileges:true"]
     environment:
       POSTGRES_USER: qauth
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
@@ -24,6 +27,9 @@ services:
   redis:
     image: redis:8@sha256:1f88291b4c57bdf249f02eb085a8669889b2d2954e91d4de5118a5da6b78dd53
     restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [SETGID, SETUID, SETPCAP]  # the image entrypoint drops to the redis user
+    security_opt: ["no-new-privileges:true"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -70,6 +76,8 @@ services:
     image: haproxy:3.2-alpine@sha256:7816a9801a6846b912bc37e48529808e2fa87c3c47992441940f68e393ebcfeb
     restart: unless-stopped
     depends_on: [qauth]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     ports: ["${HOST_BIND_ADDRESS:-127.0.0.1}:${HOST_PORT:-8080}:8080"]
     volumes: ["./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"]
 volumes:
