@@ -174,12 +174,16 @@ class SignupService:
         """Once a self-registered person's address is verified: make them a member of every app in
         their pool (single sign-on and the other settings of a group are the group's, so joining
         the group is joining its apps). They get no role: an app decides that itself."""
-        q = self.q
         if not user.self_registered:
             return
         cfg = await self.pool_settings(session, user.realm_id)
         if cfg["mode"] != "open":
             return
+        await self.join_pool_apps(session, user)
+
+    async def join_pool_apps(self, session: AsyncSession, user: User) -> None:
+        """Make the person a member of every app in their pool (no role). The caller commits."""
+        q = self.q
         apps = (
             (await session.execute(select(OidcClient.client_id).where(OidcClient.realm_id == user.realm_id)))
             .scalars()

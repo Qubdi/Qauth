@@ -450,6 +450,9 @@ class SsoProvider(Base):
     scopes: Mapped[str] = mapped_column(String(300), default="openid email profile")
     allowed_domains: Mapped[list[str]] = mapped_column(JSON, default=list)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    # people from the allowed (and, for an app or group, verified) domains get an account the first
+    # time they sign in through it; without this only people who already have one, or an invitation
+    auto_create: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
     __table_args__ = (Index("ix_qauth_sso_providers_realm", "realm_id"),)

@@ -357,9 +357,15 @@ test("the settings screens: email, single sign-on, shared login, log delivery, p
   await page.getByLabel("Issuer address").fill("https://idp.example.test/realms/main");
   await page.getByLabel("Client ID").fill("qauth-client");
   await page.getByLabel("Client secret").fill("a-client-secret");
+  await page.getByLabel(/Only these email domains/).fill("company.example");
+  await page.getByLabel(/Create an account the first time/).check();
   await page.getByRole("button", { name: "Add provider" }).click();
   await expect(page.getByText(/Register the two addresses/)).toBeVisible();
   await expect(page.getByText("/auth/sso/company/callback")).toBeVisible();
+  await expect(page.getByText("creates accounts")).toBeVisible(); // the card says so, and it can be turned off
+  await page.getByRole("button", { name: "Stop creating accounts" }).click();
+  await expect(page.getByRole("button", { name: "Create accounts on first sign-in" })).toBeVisible();
+  await expect(page.getByText("creates accounts")).toHaveCount(0);
   const visitor = await browser.newContext();
   const anon = await visitor.newPage();
   await anon.goto("/login");

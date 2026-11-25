@@ -43,8 +43,8 @@ Try Google, Microsoft, Okta and Keycloak as providers, and have the code reviewe
 ### 17. Bulk invite, CSV import and SCIM - done
 Bulk invite from a pasted list or a CSV (QAuth, each app and group) and SCIM 2.0 `User` provisioning per pool, with keys made on the Single sign-on page. See `docs/PROVISIONING.md`. Left for later: SCIM groups and roles, bulk operations and `externalId`; a CSV import that creates accounts directly (with a temporary password) instead of invitations; trying it against a real Entra ID and Okta tenant (part of item 16).
 
-### 18. Create accounts on first SSO sign-in (small to medium)
-A provider's allowed domains (verified ones, item 2) create the account automatically. Needs a verified email and a restricted domain list, like self sign-up.
+### 18. Create accounts on first SSO sign-in - done
+A provider can create the account at first sign-in for its allowed domains (proved ones for an app or group), when the provider vouches for the address. Never for administrators, no role. See `docs/PROVISIONING.md`. Open: Microsoft Entra ID does not send `email_verified` by default, so real-provider trials (item 16) should check what each provider sends and whether a per-provider "trust the address" option is needed.
 
 ### 19. Passkey autofill (small)
 Offer passkeys in the browser's autofill on the email field (conditional UI), so they are found without a button.
