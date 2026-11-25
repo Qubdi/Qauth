@@ -24,7 +24,8 @@ def level_for(method: str) -> int:
 
 
 def amr_for(method: str, aal: int = AAL1) -> list[str]:
-    """RFC 8176 authentication method references for the ID token."""
+    """Authentication method references for the ID token: RFC 8176 values, except `fed`, a
+    private value for a sign-in done at an external identity provider."""
     if method.startswith("sso:"):
         refs = ["fed"]
     elif method == "passkey":
