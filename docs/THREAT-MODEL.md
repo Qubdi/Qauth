@@ -102,4 +102,4 @@ Writing the model and its tests found and fixed these defects:
 7. (passkey review) Recovery codes did not work for an account whose only second factor is a security key.
 8. (route review) `DELETE /roles/assignments` was shadowed by `/roles/{name}` declared earlier.
 9. (UI browser tests) Signing out silently failed because the page did not send the CSRF header; the first Tab skipped the skip link; an autofocus trapped focus in the form; a button's accessible name was blank because of a layout hack.
-10. (packaging smoke test) A different package named `qauth` exists on PyPI, so the Docker image installed the wrong one. The library is now published as `qubdi-auth` and the image installs its own wheel by path first.
+10. (packaging smoke test) A different package named `qauth` exists on PyPI, so the Docker image installed the wrong one. The Python package is named `qubdi-auth` (it is not published) and the image installs its own wheel by path first.

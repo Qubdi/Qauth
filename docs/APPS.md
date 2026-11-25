@@ -117,7 +117,7 @@ When an app sends someone to set up or confirm its two-step, they land inside th
 
 ## Mail links that point to the app
 
-The mail QAuth sends to an app's people (verify your address, reset your password, an invitation, confirm a new address) carries a link. By default it leads to QAuth's own pages (`/verify-email`, `/reset-password`, `/register`, `/confirm-email-change`). An app that built its own sign-in screens (the REST way, see [INTEGRATION.md](INTEGRATION.md)) says where those links should lead instead:
+The mail QAuth sends to an app's people (verify your address, reset your password, an invitation, confirm a new address) carries a link. By default it leads to QAuth's own pages (`/verify-email`, `/reset-password`, `/register`, `/confirm-email-change`). An app that built its own sign-in screens (the REST way, see [OWN-SCREENS.md](OWN-SCREENS.md)) says where those links should lead instead:
 
 ```
 PUT /auth/admin/projects/{client_id}/mail-links    (the app's administrators; needs a fresh step-up)

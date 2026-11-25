@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""FastAPI integration (`pip install "qubdi-auth[fastapi]"`)."""
+"""The FastAPI layer: the /auth routes the server mounts (docs/EMBEDDING.md for using it in an app)."""
 
 from .kit import AuthKit, add_error_handlers, session_dependency
 

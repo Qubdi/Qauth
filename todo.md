@@ -33,7 +33,7 @@ The rule: whatever one way can do, the other should be able to do, so neither is
 Try Google, Microsoft, Okta and Keycloak as providers, and have the code reviewed from outside. As open source, other people will rely on the code, so do this before or at the release, not long after.
 
 ### Before announcing
-- Check that the name is still free: the product and the GitHub repository are QAuth, the PyPI package is `qubdi-auth` (`qauth` is taken on PyPI and npm by unrelated projects), the npm client is `@qubdi/qauth-client`.
+- Check that the name is still free: the product and the GitHub repository are QAuth, the Docker image is `qauth-server`, the npm client is `@qubdi/qauth-client` (`qauth` is taken on PyPI and npm by unrelated projects). The Python package `qubdi-auth` is not published; if that changes, the name is free on PyPI.
 - The rewritten history was force-pushed, but GitHub keeps the old commits reachable by hash (and in merged pull request #10) until GitHub Support purges them. Ask for that if the old author emails must disappear completely.
 - `.claude/`, `audit/` and `design/` are public on purpose; look at `audit/` again once its findings are fixed.
 

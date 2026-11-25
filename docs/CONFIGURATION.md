@@ -156,7 +156,7 @@ Webhook URL and secret are saved by an admin (`PUT /auth/admin/audit-webhook`); 
 | `redis_cooldown` | `5.0` s | After a Redis failure, skip Redis for this long and use Postgres |
 | `redis_timeout` | `2.0` s | Connect timeout and per-command timeout. A Redis that stops answering counts as a failure after this long |
 
-Install with `pip install "qubdi-auth[redis]"`.
+The server image includes Redis support: set `QAUTH_REDIS_URL` (or run `docker compose --profile redis`).
 
 ## Network
 

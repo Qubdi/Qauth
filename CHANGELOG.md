@@ -1,9 +1,12 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Changelog
 
-All notable changes. The library (`qubdi-auth`), the server (`qauth-server`) and the TypeScript client (`@qubdi/qauth-client`) are released separately with tags `lib-v*`, `server-v*` and `client-v*`; this file covers all three. Format: [Keep a Changelog](https://keepachangelog.com/), versions: [Semantic Versioning](https://semver.org/) (before 1.0, a minor version may include breaking changes and says so first).
+All notable changes. The server (the `qauth-server` image) and the TypeScript client (`@qubdi/qauth-client`) are released separately with tags `server-v*` and `client-v*`; this file covers both. The Python code (`qubdi-auth`) is built into the image and is not published. Format: [Keep a Changelog](https://keepachangelog.com/), versions: [Semantic Versioning](https://semver.org/) (before 1.0, a minor version may include breaking changes and says so first).
 
 ## [Unreleased]
+
+### Shipped as a product, not as a library
+- QAuth is released as the `qauth-server` Docker image and the TypeScript client. The Python package (`qubdi-auth`, import name `qauth`) is no longer published to PyPI and its Python API has no stability promise; the `lib-v*` release tag and the PyPI publish job are gone. The README now starts from the Docker quickstart and the two ways to connect an app (OpenID Connect, REST API). The old integration guide is now `docs/EMBEDDING.md` ("not a supported way"), `docs/UPGRADING.md` lists what is released, and `docs/DESIGN.md` and `docs/PLAN.md` carry the decision. The code, its tests and the image build are unchanged, so publishing the package later is a one-line release change.
 
 ### Breached passwords are noticed at sign-in
 - With `breached_password_check` on, a password sign-in now looks the password up again (at most every `breach_recheck_hours`, 24 by default, per person; `0` turns it off). A password that has appeared in a breach since it was chosen makes `must_change_password` true: the person signs in and is sent to choose a new one, gets an email notice, and the log records `password.found_in_breach`. Nobody is locked out and an unreachable service changes nothing. `HibpChecker.lookup()` answers `None` when the service cannot be reached. No API change: the existing `must_change_password` answer carries it, for both the redirect and the REST way.

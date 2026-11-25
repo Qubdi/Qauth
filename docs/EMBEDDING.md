@@ -1,12 +1,14 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Integration guide
+# Using the Python code inside an app (not a supported way)
 
-This walks through adding qauth to a FastAPI app. It matches [`examples/app.py`](../examples/app.py), which has a test that follows these steps.
+> **QAuth is shipped as a server** ([SERVER.md](SERVER.md)), not as a library. The `qauth` package is not published to PyPI and its Python API carries no stability promise: it can change in any release. This page describes mounting it inside a FastAPI app anyway, for contributors and for the day someone needs it. It matches [`examples/app.py`](../examples/app.py), whose test keeps these steps working. To use QAuth from an app, run the server and connect with [OpenID Connect](FEDERATION.md) or the [REST API](OWN-SCREENS.md).
 
 ## 1. Install
 
+From a checkout of this repository (nothing is published):
+
 ```bash
-pip install "qubdi-auth[fastapi,postgres]"        # add ,redis for the optional Redis layer
+pip install -e ".[fastapi,postgres]"        # add ,redis for the optional Redis layer
 ```
 
 Python 3.12 or newer. qauth is tested on 3.12 and 3.15.

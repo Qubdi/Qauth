@@ -32,7 +32,7 @@ curl -X POST https://id.example.com/auth/admin/oidc-clients -H "Authorization: B
 
 ## Connect an app
 
-**If the app is a qauth too**, add the central instance as a single sign-on provider (see [INTEGRATION.md](INTEGRATION.md)):
+**If the app is a qauth too**, add the central instance as a single sign-on provider (see [APPS.md](APPS.md)):
 
 ```bash
 curl -X POST https://shop.example.com/auth/admin/sso-providers ... \

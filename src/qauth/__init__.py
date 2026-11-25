@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""qauth: embedded identity module (registration, sessions, MFA, RBAC, audit, API tokens)."""
+"""qauth: the code of the QAuth sign-in service (accounts, sessions, MFA, audit, API tokens). Built into
+the qauth-server image; not published, so its Python API can change in any release."""
 
 from .app import Qauth
 from .authz import INSTANCE, Scope

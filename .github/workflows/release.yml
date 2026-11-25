@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-# Releases are made by pushing a tag:  lib-v0.1.0  server-v0.1.0  client-v0.1.0
+# Releases are made by pushing a tag:  server-v0.1.0 (the Docker image)  client-v0.1.0 (the npm package). The Python code is not published.
 # Run it by hand (workflow_dispatch) with dry_run=true to build everything without publishing. Only a tag ref can publish.
 # Before the first client release: register this workflow as a trusted publisher for the package on npmjs.com and create the "npm" environment.
 name: release
 on:
   push:
-    tags: ["lib-v*", "server-v*", "client-v*"]
+    tags: ["server-v*", "client-v*"]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -21,25 +21,6 @@ env:
   # Publishing needs a tag ref (a tag push, or a manual run started from a tag with dry_run=false); any branch run is a dry run.
   DRY_RUN: ${{ github.ref_type == 'tag' && (github.event_name == 'push' || inputs.dry_run == false) && 'false' || 'true' }}
 jobs:
-  library:
-    if: startsWith(github.ref, 'refs/tags/lib-v') || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    environment: pypi
-    permissions: { contents: read, id-token: write }  # trusted publishing: no stored PyPI token
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        with: { python-version: "3.15" }
-      - run: pip install build twine -e ".[dev]"
-      - name: The tag must match the version in the code
-        if: startsWith(github.ref, 'refs/tags/')
-        run: python scripts/check_versions.py "${GITHUB_REF_NAME}"
-      - run: pytest -q
-      - run: python -m build
-      - run: twine check dist/*
-      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
-        if: env.DRY_RUN != 'true' && startsWith(github.ref, 'refs/tags/lib-v')
   server:
     if: startsWith(github.ref, 'refs/tags/server-v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
