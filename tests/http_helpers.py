@@ -4,9 +4,9 @@
 from collections.abc import AsyncIterator
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from fastapi import Depends, FastAPI, Request
 from qauth import Principal, Scope
 from qauth.fastapi import AuthKit
 
