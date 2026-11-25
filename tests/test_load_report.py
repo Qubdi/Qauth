@@ -59,3 +59,36 @@ def test_the_think_time_sets_the_offered_load(tmp_path: Path) -> None:
     runs = report.read_runs(tmp_path, 10.0)
     assert runs[0]["offered"] == 60.0 and report.label(runs[0]) == "1 copy, with Redis"
     assert report.ms(1500.0) == "1.5 s" and report.ms(94.2) == "94 ms" and report.ms(None) == "–"
+
+
+OPS_HEADER = "op,copies,cpus,mem,redis,vus,rps,p50_ms,p95_ms,p99_ms,error_pct,seconds,oom\n"
+OPS_ROWS = (
+    "me,1,1,2g,0,48,257.9,167.3,434.3,622.1,0,17.1,0\n"
+    "me,1,1,2g,1,48,241.6,176.7,334.4,529.8,0,17.1,0\n"
+    "login,1,1,2g,0,16,6.6,2617,3126.1,3382.9,0,18.4,0\n"
+    "login,1,1,2g,1,16,6.6,2695.6,3672.2,4235.8,2.5,17.5,1\n"
+    "logout,1,1,2g,0,48,0,,,,100,7,0\n"
+)
+
+
+def test_the_capacity_of_each_kind_of_request_is_a_table_and_a_chart(tmp_path: Path) -> None:
+    (tmp_path / "ops.csv").write_text(OPS_HEADER + OPS_ROWS)  # no summary.csv: a capacity-only page
+    out = tmp_path / "report.html"
+    assert report.main(["report.py", str(tmp_path), str(out)]) == 0
+    page = out.read_text()
+    assert "How many requests it takes" in page and "Under a steady load" not in page
+    assert "Who am I (session check)" in page and "Sign in with a password" in page
+    assert "258" in page and "6.6" in page  # requests per second, rounded for reading
+    assert "1 copy, 1 CPU each, Postgres only" in page and "1 copy, 1 CPU each, with Redis" in page
+    assert "2.5 % errors" in page and "out of memory" in page  # what went wrong is on the row
+    assert "<svg" in page and "requests per second (logarithmic)" in page and "<script" not in page
+    runs = report.read_ops(tmp_path)
+    assert [r["op"] for r in runs] == ["me", "me", "login", "login", "logout"] and runs[3]["oom"] is True
+
+
+def test_both_kinds_of_result_can_share_a_page(tmp_path: Path) -> None:
+    out = make(tmp_path)
+    (tmp_path / "ops.csv").write_text(OPS_HEADER + OPS_ROWS)
+    assert report.main(["report.py", str(tmp_path), str(out)]) == 0
+    page = out.read_text()
+    assert "How many requests it takes" in page and "Under a steady load" in page

@@ -4,7 +4,8 @@
 
     python3 scripts/load/report.py [results-dir] [output.html]
 
-Reads `summary.csv` (one row per run) and, when present, `meta.json` (what the run was set up with).
+Reads `ops.csv` (how many requests of each kind it takes), `summary.csv` (steady-load runs, one row each) and,
+when present, `meta.json` (what the run was set up with).
 """
 
 from __future__ import annotations
@@ -58,6 +59,126 @@ def read_runs(results: Path, think: float) -> list[dict]:
             }
         )
     return runs
+
+
+OPS = {  # in the order they are shown: what it is, and the request behind it
+    "health": ("Health check", "GET /auth/health: the floor, what the HTTP stack and one database ping cost"),
+    "config": ("Sign-in page settings", "GET /auth/config, public"),
+    "jwks": ("Public signing keys", "GET /auth/jwks: what apps fetch to verify tokens"),
+    "me": ("Who am I (session check)", "GET /auth/me: checks the session and returns the person"),
+    "introspect": ("Is this token valid", "POST /auth/introspect: what other services call to validate a token"),
+    "sessions": ("List my devices", "GET /auth/sessions"),
+    "refresh": ("Renew access", "POST /auth/refresh: a refresh token for new tokens"),
+    "admin_users": ("List people (administrator)", "GET /auth/admin/users, 50 at a time"),
+    "logout": ("Sign out", "POST /auth/logout"),
+    "login": ("Sign in with a password", "POST /auth/login: includes password hashing, which is slow on purpose"),
+}
+
+
+def read_ops(results: Path) -> list[dict]:
+    """One dict per row of ops.csv (an operation measured on one setup); rows without a result are skipped."""
+    path = results / "ops.csv"
+    if not path.exists():
+        return []
+    rows = []
+    for row in csv.DictReader(path.open(newline="")):
+        rps = _num(row.get("rps", ""))
+        if rps is None or not row.get("op"):
+            continue
+        rows.append(
+            {
+                "op": row["op"], "copies": int(row.get("copies") or 1), "cpus": row.get("cpus", ""), "mem": row.get("mem", ""),
+                "redis": row.get("redis", "") == "1", "vus": row.get("vus", ""), "rps": rps,
+                "p50": _num(row.get("p50_ms", "")), "p95": _num(row.get("p95_ms", "")), "p99": _num(row.get("p99_ms", "")),
+                "errors": _num(row.get("error_pct", "")) or 0.0, "seconds": row.get("seconds", ""),
+                "oom": (_num(row.get("oom", "")) or 0) > 0,
+            }
+        )
+    return rows
+
+
+def ops_label(row: dict) -> str:
+    plural = "copy" if row["copies"] == 1 else "copies"
+    redis = "with Redis" if row["redis"] else "Postgres only"
+    return f"{row['copies']} {plural}, {row['cpus']} CPU each, {redis}"
+
+
+def number(value: float) -> str:
+    return f"{value:,.0f}" if value >= 100 else f"{value:.1f}"
+
+
+def ops_chart(ops: list[dict]) -> str:
+    """Horizontal bars on a log scale: one group per operation, one bar per setup."""
+    import math
+
+    configs = list(dict.fromkeys(ops_label(r) for r in ops))
+    order = [o for o in OPS if any(r["op"] == o for r in ops)]
+    width, left, right, bar, gap = 640, 190, 70, 14, 16
+    top = 8
+    height = top + len(order) * (len(configs) * bar + gap) + 52
+    peak = max(r["rps"] for r in ops)
+    hi = 10 ** math.ceil(math.log10(max(peak * 1.05, 10)))
+    lo = 0.5
+
+    def px(v: float) -> float:
+        return left + (math.log10(max(v, lo)) - math.log10(lo)) / (math.log10(hi) - math.log10(lo)) * (width - left - right)
+
+    parts = [f'<svg viewBox="0 0 {width} {height}" role="img" aria-labelledby="t-ops d-ops" class="chart">',
+             '<title id="t-ops">Requests per second by operation</title>',
+             '<desc id="d-ops">Horizontal bars, one group per kind of request, one bar per setup, on a logarithmic scale.</desc>']
+    y_axis = height - 42
+    tick = 1.0
+    while tick <= hi:
+        parts.append(f'<line x1="{px(tick):.1f}" x2="{px(tick):.1f}" y1="{top}" y2="{y_axis}" class="grid"/>'
+                     f'<text x="{px(tick):.1f}" y="{y_axis + 14}" class="axis" text-anchor="middle">{tick:,.0f}</text>')
+        tick *= 10
+    parts.append(f'<text x="{(left + width - right) / 2:.1f}" y="{height - 4}" class="axis" text-anchor="middle">requests per second (logarithmic)</text>')
+    y = top
+    for op in order:
+        parts.append(f'<text x="{left - 8}" y="{y + bar * len(configs) / 2 + 4:.1f}" class="axis opname" text-anchor="end">{esc(OPS[op][0])}</text>')
+        for i, cfg in enumerate(configs):
+            row = next((r for r in ops if r["op"] == op and ops_label(r) == cfg), None)
+            if row is not None:
+                color = COLORS[i % len(COLORS)]
+                w = max(px(row["rps"]) - left, 1.5)
+                bad = row["errors"] > 0
+                parts.append(f'<rect x="{left}" y="{y + i * bar:.1f}" width="{w:.1f}" height="{bar - 3}" fill="{color}" rx="2"'
+                             f'{" stroke=var(--bad) stroke-width=2" if bad else ""}><title>{esc(OPS[op][0])}, {esc(cfg)}: {number(row["rps"])} req/s</title></rect>'
+                             f'<text x="{left + w + 5:.1f}" y="{y + i * bar + bar - 5:.1f}" class="axis">{number(row["rps"])}</text>')
+        y += len(configs) * bar + gap
+    parts.append("</svg>")
+    legend = "".join(f'<li><span class="dot" style="background:{COLORS[i % len(COLORS)]}"></span>{esc(c)}</li>' for i, c in enumerate(configs))
+    return "".join(parts) + f'<ul class="legend">{legend}</ul>'
+
+
+def ops_section(ops: list[dict]) -> str:
+    configs = list(dict.fromkeys(ops_label(r) for r in ops))
+    order = [o for o in OPS if any(r["op"] == o for r in ops)]
+    head = "".join(f"<th scope=col colspan=2>{esc(c)}</th>" for c in configs)
+    sub = "".join("<th scope=col>req/s</th><th scope=col>p95</th>" for _ in configs)
+    body = []
+    for op in order:
+        cells = []
+        for cfg in configs:
+            row = next((r for r in ops if r["op"] == op and ops_label(r) == cfg), None)
+            if row is None:
+                cells.append("<td>–</td><td>–</td>")
+            else:
+                warn = f" <span class='badge fail'>{row['errors']:g} % errors</span>" if row["errors"] else ""
+                warn += " <span class='badge fail'>out of memory</span>" if row["oom"] else ""
+                cells.append(f"<td><strong>{number(row['rps'])}</strong>{warn}</td><td>{ms(row['p95'])}</td>")
+        name, what = OPS[op]
+        body.append(f"<tr><th scope=row>{esc(name)}<br><span class='muted small'>{esc(what)}</span></th>{''.join(cells)}</tr>")
+    first = ops[0]
+    by = {(r["op"], ops_label(r)): r for r in ops}
+    top = configs[0]
+    facts = [f"{number(by[(o, top)]['rps'])} {t}" for o, t in (("me", "session checks"), ("introspect", "token validations"), ("logout", "sign-outs"), ("login", "sign-ins")) if (o, top) in by]
+    headline = f"<p class='lead'>{esc(top)}: about " + ", ".join(esc(f) for f in facts) + " per second.</p>" if facts else ""
+    return f"""<h2>How many requests it takes</h2>
+{headline}<p class="muted">Each kind of request was sent one after the other by {esc(first['vus'])} clients, as fast as the server answered, for {esc(first['seconds'])} s after a short warm-up. The figure is the requests per second the server completed without an error; p95 is how long the slowest 5 % of them took. Sign-in is slow on purpose (password hashing); everything else is limited by the database and the CPU.</p>
+{ops_chart(ops)}
+<div class="wrap"><table class="wide"><thead><tr><th scope=col rowspan=2>Request</th>{head}</tr><tr>{sub}</tr></thead><tbody>{''.join(body)}</tbody></table></div>
+"""
 
 
 def label(run: dict) -> str:
@@ -157,7 +278,7 @@ def commit(root: Path) -> str:
         return "unknown"
 
 
-def build(runs: list[dict], meta: dict, root: Path) -> str:
+def build(runs: list[dict], meta: dict, root: Path, ops: list[dict] | None = None) -> str:
     groups = series(runs)
     think = float(meta.get("think", 30))
     rows_html = []
@@ -184,17 +305,27 @@ def build(runs: list[dict], meta: dict, root: Path) -> str:
     for name, rows in groups.items():
         top = best(rows)
         verdicts.append(f"<tr><th scope=row>{esc(name)}</th><td>{f'{top:g} req/s' if top else 'none passed'}</td></tr>")
-    first = next(iter(runs), None)
+    first = next(iter(runs), None) or (ops[0] if ops else None)
     per_copy = f"{first['cpus']} CPU and {first['mem']} each" if first else "?"
     when = meta.get("date") or dt.datetime.now().strftime("%Y-%m-%d %H:%M")
     setup = [
         ("Date", when), ("Commit", meta.get("commit") or commit(root)), ("Machine", meta.get("machine") or machine()),
-        ("Each copy", per_copy), ("Time per level", meta.get("duration", "?")),
-        ("Mix", f"{100 - float(meta.get('login_pct', 2)):g} % token checks, {float(meta.get('login_pct', 2)):g} % sign-ins (password hashing)"),
-        ("One user", f"one request every {think:g} s, so offered load = users / {think:g}"),
+        ("Each copy", per_copy), ("Time per level" if runs else "Time per kind of request", meta.get("duration", "?")),
+        *([("Mix", f"{100 - float(meta.get('login_pct', 2)):g} % token checks, {float(meta.get('login_pct', 2)):g} % sign-ins (password hashing)"),
+           ("One user", f"one request every {think:g} s, so offered load = users / {think:g}")] if runs else []),
         ("Accounts", meta.get("accounts", "?")),
     ]
     setup_html = "".join(f"<tr><th scope=row>{esc(k)}</th><td>{esc(v)}</td></tr>" for k, v in setup if v not in ("?", "", None))
+    mixed = ""
+    if runs:
+        mixed = f"""<h2>Under a steady load: what held</h2>
+<p class="muted">Several copies of the server behind a load balancer, one run per row below, with a mix of 98 % token checks and 2 % sign-ins. A run <strong>passes</strong> when nothing errored, nothing was dropped, token checks stayed under {ME_LIMIT:g} ms and sign-ins under {LOGIN_LIMIT:g} ms at the 95th percentile.</p>
+<div class="wrap"><table><thead><tr><th scope=col>Setup</th><th scope=col>Highest offered load that passed</th></tr></thead><tbody>{''.join(verdicts)}</tbody></table></div>
+<h2>Token check, 95th percentile</h2>{chart(groups, "me", ME_LIMIT, "Token check latency", "Latency of a token check at the 95th percentile against offered load, one line per setup, with the limit marked")}
+<h2>Sign-in, 95th percentile</h2>{chart(groups, "login", LOGIN_LIMIT, "Sign-in latency", "Latency of a sign-in at the 95th percentile against offered load, one line per setup, with the limit marked")}
+<h2>Every run</h2>
+<div class="wrap"><table class="wide"><thead><tr><th scope=col>Setup</th><th scope=col>Offered, req/s</th><th scope=col>Result</th><th scope=col>Token check p95</th><th scope=col>Sign-in p95</th><th scope=col>Why it failed</th></tr></thead><tbody>{''.join(rows_html)}</tbody></table></div>"""
+    capacity = ops_section(ops) if ops else ""
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>QAuth load test</title>
@@ -208,17 +339,12 @@ table{{border-collapse:collapse;width:100%;font-size:.95rem}}th,td{{padding:6px 
 .wrap{{overflow-x:auto}}.wide{{min-width:680px}}thead th{{color:var(--muted);font-weight:600}}
 .badge{{display:inline-block;padding:1px 8px;border-radius:99px;font-size:.85rem;font-weight:600}}.badge.pass{{background:var(--okbg);color:var(--ok)}}.badge.fail,.badge.start-failed{{background:var(--badbg);color:var(--bad)}}
 .chart{{width:100%;height:auto;background:var(--card);border:1px solid var(--line);border-radius:8px}}.grid{{stroke:var(--line)}}.limit{{stroke:var(--bad);stroke-dasharray:5 4}}
-.axis{{fill:var(--muted);font-size:11px}}.legend{{list-style:none;display:flex;flex-wrap:wrap;gap:4px 18px;padding:0;margin:8px 0 0}}
+.axis{{fill:var(--muted);font-size:11px}}.small{{font-size:.8rem;font-weight:400}}.lead{{font-size:1.05rem;color:var(--fg)}}.legend{{list-style:none;display:flex;flex-wrap:wrap;gap:4px 18px;padding:0;margin:8px 0 0}}
 .dot{{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px;vertical-align:middle}}.dot.hollow{{border:2px solid var(--muted);background:transparent}}
 </style></head><body><main>
 <h1>QAuth load test</h1>
-<p class="muted">Several copies of the server behind a load balancer, one run per row below. A run <strong>passes</strong> when nothing errored, nothing was dropped, token checks stayed under {ME_LIMIT:g} ms and sign-ins under {LOGIN_LIMIT:g} ms at the 95th percentile.</p>
-<h2>What held</h2>
-<div class="wrap"><table><thead><tr><th scope=col>Setup</th><th scope=col>Highest offered load that passed</th></tr></thead><tbody>{''.join(verdicts)}</tbody></table></div>
-<h2>Token check, 95th percentile</h2>{chart(groups, "me", ME_LIMIT, "Token check latency", "Latency of a token check at the 95th percentile against offered load, one line per setup, with the limit marked")}
-<h2>Sign-in, 95th percentile</h2>{chart(groups, "login", LOGIN_LIMIT, "Sign-in latency", "Latency of a sign-in at the 95th percentile against offered load, one line per setup, with the limit marked")}
-<h2>Every run</h2>
-<div class="wrap"><table class="wide"><thead><tr><th scope=col>Setup</th><th scope=col>Offered, req/s</th><th scope=col>Result</th><th scope=col>Token check p95</th><th scope=col>Sign-in p95</th><th scope=col>Why it failed</th></tr></thead><tbody>{''.join(rows_html)}</tbody></table></div>
+{capacity}
+{mixed}
 <h2>How it was run</h2>
 <div class="wrap"><table><tbody>{setup_html}</tbody></table></div>
 <p class="muted">The load generator, the balancer, Postgres and Redis ran on the same machine as the copies, so the figures describe this machine and not a limit of the product. Run it again on your own hardware with <code>bash load.sh</code>.</p>
@@ -233,10 +359,11 @@ def main(argv: list[str]) -> int:
     meta_path = results / "meta.json"
     meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
     runs = read_runs(results, float(meta.get("think", 30)))
-    if not runs:
-        print(f"no results in {results / 'summary.csv'}", file=sys.stderr)
+    ops = read_ops(results)
+    if not runs and not ops:
+        print(f"no results in {results / 'summary.csv'} or {results / 'ops.csv'}", file=sys.stderr)
         return 1
-    out.write_text(build(runs, meta, root))
+    out.write_text(build(runs, meta, root, ops))
     print(out)
     return 0
 

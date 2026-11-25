@@ -4,6 +4,9 @@
 # (standard library only). It sits next to test.sh, which runs the tests.
 #
 #   bash load.sh                   a menu
+#   bash load.sh perf              how many requests of each kind it takes: sign-in, sign-out, sessions, session check,
+#                                  token validation, ... on one copy, with and without Redis (about 15 minutes)
+#   bash load.sh perf quick        three of them, short (about 4 minutes)
 #   bash load.sh compare           1, 2 and 4 copies of the server behind a load balancer (about 30 to 40 minutes)
 #   bash load.sh quick             1 and 2 copies, two load levels (about 8 minutes): to see that it all works
 #   bash load.sh one               one run; set USERS CPUS MEM REDIS REPLICAS DURATION
@@ -13,6 +16,9 @@
 #   bash load.sh down              remove the test stack if a run was interrupted
 #
 # The page is scripts/load/results/report.html: what held, charts of the 95th percentile, every run.
+# perf: each kind of request is sent one after the other by 48 clients as fast as the server answers; the figure is
+# requests per second without errors, with the 95th percentile of the time. Choose them with OPS="me login ...":
+#   health config jwks me introspect sessions refresh admin_users logout login      (REPLICAS_LIST="1 2 4" adds copies)
 # The plan is changed with environment variables (space separated lists):
 #   REPLICAS_LIST="1 2 4"   copies of the server          USERS_LIST="600 1200 2400 4800"   signed-in people
 #   CPUS_LIST=0.5           CPU limit of each copy         MEM_LIST=512m                     memory limit of each copy
@@ -52,6 +58,8 @@ PY
 # runs `run.sh <mode>` with the plan in the environment, then writes the report whatever happened
 measure() {
   need || return 1
+  # a page shows one kind of result: the other kind from an earlier run would only confuse it (`one` adds to what is there)
+  case "$1" in ops) rm -f "$LOAD/results/summary.csv" ;; matrix) rm -f "$LOAD/results/ops.csv" ;; esac
   write_meta
   bash "$LOAD/run.sh" "$1"
   local rc=$?
@@ -71,24 +79,32 @@ run() {
       export REPLICAS_LIST="${REPLICAS_LIST:-1 2}" USERS_LIST="${USERS_LIST:-600 1200}" REDIS_LIST="${REDIS_LIST:-1}" DURATION="${DURATION:-15s}"
       export CPUS_LIST="${CPUS_LIST:-0.5}" MEM_LIST="${MEM_LIST:-512m}" EARLY_STOP="${EARLY_STOP:-1}"
       measure matrix ;;
+    perf)
+      if [[ "${1:-}" == quick ]]; then
+        export OPS="${OPS:-health me login}" DURATION="${DURATION:-8s}" REDIS_LIST="${REDIS_LIST:-0}"
+      else
+        export REDIS_LIST="${REDIS_LIST:-0 1}" DURATION="${DURATION:-20s}"
+      fi
+      export REPLICAS_LIST="${REPLICAS_LIST:-1}" CPUS_LIST="${CPUS_LIST:-1}" MEM_LIST="${MEM_LIST:-2g}"
+      measure ops ;;
     one)    measure one ;;
     matrix) measure matrix ;;
     report) report ;;
     down)   bash "$LOAD/run.sh" down ;;
-    -h|--help|help) sed -n '3,24p' "$0" | sed 's/^# \{0,1\}//' ;;
-    *) sed -n '3,24p' "$0" | sed 's/^# \{0,1\}//'; return 1 ;;
+    -h|--help|help) sed -n '3,30p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *) sed -n '3,30p' "$0" | sed 's/^# \{0,1\}//'; return 1 ;;
   esac
 }
 
 if [[ $# -gt 0 ]]; then run "$@"; exit $?; fi
 while true; do
-  printf '\n  1 compare (1, 2, 4 copies)   2 quick   3 one run   4 matrix   5 report   6 down   0 quit\n'
+  printf '\n  1 perf (requests per second of each kind)   2 perf quick   3 compare (1, 2, 4 copies)   4 quick   5 one run   6 matrix   7 report   8 down   0 quit\n'
   read -r -p "Choose: " ch || exit 0
   case "$ch" in
-    1) run compare ;; 2) run quick ;;
-    3) read -r -p "USERS [500]: " USERS; read -r -p "CPUS [1]: " CPUS; read -r -p "MEM [1g]: " MEM
+    1) run perf ;; 2) run perf quick ;; 3) run compare ;; 4) run quick ;;
+    5) read -r -p "USERS [500]: " USERS; read -r -p "CPUS [1]: " CPUS; read -r -p "MEM [1g]: " MEM
        read -r -p "REDIS 0/1 [0]: " REDIS; read -r -p "REPLICAS (copies) [1]: " REPLICAS; read -r -p "DURATION [60s]: " DURATION
        USERS="${USERS:-500}" CPUS="${CPUS:-1}" MEM="${MEM:-1g}" REDIS="${REDIS:-0}" REPLICAS="${REPLICAS:-1}" DURATION="${DURATION:-60s}" run one ;;
-    4) run matrix ;; 5) run report ;; 6) run down ;; 0|q) exit 0 ;; *) echo "Choose from the list." ;;
+    6) run matrix ;; 7) run report ;; 8) run down ;; 0|q) exit 0 ;; *) echo "Choose from the list." ;;
   esac
 done

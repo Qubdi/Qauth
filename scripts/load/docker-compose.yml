@@ -57,6 +57,7 @@ services:
       QAUTH_LOGIN_ATTEMPTS: "100000000"
       QAUTH_ACCOUNT_CEILING_MULTIPLIER: "1000"
       QAUTH_MFA_ADMINS_REQUIRED: "false"
+      QAUTH_INTROSPECTION_SECRET: ${LOAD_INTROSPECTION_SECRET:-load-introspection-secret-0123456789abcdef}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/auth/health', timeout=2).status == 200 else 1)"]
       start_period: 15s
