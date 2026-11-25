@@ -171,7 +171,14 @@ async def test_concurrent_migrations_take_turns(raw_engine: AsyncEngine) -> None
     await asyncio.gather(migrate(raw_engine), migrate(raw_engine), migrate(raw_engine))
     async with raw_engine.connect() as conn:
         rows = (await conn.execute(text("SELECT version_num FROM qauth_alembic_version"))).all()
-    assert [r[0] for r in rows] == ["0009"]
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    from qauth import migrations
+
+    cfg = Config()
+    cfg.set_main_option("script_location", str(migrations._DIR))
+    assert [r[0] for r in rows] == [ScriptDirectory.from_config(cfg).get_current_head()]  # one row, the newest
 
 
 async def test_postgres_migration_waits_for_the_advisory_lock(raw_engine: AsyncEngine) -> None:

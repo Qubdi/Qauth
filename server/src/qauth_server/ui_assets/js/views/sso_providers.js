@@ -81,7 +81,7 @@ export async function ssoProviders(c, out, base, { instance = false } = {}) {
     h("div", { class: "grid-2" }, field("p-id", "Client ID", { required: true }), field("p-secret", "Client secret", { type: "password", required: true, autocomplete: "off" })),
     field("p-domains", "Only these email domains (optional, one per line)", {}, "Leave empty to allow anyone your provider vouches for."),
     h("p", {}, h("label", { class: "check" }, h("input", { type: "checkbox", id: "p-auto" }), " Create an account the first time someone from these domains signs in")),
-    h("p", { class: "hint" }, "Needs the domains above, and an address your provider vouches for as verified. For an app or group the domains must be proved first. New people get no role; they join this pool's apps. Without this, people need an account or an invitation first."),
+    h("p", { class: "hint" }, "Needs the domains above, and an address your provider vouches for as verified. For an app or group the domains must be proved first. New people get no role; they join the apps of this group (or this app). Without this, people need an account or an invitation first."),
     h("p", {}, h("button", { class: "primary", type: "submit" }, "Add provider")));
 
   mount(c,

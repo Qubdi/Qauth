@@ -5,7 +5,7 @@ import { explain } from "../strings.js";
 import { action, withStepUp, confirmDialog } from "../shell.js";
 
 /** Directory sync (SCIM): keys for a company directory (Entra ID, Okta, ...) that creates, updates and
- * turns off the people of this pool. `base` is "/admin/scim-tokens" for QAuth's own people or
+ * turns off these people. `base` is "/admin/scim-tokens" for QAuth's own people or
  * `/admin/projects/<id>/scim-tokens` for an app's or group's. */
 export function scimCard(base) {
   const card = h("div", { class: "card" });
