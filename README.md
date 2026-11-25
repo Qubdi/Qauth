@@ -1,7 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <div align="center">
 
-<h1>QAuth</h1>
+<h1>
+  <img src="docs/images/logo.svg" alt="" width="56" height="56" align="absmiddle">
+  QAuth
+</h1>
 
 **Sign-in for your apps. Keep it on your own server.**
 
