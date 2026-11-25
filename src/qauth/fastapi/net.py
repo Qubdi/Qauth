@@ -124,14 +124,14 @@ def device_of(request: Request, claimed: str | None = None) -> str:
     """The device id of a request: the cookie, else an id the client sent (an app with its own
     screens has no cookie). Anything that is not a well-formed id is no device."""
     for value in (claimed, *(request.cookies.get(n) for n in DEVICE_COOKIES)):
-        if value and _DEVICE.match(value):
+        if value and _DEVICE.fullmatch(value):
             return value
     return ""
 
 
 def country_of(request: Request, header: str | None) -> str:
     value = (request.headers.get(header, "") if header else "").strip()
-    return value.upper() if _COUNTRY.match(value) and value.upper() not in ("XX", "ZZ", "T1") else ""
+    return value.upper() if _COUNTRY.fullmatch(value) and value.upper() not in ("XX", "ZZ", "T1") else ""
 
 
 def request_context(
