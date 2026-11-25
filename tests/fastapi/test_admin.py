@@ -8,7 +8,7 @@ from http_helpers import PW, bearer, bootstrap, build, login, make_user, signed_
 from qauth import Scope
 from qauth.audit import Actor, AuditWriter
 from qauth.config import RequestContext
-from qauth.errors import Conflict
+from qauth.errors import AuthError, Conflict
 from qauth.models import AuditLog
 
 Factory = async_sessionmaker[AsyncSession]
@@ -129,7 +129,7 @@ async def test_history_is_only_about_one_person(q, session_factory: Factory) -> 
         )
         await q.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
         await q.sessions.login(s, email="bob@example.com", password=PW, ctx=HOME)
-        with pytest.raises(Exception):  # noqa: B017
+        with pytest.raises(AuthError):
             await q.sessions.login(
                 s, email="ann@example.com", password="wrong wrong wrong", ctx=HOME
             )

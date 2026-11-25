@@ -63,7 +63,7 @@ Verifying a JWT locally cannot see that a session was revoked, a person was disa
 
 ## 3. Introspection
 
-Enable by setting `introspection_secret` (a long random string) in qauth and giving the same secret to your app. Without it the endpoint answers `404`.
+Enable by setting `introspection_secret` (a long random string) in qauth and giving the same secret to your app. Without it the instance secret is off: the endpoint answers `404` to it (an app with its own client credentials, below, is still answered).
 
 ```http
 POST /auth/introspect

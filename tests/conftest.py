@@ -26,6 +26,10 @@ async def raw_engine(request: pytest.FixtureRequest) -> AsyncIterator[AsyncEngin
         )
     else:
         assert POSTGRES_URL
+        # the fixture drops the whole public schema: never run it against a database that is not a test one
+        assert POSTGRES_URL.rsplit("/", 1)[-1].split("?")[0].endswith("_test"), (
+            "QAUTH_TEST_POSTGRES_URL must name a database whose name ends with _test"
+        )
         engine = create_async_engine(POSTGRES_URL)
         async with engine.begin() as conn:
             await conn.exec_driver_sql("DROP SCHEMA public CASCADE")

@@ -219,7 +219,8 @@ async def test_pool_admin_sees_the_pools_sign_ins_filters_and_exports(idp) -> No
     assert bad.status_code == 422
     csv = await idp.get(f"{base}/audit/export?category=sign_ins", headers=bearer(boss))
     assert csv.status_code == 200 and "ann@example.com" in csv.text and "zed@example.com" not in csv.text
-    assert (await idp.get(f"{base}/audit/export", headers=bearer(root))).status_code in (403, 404)
+    private = await idp.get(f"{base}/audit/export", headers=bearer(root))
+    assert private.status_code == 403 and private.json()["error"]["code"] == "pool_private"
 
 
 async def test_reports_leave_an_apps_people_out(idp) -> None:  # type: ignore[no-untyped-def]

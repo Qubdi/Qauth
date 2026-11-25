@@ -2,7 +2,7 @@
 # qauth threat model
 
 Scope: the `qauth` library, its FastAPI layer (`qauth.fastapi`) and its CLI, as shipped in this repository.
-Out of scope: the host product's own routes and data, the database server, the reverse proxy, the browser, the mail server, the identity provider's own security, and the not-yet-built server and UI.
+Out of scope: the host product's own routes and data, the database server, the reverse proxy, the browser, the mail server, the identity provider's own security, and the deployment around the server.
 
 Each threat names who attacks, what they try, which control stops it and the test that proves the control. A control without a test is listed as a gap.
 
@@ -38,7 +38,7 @@ Boundaries: network to application (the FastAPI layer), application to database,
 
 | # | Threat | Control | Test |
 |---|---|---|---|
-| T1 | An anonymous caller reaches an authenticated route, or a cookie alone authenticates a state-changing request | Every route except a short, explicit public list requires a bearer token. Cookies authenticate only `refresh` and `logout`, and those need a CSRF header | `test_T1_every_route_that_is_not_public_rejects_anonymous_callers` (generated from the real routes, so a new endpoint cannot ship open), `test_T1_cookies_alone_never_authenticate_a_request` |
+| T1 | An anonymous caller reaches an authenticated route, or a cookie alone authenticates a state-changing request | Every route except a short, explicit public list requires a bearer token. Cookies authenticate only `refresh` and `logout`, and those need a CSRF header; the OIDC `authorize` and `logout` endpoints also read the refresh cookie, and need no header because they are top-level browser navigations that only redirect to a registered address and cannot be read cross-site | `test_T1_every_route_that_is_not_public_rejects_anonymous_callers` (generated from the real routes, so a new endpoint cannot ship open), `test_T1_cookies_alone_never_authenticate_a_request` |
 | T2 | Token confusion: using a refresh token, MFA ticket, invitation or API token where an access token belongs | Token types (`typ`), separate prefixes, EdDSA-only verification (`alg=none` and HS256-with-public-key rejected), unknown `kid` rejected | `test_T2_each_token_type_works_only_where_it_belongs`, `test_tokens_keys.py` |
 | T3 | Account enumeration through login responses or timing | Wrong password, unknown email, disabled, password-less, malformed email and locked accounts return the same status and body; a locked account differs only by `Retry-After`; each costs exactly one password hash | `test_T3_*`, `test_every_failure_looks_the_same_and_costs_one_hash` |
 | T4 | Injection and mass assignment | SQLAlchemy parameters only, LIKE escaping, NUL characters rejected, explicit request models (extra fields ignored), role and admin fields only settable through guarded endpoints | `test_T4_*`, `test_T13_*` |
@@ -54,7 +54,7 @@ Boundaries: network to application (the FastAPI layer), application to database,
 | T14 | CSV injection through the audit export | Cells beginning with `=`, `+`, `-`, `@`, tab or carriage return are prefixed | `test_audit_export_csv_and_json` |
 | T15 | Race conditions: double-spending an invitation, two bootstraps, a replayed TOTP code, lost throttle counts | Row locks, unique claims, atomic claims in the throttle and ephemeral stores; run against real Postgres | the `*_have_one_winner` tests in `test_accounts.py`, `test_mfa.py`, `test_stores.py` (Postgres run) |
 | T16 | Redis outage, or a stale cache, lets a revoked session through | Redis is never the source of truth; a cache can only deny, never allow; a failed revoke makes the cache step aside; fallback to Postgres | `test_redis_integration.py` |
-| T17 | Account takeover through email: forged or replayed reset and verification links, flooding someone's inbox, learning which emails have accounts | Single-use hashed tokens with short life; older links die when a new one is issued; a weak password does not burn the link; identical answer for every address; per-address and per-account (3 an hour) limits; a reset ends every session and API token and never bypasses MFA; the old address is told of email changes; mail is queued and sent outside requests | `test_email.py`, `test_email_http.py` |
+| T17 | Account takeover through email: forged or replayed reset and verification links, flooding someone's inbox, learning which emails have accounts | Single-use hashed tokens with short life; older links die when a new one is issued; a weak password does not burn the link; identical answer for every address; limits of 3 an hour for each address and caller pair and 10 an hour for each address over all callers; a reset ends every session and API token and never bypasses MFA; the old address is told of email changes; mail is queued and sent outside requests | `test_email.py`, `test_email_http.py` |
 | T18 | Forged or misdirected single sign-on: login CSRF, stolen authorization codes, replayed or forged ID tokens, `alg=none`, confused audience, an unverified email used to take over an account | `state` bound to the browser by a signed cookie, `nonce`, PKCE (the verifier never leaves the server), issuer, audience and expiry checked against the injectable clock, an algorithm whitelist, signature by the provider's published key (re-read once on an unknown key), unverified emails never link, invite-only, allowed domains, one generic error with the reason only in the audit log. Verified by breaking each check on purpose and watching tests fail | `test_sso.py`, `test_sso_http.py` |
 | T19 | A fake "logout" call that signs people out, or a replayed one | Logout tokens are verified like ID tokens, must carry the logout event and no nonce, `jti` cannot repeat | `test_backchannel_logout_*` |
 | T20 | Security-key attacks: a key used on another site, replayed assertions, cloned authenticators, a challenge answered twice, adding a key to someone else's account | Origin and relying-party id checked, counter must increase once it is above zero, challenges live in signed single-use state, adding or removing a key needs a fresh step-up, keys are per person | `test_passkeys.py`, `test_passkeys_http.py` |
@@ -84,9 +84,9 @@ Boundaries: network to application (the FastAPI layer), application to database,
 
 ## 5. Not covered yet
 
-- The Docker server and the web UI (plan steps S23 onward). Each will get its own section before it ships.
+- The Docker server and the web UI ship, but have no section of their own in this model yet.
 - Residual risks specific to the new features: an identity provider you trust can sign in as any linked person (choose it carefully and use allowed domains); a person whose only second factor is a security key depends on recovery codes if the key is lost; the webhook and the back-channel logout call connect to the address they just checked (by name only for TLS), but other outbound calls (identity provider discovery, SMTP) still resolve names twice, so DNS rebinding can defeat their address check (put outbound traffic behind a proxy for strict isolation); the outbox holds reset and verification links in clear text until they are sent (the body is blanked then) or expire after two days (restrict database access to the outbox table).
-- Clickjacking, CSP and open-redirect review of the UI (plan step S30).
+- Clickjacking, CSP and open-redirect review of the UI.
 - An external review (plan step S22). This model is the author's own and has not been independently checked.
 
 ## 6. Changes reviews have caused

@@ -38,11 +38,11 @@ The TypeScript client is in `clients/typescript` (`npm ci && npm test`).
 
 ## Code style
 
-- Python 3.12 or newer, formatted and linted by `ruff` (line length 100). `scripts/test.sh` runs it; CI fails on any warning.
+- Python 3.12 or newer, linted by `ruff check` (line length 100). `scripts/test.sh` runs it; CI fails on any warning.
 - Every source file starts with `SPDX-License-Identifier: Apache-2.0` (a comment, or an HTML comment in Markdown). A new migration needs it too.
 - Add a test with the change. A fix starts with a test that fails.
 - Keep both ways of integrating in step. If a change touches tokens, claims, events or errors, change the redirect (OpenID Connect) and REST paths together, and update both sets of docs.
-- Use the project's words in the interface and docs: *app*, *group*, *person*. Do not reintroduce *product* or *pool*.
+- Use the project's words in the interface and docs: *app*, *group*, *person*. Do not reintroduce *product* or *pool* (the existing `product` setting and `pool` metric label stay for compatibility).
 - A schema change needs an Alembic migration that works on SQLite and Postgres. See [docs/UPGRADING.md](docs/UPGRADING.md).
 
 ## Propose a change

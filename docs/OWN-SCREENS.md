@@ -64,7 +64,7 @@ if ("mfa_ticket" in result) {
 | Change password (signed in) | `POST /auth/change-password` | needs the current password, and a code when two-step is on |
 | New email address | `POST /auth/email-change`, then `POST /auth/confirm-email-change` `{token}` | |
 
-A weak password is `422 weak_password` with `error.rules` listing what failed (`min_length`, `capital`, `number`, `symbol`, `common`, `breached`). Show them next to the field.
+A weak password is `422 weak_password` with `error.rules` listing what failed (`min_length`, `uppercase`, `number`, `symbol`, `too_common`, `breached`). Show them next to the field.
 
 ## 5. Two-step verification and passkeys
 

@@ -32,7 +32,6 @@ if TYPE_CHECKING:
 
 SCHEMA_USER = "urn:ietf:params:scim:schemas:core:2.0:User"
 SCHEMA_LIST = "urn:ietf:params:scim:api:messages:2.0:ListResponse"
-SCHEMA_PATCH = "urn:ietf:params:scim:api:messages:2.0:PatchOp"
 SCHEMA_ERROR = "urn:ietf:params:scim:api:messages:2.0:Error"
 TOKEN_PREFIX = "qs_"
 MAX_TOKENS = 5  # live keys for one pool
