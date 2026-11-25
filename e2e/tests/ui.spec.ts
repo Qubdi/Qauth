@@ -88,7 +88,7 @@ test("pages have no serious accessibility problems", async ({ page }) => {
   }
   await signIn(page, ADMIN);
   await expect(page).toHaveURL(/\/account$/); // sign-in finished
-  for (const path of ["/account", "/account/security", "/account/two-step", "/account/sessions", "/admin", "/admin/invitations", "/admin/audit", "/admin/reports", "/admin/settings/sign-up", "/admin/settings/password-rules", "/admin/settings/shared-login", "/admin/settings/groups"]) {
+  for (const path of ["/account", "/account/security", "/account/two-step", "/account/sessions", "/admin", "/admin/invitations", "/admin/audit", "/admin/reports", "/admin/settings/sign-up", "/admin/settings/password-rules", "/admin/settings/shared-login", "/admin/settings/groups", "/account/data", "/account/history", "/account/tokens", "/admin/users", "/admin/settings/sign-in", "/admin/settings/defaults", "/admin/settings/sso", "/admin/settings/email", "/admin/settings/keys", "/admin/settings/audit-webhook", "/admin/settings/health"]) {
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await page.waitForLoadState("networkidle");
@@ -869,6 +869,32 @@ test("the side panel has a few chapters, and the pages of a chapter are tabs", a
   await expect(side.getByRole("link", { name: "People", exact: true })).toHaveAttribute("aria-current", "page");
   expect(await axeProblems(page), "tabs").toEqual([]);
   expect(csp).toEqual([]);
+});
+
+test("signing keys: one key signs, rotating makes a new one, and the automatic schedule is saved", async ({ page }) => {
+  await adminSignIn(page);
+  await refillRecoveryIfLow(page, 6);
+  await page.goto("/admin/settings/keys");
+  const card = page.locator(".card", { has: page.getByRole("heading", { name: "Signing keys" }) });
+  const active = card.locator("tbody tr", { has: page.locator(".badge.ok") });
+  await expect(active).toHaveCount(1);
+  const kidBefore = await active.locator("td").first().innerText();
+  const countBefore = await card.locator("tbody tr").count();
+  expect(await axeProblems(page), "signing keys").toEqual([]);
+
+  await card.getByRole("button", { name: "Rotate now" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Rotate now" }).click(); // "Rotate the signing key now?"
+  await confirmIfAsked(page);
+  await expect(page.getByText("A new signing key is in use.")).toBeVisible();
+  await expect(active).toHaveCount(1);
+  expect(await active.locator("td").first().innerText()).not.toBe(kidBefore);
+  expect(await card.locator("tbody tr").count()).toBeGreaterThanOrEqual(countBefore); // the old key stays published for a while
+
+  await card.getByLabel("Rotate by itself").selectOption("90");
+  await card.getByRole("button", { name: "Save" }).click();
+  await confirmIfAsked(page);
+  await expect(page.getByText("Saved.")).toBeVisible();
+  await expect(card.getByText(/Rotates by itself every 90 days/)).toBeVisible();
 });
 
 test("forgot password explains when email is not set up", async ({ page }) => {
