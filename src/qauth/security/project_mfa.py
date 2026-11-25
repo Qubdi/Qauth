@@ -25,7 +25,7 @@ from ..audit import realm_of as _realm_of
 from ..config import RequestContext
 from ..errors import AuthError, Conflict, InvalidCredentials, NotFound
 from ..identity.impersonation import forbid_impersonated
-from ..models import AuthSession, OidcClient, ProjectMfa, User
+from ..models import INSTANCE_REALM_ID, AuthSession, OidcClient, ProjectMfa, User
 from ..principal import Principal
 from ..tokens import hash_token
 
@@ -68,6 +68,8 @@ class ProjectMfaService:
         return user
 
     async def _must_belong(self, session: AsyncSession, user: User, client: OidcClient) -> None:
+        if user.realm_id != (client.realm_id or INSTANCE_REALM_ID):
+            raise NotFound("not_found")  # an app's authenticator is for its own pool's people
         if await self.q.projects.members_only(session, client) and not await self.q.projects.is_member(
             session, user.id, client.client_id
         ):
