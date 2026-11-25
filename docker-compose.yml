@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-# A complete local setup:  cp .env.example .env  &&  docker compose up --build
-# Add Redis (optional):    docker compose --profile redis up --build   and set QAUTH_REDIS_URL=redis://redis:6379/0
+# A complete local setup:  bash run.sh start     (or: cp .env.example .env  &&  docker compose up --build)
+# Add Redis (optional):    bash run.sh start --redis   (or: docker compose --profile redis up --build, with QAUTH_REDIS_URL=redis://redis:6379/0 in .env)
 services:
   qauth:
     build:
       context: .
       dockerfile: server/Dockerfile
-    image: qauth-server:local
+    image: ${QAUTH_IMAGE:-qubdi/qauth-server}:${QAUTH_VERSION:-local}  # run.sh builds, runs and pushes this name
     restart: unless-stopped
     # Any other QAUTH_* setting the UI or docs mention (SMTP, SSO, limits...) can go in .env; the values below win.
     env_file:
