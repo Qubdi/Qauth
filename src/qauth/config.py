@@ -161,6 +161,9 @@ class QauthConfig:
     outbox_send_timeout: int = 600
 
     breached_password_check: bool = False  # ask Have I Been Pwned (k-anonymity); needs network
+    # with the check on: a password that has since appeared in a breach is noticed at sign-in, at
+    # most this often per person, and the person must choose a new one (0: never at sign-in)
+    breach_recheck_hours: int = 24
     password_history: int = 0  # refuse reusing the last N passwords (0 = only the current one)
     password_max_age_days: int | None = None  # force a change after this long (None = never)
 

@@ -5,6 +5,9 @@ All notable changes. The library (`qubdi-auth`), the server (`qauth-server`) and
 
 ## [Unreleased]
 
+### Breached passwords are noticed at sign-in
+- With `breached_password_check` on, a password sign-in now looks the password up again (at most every `breach_recheck_hours`, 24 by default, per person; `0` turns it off). A password that has appeared in a breach since it was chosen makes `must_change_password` true: the person signs in and is sent to choose a new one, gets an email notice, and the log records `password.found_in_breach`. Nobody is locked out and an unreachable service changes nothing. `HibpChecker.lookup()` answers `None` when the service cannot be reached. No API change: the existing `must_change_password` answer carries it, for both the redirect and the REST way.
+
 ### Sign-ins from somewhere new (risk-based sign-in)
 - QAuth remembers each person's devices (a `qauth_device` cookie, or a `device_id` an app with its own screens sends back) and countries (from the header `country_header` / `QAUTH_COUNTRY_HEADER` names) next to the known addresses. Each group of people chooses what a sign-in from somewhere new leads to: an email notice (the default, as before for a new address, now also for a new country), an emailed six-digit code for someone without two-step verification on a new device or country, or nothing (`GET|PUT /auth/admin/risk`, `/auth/admin/projects/{client_id}/risk`; a card on the sign-in settings). `POST /auth/login` accepts and returns `device_id`; a sign-in that needs the code answers `mfa_required` with `methods: ["email"]`. New migration `0017_known_signals`, events `auth.risk_challenge` and `risk.settings_changed`, error `invalid_risk_mode`, maintenance step `stale_known_devices`. A new `qauth_device` cookie is set at every completed password sign-in. See `docs/RISK.md`.
 

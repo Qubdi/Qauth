@@ -95,6 +95,7 @@ Send queued mail with `qauth send-outbox` every minute or so.
 | Setting | Default | Meaning |
 |---|---|---|
 | `breached_password_check` | `False` | Ask Have I Been Pwned (only the first five characters of the hash leave the server). Needs network access; unreachable service lets the password through |
+| `breach_recheck_hours` | `24` | With `breached_password_check` on: at a password sign-in, look the password up again, at most this often per person, and if it is now listed in a breach the person must choose a new one before anything else (they are not locked out, and an unreachable service changes nothing). `0` turns the sign-in look off. Logged as `password.found_in_breach`, with an email notice |
 | `password_history` | `0` | Refuse reusing the last N passwords |
 | `password_max_age_days` | `None` | Force a change after this many days |
 

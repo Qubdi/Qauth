@@ -97,6 +97,7 @@ class Events:
     RESET_LINK_ISSUED = "password.reset_link_issued"
     USER_UPDATED = "user.updated"
     DATA_EXPORTED = "data.exported"
+    PASSWORD_BREACHED = "password.found_in_breach"
     RISK_SETTINGS = "risk.settings_changed"
     RISK_CHALLENGE = "auth.risk_challenge"
     SCIM_TOKEN_CREATED = "scim.token_created"
@@ -158,6 +159,7 @@ CATEGORIES: dict[str, tuple[str, ...]] = {
         Events.INVITATION_REVOKED,
         Events.PASSWORD_CHANGED,
         Events.PASSWORD_RESET_BY_ADMIN,
+        Events.PASSWORD_BREACHED,
         Events.REALM_PASSWORD_RESET,
         Events.REALM_FIRST_ADMIN,
         Events.DOMAIN_VERIFIED,

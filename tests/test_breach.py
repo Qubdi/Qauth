@@ -119,3 +119,58 @@ async def test_it_guards_every_place_a_password_is_set(session_factory: Factory,
 async def test_the_check_is_off_by_default(q) -> None:  # type: ignore[no-untyped-def]
     assert q.breach_checker is None
     await q.check_password("A-perfectly-fine-passphrase-6!")
+
+
+# ---- looked at again when someone signs in ----
+
+
+class Listed:
+    """A stand-in for the breach service: the listed passwords are breached; `down` makes it unreachable."""
+
+    def __init__(self, *listed: str) -> None:
+        self.listed, self.down, self.calls = set(listed), False, 0
+
+    async def lookup(self, password: str) -> bool | None:
+        self.calls += 1
+        return None if self.down else password in self.listed
+
+    async def is_breached(self, password: str) -> bool:
+        return bool(await self.lookup(password))
+
+
+async def test_a_password_that_is_listed_now_must_be_changed_at_sign_in(make_qauth, session_factory, clock) -> None:  # type: ignore[no-untyped-def]
+    from sqlalchemy import select
+
+    from qauth import RequestContext
+    from qauth.models import AuditLog, OutboxMessage
+
+    q = make_qauth(mailer=object(), public_url="https://app.example.com")  # email on, so alerts queue
+    PW = "Correct-horse-battery-9"
+    home = RequestContext(ip="198.51.100.1")
+    async with session_factory() as s:
+        await q.accounts.create_user(s, email="ann@example.com", password=PW, must_change_password=False)
+        await q.accounts.create_user(s, email="bo@example.com", password=PW, must_change_password=False)
+        # the check is off: nothing is asked
+        assert (await q.sessions.login(s, email="ann@example.com", password=PW, ctx=home)).must_change_password is False
+
+        checker = q.breach_checker = Listed()
+        fine = await q.sessions.login(s, email="bo@example.com", password=PW, ctx=home)
+        assert fine.must_change_password is False and checker.calls == 1
+        again = await q.sessions.login(s, email="bo@example.com", password=PW, ctx=home)
+        assert again.must_change_password is False and checker.calls == 1  # once a day, not every time
+
+        checker.listed.add(PW)  # a new breach lists it
+        clock.advance(hours=25)
+        later = await q.sessions.login(s, email="bo@example.com", password=PW, ctx=home)
+        assert later.status == "ok" and later.tokens is not None  # not locked out
+        assert later.must_change_password is True
+        events = (await s.execute(select(AuditLog).where(AuditLog.event == "password.found_in_breach"))).scalars().all()
+        assert len(events) == 1
+        subjects = [m.subject for m in (await s.execute(select(OutboxMessage))).scalars()]
+        assert "Choose a new password" in subjects
+
+        # an unreachable service changes nothing
+        checker.down = True
+        clock.advance(hours=25)
+        ann = await q.sessions.login(s, email="ann@example.com", password=PW, ctx=home)
+        assert ann.must_change_password is False

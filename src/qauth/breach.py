@@ -37,6 +37,11 @@ class HibpChecker:
         self._url = url
 
     async def is_breached(self, password: str) -> bool:
+        found = await self.lookup(password)
+        return self._fail_closed if found is None else found
+
+    async def lookup(self, password: str) -> bool | None:
+        """True or False when the service answered; None when it could not be reached."""
         digest = hashlib.sha1(password.encode(), usedforsecurity=False).hexdigest().upper()
         prefix, suffix = digest[:5], digest[5:]
         try:
@@ -52,7 +57,7 @@ class HibpChecker:
         except httpx.HTTPError as exc:
             # only the class: the message holds the request URL, which carries the hash prefix
             log.warning("breached-password check unavailable: %s", type(exc).__name__)
-            return self._fail_closed
+            return None
         for line in response.text.splitlines():
             found, _, count = line.partition(":")
             if found.strip().upper() == suffix and count.strip() not in ("", "0"):
