@@ -129,6 +129,7 @@ set_env() {
         awk -v key="$1" -v value="$2" 'BEGIN { FS = OFS = "=" } $1 == key { print key "=" value; next } { print }' .env > "$tmp"
     else
         cp .env "$tmp"
+        [ -n "$(tail -c1 "$tmp")" ] && printf '\n' >> "$tmp"  # a last line without newline would swallow the new key
         printf '%s=%s\n' "$1" "$2" >> "$tmp"
     fi
     cat "$tmp" > .env   # keeps the file's permissions
@@ -271,7 +272,7 @@ run() {
             token=$(env_value QAUTH_SETUP_TOKEN)
             echo "  Open ${BOLD}http://localhost:${port:-8080}${RESET}: the sign-in page asks you to set up the first administrator."
             if [[ -n "$token" ]]; then
-                echo "  Setup token for that form: ${BOLD}$token${RESET}"
+                echo "  The setup token for that form is the QAUTH_SETUP_TOKEN line in ${BOLD}.env${RESET}"
             else
                 echo "  The setup token is the QAUTH_SETUP_TOKEN in .env"
             fi
