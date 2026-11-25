@@ -883,3 +883,18 @@ async def test_a_projects_smtp_test_does_not_reach_private_addresses_or_echo_err
             await q.email.send_test(s, "ann@example.com", key=key)
         assert err.value.code == "smtp_test_failed" and err.value.extra["reason"] == "OSError"
     assert smtp.messages == []
+
+
+async def test_email_change_follows_the_sign_up_domain_list(qm, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    from qauth.errors import Forbidden
+
+    async with session_factory() as s:
+        await person(qm, s)
+        await qm.signup.update(s, mode="open", domains=["example.com"])
+        login = await qm.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
+        principal = await qm.sessions.authenticate(s, login.tokens.access_token)
+        with pytest.raises(Forbidden):
+            await qm.recovery.request_email_change(
+                s, principal, new_email="ann@elsewhere.org", password=PW
+            )
+        await qm.recovery.request_email_change(s, principal, new_email="ann2@example.com", password=PW)
