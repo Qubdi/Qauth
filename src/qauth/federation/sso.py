@@ -885,15 +885,22 @@ class SsoService:
                 # the account's own page while signed in, or with an invitation
                 if existing.is_admin:
                     raise await self._fail(session, slug, "admin_needs_linked_identity", ctx)
-                session.add(
-                    AuthIdentity(
-                        user_id=existing.id,
-                        provider_id=provider.id,
-                        subject=subject,
-                        email=email,
-                        created_at=q.clock(),
-                    )
-                )
+                if existing.status != "active":  # fail before the link is saved, not after
+                    raise await self._fail(session, slug, "user_disabled", ctx)
+                try:
+                    async with session.begin_nested():
+                        session.add(
+                            AuthIdentity(
+                                user_id=existing.id,
+                                provider_id=provider.id,
+                                subject=subject,
+                                email=email,
+                                created_at=q.clock(),
+                            )
+                        )
+                        await session.flush()
+                except IntegrityError:
+                    return existing  # a concurrent callback linked it first: same person
                 q.audit.write(
                     session,
                     Events.SSO_LINKED,
