@@ -1074,7 +1074,8 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         client_id: str, _: ProjectSettingsReader, session: SessionDep
     ) -> sc.KeysOut:
         realm = await q.realms.of_client(session, client_id)
-        assert realm is not None  # the guard has checked the app exists
+        if realm is None:
+            raise NotFound("not_found")
         return sc.KeysOut(**await q.key_rotation.status(session, realm))
 
     @router.put("/projects/{client_id}/keys/schedule", status_code=204)
@@ -1086,7 +1087,8 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         ctx: CtxDep,
     ) -> Response:
         realm = await q.realms.of_client(session, client_id)
-        assert realm is not None
+        if realm is None:
+            raise NotFound("not_found")
         await q.key_rotation.set_schedule(
             session, realm, body.rotate_every_days, actor=actor_of(admin), ctx=ctx
         )
@@ -1097,7 +1099,8 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         client_id: str, admin: ProjectSettingsWriter, session: SessionDep, ctx: CtxDep
     ) -> Response:
         realm = await q.realms.of_client(session, client_id)
-        assert realm is not None
+        if realm is None:
+            raise NotFound("not_found")
         await q.key_rotation.rotate(session, realm, actor=actor_of(admin), ctx=ctx)
         return Response(status_code=204)
 
@@ -1304,7 +1307,8 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         client_id: str, _: ProjectSsoReader, session: SessionDep
     ) -> sc.RiskOut:
         realm = await q.realms.of_client(session, client_id)
-        assert realm is not None
+        if realm is None:
+            raise NotFound("not_found")
         return sc.RiskOut(**await q.risk.policy(session, realm))
 
     @router.put("/projects/{client_id}/risk")
@@ -1316,7 +1320,8 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         ctx: CtxDep,
     ) -> sc.RiskOut:
         realm = await q.realms.of_client(session, client_id)
-        assert realm is not None
+        if realm is None:
+            raise NotFound("not_found")
         return sc.RiskOut(
             **await q.risk.set_policy(session, realm, body.mode, actor=actor_of(admin), ctx=ctx)
         )
@@ -1361,7 +1366,8 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         client_id: str, _: ProjectSsoReader, session: SessionDep
     ) -> list[sc.ScimTokenOut]:
         realm = await q.realms.of_client(session, client_id)
-        assert realm is not None
+        if realm is None:
+            raise NotFound("not_found")
         return [scim_out(r) for r in await q.scim.tokens(session, realm)]
 
     @router.post("/projects/{client_id}/scim-tokens", status_code=201)
@@ -1373,7 +1379,8 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         ctx: CtxDep,
     ) -> sc.ScimTokenOut:
         realm = await q.realms.of_client(session, client_id)
-        assert realm is not None
+        if realm is None:
+            raise NotFound("not_found")
         row, token = await q.scim.create_token(
             session, realm, body.name, actor=actor_of(admin), ctx=ctx
         )
@@ -1388,7 +1395,8 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         ctx: CtxDep,
     ) -> Response:
         realm = await q.realms.of_client(session, client_id)
-        assert realm is not None
+        if realm is None:
+            raise NotFound("not_found")
         await q.scim.revoke_token(session, realm, token_id, actor=actor_of(admin), ctx=ctx)
         return Response(status_code=204)
 
@@ -1472,7 +1480,8 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     async def realm_of_app(session: Any, client_id: str) -> uuid.UUID:
         realm = await q.realms.of_client(session, client_id)
-        assert realm is not None  # the guard has checked the app exists
+        if realm is None:
+            raise NotFound("not_found")
         return realm
 
     @router.get("/projects/{client_id}/sso-providers")
@@ -1686,6 +1695,12 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     async def list_roles(_: RoleManager, session: SessionDep) -> list[sc.RoleOut]:
         return [sc.RoleOut(**r) for r in await q.rbac.list_roles(session)]  # type: ignore[arg-type]
 
+    async def _role_out(session: Any, name: str) -> sc.RoleOut:
+        for r in await q.rbac.list_roles(session):
+            if r["name"] == name:
+                return sc.RoleOut(**r)  # type: ignore[arg-type]
+        raise NotFound("role_not_found")
+
     @router.post("/roles", status_code=201)
     async def create_role(
         body: sc.RoleIn, manager: RoleManagerStepUp, session: SessionDep, ctx: CtxDep
@@ -1699,9 +1714,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             actor=actor_of(manager),
             ctx=ctx,
         )
-        return next(
-            sc.RoleOut(**r) for r in await q.rbac.list_roles(session) if r["name"] == body.name
-        )  # type: ignore[arg-type]
+        return await _role_out(session, body.name)
 
     @router.patch("/roles/{name}")
     async def update_role(
@@ -1716,7 +1729,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             actor=actor_of(manager),
             ctx=ctx,
         )
-        return next(sc.RoleOut(**r) for r in await q.rbac.list_roles(session) if r["name"] == name)  # type: ignore[arg-type]
+        return await _role_out(session, name)
 
     @router.delete("/roles/{name}", status_code=204)
     async def delete_role(
