@@ -28,9 +28,9 @@ def build_scim_router(kit: Any) -> APIRouter:
     scim: Scim = q.scim
 
     def base(request: Request) -> str:
-        return f"{q.config.public_url.rstrip('/')}{kit.prefix}/scim/v2" if q.config.public_url else (
-            str(request.base_url).rstrip("/") + f"{kit.prefix}/scim/v2"
-        )
+        if not q.config.public_url:  # never build links from the caller's Host header
+            raise AuthError("public_url_required", status=503)
+        return f"{q.config.public_url.rstrip('/')}{kit.prefix}/scim/v2"
 
     async def directory(request: Request, session: Any, ctx: Any) -> ScimToken:
         header = request.headers.get("authorization", "")

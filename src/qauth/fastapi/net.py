@@ -64,6 +64,30 @@ class BodyLimit:
         await self.app(scope, counted, send)
 
 
+class NoStore:
+    """Pure ASGI middleware: every answer under `prefix` that does not say how it may be cached
+    gets `Cache-Control: no-store`, also one a route built itself (the router-level dependency
+    only reaches the response FastAPI makes)."""
+
+    def __init__(self, app: ASGIApp, *, prefix: str) -> None:
+        self.app, self.prefix = app, prefix.rstrip("/") + "/"
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not (scope.get("path", "") + "/").startswith(self.prefix):
+            await self.app(scope, receive, send)
+            return
+
+        async def guarded(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                if not any(k.lower() == b"cache-control" for k, _ in headers):
+                    headers.append((b"cache-control", b"no-store"))
+                    message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, guarded)
+
+
 async def read_capped(request: Request, limit: int) -> bytes:
     """The request body, refusing (413) anything over `limit` bytes while it is read."""
     declared = request.headers.get("content-length", "")
