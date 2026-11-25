@@ -34,7 +34,7 @@ The TypeScript client is in `clients/typescript` (`npm ci && npm test`).
 | `tenancy/` | projects, realms (groups), roles, app lifecycle events |
 | `operations/` | maintenance, audit retention, reports, privacy, event sinks, the ops report |
 
-`tests/` mirrors it: `tests/identity/`, `tests/security/` and so on, `tests/core/` for the shared modules, and `tests/integration/` for tests that go through HTTP or span several features. Put a new module and its test in the matching folders.
+`tests/` mirrors it: one folder per package (`tests/identity/`, `tests/security/`, `tests/federation/`, `tests/tenancy/`, `tests/operations/`), `tests/core/` for the shared modules, `tests/fastapi/` for the HTTP layer, `tests/stores/` for the storage backends (Redis and Postgres tests included), `tests/examples/` for the example app, and `tests/repo/` for checks on the repository itself (release files, a package smoke test). Helpers that several test files share are in `tests/flows.py` and `tests/http_helpers.py`. Put a new module and its test in the matching folders.
 
 ## Code style
 
