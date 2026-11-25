@@ -24,7 +24,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 import httpx
 import jwt
@@ -765,17 +765,26 @@ class SsoService:
 
         # 1. exchange the code (with the PKCE verifier) for tokens
         try:
+            secret = q.box.decrypt(provider.client_secret_enc)
+            form = {
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": self._redirect_uri(slug),
+                "client_id": provider.client_id,
+                "code_verifier": saved["cv"],
+            }
+            methods = doc.get("token_endpoint_auth_methods_supported")
+            extra: dict[str, Any] = {}
+            if isinstance(methods, list) and "client_secret_basic" in methods and (
+                "client_secret_post" not in methods
+            ):  # the provider only takes the secret in an Authorization header
+                extra["auth"] = httpx.BasicAuth(
+                    quote(provider.client_id, safe=""), quote(secret, safe="")
+                )
+            else:
+                form["client_secret"] = secret
             token_doc = await self._json_request(
-                "POST",
-                doc["token_endpoint"],
-                data={
-                    "grant_type": "authorization_code",
-                    "code": code,
-                    "redirect_uri": self._redirect_uri(slug),
-                    "client_id": provider.client_id,
-                    "client_secret": q.box.decrypt(provider.client_secret_enc),
-                    "code_verifier": saved["cv"],
-                },
+                "POST", doc["token_endpoint"], data=form, **extra
             )
             id_token = token_doc.get("id_token")
         except (httpx.HTTPError, ValueError, TypeError, AttributeError):
