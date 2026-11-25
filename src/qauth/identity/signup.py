@@ -274,6 +274,7 @@ class SignupService:
                 ctx=ctx,
                 identifier=attempt.email,
                 details={"source": "open", "reason": "email_taken"},
+                realm_id=realm_id,
             )
             await session.commit()
         attempt.email_verified = False
