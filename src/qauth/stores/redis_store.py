@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Optional Redis stores (the `redis` extra, included in the server image), used on top of Postgres.
 
-Redis only holds short-lived state under the `qauth:` prefix; nothing lives only in Redis. The
+Redis only holds short-lived state under the `qauth:` prefix. Failed-sign-in counters and lockouts live
+only there while it is up, so a Redis restart clears them. The
 rules are the same pure functions the Postgres stores use, applied under WATCH/MULTI so concurrent
 requests cannot lose updates.
 
