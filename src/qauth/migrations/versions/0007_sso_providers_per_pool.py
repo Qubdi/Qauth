@@ -8,6 +8,8 @@ and a person who signs in through it is looked up (or invited) in that pool only
 """
 
 # SPDX-License-Identifier: Apache-2.0
+import uuid
+
 import sqlalchemy as sa
 from alembic import op
 
@@ -27,9 +29,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # a typed parameter: Postgres will not compare a uuid column with text
     op.execute(
         sa.text("DELETE FROM qauth_sso_providers WHERE realm_id <> :i").bindparams(
-            i=INSTANCE.replace("-", "") if op.get_bind().dialect.name == "sqlite" else INSTANCE
+            sa.bindparam("i", uuid.UUID(INSTANCE), type_=sa.Uuid())
         )
     )
     with op.batch_alter_table("qauth_sso_providers") as batch:
