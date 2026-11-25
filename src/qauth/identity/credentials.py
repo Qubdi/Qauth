@@ -6,14 +6,14 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from ..audit import realm_of as _realm_of
 from ..config import RequestContext
 from ..errors import AuthError, Conflict, InvalidCredentials, NotFound, WeakPassword
-from ..models import PasswordHistory, User
+from ..models import EmailToken, PasswordHistory, User
 from ..principal import Principal
 from .impersonation import forbid_impersonated
 from .passwords import generate_password
@@ -80,6 +80,16 @@ class Credentials:
         user.password_hash = await asyncio.to_thread(q.hasher.hash, new_password)
         user.password_changed_at = q.clock()
         user.must_change_password = temporary
+        # a reset link mailed earlier must not set the password again after this one
+        await session.execute(
+            update(EmailToken)
+            .where(
+                EmailToken.user_id == user.id,
+                EmailToken.purpose == "reset_password",
+                EmailToken.used_at.is_(None),
+            )
+            .values(used_at=q.clock())
+        )
 
     async def check_current_password(
         self,

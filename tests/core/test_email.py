@@ -898,3 +898,15 @@ async def test_email_change_follows_the_sign_up_domain_list(qm, session_factory:
                 s, principal, new_email="ann@elsewhere.org", password=PW
             )
         await qm.recovery.request_email_change(s, principal, new_email="ann2@example.com", password=PW)
+
+
+async def test_changing_the_password_kills_an_earlier_reset_link(qm, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        await person(qm, s)
+        await qm.recovery.forgot_password(s, "ann@example.com", ctx=HOME)
+        link = token_in((await outbox(s))[-1])
+        login = await qm.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
+        principal = await qm.sessions.authenticate(s, login.tokens.access_token)
+        await qm.credentials.change_password(s, principal, current_password=PW, new_password=NEW)
+        with pytest.raises(LinkInvalid):
+            await qm.recovery.reset_password(s, link, "Yet-another-long-passphrase-4!")
