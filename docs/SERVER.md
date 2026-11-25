@@ -42,6 +42,8 @@ Server-only settings:
 | `QAUTH_REPLICATED` | `false` | This instance runs as several copies ([SCALING.md](SCALING.md)). Makes `QAUTH_REDIS_URL` and Postgres mandatory (the server refuses to start without them), and the copies take turns at background jobs |
 | `QAUTH_SHUTDOWN_DELAY` | `5` when replicated, else `0` | Seconds a stopping copy answers `GET /auth/ready` with 503 before it stops accepting requests, so the load balancer drops it first |
 | `QAUTH_SHUTDOWN_TIMEOUT` | `25` | Seconds requests in flight get to finish after that |
+| `QAUTH_REPLICA_DATABASE_URL` | unset | A read replica of the database (the same kind) for the reports, the activity log and `/metrics`; used only while it is fresh ([SCALING.md](SCALING.md)) |
+| `QAUTH_REPLICA_MAX_LAG` | `5` | Seconds the replica may be behind before reads go back to the primary |
 | `QAUTH_COOKIE_SECURE` | `true` | Set `false` only for plain-http development |
 | `QAUTH_UI` | `true` | Serve the web UI |
 | `QAUTH_UI_NAME` | `QAuth` | Name in the page title and header |

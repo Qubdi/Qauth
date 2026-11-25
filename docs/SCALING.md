@@ -23,17 +23,19 @@ docker compose -f deploy/docker-compose.replicas.yml --env-file .env up --build 
 |---|---|
 | Postgres (the source of truth) | accounts, sessions, tokens, keys, settings, the security log, the email outbox |
 | Redis, on top of Postgres | failed-sign-in counters and rate limits, one-time marks (a second step works once, an invitation is used once), the cache of "is this session still valid", and which copy runs each background job. **Nothing lives only in Redis.** If Redis is unreachable the copies use Postgres for the same jobs after a few seconds (`redis_cooldown`), and `/auth/health` for administrators says "degraded" |
-| In each copy's memory | the few things below. A change made through one copy reaches the others within the time shown |
+| In each copy's memory | the few things below. A copy that changes one of the first three **tells the others through Redis, and they forget it at once**; the times in the table are what applies if that message is lost |
 
-| Held in memory | Stale for at most | After a change on another copy |
+| Held in memory | Told at once by the copy that changes it | Stale for at most, if the message is lost |
 |---|---|---|
-| Websites an app allows to call the API (CORS) | 10 s | a removed website works for up to 10 s on a copy that has not looked yet |
-| Roles an administrator defined | 10 s | the same |
-| The table of signing keys | 60 s; an unknown key id forces a re-read within 5 s | a copy that rotated a key signs with the new one at once; the others verify it as soon as they meet its key id, and keep signing with the old one for up to 60 s. The old key stays published, so nothing breaks |
-| A single sign-on provider's own documents (discovery, keys) | 1 h and 10 min | the provider's, not ours |
-| Counts on the health page and in metrics | 30 s | |
+| Websites an app allows to call the API (CORS); turning an app on or off | yes | 10 s |
+| Roles an administrator defined | yes | 10 s |
+| The table of signing keys (a rotation or a retirement) | yes | 60 s; an unknown key id forces a re-read within 5 s, so a token signed with a new key is never refused for long |
+| A single sign-on provider's own documents (discovery, keys) | no: the provider's, not ours | 1 h and 10 min |
+| Counts on the health page and in metrics | no | 30 s |
 
-A test (`tests/test_process_memory.py`) pins these times, so a longer cache cannot be added by accident.
+Every copy listens for those announcements whatever `QAUTH_BACKGROUND` says. The announcement is sent after the change is committed, so a copy that reads again sees the new state; it is best effort, and a copy that loses its connection to Redis forgets all three once when it comes back. The admin Health page shows "Changes from other copies: listening" (or "not listening", or "this copy only" without Redis). Checked live with two copies by `scripts/invalidation-live.sh`: allowing a website through one copy was seen by the other 0.4 s later.
+
+A test (`tests/test_process_memory.py`) pins the times, so a longer cache cannot be added by accident, and `tests/test_invalidation.py` covers the announcements, a lost one and a lost connection.
 
 ## Background jobs run once, not once per copy
 
@@ -62,7 +64,24 @@ If you can stop every copy for a moment, the shorter steps in [CONFIGURATION.md]
 
 Each copy keeps up to `QAUTH_DB_POOL_SIZE + QAUTH_DB_MAX_OVERFLOW` (5 + 10) connections. **copies x that, plus the migration job and your own tools, must stay under Postgres `max_connections`.** Three copies need 45; the Compose example sets `max_connections=100`. Lower the two settings, not the number of copies, when the database is the smaller side.
 
-Read replicas are not supported: every query goes to the one primary. The reads that could move to a replica are the public key sets (`/auth/jwks/*`) and token checks (`/auth/introspect`); everything that signs in, refreshes, revokes or changes something must stay on the primary, and a replica's lag would make a just-revoked session look valid. Protect the database with your provider's failover instead. Postgres and Redis are single points of failure for the instance: use managed, highly available services for both.
+Postgres and Redis are single points of failure for the instance: use managed, highly available services for both, and your provider's failover for the database.
+
+## A read replica for the heavy reads
+
+Set `QAUTH_REPLICA_DATABASE_URL` (a replica of the same kind of database, for example `postgresql+asyncpg://...@replica/qauth`) and the copies send the **heavy read-only admin queries** there: the reports (`GET /auth/admin/reports`, `/auth/admin/projects/{id}/reports`), the activity log (`GET /auth/admin/audit`, `/auth/admin/projects/{id}/audit`) and `GET /metrics`. These scan and aggregate the security log, which is the biggest table, and a few seconds of delay does no harm.
+
+**Only those.** Everything else stays on the primary, on purpose:
+
+- Signing in, refreshing, revoking, changing anything: they write.
+- Checking a session or a token (`/auth/me`, `/auth/introspect`, every request that carries a token): they also write (the time a session was last used, the counters that limit wrong guesses), and a replica's lag would make a just-revoked session look valid.
+- The public signing keys (`/auth/jwks`): the key table is cached in each copy's memory, so a replica would save nothing.
+- Exporting the log: an export is itself written to the log.
+
+**A replica that is behind is never used.** One copy writes the current time to the primary every 2 seconds (a single row; with several copies they take turns). Every copy reads that row from the replica. If the replica is unreachable, if the row it holds is older than `QAUTH_REPLICA_MAX_LAG` seconds (5), or if none has arrived yet, those reads go to the primary, and they return to the replica when it has caught up. This measures the real lag whatever the replication is (streaming replicas, a managed read replica) and whether or not the primary is busy. It assumes the machines' clocks agree to within a second or so (NTP). The admin Health page shows the replica's state ("ok", "lagging", "down", "starting") and its lag.
+
+**What you notice.** The activity log and the reports can be a few seconds behind: after an action, the log may show it only after the replica has caught up (at most `QAUTH_REPLICA_MAX_LAG` seconds, usually well under one). The replica's connections are read-only at the database (`default_transaction_read_only`), so a write sent there by mistake fails instead of changing anything. If a replica fails during a request that was already sent to it, that request fails; the next one goes to the primary once the monitor has noticed (within 2 seconds).
+
+Give each copy a few connections more for the replica (it keeps its own pool of the same size). Set it up with [`deploy/docker-compose.read-replica.yml`](../deploy/docker-compose.read-replica.yml), an overlay on the several-copies example with a real Postgres streaming replica. `scripts/replica-live.sh` checks it end to end: the reports run on the replica while it is fresh (270 scans of the log on the replica for 30 reports), go to the primary when its replay is paused and the lag passes the limit, still answer when it is stopped, and return when it is back.
 
 ## Health, readiness and stopping a copy
 
@@ -77,7 +96,8 @@ When a copy gets SIGTERM it first answers `/auth/ready` with 503 for `QAUTH_SHUT
 
 - `scripts/replicas-live.sh` starts the Compose example with three copies, signs people in continuously from six threads, stops one copy with SIGTERM and kills another with SIGKILL. In the last run (three copies, 12 s per phase): with all copies up, 322 sign-ins succeeded and none failed; while one copy was stopped with SIGTERM, 223 succeeded and **none failed**; after another was killed with SIGKILL, 229 succeeded and 3 failed (`502`: the requests that copy was holding).
 - `REPLICAS=2 scripts/e2e-ui.sh` runs the whole browser suite (28 tests) against two copies behind the balancer, with Redis, the copies migrating at the same moment.
-- `server/tests/test_replicas.py`: Redis is required, jobs take turns, a stopping copy drains, `/auth/ready` and `/auth/health` differ while draining.
+- `server/tests/test_replicas.py`: Redis is required, jobs take turns, a stopping copy drains, `/auth/ready` and `/auth/health` differ while draining. `server/tests/test_replica.py`: the replica is used only while its heartbeat is fresh.
+- `scripts/invalidation-live.sh`: two real copies with Redis; a change through one is seen by the other at once. `scripts/replica-live.sh`: a real Postgres streaming replica (see above).
 - `bash scripts/load.sh compare` measures throughput with 1, 2 and 4 copies behind the balancer, and `bash scripts/load.sh perf` how many requests of each kind one copy takes ([PERFORMANCE.md](PERFORMANCE.md)); both write an HTML report, `scripts/load/results/report.html` (what held, charts of the 95th percentile, every run). `bash scripts/load.sh quick` is a short run to see that it works, `bash scripts/load.sh report` redraws the page from the last results, and environment variables change the plan (copies, load levels, CPU and memory per copy, seconds per level; the header of the script lists them).
 
 ## What adding copies buys

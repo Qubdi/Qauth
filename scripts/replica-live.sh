@@ -23,8 +23,8 @@ fail() { echo "FAILED: $*" >&2; exit 1; }
 ok() { echo "ok: $*"; }
 api() { curl -fsS "http://127.0.0.1:$PORT$1" -H "authorization: Bearer $TOKEN"; }
 state() { api /auth/admin/health | python3 -c 'import json,sys; r=json.load(sys.stdin)["replica"]; print(r["state"], r["lag_seconds"])'; }
-# reads the replica has served: rows its server has returned
-returned() { dc exec -T db-replica psql -U qauth -tAc "select tup_returned from pg_stat_database where datname='qauth'"; }
+# how many times queries have scanned the activity log on the replica (the heartbeat never touches that table, reports do)
+returned() { sleep 2; dc exec -T db-replica psql -U qauth -tAc "select coalesce(sum(seq_scan + idx_scan), 0) from pg_stat_user_tables where relname = 'qauth_audit_log'"; }
 waitfor() { local want="$1"; for _ in $(seq 1 40); do [ "$(state | cut -d' ' -f1)" = "$want" ] && return 0; sleep 1; done; return 1; }
 
 dc up --build -d --scale qauth=2 >/dev/null
@@ -40,15 +40,15 @@ ok "the replica is fresh: $(state)"
 ok "db-replica is a real standby (in recovery)"
 
 before=$(returned); for _ in $(seq 1 30); do api "/auth/admin/reports?days=30" >/dev/null; done; after=$(returned)
-[ $((after - before)) -gt 3000 ] || fail "30 reports did not read from the replica (tup_returned $before -> $after)"
-ok "30 reports were answered by the replica (it returned $((after - before)) rows)"
+[ $((after - before)) -ge 20 ] || fail "30 reports did not read from the replica (activity log scans $before -> $after)"
+ok "30 reports were answered by the replica (it scanned the activity log $((after - before)) times)"
 
 dc exec -T db-replica psql -U qauth -tAc "select pg_wal_replay_pause()" >/dev/null
 waitfor lagging || fail "pausing the replica's replay did not make it lagging: $(state)"
 ok "replay paused: $(state)"
 before=$(returned); for _ in $(seq 1 30); do api "/auth/admin/reports?days=30" >/dev/null; done; after=$(returned)
-[ $((after - before)) -lt 3000 ] || fail "reports still went to the lagging replica ($before -> $after)"
-ok "while it lags, the 30 reports went to the primary ($((after - before)) rows from the replica)"
+[ $((after - before)) -lt 5 ] || fail "reports still went to the lagging replica ($before -> $after)"
+ok "while it lags, the 30 reports went to the primary (the replica scanned the activity log $((after - before)) times)"
 dc exec -T db-replica psql -U qauth -tAc "select pg_wal_replay_resume()" >/dev/null
 waitfor ok || fail "the replica did not come back after replay resumed: $(state)"
 ok "replay resumed: $(state)"
