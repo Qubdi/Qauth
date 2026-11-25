@@ -6,8 +6,10 @@ QAuth as a container, with a web UI and the background jobs. Apps in any languag
 ## Quick start
 
 ```bash
+bash run.sh start               # makes .env with random secrets, builds the image, starts it (--redis adds Redis)
+# or by hand:
 cp .env.example .env            # fill in POSTGRES_PASSWORD, QAUTH_SECRET_KEY, QAUTH_SETUP_TOKEN
-docker compose up --build       # add --profile redis for the optional Redis
+docker compose up --build       # add --profile redis, and QAUTH_REDIS_URL=redis://redis:6379/0 in .env, for the optional Redis
 ```
 
 Open <http://localhost:8080>. The sign-in page shows a **Set up** form while nobody has an account: enter the setup token (`QAUTH_SETUP_TOKEN`), your email and a password that meets the rules, and you are the first administrator. The same step from a terminal:

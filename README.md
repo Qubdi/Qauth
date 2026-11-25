@@ -13,9 +13,10 @@ A self-hosted sign-in service (Apache 2.0). Run it as a container next to Postgr
 ## Quickstart
 
 ```bash
-cp .env.example .env            # fill in POSTGRES_PASSWORD, QAUTH_SECRET_KEY, QAUTH_SETUP_TOKEN
-docker compose up --build       # add --profile redis for the optional Redis
+bash run.sh start               # makes .env with random secrets, builds the image and starts it (add --redis for Redis)
 ```
+
+(`bash run.sh` alone opens a menu: start, stop, rebuild, push the image, tests, load test. By hand: `cp .env.example .env`, fill in `POSTGRES_PASSWORD`, `QAUTH_SECRET_KEY` and `QAUTH_SETUP_TOKEN`, then `docker compose up --build`.)
 
 Open <http://localhost:8080>. While nobody has an account, the sign-in page shows a **Set up** form: enter the setup token, your email and a password, and you are the first administrator. Then add an app under Apps, and connect it:
 
@@ -54,6 +55,7 @@ The host needs only Docker.
 ```bash
 scripts/test.sh              # lint and tests on SQLite
 scripts/test-services.sh     # the same on Postgres 19 and Redis 8
+scripts/load.sh              # load test with 1, 2 and 4 copies; writes an HTML report (scripts/load.sh quick for a short one)
 ```
 
 ## Contributing and security

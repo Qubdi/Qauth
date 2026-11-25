@@ -84,6 +84,7 @@ fi
 [ "$what" = matrix ] || { echo "unknown: $what (one | matrix | down)" >&2; exit 2; }
 echo "$header" >results/summary.csv
 for n in ${REPLICAS_LIST:-1}; do for r in ${REDIS_LIST:-0 1}; do for c in ${CPUS_LIST:-0.5 1 2}; do for m in ${MEM_LIST:-250m 500m 1g 2g 3g 4g}; do
+    [ "$n" -gt 1 ] && [ "$r" = 0 ] && continue   # several copies always run with Redis: the same run would be done twice
     for u in ${USERS_LIST:-500 1000 2000 5000 10000 15000 20000}; do
         run_one "$u" "$c" "$m" "$r" "$n" || { [ "${EARLY_STOP:-1}" = 1 ] && break; }
     done

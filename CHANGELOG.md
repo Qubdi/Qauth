@@ -5,10 +5,14 @@ All notable changes. The server (the `qauth-server` image) and the TypeScript cl
 
 ## [Unreleased]
 
+### `run.sh`: build, run and push from one script
+- `bash run.sh` is a menu (or name the command: `start`, `setup`, `build`, `rebuild`, `up`, `down`, `down -v`, `push`, `test`, `load`, `admin`, `ps`, `logs`), the same way `run.sh` works in QBase. `start` makes `.env` with random secrets (it never changes a value you set), builds the image from the checkout, starts it and prints the setup token; `--redis` adds Redis. `push <version>` pushes `qubdi/qauth-server:<version>` to Docker Hub (asks first, moves `latest` unless the version is a prerelease, `--all-platforms` for amd64 and arm64); another name or registry with `QAUTH_IMAGE`. `docker-compose.yml` now names its image `${QAUTH_IMAGE}:${QAUTH_VERSION}` (default `qubdi/qauth-server:local`), and `.env.example` no longer turns Redis on by itself.
+
 ### Several copies of one instance (replication)
 - `QAUTH_REPLICATED=true` declares that the instance runs as several `qauth-server` copies against one Postgres, and makes Redis (`QAUTH_REDIS_URL`) and Postgres mandatory: the server refuses to start without them. The copies share their fast state through Redis and **take turns at the background jobs** (each tick of the email, log-delivery, app-event, domain-recheck and tidy-up jobs is claimed once, instead of every copy doing it). One copy still needs no Redis.
 - New `GET /auth/ready` for a load balancer: 503 while the copy is stopping or cannot reach Postgres (`/auth/health` stays the liveness check). On SIGTERM a copy answers 503 for `QAUTH_SHUTDOWN_DELAY` seconds (5 when replicated), then stops accepting and lets requests in flight finish for up to `QAUTH_SHUTDOWN_TIMEOUT` seconds (25); a second signal stops it at once.
 - `deploy/` has a Docker Compose example (three copies behind HAProxy, with a migration service) and Kubernetes manifests (migration Job, Deployment with probes, Service, PodDisruptionBudget, autoscaler). `docs/SCALING.md` explains what is shared and what each copy holds (with how stale each in-memory cache can be, pinned by a test), pool sizing, rolling upgrades and a rolling secret rotation, read replicas (not supported) and the real client address behind a proxy.
+- `scripts/load.sh` runs the load test the way `scripts/test.sh` runs the tests (`quick`, `report` and `down` too) and writes `scripts/load/results/report.html`: a single page with what held, 95th-percentile charts and every run, readable in light and dark and on a phone.
 - Checks: `scripts/replicas-live.sh` (a graceful stop of one copy loses no sign-in; killing another loses only the requests it held), `REPLICAS=2 scripts/e2e-ui.sh` (the browser suite against two copies, migrating at the same moment), and `REPLICAS=<n> scripts/load/run.sh` (throughput with n copies).
 
 ### Shipped as a product, not as a library
