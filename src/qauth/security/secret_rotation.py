@@ -119,6 +119,7 @@ class SecretRotation:
                             .order_by(*pks)
                             .limit(PAGE)
                             .offset(offset)
+                            .with_for_update()  # a concurrent write to the row must not be lost
                         )
                     )
                     .scalars()

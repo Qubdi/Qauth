@@ -217,3 +217,15 @@ async def test_the_metrics_page_exists_only_with_a_token_and_answers_only_to_it(
         assert "qauth_up" not in (await c.get("/metrics", headers={"Authorization": f"Bearer {token}"})).text
     with pytest.raises(Exception, match="at least 32"):
         Settings.from_env({**base, "QAUTH_METRICS_TOKEN": "short"})
+
+
+async def test_sqlite_connections_enforce_foreign_keys(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from qauth_server.app import sqlite_foreign_keys
+
+    engine = sqlite_foreign_keys(create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/fk.db"))
+    async with engine.connect() as conn:
+        assert (await conn.execute(text("PRAGMA foreign_keys"))).scalar_one() == 1
+    await engine.dispose()

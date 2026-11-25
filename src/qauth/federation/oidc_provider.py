@@ -687,7 +687,7 @@ class OidcProvider:
         ).scalar_one_or_none()
         if row is None or row.client_id != client.client_id:
             raise await refuse("bad_refresh_token")
-        sess = await session.get(AuthSession, row.session_id, with_for_update=True)
+        sess = await session.get(AuthSession, row.session_id, with_for_update={"key_share": True})
         user = await session.get(User, sess.user_id) if sess is not None else None
         if sess is None or user is None or sess.revoked_at is not None or row.expires_at <= now:
             raise await refuse("refresh_session_gone")
