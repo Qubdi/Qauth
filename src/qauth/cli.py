@@ -25,9 +25,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from . import Qauth, QauthConfig
 from .audit import Actor, Events
 from .errors import AuthError
-from .maintenance import run_maintenance
 from .migrations import migrate
 from .models import INSTANCE_REALM_ID
+from .operations.maintenance import run_maintenance
 
 CLI_ACTOR = Actor("system", "cli", "")
 

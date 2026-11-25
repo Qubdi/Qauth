@@ -141,7 +141,7 @@ async def test_a_failing_job_never_stops_its_loop() -> None:
 
 async def test_the_workers_do_their_jobs(tmp_path) -> None:  # type: ignore[no-untyped-def]
     from qauth.email import MemoryMailer
-    from qauth.sinks import MemorySink
+    from qauth.operations.sinks import MemorySink
 
     app = create_app(settings(tmp_path, QAUTH_SINK_COMMIT_LAG_SECONDS="0"))
     q = app.state.qauth

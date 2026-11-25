@@ -46,7 +46,11 @@ packages = ["src/qauth"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests", "server/tests"]
-pythonpath = ["src", "tests", "server/src"]
+# The test folders are on the path because some tests import helpers from each other (test_oidc_provider, test_realms ...).
+pythonpath = [
+    "src", "tests", "server/src",
+    "tests/core", "tests/identity", "tests/security", "tests/federation", "tests/tenancy", "tests/operations", "tests/integration",
+]
 
 [tool.ruff]
 line-length = 100

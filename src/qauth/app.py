@@ -10,47 +10,47 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .accounts import Accounts, Invitations
-from .apitokens import ApiTokens
-from .app_events import AppEvents
 from .audit import NO_CONTEXT, AuditWriter
-from .audit_retention import AuditRetention
 from .authz import Rbac
-from .breach import BreachChecker, HibpChecker
 from .config import QauthConfig, RequestContext
-from .credentials import Credentials
 from .crypto import KeyedHasher, SecretBox
-from .domains import DomainService
 from .email import EmailService, Mailer
 from .errors import WeakPassword
 from .events import EventBus
-from .impersonation import Impersonation
-from .introspection import Introspection
+from .federation.domains import DomainService
+from .federation.introspection import Introspection
+from .federation.oidc_provider import OidcProvider
+from .federation.scim import Scim
+from .federation.sso import SsoService
+from .identity.accounts import Accounts, Invitations
+from .identity.apitokens import ApiTokens
+from .identity.breach import BreachChecker, HibpChecker
+from .identity.credentials import Credentials
+from .identity.impersonation import Impersonation
+from .identity.passwords import PasswordHasher, PasswordPolicy
+from .identity.recovery import Recovery
+from .identity.sessions import Sessions
+from .identity.signup import SignupService
 from .invalidation import KEYS, ORIGINS, ROLES, Invalidation
-from .key_rotation import KeyRotation
 from .keys import KeyStore
-from .mfa import Mfa
-from .oidc_provider import OidcProvider
-from .ops import Ops
-from .passkeys import Passkeys
-from .passwords import PasswordHasher, PasswordPolicy
+from .operations.audit_retention import AuditRetention
+from .operations.ops import Ops
+from .operations.privacy import Privacy
+from .operations.reports import ReportService
+from .operations.sinks import AuditSinks
 from .principal import Principal
-from .privacy import Privacy
-from .project_mfa import ProjectMfaService
-from .projects import ProjectService
-from .rbac import PermissionRegistry
-from .realms import RealmService
-from .recovery import Recovery
-from .reports import ReportService
-from .risk import RiskService
-from .scim import Scim
-from .secret_rotation import SecretRotation
-from .sessions import Sessions
-from .signup import SignupService
-from .sinks import AuditSinks
-from .sso import SsoService
-from .stepup import StepUp
+from .security.key_rotation import KeyRotation
+from .security.mfa import Mfa
+from .security.passkeys import Passkeys
+from .security.project_mfa import ProjectMfaService
+from .security.risk import RiskService
+from .security.secret_rotation import SecretRotation
+from .security.stepup import StepUp
 from .stores.factory import Stores, build_stores
+from .tenancy.app_events import AppEvents
+from .tenancy.projects import ProjectService
+from .tenancy.rbac import PermissionRegistry
+from .tenancy.realms import RealmService
 
 
 def _guarded(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:

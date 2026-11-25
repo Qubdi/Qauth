@@ -249,7 +249,7 @@ class BulkInvitationOut(BaseModel):
 
 
 def bulk_addresses(body: BulkInvitationIn) -> list[str]:
-    from ..accounts import parse_invite_csv
+    from ..identity.accounts import parse_invite_csv
 
     return [*body.emails, *(parse_invite_csv(body.csv) if body.csv else [])]
 

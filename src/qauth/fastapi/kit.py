@@ -28,12 +28,12 @@ from ..audit import Actor, Events
 from ..authz import INSTANCE, Scope
 from ..config import RequestContext
 from ..errors import AuthError, Forbidden, InvalidToken
-from ..impersonation import forbid_impersonated
+from ..federation.oidc_provider import OidcError
+from ..federation.sso import SsoFailed
+from ..identity.impersonation import forbid_impersonated
+from ..identity.sessions import LoginResult
 from ..models import INSTANCE_REALM_ID, Invitation
-from ..oidc_provider import OidcError
 from ..principal import Principal
-from ..sessions import LoginResult
-from ..sso import SsoFailed
 from ..tokens import hash_token
 from . import schemas as sc
 from .net import BodyLimit, device_of, parse_networks, read_capped, request_context

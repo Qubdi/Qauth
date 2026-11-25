@@ -29,7 +29,7 @@ from .errors import AuthError, Conflict, Forbidden, NotFound
 from .invalidation import ROLES
 from .models import CustomRole, ProjectMember, RoleAssignment, User
 from .principal import Principal
-from .rbac import RegistryError, matches
+from .tenancy.rbac import RegistryError, matches
 
 if TYPE_CHECKING:
     from .app import Qauth
