@@ -171,7 +171,7 @@ The server image includes Redis support: set `QAUTH_REDIS_URL` (or run `docker c
 | Setting | Default | Meaning |
 |---|---|---|
 | `audit_retention_days` | `365` | Used by `qauth purge-audit` (needs `--days` of at least 1 and `--yes`) and `qauth maintenance` |
-| `expired_retention_days` | `30` | `qauth maintenance` deletes dead sessions, used or expired email tokens, expired or revoked API tokens and spent invitations once they are this old |
+| `expired_retention_days` | `30` | `qauth maintenance` deletes dead sessions (with their address and user agent), used or expired email tokens, expired or revoked API tokens, spent invitations, sent mail and delivered app events once they are this old |
 
 ## `AuthKit` options
 
