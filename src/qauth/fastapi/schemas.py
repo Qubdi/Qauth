@@ -528,6 +528,7 @@ class SsoProviderIn(Body):
     scopes: str = Field(default="openid email profile", max_length=300)
     allowed_domains: list[str] = Field(default_factory=list, max_length=100)
     enabled: bool = True
+    auto_create: bool = False  # create accounts on first sign-in for the allowed domains
 
 
 class SsoProviderPatchIn(Body):
@@ -536,6 +537,7 @@ class SsoProviderPatchIn(Body):
     scopes: str | None = Field(default=None, max_length=300)
     allowed_domains: list[str] | None = Field(default=None, max_length=100)
     enabled: bool | None = None
+    auto_create: bool | None = None
 
 
 class SsoProviderOut(BaseModel):
@@ -546,6 +548,7 @@ class SsoProviderOut(BaseModel):
     scopes: str
     allowed_domains: list[str]
     enabled: bool
+    auto_create: bool = False
     secret_set: bool = True
 
 

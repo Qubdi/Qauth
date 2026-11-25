@@ -56,16 +56,18 @@ export async function ssoProviders(c, out, base, { instance = false } = {}) {
         h("div", { class: "provider-head" },
           h("span", { class: "provider-icon", "aria-hidden": "true" }, icon("link")),
           h("div", {}, h("h3", {}, p.label, " ", h("span", { class: p.enabled ? "badge ok" : "badge off" }, p.enabled ? "on" : "off")),
-            h("p", { class: "hint mono" }, p.issuer), p.allowed_domains.length ? h("p", { class: "hint" }, `Only ${p.allowed_domains.join(", ")}`) : null)),
+            h("p", { class: "hint mono" }, p.issuer), p.allowed_domains.length ? h("p", { class: "hint" }, `Only ${p.allowed_domains.join(", ")}`) : null,
+              p.auto_create ? h("p", { class: "hint" }, h("span", { class: "badge ok" }, "creates accounts"), " People from these domains get an account the first time they sign in.") : null)),
         h("div", { class: "addrs" }, addrRow("Sign-in return address", cb(p.slug)), addrRow("Sign-out notification address", bc(p.slug))),
         h("div", { class: "row" },
           h("button", { type: "button", onclick: action(out, async () => { const r = await api(`${base}/${p.slug}/test`, { method: "POST" }); mount(out, message("ok", `Works: ${r.keys} signing key(s) found.`)); }) }, "Test connection"),
           h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api(`${base}/${p.slug}`, { method: "PATCH", body: { enabled: !p.enabled } })); await refresh(); redraw(); }) }, p.enabled ? "Turn off" : "Turn on"),
+          p.auto_create || p.allowed_domains.length ? h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api(`${base}/${p.slug}`, { method: "PATCH", body: { auto_create: !p.auto_create } })); redraw(); }) }, p.auto_create ? "Stop creating accounts" : "Create accounts on first sign-in") : null,
           h("button", { type: "button", class: "danger", onclick: action(out, async () => { if (!(await confirmDialog(`Delete ${p.label || p.slug}?`, "People who sign in through it will have to use another way. This cannot be undone.", "Delete provider"))) return; await withStepUp(() => api(`${base}/${p.slug}`, { method: "DELETE" })); await refresh(); redraw(); }) }, "Delete")))))
     : h("div", { class: "empty" }, h("span", { class: "empty-icon", "aria-hidden": "true" }, icon("link")), h("p", {}, h("strong", {}, "None yet."), " Add your first provider below, and people can sign in with their company account."));
 
   const form = h("form", { class: "card", onsubmit: action(out, async () => {
-    await withStepUp(() => api(base, { method: "POST", body: { slug: v("p-slug"), label: v("p-label"), issuer: v("p-issuer"), client_id: v("p-id"), client_secret: v("p-secret"), allowed_domains: lines("p-domains") } }));
+    await withStepUp(() => api(base, { method: "POST", body: { slug: v("p-slug"), label: v("p-label"), issuer: v("p-issuer"), client_id: v("p-id"), client_secret: v("p-secret"), allowed_domains: lines("p-domains"), auto_create: document.getElementById("p-auto").checked } }));
     await refresh(); mount(out, message("ok", "Added. Register the two addresses shown on the provider card at your identity provider, then press Test connection.")); redraw();
   }) },
     h("h2", {}, "Add a provider"),
@@ -78,6 +80,8 @@ export async function ssoProviders(c, out, base, { instance = false } = {}) {
     preview,
     h("div", { class: "grid-2" }, field("p-id", "Client ID", { required: true }), field("p-secret", "Client secret", { type: "password", required: true, autocomplete: "off" })),
     field("p-domains", "Only these email domains (optional, one per line)", {}, "Leave empty to allow anyone your provider vouches for."),
+    h("p", {}, h("label", { class: "check" }, h("input", { type: "checkbox", id: "p-auto" }), " Create an account the first time someone from these domains signs in")),
+    h("p", { class: "hint" }, "Needs the domains above, and an address your provider vouches for as verified. For an app or group the domains must be proved first. New people get no role; they join this pool's apps. Without this, people need an account or an invitation first."),
     h("p", {}, h("button", { class: "primary", type: "submit" }, "Add provider")));
 
   mount(c,

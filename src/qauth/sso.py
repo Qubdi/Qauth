@@ -235,6 +235,7 @@ class SsoService:
         scopes: str = "openid email profile",
         allowed_domains: list[str] | None = None,
         enabled: bool = True,
+        auto_create: bool = False,
         realm_id: uuid.UUID = INSTANCE_REALM_ID,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
@@ -244,6 +245,9 @@ class SsoService:
         if "openid" not in scopes.split():
             raise AuthError("invalid_provider", status=422)
         await self._check_issuer(issuer)
+        domains = [d.lower().strip() for d in (allowed_domains or []) if d.strip()]
+        if auto_create and not domains:
+            raise AuthError("auto_create_needs_domains", status=422)  # never "anyone the provider vouches for"
         provider = SsoProvider(
             realm_id=realm_id,
             slug=slug,
@@ -252,8 +256,9 @@ class SsoService:
             client_id=client_id,
             client_secret_enc=self.q.box.encrypt(client_secret),
             scopes=scopes[:300],
-            allowed_domains=[d.lower().strip() for d in (allowed_domains or []) if d.strip()],
+            allowed_domains=domains,
             enabled=enabled,
+            auto_create=auto_create,
             created_at=self.q.clock(),
         )
         session.add(provider)
@@ -271,7 +276,12 @@ class SsoService:
             realm_id=realm_id,
             target_type="sso_provider",
             target_id=slug,
-            details={"issuer": provider.issuer, "enabled": enabled, "action": "created"},
+            details={
+                "issuer": provider.issuer,
+                "enabled": enabled,
+                "auto_create": auto_create,
+                "action": "created",
+            },
         )
         await session.commit()
         return provider
@@ -286,6 +296,7 @@ class SsoService:
         scopes: str | None = None,
         allowed_domains: list[str] | None = None,
         enabled: bool | None = None,
+        auto_create: bool | None = None,
         realm_id: uuid.UUID = INSTANCE_REALM_ID,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
@@ -304,6 +315,10 @@ class SsoService:
         if allowed_domains is not None:
             provider.allowed_domains = [d.lower().strip() for d in allowed_domains if d.strip()]
             await self.q.domains.track(session, realm_id, provider.allowed_domains)
+        if auto_create is not None:
+            provider.auto_create = auto_create
+        if provider.auto_create and not provider.allowed_domains:
+            raise AuthError("auto_create_needs_domains", status=422)
         if enabled is not None:
             if not enabled and not await self.password_login_enabled(session, realm_id):
                 others = [
@@ -322,7 +337,11 @@ class SsoService:
             realm_id=realm_id,
             target_type="sso_provider",
             target_id=slug,
-            details={"action": "updated", "enabled": provider.enabled},
+            details={
+                "action": "updated",
+                "enabled": provider.enabled,
+                "auto_create": provider.auto_create,
+            },
         )
         await session.commit()
         return provider
@@ -895,7 +914,73 @@ class SsoService:
                 raise await self._fail(
                     session, slug, f"invitation:{exc.code}", ctx, SsoNotInvited()
                 ) from None
+        if provider.auto_create:
+            return await self._create_on_first_sign_in(
+                session, provider, slug, subject, email, verified, claims, ctx
+            )
         raise await self._fail(session, slug, "no_account_or_invitation", ctx, SsoNotInvited())
+
+    async def _create_on_first_sign_in(
+        self,
+        session: AsyncSession,
+        provider: SsoProvider,
+        slug: str,
+        subject: str,
+        email: str,
+        verified: bool,
+        claims: dict[str, Any],
+        ctx: RequestContext,
+    ) -> User:
+        """A new person from a domain the provider is set to accept. Needs an address the provider
+        vouches for and a restricted list of domains (for an app or group, proved ones): never
+        "anyone". They get no role and no administrator rights, and join the pool's apps like
+        someone who signed up themselves."""
+        q = self.q
+        allowed = await q.domains.effective(
+            session, provider.realm_id, list(provider.allowed_domains or [])
+        )
+        if not allowed or not email or email.rsplit("@", 1)[-1] not in allowed:
+            raise await self._fail(session, slug, "auto_create_domain_not_allowed", ctx, SsoNotInvited())
+        if not verified:
+            raise await self._fail(session, slug, "auto_create_email_unverified", ctx, SsoNotInvited())
+        user = q.accounts._new_user(
+            email,
+            None,
+            str(claims.get("name") or ""),
+            is_admin=False,
+            realm_id=provider.realm_id,
+        )
+        user.email_verified = True
+        session.add(user)
+        try:
+            await session.flush()
+        except IntegrityError:  # an account with this address exists and was not linked above
+            await session.rollback()
+            raise await self._fail(session, slug, "auto_create_address_taken", ctx, SsoNotInvited()) from None
+        session.add(
+            AuthIdentity(
+                user_id=user.id,
+                provider_id=provider.id,
+                subject=subject,
+                email=email,
+                created_at=q.clock(),
+            )
+        )
+        q.audit.write(
+            session,
+            Events.REGISTERED,
+            actor=Actor("user", str(user.id), user.email, realm_id=realm_of(user)),
+            ctx=ctx,
+            target_type="user",
+            target_id=str(user.id),
+            details={"source": "sso", "provider": slug},
+        )
+        await q.app_events.enqueue(
+            session, user, "user.created", email=user.email, **({"name": user.display_name} if user.display_name else {})
+        )
+        await q.signup.join_pool_apps(session, user)
+        await session.flush()
+        return user
 
     async def _finish_link(
         self,

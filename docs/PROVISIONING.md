@@ -76,3 +76,22 @@ DELETE   /auth/admin/projects/{client_id}/scim-tokens/{id}
 ```
 
 New migration `0015_scim_tokens`. Not included yet: groups and roles, bulk operations, sorting, ETags, and `externalId`.
+
+## Create accounts on first sign-in
+
+A single sign-on provider normally signs in only people who already have an account or an invitation. Turn on "Create an account the first time someone from these domains signs in" on the provider (when adding it, or later with "Create accounts on first sign-in" on its card) and a person from one of its domains gets an account at their first sign-in, with nothing to prepare.
+
+It is deliberately narrow, like open sign-up:
+
+- The provider must list **email domains**. It cannot be turned on for "anyone the provider vouches for", and emptying the list while it is on is refused (`422 auto_create_needs_domains`).
+- For an app's or group's provider, only **proved domains** count (see the domains section of `docs/APPS.md`): a domain listed but not yet proved creates nobody.
+- The provider must say the address is **verified** (`email_verified: true` in the ID token). Some providers, Microsoft Entra ID among them, leave it out by default; then nobody is created and the person is told they need an invitation. Ask the provider to send the claim, or use SCIM.
+- The person has no password, no role and no administrator rights. They join all the apps of the pool, like someone who signed up themselves. An existing account with the same address is linked (as before), never duplicated, and administrators are still never linked or created by a provider alone.
+- Each account is logged as `user.registered` with `source: sso`, and apps registered for people events are told as usual.
+
+```
+POST|PATCH /auth/admin/sso-providers[/{slug}]                          { "auto_create": true, "allowed_domains": ["acme.com"] }
+POST|PATCH /auth/admin/projects/{client_id}/sso-providers[/{slug}]     the same for an app's or group's pool
+```
+
+New migration `0016_sso_auto_create`.

@@ -1363,6 +1363,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             scopes=p.scopes,
             allowed_domains=p.allowed_domains,
             enabled=p.enabled,
+            auto_create=p.auto_create,
         )
 
     @router.get("/sso-providers")
@@ -1383,6 +1384,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             scopes=body.scopes,
             allowed_domains=body.allowed_domains,
             enabled=body.enabled,
+            auto_create=body.auto_create,
             actor=actor_of(admin),
             ctx=ctx,
         )
@@ -1404,6 +1406,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             scopes=body.scopes,
             allowed_domains=body.allowed_domains,
             enabled=body.enabled,
+            auto_create=body.auto_create,
             realm_id=INSTANCE_REALM_ID,
             actor=actor_of(admin),
             ctx=ctx,
@@ -1457,6 +1460,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             scopes=body.scopes,
             allowed_domains=body.allowed_domains,
             enabled=body.enabled,
+            auto_create=body.auto_create,
             realm_id=await realm_of_app(session, client_id),
             actor=actor_of(admin),
             ctx=ctx,
@@ -1480,6 +1484,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             scopes=body.scopes,
             allowed_domains=body.allowed_domains,
             enabled=body.enabled,
+            auto_create=body.auto_create,
             realm_id=await realm_of_app(session, client_id),
             actor=actor_of(admin),
             ctx=ctx,

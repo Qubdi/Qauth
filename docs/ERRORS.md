@@ -84,6 +84,7 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `link_invalid` | 400 | A verification, reset or confirmation link that is unknown, used or expired |
 | `sso_failed` | 400 | Any problem with a single sign-on attempt (the reason is only in the audit log) |
 | `sso_not_invited` | 403 | The identity provider signed the person in, but they have no account and no invitation |
+| `auto_create_needs_domains` | 422 | Creating accounts on first sign-in is on (or being turned on) for a provider that lists no email domains |
 | `too_many_rows`, `too_many_scim_tokens` | 422 | A bulk invitation has more than 500 addresses, or a pool already holds five live SCIM keys |
 | `invitation_invalid` | 400 | Unknown, expired, revoked, used-up or wrongly bound. One answer for all of them |
 | `weak_password` | 422 | `rules` lists the broken rules: `min_length`, `too_long`, `uppercase`, `number`, `symbol`, `contains_email_name`, `too_common`, `all_same_char`, `breached`, `recently_used` |

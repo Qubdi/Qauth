@@ -5,6 +5,9 @@ All notable changes. The library (`qubdi-auth`), the server (`qauth-server`) and
 
 ## [Unreleased]
 
+### Create accounts on first single sign-on
+- A provider can be set to create the account the first time someone from its allowed domains signs in (`auto_create` on `POST|PATCH .../sso-providers`; a checkbox when adding a provider and a button on its card). It needs a restricted list of domains (proved ones for an app or group), an address the provider vouches for, and never creates or links administrators; new people have no role and join the pool's apps. New migration `0016_sso_auto_create`, error `auto_create_needs_domains`. See `docs/PROVISIONING.md`.
+
 ### Bulk invite and directory sync (SCIM)
 - **Invite many people at once.** Paste addresses or load a CSV (up to 500): each gets its own single-use link tied to their address, emailed or downloadable as a CSV. Rows that are invalid, listed twice, already people here or already invited are reported and skipped. `POST /auth/invitations/bulk` for QAuth's own people and `POST /auth/admin/projects/{client_id}/invitations/bulk` for an app or group; a card on the Invitations pages. Administrators are never made this way.
 - **SCIM 2.0 provisioning.** A company directory (Entra ID, Okta, ...) creates, renames, turns off (`active`) and removes the people of one pool at `/auth/scim/v2` with a key made on the Single sign-on page (QAuth's own people, an app or a group). QAuth's administrators cannot be changed by a directory, a key reaches only its own pool, and every change is logged as done by the key. New migration `0015_scim_tokens`, events `scim.token_created` and `scim.token_revoked`, error `too_many_rows` and `too_many_scim_tokens`. See `docs/PROVISIONING.md`.
