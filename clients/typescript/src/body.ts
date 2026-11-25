@@ -4,7 +4,7 @@ import type { FetchLike } from "./types.js";
 type Answer = Awaited<ReturnType<FetchLike>>;
 
 /** Thrown when an answer is larger than the limit. */
-export class BodyTooLarge extends Error {}
+class BodyTooLarge extends Error {}
 
 /**
  * Read a JSON answer with a size limit. With a body stream the bytes are counted as they arrive and

@@ -22,9 +22,9 @@ export function choices(name, current, options) {
 }
 
 /** The pages of an app's settings: a few common choices on each, the rest under "More options". */
-export const SETTINGS_TABS = [["", "Sign-in", "sign-in"], ["/people", "People", "access"], ["/email", "Email", "email"], ["/advanced", "Advanced", "advanced"]];
+const SETTINGS_TABS = [["", "Sign-in", "sign-in"], ["/people", "People", "access"], ["/email", "Email", "email"], ["/advanced", "Advanced", "advanced"]];
 
-export function settingsTabs(clientId, part) {
+function settingsTabs(clientId, part) {
   const base = `/p/${clientId}/settings`;
   return h("nav", { class: "tabs", "aria-label": "Settings pages" }, h("ul", { role: "list" }, SETTINGS_TABS.map(([sub, label, id]) =>
     h("li", {}, h("a", { href: base + sub, "data-link": true, "aria-current": part === id ? "page" : null }, label)))));

@@ -10,7 +10,6 @@ import socket
 import struct
 
 TXT = 16
-_MAX_DEPTH = 8
 
 
 class DnsError(Exception):

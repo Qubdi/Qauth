@@ -62,7 +62,7 @@ async function users(body, box) {
     h("form", { class: "card", onsubmit: (e) => { e.preventDefault(); action(box, load)(e); } },
       h("div", { class: "row end" }, h("div", {}, h("label", { for: "q" }, "Search"), h("input", { id: "q", type: "search" })),
         h("div", {}, h("label", { for: "status" }, "Status"), h("select", { id: "status" }, h("option", { value: "" }, "All"), h("option", { value: "active" }, "Active"), h("option", { value: "disabled" }, "Disabled"))),
-        h("div", {}, h("button", { id: "go", class: "primary", type: "submit" }, "Search")))),
+        h("div", {}, h("button", { class: "primary", type: "submit" }, "Search")))),
     list,
     h("details", { class: "card fold" }, h("summary", {}, icon("plus"), " Add an account"),
     h("form", { onsubmit: action(box, async () => {
@@ -122,8 +122,8 @@ async function audit(body, box) {
   mount(body, h("form", { class: "card", onsubmit: (e) => { e.preventDefault(); filters = `${v("ev") ? `&event=${encodeURIComponent(v("ev"))}` : ""}${v("oc") ? `&outcome=${v("oc")}` : ""}`; action(box, () => load())(e); } },
     h("div", { class: "row end" }, h("div", {}, h("label", { for: "ev" }, "Event"), h("input", { id: "ev", placeholder: "auth.sign_in_failed" })),
       h("div", {}, h("label", { for: "oc" }, "Outcome"), h("select", { id: "oc" }, h("option", { value: "" }, "Any"), h("option", { value: "success" }, "Success"), h("option", { value: "failure" }, "Failure"))),
-      h("div", {}, h("button", { id: "f", class: "primary", type: "submit" }, "Filter")),
-      h("div", {}, h("button", { id: "x", type: "button", onclick: action(box, async () => {
+      h("div", {}, h("button", { class: "primary", type: "submit" }, "Filter")),
+      h("div", {}, h("button", { type: "button", onclick: action(box, async () => {
         // api() renews an expired token and raises step_up_required, which withStepUp answers with the dialog
         const r = await withStepUp(() => api("/admin/audit/export?format=csv", { raw: true }));
         const a = h("a", { href: URL.createObjectURL(await r.blob()), download: "audit.csv" }); document.body.append(a); a.click(); a.remove();
