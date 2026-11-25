@@ -234,6 +234,8 @@ class QauthConfig:
         for name in _NOT_NEGATIVE:
             if getattr(self, name) < 0:
                 raise ValueError(f"{name} must not be negative")
+        if 0 < self.idle_timeout <= self.last_seen_interval:
+            raise ValueError("last_seen_interval must be less than idle_timeout")
         for name in ("session_max_age", "max_sessions", "password_max_age_days", "api_token_max_days"):
             value = getattr(self, name)
             if value is not None and value < 1:

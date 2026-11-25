@@ -210,6 +210,15 @@ class Settings:
         for name in ("db_pool_size", "db_pool_timeout", "db_pool_recycle", "db_connect_timeout"):
             if int(extra.get(name, 1)) < 1:  # type: ignore[call-overload]
                 raise SettingsError(f"QAUTH_{name.upper()}: must be at least 1")
+        prefix = str(extra.get("prefix", "/auth"))
+        if prefix and (
+            not prefix.startswith("/")
+            or (len(prefix) > 1 and prefix.endswith("/"))
+            or prefix.split("/")[1] in {"admin", "account", "_ui"}
+        ):
+            raise SettingsError(
+                f"QAUTH_PREFIX: must start with '/', not end with '/', and not be a UI path, got {prefix!r}"
+            )
         if int(extra.get("db_max_overflow", 0)) < 0:  # type: ignore[call-overload]
             raise SettingsError("QAUTH_DB_MAX_OVERFLOW: must not be negative")
         if int(extra.get("replica_max_lag", 5)) < 1:  # type: ignore[call-overload]
