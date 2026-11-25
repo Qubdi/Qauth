@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """TOTP multi-factor authentication with recovery codes.
 
-PLACEHOLDER parameters (6 digits, 30 s, SHA-1, one step of drift each way) until they are checked
-against QBase. They are the defaults every authenticator app supports.
+Fixed parameters: 6 digits, 30 s, SHA-1, one step of drift each way. They are the defaults every
+authenticator app supports.
 """
 
 from __future__ import annotations
