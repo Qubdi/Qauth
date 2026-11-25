@@ -98,7 +98,7 @@ async def test_a_plain_security_key_and_an_unverified_key_never_sign_in_alone(
         assert err.value.code == "invalid_security_key"
         # and a plain registration cannot be claimed to be a passkey
         options, state = await qk.passkeys.registration_options(s, principal)
-        with pytest.raises(Exception):  # noqa: B017  (the state says "plain")
+        with pytest.raises(AuthError):  # the state says "plain"
             await qk.passkeys.register(
                 s,
                 principal,

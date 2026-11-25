@@ -493,9 +493,9 @@ async def test_reset_password_finishes_the_job(qm, session_factory: Factory, mai
         link = token_in((await outbox(s))[-1])
         await qm.recovery.reset_password(s, link, NEW, ctx=HOME)
 
-        with pytest.raises(Exception):  # noqa: B017
+        with pytest.raises(AuthError):
             await qm.sessions.authenticate(s, login.tokens.access_token)  # every session ended
-        with pytest.raises(Exception):  # noqa: B017
+        with pytest.raises(AuthError):
             await qm.api_tokens.authenticate(s, secret, ctx=HOME)  # and every API token
         assert (
             await qm.sessions.login(s, email="ann@example.com", password=NEW, ctx=HOME)
