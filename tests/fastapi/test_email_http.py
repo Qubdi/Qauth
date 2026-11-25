@@ -109,6 +109,33 @@ async def test_verify_email_and_resend_over_http(web) -> None:  # type: ignore[n
     assert users[0]["email_verified"] is True
 
 
+async def test_resend_verification_is_throttled_per_person(web) -> None:  # type: ignore[no-untyped-def]
+    from sqlalchemy import func, select
+
+    from qauth.models import OutboxMessage
+
+    await bootstrap(web)
+    await make_user(web, "ann@example.com", must_change_password=False)
+    token = await signed_in(web, "ann@example.com")
+
+    async def sent() -> int:
+        async with web.factory() as s:
+            return (
+                await s.execute(
+                    select(func.count()).select_from(OutboxMessage).where(
+                        OutboxMessage.to_address == "ann@example.com"
+                    )
+                )
+            ).scalar_one()
+
+    before = await sent()
+    for _ in range(3):
+        assert (await web.post("/auth/resend-verification", headers=bearer(token))).status_code == 202
+    assert await sent() == before + 1
+    web.q.clock.advance(seconds=61)
+    assert (await web.post("/auth/resend-verification", headers=bearer(token))).status_code == 202
+
+
 async def test_email_change_over_http(web) -> None:  # type: ignore[no-untyped-def]
     await bootstrap(web)
     token = await signed_in(web)
