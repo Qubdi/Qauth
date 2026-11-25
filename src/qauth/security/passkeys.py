@@ -420,4 +420,15 @@ class Passkeys:
             "A security key was removed",
             f"The security key “{name}” was removed from your account.",
         )
+        # a lost or stolen key may have left a sign-in behind: end the others, as turning MFA off does
+        revoked = await self.q.sessions.revoke_user_sessions(
+            session,
+            user.id,
+            "passkey_removed",
+            keep=principal.session_id,
+            ctx=ctx,
+            actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)),
+            commit=False,
+        )
         await session.commit()
+        await self.q.sessions.notify_revoked(revoked, user.id, "passkey_removed")
