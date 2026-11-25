@@ -1361,4 +1361,7 @@ class AuthKit:
         admin_router, history_router = build_admin_router(self)
         router.include_router(admin_router)
         router.include_router(history_router)
+        from .scim import build_scim_router
+
+        router.include_router(build_scim_router(self))
         return router

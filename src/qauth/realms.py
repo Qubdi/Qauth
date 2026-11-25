@@ -17,7 +17,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError, Conflict, NotFound
-from .models import INSTANCE_REALM_ID, InstanceSetting, OidcClient, PoolDomain, Realm, User
+from .models import (
+    INSTANCE_REALM_ID,
+    InstanceSetting,
+    OidcClient,
+    PoolDomain,
+    Realm,
+    ScimToken,
+    User,
+)
 from .passwords import PasswordPolicy
 
 if TYPE_CHECKING:
@@ -378,6 +386,7 @@ class RealmService:
         client.realm_id = target.id
         await session.flush()
         if old.kind == STANDALONE:  # its own pool is empty and no app uses it any more
+            await session.execute(delete(ScimToken).where(ScimToken.realm_id == old.id))
             await session.delete(old)
         self.q.audit.write(
             session, Events.REALM_CHANGED, actor=actor, ctx=ctx, target_type="oidc_client",
@@ -404,6 +413,7 @@ class RealmService:
         if used:
             raise Conflict("realm_has_apps")
         await session.execute(delete(PoolDomain).where(PoolDomain.realm_id == realm.id))
+        await session.execute(delete(ScimToken).where(ScimToken.realm_id == realm.id))
         await session.delete(realm)
         self.q.audit.write(
             session, Events.REALM_CHANGED, actor=actor, ctx=ctx, target_type="realm",

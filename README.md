@@ -83,6 +83,7 @@ A runnable version lives in [`examples/app.py`](examples/app.py).
 | [docs/UPGRADING.md](docs/UPGRADING.md) | Versioning and migration policy |
 | [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) | What it defends against, with the test for each control |
 | [docs/SERVER.md](docs/SERVER.md) | Run it as a container with a web UI |
+| [docs/PROVISIONING.md](docs/PROVISIONING.md) | Bulk invite from a CSV, and directory sync (SCIM) |
 | [docs/APPS.md](docs/APPS.md) | Per-app choices for two-step verification, single sign-on and email |
 | [docs/FEDERATION.md](docs/FEDERATION.md) | One login for several apps (optional) |
 | [docs/TOKEN-CONTRACT.md](docs/TOKEN-CONTRACT.md) | How apps in any language verify tokens |

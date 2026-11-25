@@ -1,0 +1,188 @@
+# SPDX-License-Identifier: Apache-2.0
+"""SCIM 2.0 endpoints (`/auth/scim/v2`) for a company directory. See `qauth.scim`."""
+
+import functools
+from collections.abc import Awaitable, Callable
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Query, Request, Response
+from fastapi.responses import JSONResponse
+
+from ..errors import AuthError
+from ..models import ScimToken
+from ..scim import MAX_PAGE, SCHEMA_LIST, SCHEMA_USER, Scim, ScimError
+
+MEDIA = "application/scim+json"
+
+
+def _json(status: int, body: dict[str, Any] | None = None, headers: dict[str, str] | None = None) -> Response:
+    if body is None:
+        return Response(status_code=status, headers=headers)
+    return JSONResponse(body, status_code=status, media_type=MEDIA, headers=headers)
+
+
+def build_scim_router(kit: Any) -> APIRouter:
+    q, router = kit.q, APIRouter(prefix="/scim/v2", tags=["scim"])
+    SessionDep, CtxDep = kit.SessionDep, kit.CtxDep
+    scim: Scim = q.scim
+
+    def base(request: Request) -> str:
+        return f"{q.config.public_url.rstrip('/')}{kit.prefix}/scim/v2" if q.config.public_url else (
+            str(request.base_url).rstrip("/") + f"{kit.prefix}/scim/v2"
+        )
+
+    async def directory(request: Request, session: Any, ctx: Any) -> ScimToken:
+        header = request.headers.get("authorization", "")
+        scheme, _, value = header.partition(" ")
+        if scheme.lower() != "bearer" or not value.strip():
+            raise ScimError(401, "Invalid or missing bearer token.")
+        return await scim.authenticate(session, value.strip(), ctx=ctx)
+
+    def guarded(fn: Callable[..., Awaitable[Response]]) -> Callable[..., Awaitable[Response]]:
+        """Answer every failure in the SCIM error shape, whatever went wrong inside."""
+
+        @functools.wraps(fn)
+        async def run(*args: Any, **kwargs: Any) -> Response:
+            try:
+                return await fn(*args, **kwargs)
+            except ScimError as err:
+                headers = {"WWW-Authenticate": 'Bearer realm="scim"'} if err.status == 401 else None
+                return _json(err.status, err.body(), headers)
+            except AuthError as err:
+                return _json(err.status, ScimError(err.status, err.code).body())
+
+        return run
+
+    async def json_body(request: Request) -> dict[str, Any]:
+        try:
+            body = await request.json()
+        except ValueError:
+            raise ScimError(400, "The body is not valid JSON.", "invalidSyntax") from None
+        if not isinstance(body, dict):
+            raise ScimError(400, "The body must be a JSON object.", "invalidSyntax")
+        return body
+
+    # a directory reads these first, to learn what is supported
+
+    @router.get("/ServiceProviderConfig")
+    @guarded
+    async def service_provider_config(request: Request, session: SessionDep, ctx: CtxDep) -> Response:
+        await directory(request, session, ctx)
+        return _json(
+            200,
+            {
+                "schemas": ["urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig"],
+                "patch": {"supported": True},
+                "bulk": {"supported": False, "maxOperations": 0, "maxPayloadSize": 0},
+                "filter": {"supported": True, "maxResults": MAX_PAGE},
+                "changePassword": {"supported": False},
+                "sort": {"supported": False},
+                "etag": {"supported": False},
+                "authenticationSchemes": [
+                    {
+                        "type": "oauthbearertoken",
+                        "name": "Bearer token",
+                        "description": "A key made for one pool of people in QAuth.",
+                    }
+                ],
+            },
+        )
+
+    @router.get("/ResourceTypes")
+    @guarded
+    async def resource_types(request: Request, session: SessionDep, ctx: CtxDep) -> Response:
+        await directory(request, session, ctx)
+        item = {
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:ResourceType"],
+            "id": "User",
+            "name": "User",
+            "endpoint": "/Users",
+            "schema": SCHEMA_USER,
+        }
+        return _json(200, {"schemas": [SCHEMA_LIST], "totalResults": 1, "Resources": [item]})
+
+    @router.get("/Schemas")
+    @guarded
+    async def schemas(request: Request, session: SessionDep, ctx: CtxDep) -> Response:
+        await directory(request, session, ctx)
+        item = {
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:Schema"],
+            "id": SCHEMA_USER,
+            "name": "User",
+            "description": "A person",
+            "attributes": [
+                {"name": "userName", "type": "string", "required": True, "mutability": "immutable", "uniqueness": "server"},
+                {"name": "displayName", "type": "string", "required": False, "mutability": "readWrite"},
+                {"name": "active", "type": "boolean", "required": False, "mutability": "readWrite"},
+            ],
+        }
+        return _json(200, {"schemas": [SCHEMA_LIST], "totalResults": 1, "Resources": [item]})
+
+    @router.get("/Users")
+    @guarded
+    async def list_users(
+        request: Request,
+        session: SessionDep,
+        ctx: CtxDep,
+        filter: Annotated[str | None, Query(max_length=300)] = None,
+        startIndex: Annotated[int, Query(ge=0, le=10_000_000)] = 1,
+        count: Annotated[int, Query(ge=0, le=10_000)] = 50,
+    ) -> Response:
+        token = await directory(request, session, ctx)
+        rows, total = await scim.list_users(
+            session, token.realm_id, filter=filter, start=startIndex, count=count
+        )
+        b = base(request)
+        return _json(
+            200,
+            {
+                "schemas": [SCHEMA_LIST],
+                "totalResults": total,
+                "startIndex": max(startIndex, 1),
+                "itemsPerPage": len(rows),
+                "Resources": [scim.resource(u, b) for u in rows],
+            },
+        )
+
+    @router.post("/Users")
+    @guarded
+    async def create_user(request: Request, session: SessionDep, ctx: CtxDep) -> Response:
+        token = await directory(request, session, ctx)
+        user = await scim.create_user(session, token, await json_body(request), ctx)
+        out = scim.resource(user, base(request))
+        return _json(201, out, {"Location": out["meta"]["location"]})
+
+    @router.get("/Users/{user_id}")
+    @guarded
+    async def get_user(request: Request, user_id: str, session: SessionDep, ctx: CtxDep) -> Response:
+        token = await directory(request, session, ctx)
+        return _json(200, scim.resource(await scim.get_user(session, token, user_id), base(request)))
+
+    @router.put("/Users/{user_id}")
+    @guarded
+    async def replace_user(
+        request: Request, user_id: str, session: SessionDep, ctx: CtxDep
+    ) -> Response:
+        token = await directory(request, session, ctx)
+        user = await scim.replace_user(session, token, user_id, await json_body(request), ctx)
+        return _json(200, scim.resource(user, base(request)))
+
+    @router.patch("/Users/{user_id}")
+    @guarded
+    async def patch_user(
+        request: Request, user_id: str, session: SessionDep, ctx: CtxDep
+    ) -> Response:
+        token = await directory(request, session, ctx)
+        user = await scim.patch_user(session, token, user_id, await json_body(request), ctx)
+        return _json(200, scim.resource(user, base(request)))
+
+    @router.delete("/Users/{user_id}")
+    @guarded
+    async def delete_user(
+        request: Request, user_id: str, session: SessionDep, ctx: CtxDep
+    ) -> Response:
+        token = await directory(request, session, ctx)
+        await scim.delete_user(session, token, user_id, ctx)
+        return _json(204)
+
+    return router

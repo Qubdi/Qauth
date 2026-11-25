@@ -40,8 +40,8 @@ Try Google, Microsoft, Okta and Keycloak as providers, and have the code reviewe
 
 ## After release
 
-### 17. Bulk invite, CSV import and SCIM (medium to large)
-Bulk invite or CSV import into a group or app, and SCIM provisioning so a company directory creates, updates and disables people automatically. It pairs with the events apps already receive.
+### 17. Bulk invite, CSV import and SCIM - done
+Bulk invite from a pasted list or a CSV (QAuth, each app and group) and SCIM 2.0 `User` provisioning per pool, with keys made on the Single sign-on page. See `docs/PROVISIONING.md`. Left for later: SCIM groups and roles, bulk operations and `externalId`; a CSV import that creates accounts directly (with a temporary password) instead of invitations; trying it against a real Entra ID and Okta tenant (part of item 16).
 
 ### 18. Create accounts on first SSO sign-in (small to medium)
 A provider's allowed domains (verified ones, item 2) create the account automatically. Needs a verified email and a restricted domain list, like self sign-up.

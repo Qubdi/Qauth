@@ -84,6 +84,7 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `link_invalid` | 400 | A verification, reset or confirmation link that is unknown, used or expired |
 | `sso_failed` | 400 | Any problem with a single sign-on attempt (the reason is only in the audit log) |
 | `sso_not_invited` | 403 | The identity provider signed the person in, but they have no account and no invitation |
+| `too_many_rows`, `too_many_scim_tokens` | 422 | A bulk invitation has more than 500 addresses, or a pool already holds five live SCIM keys |
 | `invitation_invalid` | 400 | Unknown, expired, revoked, used-up or wrongly bound. One answer for all of them |
 | `weak_password` | 422 | `rules` lists the broken rules: `min_length`, `too_long`, `uppercase`, `number`, `symbol`, `contains_email_name`, `too_common`, `all_same_char`, `breached`, `recently_used` |
 | `invalid_email`, `invalid_code`, `invalid_name`, `invalid_scope`, `invalid_expiry`, `invalid_ttl`, `invalid_max_uses`, `invalid_role_name`, `invalid_permission`, `invalid_provider`, `invalid_issuer`, `invalid_client_settings`, `invalid_redirect_uri`, `invalid_logout_uri`, `invalid_smtp_settings`, `invalid_security_key`, `unknown_role`, `password_unchanged`, `reason_required`, `webhook_url_not_allowed`, `webhook_secret_required` | 422 | The value is not acceptable |

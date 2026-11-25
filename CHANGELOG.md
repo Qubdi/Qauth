@@ -5,6 +5,10 @@ All notable changes. The library (`qubdi-auth`), the server (`qauth-server`) and
 
 ## [Unreleased]
 
+### Bulk invite and directory sync (SCIM)
+- **Invite many people at once.** Paste addresses or load a CSV (up to 500): each gets its own single-use link tied to their address, emailed or downloadable as a CSV. Rows that are invalid, listed twice, already people here or already invited are reported and skipped. `POST /auth/invitations/bulk` for QAuth's own people and `POST /auth/admin/projects/{client_id}/invitations/bulk` for an app or group; a card on the Invitations pages. Administrators are never made this way.
+- **SCIM 2.0 provisioning.** A company directory (Entra ID, Okta, ...) creates, renames, turns off (`active`) and removes the people of one pool at `/auth/scim/v2` with a key made on the Single sign-on page (QAuth's own people, an app or a group). QAuth's administrators cannot be changed by a directory, a key reaches only its own pool, and every change is logged as done by the key. New migration `0015_scim_tokens`, events `scim.token_created` and `scim.token_revoked`, error `too_many_rows` and `too_many_scim_tokens`. See `docs/PROVISIONING.md`.
+
 ### Understandable screens: one vocabulary, a page per group, tabs, who a page is for
 - **One vocabulary.** The screens, their error texts and the docs say "app" for something that signs people in and "group" for apps that share their people; "pool", "realm", "project" and "product" are gone from what people read (internal names, URLs and API fields keep theirs). The Apps page opens with a short explanation: an app has its own people, or is in a group that shares them. `docs/PROJECTS.md` is now `docs/APPS.md`.
 - **One page per group** (`/p/{client_id}/group`, opened from the Groups list or an app's side panel): its apps, its people count and every setting that applies to it, edited there only. On an app in the group the same cards are a short read-only summary ("Set by the group “Suite”") with a link. The Groups list shows each group's key settings as badges (`settings` in `GET /auth/admin/realms`).
