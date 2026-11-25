@@ -22,8 +22,7 @@ export async function loadMe() {
   try { state.me = await api("/me"); } catch { state.me = null; }
   // the hints on the password pages follow the rules of this person's own pool
   if (state.me?.password_rules) { policy.rules = state.me.password_rules; policy.minLength = state.me.password_rules.min_length; }
-  await loadApps();
-  await loadGroups();
+  await Promise.all([loadApps(), loadGroups()]);
   return state.me;
 }
 /** Whether any group exists (administrators only): groups stay out of sight until there is one. */
@@ -55,10 +54,20 @@ export function navigate(path, { replace = false } = {}) {
 setSessionLostHandler(() => {
   if (!state.me) return;
   state.me = null; state.projects = [];
-  navigate(`/login?next=${encodeURIComponent(location.pathname)}`, { replace: true });
+  navigate(`/login?next=${encodeURIComponent(location.pathname + location.search)}`, { replace: true });
 });
 
+// Other tabs learn of a sign-out and drop what they show.
+const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("qauth-session") : null;
+if (channel) channel.onmessage = (e) => {
+  if (e.data !== "signed-out" || !state.me) return;
+  setToken(null); state.me = null; state.projects = [];
+  navigate("/login", { replace: true });
+};
+
 async function signOut() {
+  // during a support sign-in, end that session first: logout alone would end the administrator's own cookie session
+  if (state.me?.impersonator_id) { await stopImpersonating(); return; }
   try { await api("/logout", { method: "POST", auth: false }); }
   catch (err) {
     // never pretend to be signed out when the server did not agree
@@ -66,6 +75,7 @@ async function signOut() {
     return;
   }
   setToken(null); state.me = null;
+  channel?.postMessage("signed-out");
   navigate("/login");
 }
 
@@ -217,18 +227,22 @@ function layout(view) {
     shell ? h("div", { class: "app" }, sidebar(), main) : main);
   // Move focus to the new screen after in-app navigation (so screen-reader and keyboard users land
   // on it), but not on the very first load: there the first Tab must reach the "Skip to content" link.
+  for (const wrap of app.querySelectorAll(".table-wrap")) { wrap.tabIndex = 0; wrap.setAttribute("role", "region"); wrap.setAttribute("aria-label", "Table, scrolls sideways"); }
   if (!firstScreen) $("#main").focus({ preventScroll: true });
   firstScreen = false;
   announce(view.title);
 }
 
+let renderSeq = 0;
 export async function render() {
+  const seq = ++renderSeq;
   const path = location.pathname.replace(/\/+$/, "") || "/";
   const query = new URLSearchParams(location.search);
   for (const { pattern, handler } of state.routes) {
     const match = typeof pattern === "string" ? (pattern === path ? [] : null) : path.match(pattern);
     if (match) {
       const view = await handler({ path, query, match });
+      if (seq !== renderSeq) return; // a newer navigation started while this view loaded: do not overwrite it
       if (view) layout(view);
       return;
     }
@@ -302,7 +316,7 @@ export function stepUpDialog() {
       h("h2", { id: "su-title" }, "Confirm it is you"),
       h("p", { class: "hint" }, "This action needs a recent confirmation."),
       status,
-      field("su-password", "Password", { type: "password", autocomplete: "current-password" }),
+      field("su-password", "Password", { type: "password", autocomplete: "current-password", required: true }),
       field("su-code", "Authenticator or recovery code (if you use one)", { autocomplete: "one-time-code", inputmode: "text" }),
       h("div", { class: "row" },
         h("button", { class: "primary", type: "submit" }, "Confirm"),
@@ -338,9 +352,11 @@ export function action(box, fn, { ok, ctx } = {}) {
   return async (event) => {
     const button = event.currentTarget?.querySelector?.("button[type=submit]") || event.submitter || event.currentTarget;
     event.preventDefault();
-    if (button) button.disabled = true;
+    // every button of the form goes off while one runs: two requests must not race one ticket
+    const buttons = button ? [...(button.closest?.("form")?.querySelectorAll("button") || [button])].filter((b) => !b.disabled) : [];
+    for (const b of buttons) b.disabled = true;
     try { const result = await fn(event); if (ok) mount(box, message("ok", ok)); return result; }
-    catch (err) { mount(box, message("error", err instanceof ApiError ? explain(err, ctx) : String(err.message || err))); box.scrollIntoView?.({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }
-    finally { if (button) button.disabled = false; }
+    catch (err) { mount(box, message("error", err instanceof ApiError ? explain(err, ctx) : String(err.message || err))); box.querySelector?.(".msg.error")?.focus?.({ preventScroll: true }); box.scrollIntoView?.({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }
+    finally { for (const b of buttons) b.disabled = false; }
   };
 }

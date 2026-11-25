@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, mount, field, message, icon } from "../dom.js";
+import { h, mount, field, message, icon, passwordInput } from "../dom.js";
 import { api, ApiError, prefix, setToken } from "../api.js";
 import { explain, policy } from "../strings.js";
 import { action, loadConfig, loadMe, navigate, state } from "../shell.js";
@@ -38,11 +38,13 @@ export async function loginView({ query }) {
   function passwordForm() {
     return h("form", { class: "signin-form", onsubmit: action(box, async () => {
       stopAutofill(); // a typed sign-in replaces the pending passkey offer
-      const r = await api("/login", { method: "POST", auth: false, body: { email: $v("email"), password: $v("password"), client_id: clientId } });
+      let r;
+      try { r = await api("/login", { method: "POST", auth: false, body: { email: $v("email"), password: $v("password"), client_id: clientId } }); }
+      catch (err) { startAutofill(); throw err; } // a failed attempt must not end the passkey offer
       if (r.status === "mfa_required") return mfaStep(r);
       return signedIn(r, next);
     }) },
-      field("email", "Email", { type: "email", autocomplete: "username", required: true }),
+      field("email", "Email", { type: "email", autocomplete: state.config.passkeys && webauthn.supported() ? "username webauthn" : "username", required: true }),
       passwordField(),
       state.config.password_reset ? h("p", { class: "forgot" }, h("a", { href: clientId ? `/forgot-password?client_id=${encodeURIComponent(clientId)}` : "/forgot-password", "data-link": true }, "Forgot your password?")) : null,
       h("p", {}, h("button", { class: "primary", type: "submit" }, "Sign in")));
@@ -52,9 +54,11 @@ export async function loginView({ query }) {
     if (!state.config.passkeys || !webauthn.supported()) return null;
     return h("p", {}, h("button", { type: "button", class: "primary", onclick: action(box, async () => {
       stopAutofill(); // only one passkey request can be open at a time
-      const { options, state: st } = await api("/passkey/options", { method: "POST", auth: false, body: { client_id: clientId } });
-      const credential = await webauthn.get(options);
-      return signedIn(await api("/passkey/login", { method: "POST", auth: false, body: { state: st, credential, client_id: clientId } }), next);
+      try {
+        const { options, state: st } = await api("/passkey/options", { method: "POST", auth: false, body: { client_id: clientId } });
+        const credential = await webauthn.get(options);
+        return await signedIn(await api("/passkey/login", { method: "POST", auth: false, body: { state: st, credential, client_id: clientId } }), next);
+      } catch (err) { startAutofill(); throw err; } // cancelled or failed: offer the passkeys in autofill again
     }) }, "Sign in with a passkey"));
   }
   // Passkeys in the browser's autofill: the email field offers the ones it holds for this site, so
@@ -104,11 +108,10 @@ export async function loginView({ query }) {
   }
   function passwordField() {
     const input = h("input", { id: "password", name: "password", type: "password", autocomplete: "current-password", required: true });
-    const toggle = h("button", { type: "button", class: "reveal", "aria-pressed": "false", "aria-label": "Show what you typed", onclick: () => {
+    const toggle = h("button", { type: "button", class: "reveal", "aria-pressed": "false", "aria-label": "Show password", onclick: () => {
       const show = input.type === "password";
       input.type = show ? "text" : "password";
       toggle.setAttribute("aria-pressed", String(show));
-      toggle.setAttribute("aria-label", show ? "Hide what you typed" : "Show what you typed");
       toggle.replaceChildren(icon(show ? "eye-off" : "eye"));
     } }, icon("eye"));
     return h("div", {}, h("label", { for: "password" }, "Password"), h("div", { class: "pw" }, input, toggle));
@@ -123,7 +126,7 @@ export async function loginView({ query }) {
         return signedIn(done, next);
       }, { ctx: "mfa" }) },
         h("p", {}, methods.includes("email") ? "You are signing in from somewhere new. Enter the 6-digit code we emailed you." : methods.includes("totp") ? "Enter the 6-digit code from your authenticator app, or a recovery code." : "Enter one of your recovery codes."),
-        field("code", "Code", { autocomplete: "one-time-code", inputmode: "text", required: true }),
+        field("code", "Code", { autocomplete: "one-time-code", inputmode: methods.includes("email") && !methods.includes("totp") ? "numeric" : "text", required: true }),
         h("p", { class: "row" },
           h("button", { class: "primary", type: "submit" }, "Verify"),
           methods.includes("webauthn") && webauthn.supported() ? h("button", { type: "button", onclick: action(box, async () => {
@@ -151,7 +154,7 @@ function setupView(box, body) {
     state.config.setup_token_required ? field("token", "Setup token", { autocomplete: "off", required: true }, "The setup token from the server settings.") : null,
     field("email", "Email", { type: "email", autocomplete: "username", required: true }),
     field("name", "Your name", { autocomplete: "name" }),
-    field("password", "Password", { type: "password", autocomplete: "new-password", required: true }, policy.hint()),
+    passwordInput("password", "Password", "new-password", policy.hint()),
     field("again", "Repeat the password", { type: "password", autocomplete: "new-password", required: true }),
     h("p", {}, h("button", { class: "primary", type: "submit" }, "Create administrator"))));
   return { title: "Set up", lead: "Nobody has an account yet. Create the first administrator.", hero: true, nodes: [box, body] };
@@ -162,6 +165,7 @@ export async function registerView({ query }) {
   const app = query.get("client_id") || "";
   await loadConfig(app || undefined);
   const invite = query.get("invite") || "";
+  if (invite) stripToken(); // the token is in memory now; keep it out of the address bar and history
   const box = h("div", {});
   const open = state.config.signup_mode === "open";
   if (state.me && !invite) return navigate("/account", { replace: true });
@@ -176,7 +180,7 @@ export async function registerView({ query }) {
   }) },
     field("email", "Email", { type: "email", autocomplete: "username", required: true }),
     field("name", "Your name", { autocomplete: "name" }),
-    field("password", "Password", { type: "password", autocomplete: "new-password", required: true }, policy.hint()),
+    passwordInput("password", "Password", "new-password", policy.hint()),
     field("again", "Repeat the password", { type: "password", autocomplete: "new-password", required: true }),
     h("p", {}, h("button", { class: "primary", type: "submit" }, "Create account")));
   return { title: "Create your account", lead: invite ? "You were invited. Choose how you will sign in." : "It takes a minute.", narrow: true, nodes: [box, form] };
@@ -205,7 +209,7 @@ export async function resetView({ query }) {
     await api("/reset-password", { method: "POST", auth: false, body: { token, new_password: v("password") } });
     return navigate("/login?notice=reset", { replace: true });
   }) },
-  field("password", "New password", { type: "password", autocomplete: "new-password", required: true }, policy.hint()),
+  passwordInput("password", "New password", "new-password", policy.hint()),
   field("again", "Repeat the password", { type: "password", autocomplete: "new-password", required: true }),
   h("p", {}, h("button", { class: "primary", type: "submit" }, "Change password")));
   return { title: "Choose a new password", narrow: true, nodes: [box, token ? form : h("p", {}, "This link is incomplete. Request a new one.")] };

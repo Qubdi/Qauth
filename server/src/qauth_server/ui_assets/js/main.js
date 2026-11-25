@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { mount, message } from "./dom.js";
 import { refresh } from "./api.js";
 import { loadConfig, loadMe, navigate, render, route, state } from "./shell.js";
 import { confirmChangeView, forgotView, loginView, registerView, resetView, verifyEmailView } from "./views/public.js";
@@ -17,7 +18,14 @@ route(/^\/account(\/[a-z-]+)?$/, accountView);
 route(/^\/admin(\/[a-z]+)?(\/[A-Za-z0-9_-]+)?$/, adminView);
 route(/^\/p\/([A-Za-z0-9_-]+)(\/[a-z-]+(?:\/[a-z-]+)?)?$/, projectArea);
 
+// A promise nobody awaited failed: say so, instead of leaving a silent console line.
+window.addEventListener("unhandledrejection", (e) => {
+  console.error(e.reason);
+  const main = document.getElementById("main");
+  if (main) mount(main, message("error", "Something went wrong. Reload the page and try again."));
+});
+
 // A page load: if the refresh cookie is still good, we are signed in already.
-await loadConfig();
-if (await refresh()) await loadMe();
+const [, signedIn] = await Promise.all([loadConfig(), refresh()]); // independent requests: run together
+if (signedIn) await loadMe();
 await render();

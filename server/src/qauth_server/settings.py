@@ -32,6 +32,7 @@ SERVER_ONLY = {
     "COOKIE_SECURE",
     "REFRESH_IN_BODY",
     "LOG_LEVEL",
+    "LOG_FORMAT",
     "UI",
     "PREFIX",
     "UI_NAME",
@@ -116,6 +117,7 @@ class Settings:
     cookie_secure: bool = True
     refresh_in_body: bool = False
     log_level: str = "info"
+    log_format: str = "text"  # "json": one JSON object per log line, for log collectors
     ui: bool = True
     prefix: str = "/auth"
     ui_name: str = "QAuth"  # shown in the page title and header
@@ -189,6 +191,7 @@ class Settings:
             ("cookie_secure", bool),
             ("refresh_in_body", bool),
             ("log_level", str),
+            ("log_format", str),
             ("ui", bool),
             ("prefix", str),
             ("ui_name", str),
@@ -215,6 +218,10 @@ class Settings:
                 "QAUTH_COOKIE_SECURE=false with an https QAUTH_PUBLIC_URL drops the __Host- "
                 "cookie names and HSTS; leave it true"
             )
+        log_format = str(extra.get("log_format", "text")).strip().lower()
+        if log_format not in {"text", "json"}:
+            raise SettingsError(f"QAUTH_LOG_FORMAT: expected text or json, got {log_format!r}")
+        extra["log_format"] = log_format
         for name in ("db_pool_size", "db_pool_timeout", "db_pool_recycle", "db_connect_timeout"):
             if int(extra.get(name, 1)) < 1:  # type: ignore[call-overload]
                 raise SettingsError(f"QAUTH_{name.upper()}: must be at least 1")

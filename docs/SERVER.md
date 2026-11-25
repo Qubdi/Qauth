@@ -51,6 +51,7 @@ Server-only settings:
 | `QAUTH_METRICS_TOKEN` | none | At least 32 characters. When set, `GET /metrics` answers (Prometheus text) to this bearer token only; unset, there is no such page. Also accepts `QAUTH_METRICS_TOKEN_FILE` |
 | `QAUTH_PREFIX` | `/auth` | Where the API is mounted |
 | `QAUTH_LOG_LEVEL` | `info` | |
+| `QAUTH_LOG_FORMAT` | `text` | `json` writes one JSON object per line (time, level, logger, message, exception) |
 
 ## The container
 
@@ -69,6 +70,49 @@ Theme it by overriding CSS variables in your own file (`QAUTH_UI_THEME`); the de
 - **CLI:** the image contains the `qauth` command too (`docker compose exec qauth qauth create-admin --email ...`).
 - **Health and metrics:** `GET /auth/health` (public; liveness) and `GET /auth/ready` (public; 503 while the copy is stopping, for a load balancer). For Prometheus set `QAUTH_METRICS_TOKEN` and scrape `GET /metrics` with `authorization: { credentials_file: ... }` (a bearer token); the same text is at `GET /auth/admin/metrics` for an administrator (`qauth.audit.read`). Gauges are read from the database at scrape time: accounts by status, active sessions, queued email, the audit log's size, failed sign-ins and lockouts in the last hour, the age of signing keys, log-delivery lag, the queue of changes waiting to be sent to apps (`qauth_app_events`, `qauth_app_events_oldest_pending_seconds`) and, for each app or group of people (`pool="<slug>"`, QAuth's own is `qauth`), accounts, sign-ins in the last hour and the age of its signing key. Only counts: no name, address or id of a person is ever a label or a value. With more than 500 pools the per-app or group series are left out.
 - **How long the audit log is kept:** `QAUTH_AUDIT_RETENTION_DAYS` (default 365) for QAuth's own log and for every app and group that has not chosen. A group or an app with its own people can choose its own number, 30 days to 10 years, on its Activity page; the housekeeping job deletes each app or group's rows by its own number (and `qauth purge-audit --days N` leaves such a set of people's choice alone).
+
+### Sample alerts
+
+Prometheus rules to start from (adjust the numbers to your traffic). The first comes from Prometheus itself, the second needs error counts from your proxy, the rest use the metrics above:
+
+```yaml
+groups:
+  - name: qauth
+    rules:
+      - alert: QauthDown
+        expr: up{job="qauth"} == 0
+        for: 2m
+      - alert: QauthHighErrorRate        # needs a proxy or ingress that exports status codes
+        expr: sum(rate(http_requests_total{job="qauth",code=~"5.."}[5m])) / sum(rate(http_requests_total{job="qauth"}[5m])) > 0.05
+        for: 10m
+      - alert: QauthMailBacklog
+        expr: qauth_outbox_oldest_pending_seconds > 900
+        for: 10m
+      - alert: QauthAppEventsBacklog
+        expr: qauth_app_events_oldest_pending_seconds > 900
+        for: 10m
+```
+
+Also watch Postgres itself (disk, connections, replication lag): QAuth stops working without it.
+
+## Cookies
+
+| Cookie (the `__Host-` prefix is added over HTTPS) | Purpose | Lifetime |
+|---|---|---|
+| `qauth_refresh` | The sign-in itself: the refresh token. `HttpOnly`, `SameSite=Lax`. | `QAUTH_REFRESH_TTL` |
+| `qauth_csrf` | A random value the page copies into `X-CSRF-Token`, so another site cannot call logout or refresh. Readable by script by design. | `QAUTH_REFRESH_TTL` |
+| `qauth_sso` | State of a single sign-on round trip. `HttpOnly`. | 10 minutes |
+| `qauth_device` | A random device id, so a person's own browser is recognised for new-device checks. `HttpOnly`. Only set when a pool judges devices. | `known_address_days` (default 30 days) |
+
+There are no analytics or advertising cookies.
+
+## Personal data kept by sign-ins
+
+Each session row keeps the sign-in address and the first 400 characters of the browser's user agent, so a person can recognise their devices. They are deleted with the session: a dead session is removed by `qauth maintenance` after `expired_retention_days` (30 by default), and erasing an account removes all of them. Sent mail and app change events are kept for the same `expired_retention_days`.
+
+## Browsers
+
+The web UI needs a browser from about 2023 on: it uses `light-dark()`, `<dialog>`, top-level `await` and ES modules (Chrome and Edge 123, Safari 17.5, Firefox 120 or newer). Older browsers show a blank page.
 
 ## Append-only audit table
 

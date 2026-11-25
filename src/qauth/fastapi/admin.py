@@ -492,7 +492,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         return Response(
             body,
             media_type="text/csv",
-            headers={"Content-Disposition": f'attachment; filename="qauth-{kind}.csv"'},
+            headers={"Content-Disposition": f'attachment; filename="qauth-{kind}.csv"', "Cache-Control": "no-store"},
         )
 
     # --- who may sign up (settings permission, step-up for changes) ---
@@ -1050,7 +1050,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         return Response(
             audit_to_csv(collected),
             media_type="text/csv",
-            headers={"Content-Disposition": 'attachment; filename="activity.csv"'},
+            headers={"Content-Disposition": 'attachment; filename="activity.csv"', "Cache-Control": "no-store"},
         )
 
     # --- signing keys: QAuth's own, and one pool's (an app's or a group's) ---
@@ -1856,12 +1856,12 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             return Response(
                 body.model_dump_json(),
                 media_type="application/json",
-                headers={"Content-Disposition": 'attachment; filename="audit.json"'},
+                headers={"Content-Disposition": 'attachment; filename="audit.json"', "Cache-Control": "no-store"},
             )
         return Response(
             audit_to_csv(collected),
             media_type="text/csv",
-            headers={"Content-Disposition": 'attachment; filename="audit.csv"'},
+            headers={"Content-Disposition": 'attachment; filename="audit.csv"', "Cache-Control": "no-store"},
         )
 
     # --- a person's own history ---

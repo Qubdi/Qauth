@@ -25,9 +25,10 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/server-v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    permissions: { contents: read, packages: write, id-token: write, attestations: write }
+    permissions: { contents: read, packages: write }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
       - name: The tag must match the version in the code
         if: startsWith(github.ref, 'refs/tags/')
         run: python3 scripts/check_versions.py "${GITHUB_REF_NAME}"
@@ -38,7 +39,8 @@ jobs:
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
       - id: meta
         run: |
-          version="${GITHUB_REF_NAME#server-v}"
+          # a branch name (feat/x) is not a valid image tag: only a tag ref gives a version
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#server-v}"; else version=""; fi
           image="ghcr.io/${{ github.repository_owner }}/qauth-server"
           tags="${image}:${version:-dry-run}"
           # "latest" only for a stable version (no pre-release suffix such as -rc.1)
@@ -61,6 +63,7 @@ jobs:
     defaults: { run: { working-directory: clients/typescript } }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: "22", registry-url: "https://registry.npmjs.org" }
       - name: The tag must match the version in the code

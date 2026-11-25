@@ -88,7 +88,7 @@ async def run_maintenance(q: Qauth, session: AsyncSession) -> dict[str, int]:
     removed["stale_known_devices"] = await _purge_known_signals(
         session, now - timedelta(days=cfg.known_address_days)
     )
-    removed["sent_messages"] = await q.email.purge(session)
+    removed["sent_messages"] = await q.email.purge(session, q.config.expired_retention_days)
     removed["expired_oidc_refresh_tokens"] = await delete_batched(
         session, OidcRefreshToken, OidcRefreshToken.id, OidcRefreshToken.expires_at <= now
     )
@@ -130,7 +130,7 @@ async def run_maintenance(q: Qauth, session: AsyncSession) -> dict[str, int]:
     removed["revoked_scim_tokens"] = await delete_batched(
         session, ScimToken, ScimToken.id, ScimToken.revoked_at < old
     )
-    removed["app_events"] = await q.app_events.purge(session)
+    removed["app_events"] = await q.app_events.purge(session, q.config.expired_retention_days)
     removed.update(await q.key_rotation.run_due(session))
     await session.commit()
     return removed

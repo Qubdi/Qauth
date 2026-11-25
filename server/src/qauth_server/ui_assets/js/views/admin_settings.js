@@ -79,7 +79,7 @@ async function email(c, out) {
       await loadConfig(); mount(out, message("ok", "Delivered. Email is on.")); redraw();
     }) }, h("h2", {}, "Send a test message"), field("smtp-to", "To", { type: "email", required: true }),
     h("p", { class: "row" }, h("button", { type: "submit" }, "Send test message"),
-      s.enabled ? h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api("/admin/email", { method: "DELETE" })); await loadConfig(); redraw(); }) }, "Turn email off") : null)) : null));
+      s.enabled ? h("button", { type: "button", class: "danger", onclick: action(out, async () => { if (!(await confirmDialog("Turn email off?", "No mail will be sent until it is set up again.", "Turn off"))) return; await withStepUp(() => api("/admin/email", { method: "DELETE" })); await loadConfig(); redraw(); }) }, "Turn email off") : null)) : null));
 }
 
 const sso = (c, out) => ssoProviders(c, out, "/admin/sso-providers", { instance: true });
@@ -226,7 +226,7 @@ async function webhook(c, out) {
       h("p", {}, h("label", {}, h("input", { type: "checkbox", id: "wh-on", checked: s.url ? s.enabled : true }), " Send events")),
       h("p", { class: "row" }, h("button", { class: "primary", type: "submit" }, "Save"),
         s.url ? h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api("/admin/audit-webhook/test", { method: "POST" })); mount(out, message("ok", "The receiver accepted a test event.")); }) }, "Send a test event") : null,
-        s.url ? h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api("/admin/audit-webhook", { method: "DELETE" })); redraw(); }) }, "Remove") : null))));
+        s.url ? h("button", { type: "button", class: "danger", onclick: action(out, async () => { if (!(await confirmDialog("Remove log delivery?", "Events stop being sent to the receiver.", "Remove"))) return; await withStepUp(() => api("/admin/audit-webhook", { method: "DELETE" })); redraw(); }) }, "Remove") : null))));
 }
 
 async function signUp(c, out) {

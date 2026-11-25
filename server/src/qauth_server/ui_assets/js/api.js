@@ -41,7 +41,13 @@ async function send(path, method, body, auth, extra) {
   // endpoints that act on the refresh cookie (logout, refresh) demand this header, so a page on
   // another site cannot trigger them; sending it everywhere is harmless
   if (method !== "GET") headers["X-CSRF-Token"] = csrf();
-  return fetch(path.startsWith("/_ui") ? path : prefix + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: "same-origin" });
+  try {
+    return await fetch(path.startsWith("/_ui") ? path : prefix + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: "same-origin" });
+  } catch (err) {
+    // the browser's own wording ("Failed to fetch") means nothing to a person: say it was the network
+    if (err instanceof TypeError) throw new ApiError(0, { error: { code: "network" } });
+    throw err;
+  }
 }
 
 export async function api(path, { method = "GET", body, auth = true, raw = false, headers } = {}) {
