@@ -217,6 +217,58 @@ class InvitationIn(Body):
     send_email: bool = False
 
 
+class BulkInvitationIn(Body):
+    """Invite many addresses at once: a list, a CSV (an `email` column, or one address per line), or both."""
+
+    emails: list[str] = Field(default_factory=list, max_length=500)
+    csv: str | None = Field(default=None, max_length=200_000)
+    role: str | None = Field(default=None, max_length=64)  # QAuth's own people only
+    scope_type: str = Field(default="instance", max_length=64)
+    scope_id: str = Field(default="", max_length=128)
+    ttl_days: int | None = Field(default=None, ge=1, le=365)
+    send_email: bool = False
+
+
+class BulkInviteRow(BaseModel):
+    email: str
+    status: str  # invited, skipped or failed
+    reason: str | None = None
+    id: str | None = None
+    token: str | None = None  # shown once, only when the link was not emailed
+
+
+class BulkInvitationOut(BaseModel):
+    invited: int
+    skipped: int
+    failed: int
+    results: list[BulkInviteRow]
+
+
+def bulk_addresses(body: BulkInvitationIn) -> list[str]:
+    from ..accounts import parse_invite_csv
+
+    return [*body.emails, *(parse_invite_csv(body.csv) if body.csv else [])]
+
+
+def bulk_out(results: list[Any]) -> BulkInvitationOut:
+    rows = [
+        BulkInviteRow(
+            email=r.email,
+            status=r.status,
+            reason=r.reason,
+            id=str(r.invitation_id) if r.invitation_id else None,
+            token=r.token,
+        )
+        for r in results
+    ]
+    return BulkInvitationOut(
+        invited=sum(r.status == "invited" for r in rows),
+        skipped=sum(r.status == "skipped" for r in rows),
+        failed=sum(r.status == "failed" for r in rows),
+        results=rows,
+    )
+
+
 class InvitationOut(BaseModel):
     id: uuid.UUID
     project: str | None = None

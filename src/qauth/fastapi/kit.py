@@ -1271,6 +1271,30 @@ class AuthKit:
             # an emailed invitation reaches only its mailbox: the creator never sees the link
             return invitation_out(inv, None if inv.emailed else token)
 
+        @router.post("/invitations/bulk", status_code=201)
+        async def create_invitations_bulk(
+            body: sc.BulkInvitationIn, principal: Inviter, session: SessionDep, ctx: CtxDep
+        ) -> sc.BulkInvitationOut:
+            """Invite many people at once, each by their own single-use link bound to their address.
+            Administrators are never made this way."""
+            if body.scope_type == "project":
+                raise AuthError("invalid_invitation_scope", status=422)
+            scope = Scope(body.scope_type, body.scope_id)
+            if body.role and not await q.rbac.may_grant(session, principal, body.role, scope):
+                raise Forbidden("cannot_grant_more_than_you_hold")
+            results = await q.invitations.create_many(
+                session,
+                sc.bulk_addresses(body),
+                role=body.role,
+                scope_type=body.scope_type,
+                scope_id=body.scope_id,
+                ttl_days=body.ttl_days,
+                send_email=body.send_email,
+                actor=Actor.of(principal),
+                ctx=ctx,
+            )
+            return sc.bulk_out(results)
+
         @router.delete("/invitations/{invitation_id}", status_code=204)
         async def revoke_invitation(
             invitation_id: uuid.UUID, principal: Inviter, session: SessionDep, ctx: CtxDep

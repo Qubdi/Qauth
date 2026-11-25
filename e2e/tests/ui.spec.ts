@@ -871,6 +871,24 @@ test("the side panel has a few chapters, and the pages of a chapter are tabs", a
   expect(csp).toEqual([]);
 });
 
+test("many people are invited at once from a pasted list, and the odd rows are explained", async ({ page }) => {
+  await adminSignIn(page);
+  await refillRecoveryIfLow(page, 6);
+  await page.goto("/admin/invitations");
+  const card = page.locator(".card", { has: page.getByRole("heading", { name: "Invite many people" }) });
+  await card.getByLabel("Addresses or CSV").fill("email\nbulk1@example.com\nbulk2@example.com\nbulk1@example.com\nnot-an-address\n");
+  await card.getByRole("button", { name: "Invite them" }).click();
+  await confirmIfAsked(page);
+  await expect(card.getByText("2 invited, 1 skipped, 1 could not be invited.")).toBeVisible();
+  await expect(card.getByText("listed twice")).toBeVisible();
+  await expect(card.getByText("not a valid address")).toBeVisible();
+  const download = page.waitForEvent("download");
+  await card.getByRole("button", { name: "Download the links (CSV)" }).click();
+  expect((await download).suggestedFilename()).toBe("invitation-links.csv");
+  await expect(page.getByRole("cell", { name: "bulk2@example.com" })).toHaveCount(1); // now in the list of invitations (only invited rows are not in the result table)
+  expect(await axeProblems(page), "invite many").toEqual([]);
+});
+
 test("signing keys: one key signs, rotating makes a new one, and the automatic schedule is saved", async ({ page }) => {
   await adminSignIn(page);
   await refillRecoveryIfLow(page, 6);
