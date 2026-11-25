@@ -1,68 +1,137 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# QAuth
+<div align="center">
 
-A self-hosted sign-in service (Apache 2.0). Run it as a container next to Postgres, and your apps send people to it, or call its API from their own sign-in screens. It gives you accounts, invitations and bulk invite, sign-in with a password, a passkey or your company login (Google, Microsoft, Okta, Keycloak), two-step verification, sessions and API tokens, email flows, groups of apps that share their people, directory sync (SCIM), a security log, and an administration console, without writing any of it.
+<h1>QAuth</h1>
 
-- **Two ways to connect an app.** Send people to QAuth's sign-in pages with OpenID Connect (single sign-on across apps, passwords stay in QAuth), or build your own sign-in screens on the REST API. Any language: apps check the signed tokens ([docs/TOKEN-CONTRACT.md](docs/TOKEN-CONTRACT.md)); a TypeScript client is in `clients/typescript`.
-- **Each app keeps its own people by default.** Its own users, keys, sessions and security log. Apps share people only when you put them in a group.
-- **Postgres only.** Redis is optional and runs on top of Postgres; Postgres stays the source of truth.
-- **What people may do inside an app is the app's own business.** QAuth tells you who the person is; it does not hold your app's roles.
+**Sign-in for your apps. Keep it on your own server.**
 
-> **Status: pre-release (0.1.0).** Built and tested; it has not had an external security review ([docs/THREAT-MODEL.md](docs/THREAT-MODEL.md)). The schema's first migration may still change until the first tag. See [docs/UPGRADING.md](docs/UPGRADING.md).
+QAuth is an open source sign-in service. Run it as a container next to Postgres, and your apps
+send people to it, or call its API from their own sign-in screens.
 
-## Quickstart
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
+[![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange)](#status)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)](CONTRIBUTING.md)
+
+[Quick start](#quick-start) • [Features](#features) • [Documentation](#documentation) • [Contributing](#contributing)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/qauth-dark.png">
+  <img src="docs/images/qauth-light.png" alt="The QAuth administration console listing the people of an installation, with their last sign-in and actions" width="900">
+</picture>
+
+</div>
+
+## Features
+
+- **Accounts and invitations.** Invite one person, or paste a list or a CSV of up to 500 addresses; each gets their own single-use link. Sign-up can be invitation only, open to chosen email domains, or closed. A company directory (Microsoft Entra ID, Okta and the like) can create, rename, turn off and remove people by itself with SCIM 2.0.
+- **Sign in the way people expect.** Password (argon2id), passkeys (offered in the browser's autofill), or the company login: Google, Microsoft, Okta, Keycloak or any OpenID Connect provider. People from your company's domains can get an account the first time they sign in.
+- **Two-step verification.** An authenticator app or a security key, with recovery codes, a fresh confirmation before anything sensitive, and the strength of each sign-in recorded.
+- **Sessions and tokens.** Short-lived signed access tokens, refresh tokens that rotate and are withdrawn if one is replayed, a list of signed-in devices with sign-out everywhere, and scoped API tokens.
+- **Watches who signs in.** A sign-in from a new device or country sends a notice, or asks for a code sent to the person's email. Passwords that have appeared in a breach are noticed at sign-in (a check that sends only the first five characters of a hash; off by default).
+- **Many apps, each with its own people.** An app has its own users, keys, sessions and security log, or apps share their people by joining a group. Each app chooses its own two-step, single sign-on and email rules, the websites that may call it from a browser, and where the links in its mail lead.
+- **Connect an app in either of two ways.** Send people to QAuth's sign-in pages with OpenID Connect, or build your own sign-in screens on the REST API. Apps in any language check the signed tokens; a TypeScript client is included.
+- **A security log you can act on.** Every sign-in and change, with filters, CSV export, reports, retention you set, and delivery to a webhook or syslog.
+- **Runs on one machine, grows to several.** One container and Postgres is enough. Several copies behind a load balancer (Redis required) share the work, a read replica takes the heavy reports, and the numbers are in [Performance](docs/PERFORMANCE.md).
+- **Nothing leaves your server.** No analytics, no calls home. The only outside call is the breached-password check above, and only if you turn it on.
+
+<div align="center">
+
+<img src="docs/images/qauth-reports.png" alt="The QAuth reports page: active accounts, sign-ins per day, failed sign-ins and how many people use two-step verification" width="900">
+
+<sub>Reports show who is here, how they sign in, and how strong that sign-in is.</sub>
+
+</div>
+
+## Quick start
+
+You only need [Docker](https://docs.docker.com/get-docker/) with Compose v2 and `git`. There is nothing to install besides that; QAuth is built from the clone, and Compose starts a PostgreSQL for it.
+
+1. **Get the code.**
+
+   ```bash
+   git clone https://github.com/Qubdi/Qauth.git
+   cd Qauth
+   ```
+
+2. **Start it.**
+
+   ```bash
+   bash run.sh start        # add --redis for the optional Redis layer
+   ```
+
+   This makes a `.env` with random secrets (it never changes a value you have set), builds the image, starts QAuth and Postgres, waits until they are healthy, and prints the **setup token** for the next step. Three values matter in `.env`:
+
+   ```bash
+   # the password of QAuth's own database
+   POSTGRES_PASSWORD=...
+   # encrypts the signing keys and the secrets you store (at least 32 characters)
+   QAUTH_SECRET_KEY=...
+   # the first administrator asks for this
+   QAUTH_SETUP_TOKEN=...
+   ```
+
+   Keep `.env` private and back it up with your database: if `QAUTH_SECRET_KEY` is lost or changed, the stored signing keys and secrets can no longer be read. Everything else has a default that suits one machine; the comments in `.env.example` explain each setting. On Windows run the commands in Git Bash or WSL.
+
+3. **Create the first administrator.** Open <http://localhost:8080>. While nobody has an account, the sign-in page shows a **Set up** form: enter the setup token, your email and a password, and you are the administrator.
+
+4. **Add your first app.** Open **Apps and groups**, add an app, and connect it (see below).
+
+Day to day, in the same folder:
 
 ```bash
-bash run.sh start               # makes .env with random secrets, builds the image and starts it (add --redis for Redis)
+bash run.sh down                  # stop; your data stays in a Docker volume
+bash run.sh up                    # start again
+bash run.sh logs                  # follow the server's log
+git pull && bash run.sh rebuild   # update to the newest code
 ```
 
-(`bash run.sh` alone opens a menu: start, stop, rebuild, push the image, tests, load test. By hand: `cp .env.example .env`, fill in `POSTGRES_PASSWORD`, `QAUTH_SECRET_KEY` and `QAUTH_SETUP_TOKEN`, then `docker compose up --build`.)
+`bash run.sh` alone opens a menu with the same commands, and `make help` lists the shortcuts. QAuth listens on `127.0.0.1` only; [Run the server](docs/SERVER.md) shows how to reach it from other machines, put it behind HTTPS and a proxy, and run it for real.
 
-Open <http://localhost:8080>. While nobody has an account, the sign-in page shows a **Set up** form: enter the setup token, your email and a password, and you are the first administrator. Then add an app under Apps, and connect it:
+## Connect your first app
 
-- **OpenID Connect (redirect):** [docs/FEDERATION.md](docs/FEDERATION.md). Discovery is at `/auth/oidc/.well-known/openid-configuration`.
-- **Your own sign-in screens (REST):** [docs/OWN-SCREENS.md](docs/OWN-SCREENS.md), with a typed example in [`examples/own-screens`](examples/own-screens).
-
-Running it for real (HTTPS, proxy, backups, replicas): [docs/SERVER.md](docs/SERVER.md).
+- **Send people to QAuth (OpenID Connect).** Single sign-on across your apps, and passwords never reach them. The discovery address is `/auth/oidc/.well-known/openid-configuration`; see [One login for several apps](docs/FEDERATION.md).
+- **Build your own sign-in screens (REST API).** Full control of the look. [Your own sign-in screens](docs/OWN-SCREENS.md) walks through it, with a typed example in [`examples/own-screens`](examples/own-screens).
+- **Check the tokens in your app.** Any language can verify them with the public keys; see [How apps verify tokens](docs/TOKEN-CONTRACT.md). QAuth tells your app who the person is; what they may do inside it stays your app's own business.
 
 ## Documentation
 
-| Document | What it covers |
-|---|---|
-| [docs/SERVER.md](docs/SERVER.md) | Run it as a container with a web UI |
-| [docs/OWN-SCREENS.md](docs/OWN-SCREENS.md) | Build your own sign-in screens on the REST API (with a typed example) |
-| [docs/REGISTRATION.md](docs/REGISTRATION.md) | Invitation only, open sign-up or closed, chosen by an administrator |
-| [docs/ASSURANCE.md](docs/ASSURANCE.md) | One-factor and two-factor sessions, `require_aal`, `acr` and `amr` |
-| [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Every setting with its default |
-| [docs/ERRORS.md](docs/ERRORS.md) | Error codes, statuses and what to do |
-| [docs/UPGRADING.md](docs/UPGRADING.md) | Versioning and migration policy |
-| [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) | What it defends against, with the test for each control |
-| [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | How many requests per second it takes, by kind: sign-in, sign-out, sessions, token checks |
-| [docs/SCALING.md](docs/SCALING.md) | Run several copies behind a load balancer (Redis required), with examples |
-| [docs/RISK.md](docs/RISK.md) | Sign-ins from a new device or country: notice, or an emailed code |
-| [docs/PROVISIONING.md](docs/PROVISIONING.md) | Bulk invite from a CSV, and directory sync (SCIM) |
-| [docs/APPS.md](docs/APPS.md) | Per-app choices for two-step verification, single sign-on and email |
-| [docs/FEDERATION.md](docs/FEDERATION.md) | One login for several apps (optional) |
-| [docs/TOKEN-CONTRACT.md](docs/TOKEN-CONTRACT.md) | How apps in any language verify tokens |
-| [docs/QPLAN-INTEGRATION.md](docs/QPLAN-INTEGRATION.md) | How QPlan could adopt it (deferred) |
-| [docs/EMBEDDING.md](docs/EMBEDDING.md) | Using the Python code inside a FastAPI app (not published, not a supported way) |
-| [docs/DESIGN.md](docs/DESIGN.md) | The full design |
-| [docs/PLAN.md](docs/PLAN.md) | Build plan and progress |
+| Guide | What is in it |
+| --- | --- |
+| [Run the server](docs/SERVER.md) | The image, the first administrator, HTTPS and proxies, backups, health checks |
+| [Configuration](docs/CONFIGURATION.md) | Every setting and what it defaults to |
+| [Your own sign-in screens](docs/OWN-SCREENS.md) | Build the sign-in on the REST API |
+| [One login for several apps](docs/FEDERATION.md) | OpenID Connect, single sign-on across apps |
+| [Per-app choices](docs/APPS.md) | Two-step, single sign-on, email, allowed websites, groups |
+| [Bringing people in](docs/PROVISIONING.md) | Bulk invite, directory sync (SCIM), accounts on first company sign-in |
+| [Sign-ins from somewhere new](docs/RISK.md) | New device or country: a notice, or an emailed code |
+| [Scaling](docs/SCALING.md) | Several copies, a read replica, rolling upgrades |
+| [Performance](docs/PERFORMANCE.md) | Requests per second by kind, and how to measure it yourself |
+| [Threat model](docs/THREAT-MODEL.md) | What it defends against, with the test for each control |
+| [Upgrading](docs/UPGRADING.md) | Versions and migrations |
 
-## Development
+All guides, including error codes, registration modes and the design notes, are listed in [the documentation index](docs/README.md).
 
-The host needs only Docker.
+## What is in this repository
 
-```bash
-scripts/test.sh              # lint and tests on SQLite
-scripts/test-services.sh     # the same on Postgres 19 and Redis 8
-bash scripts/load.sh                 # load test (a menu) with an HTML report: `perf` (requests per second by kind), `compare` (1, 2, 4 copies), `quick`
-```
+| Part | Where | Stack |
+| --- | --- | --- |
+| Server | `src/qauth/`, `server/` | Python 3.12+, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL (Redis optional) |
+| Administration console | `server/src/qauth_server/ui_assets/` | Plain JavaScript, no build step, strict content security policy |
+| TypeScript client | `clients/typescript/` | Verifies tokens in TypeScript (`@qubdi/qauth-client`) |
+| Browser tests | `e2e/` | Playwright, run against the real image |
+| Deploy examples | `deploy/` | Docker Compose with several copies and a read replica, Kubernetes manifests |
+| Scripts | `scripts/` | Tests, the load test and its HTML report, live checks of replicas |
 
-## Contributing and security
+The Python code is built into the `qauth-server` image and is not published to PyPI.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) to run the tests and propose a change, [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and [docs/GOVERNANCE.md](docs/GOVERNANCE.md) (who decides, and use of the name). To report a vulnerability, follow [SECURITY.md](SECURITY.md); do not open a public issue.
+## Status
 
-## Licence
+QAuth is pre-release (0.1.0). It is built and tested, but it has not had an external security review (see the [threat model](docs/THREAT-MODEL.md)), and the schema's first migration may still change until the first tag; see [Upgrading](docs/UPGRADING.md).
 
-Apache 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+## Contributing
+
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first; it covers how to run the tests (the host needs only Docker: `make test`), the code style and pull requests. Found a bug? [Open an issue](https://github.com/Qubdi/Qauth/issues/new?labels=bug). Please follow our [Code of Conduct](CODE_OF_CONDUCT.md). To report a security problem, see [SECURITY.md](SECURITY.md); who decides, and what forks may call themselves, is in [docs/GOVERNANCE.md](docs/GOVERNANCE.md).
+
+## License
+
+QAuth is licensed under the [Apache License, Version 2.0](LICENSE): free to use, modify, self-host and redistribute, for personal and commercial use alike, including offering it to others as a service. Keep the licence and the [NOTICE](NOTICE) with any copy you distribute, and mark files you changed. The licence gives no right to use the QAuth or Qubdi name or logo; see [docs/GOVERNANCE.md](docs/GOVERNANCE.md).
