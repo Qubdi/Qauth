@@ -42,6 +42,7 @@ class FakeIdp:
         self.tokens_issued = 0
         self.jwks_fetches = 0
         self.fail_token_endpoint = False
+        self.basic_auth_only = False  # advertise (and require) client_secret_basic
         self.now = time.time()  # tests that move qauth's clock set this to the same moment
 
     # ---- keys ----
@@ -140,6 +141,11 @@ class FakeIdp:
                     "authorization_endpoint": f"{self.issuer}/authorize",
                     "token_endpoint": f"{self.issuer}/token",
                     "jwks_uri": f"{self.issuer}/jwks",
+                    **(
+                        {"token_endpoint_auth_methods_supported": ["client_secret_basic"]}
+                        if self.basic_auth_only
+                        else {}
+                    ),
                 },
             )
         if path == "/jwks":
@@ -150,6 +156,14 @@ class FakeIdp:
                 return httpx.Response(500)
             form = {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
             entry = self.codes.pop(form.get("code", ""), None)  # a code works once
+            if self.basic_auth_only:
+                import base64
+
+                got = request.headers.get("authorization", "")
+                want = base64.b64encode(f"{self.client_id}:{self.client_secret}".encode()).decode()
+                if got != f"Basic {want}" or "client_secret" in form:
+                    return httpx.Response(401, json={"error": "invalid_client"})
+                form["client_secret"] = self.client_secret
             if entry is None or form.get("client_secret") != self.client_secret:
                 return httpx.Response(400, json={"error": "invalid_grant"})
             challenge = b64(hashlib.sha256(form.get("code_verifier", "").encode()).digest())

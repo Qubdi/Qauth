@@ -442,6 +442,10 @@ class AuditSinks:
 
     async def lag(self, session: AsyncSession) -> dict[str, int]:
         """How many events each sink still has to receive (for monitoring)."""
-        newest = (await session.execute(select(func.max(AuditLog.id)))).scalar() or 0
+        newest = (
+            await session.execute(
+                select(func.max(AuditLog.id)).where(AuditLog.realm_id == INSTANCE_REALM_ID)
+            )
+        ).scalar() or 0  # sinks only see the instance pool's rows, so count only those
         rows = await session.execute(select(SinkState.name, SinkState.last_id))
         return {name: max(0, newest - last) for name, last in rows.all()}

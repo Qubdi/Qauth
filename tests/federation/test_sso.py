@@ -484,6 +484,14 @@ async def test_forged_or_misissued_identity_tokens_are_refused(
         assert (await qs.invitations.list(s))[0].uses == 0
 
 
+async def test_a_provider_that_only_takes_basic_auth_is_sent_basic_auth(qs, idp, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    idp.basic_auth_only = True
+    async with session_factory() as s:
+        await provider(qs, s)
+        _, invite = await qs.invitations.create(s, max_uses=5)
+        await sign_in(qs, s, idp, invite=invite)  # raises SsoFailed if the exchange is refused
+
+
 async def test_exchange_problems(qs, idp, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
         await provider(qs, s)
