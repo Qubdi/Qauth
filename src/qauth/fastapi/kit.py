@@ -43,7 +43,7 @@ log = logging.getLogger(__name__)
 CSRF_HEADER = "x-csrf-token"
 # retry_after is deliberately not here: a locked account must look like a wrong password in the
 # body, and differ only by the Retry-After header.
-_SAFE_EXTRAS = {"rules", "scope"}
+_SAFE_EXTRAS = {"rules", "scope", "holders", "reason"}
 
 
 def session_dependency(engine: AsyncEngine) -> Callable[[], AsyncIterator[AsyncSession]]:
@@ -580,7 +580,7 @@ class AuthKit:
             )
             return kit._login_out(result, request, response)
 
-        @router.post("/refresh", response_model=sc.LoginOut)
+        @router.post("/refresh")
         async def refresh(
             request: Request, session: SessionDep, ctx: CtxDep, body: sc.RefreshIn | None = None
         ) -> Response:
@@ -641,8 +641,8 @@ class AuthKit:
             slug: str,
             request: Request,
             session: SessionDep,
-            invite: str | None = None,
-            next: str | None = None,
+            invite: Annotated[str | None, Query(max_length=512)] = None,
+            next: Annotated[str | None, Query(max_length=512)] = None,
         ) -> Response:
             """Send the browser to the identity provider. `invite` is a registration token for
             someone who has no account yet; `next` is a path on this site to return to."""
@@ -660,9 +660,9 @@ class AuthKit:
             request: Request,
             session: SessionDep,
             ctx: CtxDep,
-            code: str | None = None,
-            state: str | None = None,
-            error: str | None = None,
+            code: Annotated[str | None, Query(max_length=2048)] = None,
+            state: Annotated[str | None, Query(max_length=512)] = None,
+            error: Annotated[str | None, Query(max_length=512)] = None,
         ) -> Response:
             cookie = request.cookies.get(kit._sso_cookie_name(request))
             try:
