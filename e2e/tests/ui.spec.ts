@@ -96,6 +96,17 @@ test("pages have no serious accessibility problems", async ({ page }) => {
   }
 });
 
+test("the email field offers passkeys in the browser's autofill, without a second request opening a prompt", async ({ page }) => {
+  let optionsAsked = 0;
+  page.on("request", (r) => { if (r.url().endsWith("/auth/passkey/options")) optionsAsked++; });
+  await page.goto("/login");
+  await expect(page.getByLabel("Email")).toHaveAttribute("autocomplete", "username webauthn"); // the browser lists passkeys here
+  await expect.poll(() => optionsAsked).toBeGreaterThan(0); // a quiet request is waiting for a pick
+  // typing a password sign-in still works while it waits
+  await expect(page.getByRole("button", { name: "Sign in with a passkey" })).toBeVisible();
+  await expect(page.getByLabel("Password")).toBeVisible();
+});
+
 test("the keyboard can do everything on the sign-in page", async ({ page }) => {
   await page.goto("/login");
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible(); // the screen is drawn

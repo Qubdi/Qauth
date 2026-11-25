@@ -37,6 +37,7 @@ export async function loginView({ query }) {
 
   function passwordForm() {
     return h("form", { class: "signin-form", onsubmit: action(box, async () => {
+      stopAutofill(); // a typed sign-in replaces the pending passkey offer
       const r = await api("/login", { method: "POST", auth: false, body: { email: $v("email"), password: $v("password"), client_id: clientId } });
       if (r.status === "mfa_required") return mfaStep(r);
       return signedIn(r, next);
@@ -50,10 +51,41 @@ export async function loginView({ query }) {
   function passkeyButton() {
     if (!state.config.passkeys || !webauthn.supported()) return null;
     return h("p", {}, h("button", { type: "button", class: "primary", onclick: action(box, async () => {
+      stopAutofill(); // only one passkey request can be open at a time
       const { options, state: st } = await api("/passkey/options", { method: "POST", auth: false, body: { client_id: clientId } });
       const credential = await webauthn.get(options);
       return signedIn(await api("/passkey/login", { method: "POST", auth: false, body: { state: st, credential, client_id: clientId } }), next);
     }) }, "Sign in with a passkey"));
+  }
+  // Passkeys in the browser's autofill: the email field offers the ones it holds for this site, so
+  // a person who knows the way finds a passkey without a button. The wait ends when a typed sign-in
+  // or the button takes over, and is renewed before the challenge expires (5 minutes).
+  let autofill = null;
+  function stopAutofill() { if (autofill) { autofill.stopped = true; autofill.abort(); autofill = null; } }
+  async function startAutofill() {
+    if (!state.config.passkeys || !(await webauthn.conditionalAvailable())) return;
+    let email = null;
+    for (let tries = 0; tries < 30 && !(email = document.getElementById("email")); tries++) await new Promise((r) => setTimeout(r, 100)); // the page is put on screen just after this
+    if (!email) return;
+    email.setAttribute("autocomplete", "username webauthn");
+    while (document.getElementById("email") === email) {
+      const ctl = autofill = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 240000);
+      try {
+        const { options, state: st } = await api("/passkey/options", { method: "POST", auth: false, body: { client_id: clientId } });
+        const credential = await webauthn.get(options, { conditional: true, signal: ctl.signal });
+        clearTimeout(timer);
+        autofill = null;
+        const done = await api("/passkey/login", { method: "POST", auth: false, body: { state: st, credential, client_id: clientId } });
+        return await signedIn(done, next);
+      } catch (err) {
+        clearTimeout(timer);
+        if (ctl.stopped) return; // replaced by a typed sign-in or the button
+        if (ctl.signal.aborted) continue; // renewed
+        if (err instanceof ApiError) mount(box, message("error", explain(err)));
+        return;
+      }
+    }
   }
   function passwordStep() {
     const passwordsOff = state.config.password_login === false;
@@ -103,6 +135,7 @@ export async function loginView({ query }) {
   }
 
   passwordStep();
+  startAutofill();
   return { title: "Sign in", lead: "Welcome back. Enter your details to continue.", hero: true, nodes: [box, body] };
 }
 
