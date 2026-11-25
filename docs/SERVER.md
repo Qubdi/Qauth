@@ -19,7 +19,7 @@ curl -X POST localhost:8080/auth/bootstrap -H 'content-type: application/json' \
   -d '{"email":"you@example.com","password":"A-long-passphrase-1!","setup_token":"<your token>"}'
 ```
 
-then sign in. Over HTTPS (production), leave `QAUTH_COOKIE_SECURE` at its default (`true`).
+then sign in. Over HTTPS (production), set `QAUTH_COOKIE_SECURE=true` (the image defaults to `true`; the bundled `docker-compose.yml` and `.env.example` default to `false` so that `http://localhost` works).
 
 ## Settings (environment)
 
@@ -42,6 +42,7 @@ Server-only settings:
 | `QAUTH_REPLICATED` | `false` | This instance runs as several copies ([SCALING.md](SCALING.md)). Makes `QAUTH_REDIS_URL` and Postgres mandatory (the server refuses to start without them), and the copies take turns at background jobs |
 | `QAUTH_SHUTDOWN_DELAY` | `5` when replicated, else `0` | Seconds a stopping copy answers `GET /auth/ready` with 503 before it stops accepting requests, so the load balancer drops it first |
 | `QAUTH_SHUTDOWN_TIMEOUT` | `25` | Seconds requests in flight get to finish after that |
+| `QAUTH_REFRESH_IN_BODY` | `false` | Return and accept the refresh token in the JSON body instead of an `HttpOnly` cookie, for pages on another origin ([OWN-SCREENS.md](OWN-SCREENS.md)) |
 | `QAUTH_REPLICA_DATABASE_URL` | unset | A read replica of the database (the same kind) for the reports, the activity log and `/metrics`; used only while it is fresh ([SCALING.md](SCALING.md)) |
 | `QAUTH_REPLICA_MAX_LAG` | `5` | Seconds the replica may be behind before reads go back to the primary |
 | `QAUTH_COOKIE_SECURE` | `true` | Set `false` only for plain-http development |
