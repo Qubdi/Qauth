@@ -106,6 +106,16 @@ def _password_key(realm_id: uuid.UUID) -> str:
     )
 
 
+def _clean_domains(values: list[str]) -> list[str]:
+    """`@Acme.com.` and `acme.com` are the same domain; lists are deduplicated and capped."""
+    out: list[str] = []
+    for value in values:
+        d = value.strip().lower().removeprefix("@").rstrip(".")
+        if d and len(d) <= 253 and d not in out:
+            out.append(d)
+    return out
+
+
 class SsoService:
     def __init__(self, q: Qauth) -> None:
         self.q = q
@@ -245,7 +255,7 @@ class SsoService:
         if "openid" not in scopes.split():
             raise AuthError("invalid_provider", status=422)
         await self._check_issuer(issuer)
-        domains = [d.lower().strip() for d in (allowed_domains or []) if d.strip()]
+        domains = _clean_domains(allowed_domains or [])
         if auto_create and not domains:
             raise AuthError("auto_create_needs_domains", status=422)  # never "anyone the provider vouches for"
         provider = SsoProvider(
@@ -313,7 +323,7 @@ class SsoService:
                 raise AuthError("invalid_provider", status=422)
             provider.scopes = scopes[:300]
         if allowed_domains is not None:
-            provider.allowed_domains = [d.lower().strip() for d in allowed_domains if d.strip()]
+            provider.allowed_domains = _clean_domains(allowed_domains)
             await self.q.domains.track(session, realm_id, provider.allowed_domains)
         if auto_create is not None:
             provider.auto_create = auto_create
