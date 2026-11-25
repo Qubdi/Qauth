@@ -361,6 +361,17 @@ async def test_a_disabled_account_cannot_sign_in_with_sso(
         assert await failure_reason(s) == "user_disabled"
 
 
+async def test_a_disabled_account_is_not_linked_by_email(qs, idp, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        await provider(qs, s)
+        ann = await qs.accounts.create_user(s, email="ann@example.com", password=PW)
+        await qs.accounts.disable_user(s, ann.id)
+        with pytest.raises(SsoFailed):
+            await sign_in(qs, s, idp)
+        assert await failure_reason(s) == "user_disabled"
+        assert (await s.execute(select(AuthIdentity))).scalars().all() == []
+
+
 # ---- everything that must be refused ----
 
 
