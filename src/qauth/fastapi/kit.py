@@ -37,7 +37,7 @@ from ..models import INSTANCE_REALM_ID, Invitation
 from ..principal import Principal
 from ..tokens import hash_token
 from . import schemas as sc
-from .net import BodyLimit, device_of, parse_networks, read_capped, request_context
+from .net import BodyLimit, NoStore, device_of, parse_networks, read_capped, request_context
 
 log = logging.getLogger(__name__)
 
@@ -246,6 +246,7 @@ class AuthKit:
     def install(self, app: FastAPI) -> None:
         add_error_handlers(app)
         app.add_middleware(BodyLimit, limit=self.q.config.max_body_bytes, prefix=self.prefix)
+        app.add_middleware(NoStore, prefix=self.prefix)
         app.include_router(self.router)
 
     # ---- cookies ----
