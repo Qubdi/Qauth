@@ -303,3 +303,12 @@ async def test_a_reused_code_withdraws_what_its_first_use_issued(idp) -> None:  
     assert (await token(idp, client, secret, code)).status_code == 400
     async with idp.factory() as s:
         assert (await s.execute(select(OidcRefreshToken))).first() is None
+
+
+async def test_wrong_client_secrets_from_one_address_are_locked_out(idp) -> None:  # type: ignore[no-untyped-def]
+    client, secret, _ = await signed_in_app(idp)
+    code = await get_code(idp, client.client_id)
+    for _ in range(idp.q.config.login_attempts):
+        assert (await token(idp, client, "wrong-secret", code)).status_code == 401
+    # now even the right secret is refused from this address, for a while
+    assert (await token(idp, client, secret, code)).status_code == 401
