@@ -528,7 +528,7 @@ class SsoProviderIn(Body):
     label: str = Field(max_length=100)
     issuer: str = Field(max_length=500)
     client_id: str = Field(max_length=255)
-    client_secret: str = Field(max_length=1024)
+    client_secret: str = Field(max_length=512)
     scopes: str = Field(default="openid email profile", max_length=300)
     allowed_domains: list[str] = Field(default_factory=list, max_length=100)
     enabled: bool = True
@@ -537,7 +537,7 @@ class SsoProviderIn(Body):
 
 class SsoProviderPatchIn(Body):
     label: str | None = Field(default=None, max_length=100)
-    client_secret: str | None = Field(default=None, max_length=1024)
+    client_secret: str | None = Field(default=None, max_length=512)
     scopes: str | None = Field(default=None, max_length=300)
     allowed_domains: list[str] | None = Field(default=None, max_length=100)
     enabled: bool | None = None

@@ -126,7 +126,7 @@ def build_scim_router(kit: Any) -> APIRouter:
         ctx: CtxDep,
         filter: Annotated[str | None, Query(max_length=300)] = None,
         startIndex: Annotated[int, Query(ge=0, le=10_000_000)] = 1,
-        count: Annotated[int, Query(ge=0, le=10_000)] = 50,
+        count: Annotated[int, Query(ge=0, le=100)] = 50,
     ) -> Response:
         token = await directory(request, session, ctx)
         rows, total = await scim.list_users(
