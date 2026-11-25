@@ -1,13 +1,13 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # qauth
 
-An embedded identity module for Python products (Apache 2.0). It gives a FastAPI product invite-only registration, sign-in, sessions, MFA (authenticator app and security keys), step-up, roles and permissions (including admin-defined roles), audit with webhook and syslog sinks, API tokens, email flows, OpenID Connect sign-in, account export and deletion, health and metrics, without a separate auth service.
+An embedded identity module for Python apps (Apache 2.0). It gives a FastAPI app invite-only registration, sign-in, sessions, MFA (authenticator app and security keys), step-up, roles and permissions (including admin-defined roles), audit with webhook and syslog sinks, API tokens, email flows, OpenID Connect sign-in, account export and deletion, health and metrics, without a separate auth service.
 
-- **Isolated by default.** Each product keeps its own users, keys, sessions and audit log in its own Postgres database. Nothing is shared between products unless you choose to connect them.
+- **Isolated by default.** Each app keeps its own users, keys, sessions and audit log in its own Postgres database. Nothing is shared between apps unless you choose to connect them.
 - **Postgres only.** Redis is optional and runs on top of Postgres; Postgres stays the source of truth.
-- **Small surface.** A product mounts one router, registers its permissions, and uses two dependencies.
+- **Small surface.** An app mounts one router, registers its permissions, and uses two dependencies.
 
-> **Status: pre-release (0.1.0, not yet published). The library, FastAPI layer and CLI are built and tested (steps S0 to S20 and the extras N1 to N18 of the [plan](docs/PLAN.md)). The Docker server, web UI, TypeScript client and the optional one-login-for-several-products mode are built too.** The schema's first migration may still change until the first tag. See [docs/UPGRADING.md](docs/UPGRADING.md). It has not had an external security review ([docs/THREAT-MODEL.md](docs/THREAT-MODEL.md)).
+> **Status: pre-release (0.1.0, not yet published). The library, FastAPI layer and CLI are built and tested (steps S0 to S20 and the extras N1 to N18 of the [plan](docs/PLAN.md)). The Docker server, web UI, TypeScript client and the optional one-login-for-several-apps mode are built too.** The schema's first migration may still change until the first tag. See [docs/UPGRADING.md](docs/UPGRADING.md). It has not had an external security review ([docs/THREAT-MODEL.md](docs/THREAT-MODEL.md)).
 
 ## Quickstart
 
@@ -75,6 +75,7 @@ A runnable version lives in [`examples/app.py`](examples/app.py).
 | Document | What it covers |
 |---|---|
 | [docs/INTEGRATION.md](docs/INTEGRATION.md) | Step by step guide, production checklist, events, Redis, maintenance |
+| [docs/OWN-SCREENS.md](docs/OWN-SCREENS.md) | Build your own sign-in screens on the REST API (with a typed example) |
 | [docs/REGISTRATION.md](docs/REGISTRATION.md) | Invitation only, open sign-up or closed, chosen by an administrator |
 | [docs/ASSURANCE.md](docs/ASSURANCE.md) | One-factor and two-factor sessions, `require_aal`, `acr` and `amr` |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Every setting with its default |
@@ -82,9 +83,9 @@ A runnable version lives in [`examples/app.py`](examples/app.py).
 | [docs/UPGRADING.md](docs/UPGRADING.md) | Versioning and migration policy |
 | [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) | What it defends against, with the test for each control |
 | [docs/SERVER.md](docs/SERVER.md) | Run it as a container with a web UI |
-| [docs/PROJECTS.md](docs/PROJECTS.md) | Per-app choices for two-step verification, single sign-on and email |
-| [docs/FEDERATION.md](docs/FEDERATION.md) | One login for several products (optional) |
-| [docs/TOKEN-CONTRACT.md](docs/TOKEN-CONTRACT.md) | How products in any language verify tokens |
+| [docs/APPS.md](docs/APPS.md) | Per-app choices for two-step verification, single sign-on and email |
+| [docs/FEDERATION.md](docs/FEDERATION.md) | One login for several apps (optional) |
+| [docs/TOKEN-CONTRACT.md](docs/TOKEN-CONTRACT.md) | How apps in any language verify tokens |
 | [docs/QPLAN-INTEGRATION.md](docs/QPLAN-INTEGRATION.md) | How QPlan can adopt it, and what must exist first |
 | [docs/DESIGN.md](docs/DESIGN.md) | The full design |
 | [docs/PLAN.md](docs/PLAN.md) | Build plan and progress |

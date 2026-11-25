@@ -12,7 +12,7 @@ instance setting ("inherit", the default) or is decided for that project alone.
     email  inherit | own | off           the instance mailer, the project's own SMTP, or no email
 
 A person belongs to a project only when they were added (or invited to it). Belonging to one project
-gives no access to another, and roles are given per project (scope `project`/<client_id>). The
+gives no access to another, and an administrator flag is kept per project. The
 second step for a project is the person's own authenticator app *for that project* (`project_mfa`),
 with its own secret and QR code.
 
@@ -22,24 +22,25 @@ administrator changes it. Nothing here touches the administration console of qau
 
 from __future__ import annotations
 
+import time
 import uuid
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import events
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
-from .authz import Scope
+from .authz import APP_ADMIN_ROLE, Scope
 from .config import RequestContext
-from .errors import AuthError
+from .errors import AuthError, Forbidden
 from .models import (
+    INSTANCE_REALM_ID,
     InstanceSetting,
     OidcClient,
     ProjectMember,
     ProjectMfa,
     Realm,
-    RoleAssignment,
     User,
 )
 from .principal import Principal
@@ -55,9 +56,13 @@ DEFAULTS_KEY = "app_defaults"
 POOL_POLICY = "pool_policy:"  # InstanceSetting key prefix: the choices of one group
 
 
+MAIL_LINK_KINDS = ("verify", "reset", "invite", "email_change")
+
+
 class ProjectService:
     def __init__(self, q: Qauth) -> None:
         self.q = q
+        self._origins_cache: tuple[float, frozenset[str]] | None = None
 
     # ---- instance defaults ----
 
@@ -91,6 +96,166 @@ class ProjectService:
         )
         await session.commit()
         return {"mfa": mfa}
+
+    # ---- which websites may call the API from a browser (CORS) ----
+
+    ORIGINS_CACHE_SECONDS = 10.0  # a change shows within this long, in every process
+
+    @staticmethod
+    def clean_origin(value: str) -> str:
+        """`https://app.example.com[:port]`: scheme and host, nothing more. `http` only for localhost."""
+        value = value.strip().rstrip("/")
+        parts = urlsplit(value)
+        local = parts.hostname in {"localhost", "127.0.0.1", "::1"}
+        if (
+            not parts.hostname
+            or parts.path
+            or parts.query
+            or parts.fragment
+            or parts.username
+            or "*" in value
+            or not (parts.scheme == "https" or (parts.scheme == "http" and local))
+        ):
+            raise AuthError("invalid_origin", status=422)
+        return f"{parts.scheme}://{parts.netloc}".lower()
+
+    async def set_origins(
+        self,
+        session: AsyncSession,
+        client_id: str,
+        origins: list[str],
+        *,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> list[str]:
+        """The websites whose pages may call the API from a browser for this app (CORS). Replaces
+        the list. Only the exact origins given: no wildcard, and no cookies are ever allowed
+        across origins, so the app keeps its tokens itself."""
+        client = await self._client(session, client_id)
+        if len(origins) > 20:
+            raise AuthError("invalid_origin", status=422, reason="at most 20")
+        clean = sorted({self.clean_origin(o) for o in origins if o.strip()})
+        client.allowed_origins = clean
+        self._origins_cache = None
+        self.q.audit.write(
+            session,
+            Events.PROJECT_POLICY,
+            actor=actor,
+            ctx=ctx,
+            realm_id=client.realm_id,
+            target_type="oidc_client",
+            target_id=client_id,
+            details={"name": client.name, "allowed_origins": clean},
+        )
+        await session.commit()
+        return clean
+
+    async def allowed_origins(self, session: AsyncSession) -> frozenset[str]:
+        """Every origin some enabled app allows. Kept for a few seconds, so a browser's request does
+        not cost a query."""
+        now = time.monotonic()
+        cached = self._origins_cache
+        if cached is not None and now - cached[0] < self.ORIGINS_CACHE_SECONDS:
+            return cached[1]
+        rows = (
+            await session.execute(
+                select(OidcClient.allowed_origins).where(OidcClient.enabled.is_(True))
+            )
+        ).scalars()
+        found = frozenset(o for origins in rows for o in (origins or []))
+        self._origins_cache = (now, found)
+        return found
+
+    # ---- where the links in the mail lead ----
+
+    @staticmethod
+    def _origin(uri: str) -> str:
+        parts = urlsplit(uri)
+        return f"{parts.scheme}://{parts.netloc}".lower()
+
+    async def set_mail_links(
+        self,
+        session: AsyncSession,
+        client_id: str,
+        links: dict[str, str | None],
+        *,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> dict[str, str]:
+        """Say where an app's mail links go, so an app with its own sign-in screens is not sent to
+        QAuth's. Each template (`https://app.example.com/verify?token={token}`) holds `{token}`
+        once and stays on an address the app already registered (a redirect address's origin), so a
+        link in QAuth's mail cannot lead somewhere the app did not choose. Replaces the whole set:
+        a kind left out or empty goes back to QAuth's own page."""
+        client = await self._client(session, client_id)
+        allowed = {
+            self._origin(u)
+            for u in [*(client.redirect_uris or []), *(client.post_logout_redirect_uris or [])]
+        }
+        clean: dict[str, str] = {}
+        for kind, template in links.items():
+            if kind not in MAIL_LINK_KINDS:
+                raise AuthError("invalid_mail_link", status=422, reason="unknown kind")
+            if not template:
+                continue
+            template = template.strip()
+            if template.count("{token}") != 1 or len(template) > 500:
+                raise AuthError("invalid_mail_link", status=422, reason="needs {token} once")
+            parts = urlsplit(template.replace("{token}", "x"))
+            if (
+                parts.username
+                or not parts.hostname
+                or parts.fragment
+                or not (
+                    parts.scheme == "https"
+                    or (parts.scheme == "http" and parts.hostname in {"localhost", "127.0.0.1"})
+                )
+            ):
+                raise AuthError("invalid_mail_link", status=422, reason="needs an https address")
+            if self._origin(template.replace("{token}", "x")) not in allowed:
+                raise AuthError("invalid_mail_link", status=422, reason="not an address of the app")
+            clean[kind] = template
+        client.mail_links = clean
+        self.q.audit.write(
+            session,
+            Events.PROJECT_POLICY,
+            actor=actor,
+            ctx=ctx,
+            realm_id=client.realm_id,
+            target_type="oidc_client",
+            target_id=client_id,
+            details={"name": client.name, "mail_links": sorted(clean)},
+        )
+        await session.commit()
+        return dict(clean)
+
+    async def mail_link(
+        self,
+        session: AsyncSession,
+        kind: str,
+        token: str,
+        *,
+        client_id: str | None = None,
+        realm_id: uuid.UUID | None = None,
+    ) -> str | None:
+        """The link into an app's own screens for a mail of this kind, or None for QAuth's page.
+        With `client_id` that app's; else the oldest app of the pool that has one."""
+        stmt = select(OidcClient)
+        if client_id is not None:
+            stmt = stmt.where(OidcClient.client_id == client_id)
+        elif realm_id is not None and realm_id != INSTANCE_REALM_ID:
+            stmt = stmt.where(OidcClient.realm_id == realm_id)
+        else:
+            return None
+        for client in (
+            await session.execute(stmt.order_by(OidcClient.created_at, OidcClient.client_id))
+        ).scalars():
+            if realm_id is not None and client.realm_id != realm_id:
+                continue
+            template = (client.mail_links or {}).get(kind)
+            if template and client.enabled:
+                return template.replace("{token}", token)
+        return None
 
     # ---- one project ----
 
@@ -149,6 +314,10 @@ class ProjectService:
             "client_id": client.client_id,
             "name": client.name,
             "redirect_uris": list(client.redirect_uris or []),
+            "post_logout_redirect_uris": list(client.post_logout_redirect_uris or []),
+            "mail_links": dict(client.mail_links or {}),
+            "allowed_origins": list(client.allowed_origins or []),
+            "scopes": list(client.scopes or []),
             "public": client.secret_hash is None,
             "enabled": client.enabled,
             "access": policy["access"],
@@ -162,11 +331,13 @@ class ProjectService:
             "mfa": policy["mfa"],
             "mfa_required": await self.mfa_required(session, client),
             "mfa_default": defaults["mfa"],
+            "extra": await self._extras(session, client),  # this app only, on top of its group
+            "group_asks_mfa": await self.group_mfa_required(session, client),
+            "group_asks_members_only": policy["access"] == "members",
             "providers": [
                 {"slug": x["slug"], "label": x["label"]}
                 for x in await self.q.sso.public_providers(session, client.realm_id)
             ],
-            "roles": self.q.registry.roles(),
             "sso": policy["sso"],
             "sso_effective": sorted(live if allowed is None else live & allowed),
             "email": policy["email"],
@@ -192,11 +363,16 @@ class ProjectService:
         sso_providers: list[str] | None = None,
         email: str | None = None,
         password: dict[str, Any] | None = None,
+        extra_mfa: bool | None = None,
+        extra_members_only: bool | None = None,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> dict[str, Any]:
         client = await self._client(session, client_id)
         in_group = await self._in_group(session, client)
+        if (extra_mfa is not None or extra_members_only is not None) and not in_group:
+            # an app with its own people already has its own choices
+            raise AuthError("invalid_project_policy", status=422, reason="only for apps in a group")
         policy = await self.policy_of(session, client)
         if access is not None:
             if access not in ACCESS_CHOICES:
@@ -232,6 +408,14 @@ class ProjectService:
                 session, client.realm_id, password, actor=actor, ctx=ctx
             )
             client = await self._client(session, client_id)
+        extras = self.extras_of(client)
+        if extra_mfa is not None:
+            extras["mfa"] = extra_mfa
+        if extra_members_only is not None:
+            extras["members_only"] = extra_members_only
+        if in_group and (extra_mfa is not None or extra_members_only is not None):
+            # this app only: stored on the app, never in the group's own choices
+            client.policy = {**(client.policy or {}), "extra": extras}
         if in_group:  # shared by every app of the group
             key = f"{POOL_POLICY}{client.realm_id}"
             row = await session.get(InstanceSetting, key)
@@ -249,18 +433,45 @@ class ProjectService:
             realm_id=client.realm_id,
             target_type="oidc_client",
             target_id=client.client_id,
-            details={"name": client.name, **policy},
+            details={"name": client.name, **policy, **({"extra": extras} if in_group else {})},
         )
         await session.commit()
         return await self.view(session, client_id)
 
     # ---- what applies when someone signs in to a project ----
 
-    async def mfa_required(self, session: AsyncSession, client: OidcClient) -> bool:
+    @staticmethod
+    def extras_of(client: OidcClient) -> dict[str, bool]:
+        """What one app of a group asks for on top of its group: it may raise the group's choices,
+        never lower them. Kept on the app, apart from the group's own choices, so the group's other
+        apps are unaffected. (An app with its own people has no extras: its choices are its own.)"""
+        extra = (client.policy or {}).get("extra") or {}
+        return {"mfa": bool(extra.get("mfa")), "members_only": bool(extra.get("members_only"))}
+
+    async def _extras(self, session: AsyncSession, client: OidcClient) -> dict[str, bool]:
+        if not await self._in_group(session, client):
+            return {"mfa": False, "members_only": False}
+        return self.extras_of(client)
+
+    async def group_mfa_required(self, session: AsyncSession, client: OidcClient) -> bool:
+        """Whether two-step is required by the app's own choice (a standalone app) or its group's,
+        leaving out what this one app asks for on top."""
         choice = (await self.policy_of(session, client))["mfa"]
         if choice == "inherit":
             return (await self.defaults(session))["mfa"] == "required"
         return choice == "required"
+
+    async def mfa_required(self, session: AsyncSession, client: OidcClient) -> bool:
+        """Required if the group (or the app itself, when it has its own people) asks for it, or
+        this app asks for it for itself."""
+        return await self.group_mfa_required(session, client) or (await self._extras(session, client))["mfa"]
+
+    async def members_only(self, session: AsyncSession, client: OidcClient) -> bool:
+        """Only people added to the app may open it: the choice of its pool says so, or this app
+        asks for it for itself."""
+        if (await self.policy_of(session, client))["access"] == "members":
+            return True
+        return (await self._extras(session, client))["members_only"]
 
     async def _in_group(self, session: AsyncSession, client: OidcClient) -> bool:
         realm = await session.get(Realm, client.realm_id)
@@ -295,7 +506,7 @@ class ProjectService:
         Someone from another pool is never let in, whatever the project's access setting says."""
         if user.realm_id != client.realm_id:
             return "not_a_member"
-        if (await self.policy_of(session, client))["access"] == "members" and not await self.is_member(
+        if await self.members_only(session, client) and not await self.is_member(
             session, user.id, client.client_id
         ):
             return "not_a_member"
@@ -322,41 +533,45 @@ class ProjectService:
         client_id: str,
         user_id: uuid.UUID,
         *,
-        role: str | None = None,
+        administrator: bool | None = None,
         granter: Principal | None = None,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
         commit: bool = True,
     ) -> bool:
-        """Give a person access to the project, optionally with a role that applies in it only.
-        Returns False if they already belonged."""
+        """Give a person access to the project. `administrator` also sets (True) or clears (False)
+        their flag as an administrator of it; None leaves it as it is. Returns False if they
+        already belonged. Nobody makes an administrator who is not one themselves."""
         client = await self._client(session, client_id)
         person = await session.get(User, user_id)
         # people of another pool cannot be added: they are not here, as far as this app can tell
         if person is None or person.realm_id != client.realm_id:
             raise AuthError("not_found", status=404)
-        added = not await self.is_member(session, user_id, client_id)
-        if added:
-            session.add(
-                ProjectMember(
-                    user_id=user_id,
-                    client_id=client_id,
-                    created_at=self.q.clock(),
-                    added_by=uuid.UUID(actor.id) if actor.id else None,
-                )
+        member = await session.get(ProjectMember, (user_id, client_id), with_for_update=True)
+        if (
+            administrator
+            and granter is not None
+            and not await self.q.rbac.may_grant(
+                session, granter, APP_ADMIN_ROLE, Scope("project", client_id)
             )
+        ):
+            raise Forbidden("cannot_grant_more_than_you_hold")
+        added = member is None
+        if member is None:
+            member = ProjectMember(
+                user_id=user_id,
+                client_id=client_id,
+                created_at=self.q.clock(),
+                added_by=uuid.UUID(actor.id) if actor.id else None,
+            )
+            session.add(member)
+        changed = administrator is not None and member.is_admin != administrator
+        if administrator is not None:
+            member.is_admin = administrator
+            if administrator:
+                self.q.accounts.start_mfa_grace(person, APP_ADMIN_ROLE)
+        if added or changed:
             await session.flush()
-        if role:
-            await self.q.rbac.assign(
-                session,
-                user_id,
-                role,
-                Scope("project", client_id),
-                granter=granter,  # nobody gives a role that holds more than they do
-                actor=actor,
-                ctx=ctx,
-            )
-        if added or role:
             self.q.audit.write(
                 session,
                 Events.PROJECT_MEMBER,
@@ -364,7 +579,11 @@ class ProjectService:
                 ctx=ctx,
                 target_type="oidc_client",
                 target_id=client_id,
-                details={"action": "added", "user_id": str(user_id), "role": role},
+                details={
+                    "action": "added" if added else "updated",
+                    "user_id": str(user_id),
+                    "administrator": member.is_admin,
+                },
             )
         if commit:
             await session.commit()
@@ -379,37 +598,18 @@ class ProjectService:
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> bool:
-        """Take the person out of the project: their access, their roles in it and their
+        """Take the person out of the project: their access, their administrator flag and their
         authenticator for it all go. Their account and other projects are untouched."""
         member = await session.get(ProjectMember, (user_id, client_id))
-        roles = list(
-            (
-                await session.execute(
-                    select(RoleAssignment.role).where(
-                        RoleAssignment.user_id == user_id,
-                        RoleAssignment.scope_type == "project",
-                        RoleAssignment.scope_id == client_id,
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        await session.execute(
-            delete(RoleAssignment).where(
-                RoleAssignment.user_id == user_id,
-                RoleAssignment.scope_type == "project",
-                RoleAssignment.scope_id == client_id,
-            )
-        )
         mfa = await session.execute(
             delete(ProjectMfa).where(
                 ProjectMfa.user_id == user_id, ProjectMfa.client_id == client_id
             )
         )
-        if member is None and not roles and not mfa.rowcount:  # type: ignore[attr-defined]
+        if member is None and not mfa.rowcount:  # type: ignore[attr-defined]
             await session.commit()
             return False
+        was_admin = bool(member is not None and member.is_admin)
         if member is not None:
             await session.delete(member)
         self.q.audit.write(
@@ -422,39 +622,17 @@ class ProjectService:
             details={
                 "action": "removed",
                 "user_id": str(user_id),
-                "roles": roles,
+                "administrator": was_admin,
                 "mfa_removed": bool(mfa.rowcount),  # type: ignore[attr-defined]
             },
         )
-        for role in roles:  # each role that went with the membership is its own audit row
-            self.q.audit.write(
-                session,
-                Events.ROLE_REMOVED,
-                actor=actor,
-                ctx=ctx,
-                target_type="user",
-                target_id=str(user_id),
-                scope_type="project",
-                scope_id=client_id,
-                details={"role": role, "via": "member_removed"},
-            )
         await session.commit()
-        for role in roles:
-            await self.q.events.emit(
-                events.ROLE_CHANGED,
-                user_id=user_id,
-                role=role,
-                scope_type="project",
-                scope_id=client_id,
-                action="removed",
-            )
         return member is not None
 
     async def members(
         self, session: AsyncSession, client_id: str, *, limit: int = 500, offset: int = 0
     ) -> list[dict[str, Any]]:
-        """One page of the project's people, by email. People who hold a role here without being
-        members are added to the first page."""
+        """One page of the project's people, by email."""
         await self._client(session, client_id)
         rows = (
             await session.execute(
@@ -466,39 +644,29 @@ class ProjectService:
                 .offset(offset)
             )
         ).all()
-        roles: dict[uuid.UUID, list[str]] = {}
-        for a in await self.q.rbac.list_assignments(session, scope=Scope("project", client_id)):
-            roles.setdefault(a.user_id, []).append(a.role)
-        page_ids = [u.id for _, u in rows] + list(roles)
         mfa = {
             m.user_id: m.enabled
             for m in (
                 await session.execute(
                     select(ProjectMfa).where(
-                        ProjectMfa.client_id == client_id, ProjectMfa.user_id.in_(page_ids)
+                        ProjectMfa.client_id == client_id,
+                        ProjectMfa.user_id.in_([u.id for _, u in rows]),
                     )
                 )
             ).scalars()
         }
-        listed_members = {u.id for _, u in rows}
-        people = [(u, m.created_at.isoformat()) for m, u in rows]
-        listed = {u.id for u, _ in people}
-        if offset == 0 and roles.keys() - listed:  # someone who holds a role here without being a member
-            extra = await session.execute(select(User).where(User.id.in_(roles.keys() - listed)))
-            people += [(u, "") for u in extra.scalars()]
-            people.sort(key=lambda item: item[0].email)
         return [
             {
                 "user_id": str(u.id),
                 "email": u.email,
                 "display_name": u.display_name,
                 "status": u.status,
-                "roles": roles.get(u.id, []),
+                "administrator": m.is_admin,
                 "two_step": bool(mfa.get(u.id)),
-                "since": since,
-                "member": u.id in listed_members,
+                "since": m.created_at.isoformat(),
+                "member": True,
             }
-            for u, since in people
+            for m, u in rows
         ]
 
     async def projects_of(
@@ -514,29 +682,39 @@ class ProjectService:
         if not include_all:
             stmt = stmt.where(OidcClient.realm_id == realm_id)
         clients = (await session.execute(stmt)).scalars().all()
-        member_of = set(
-            (
-                await session.execute(
-                    select(ProjectMember.client_id).where(ProjectMember.user_id == user_id)
-                )
+        mine = {
+            m.client_id: m
+            for m in (
+                await session.execute(select(ProjectMember).where(ProjectMember.user_id == user_id))
             ).scalars()
-        )
+        }
+        member_of = set(mine)
         mfa = {
             m.client_id: m.enabled
             for m in (
                 await session.execute(select(ProjectMfa).where(ProjectMfa.user_id == user_id))
             ).scalars()
         }
+        groups = set(
+            (
+                await session.execute(
+                    select(Realm.id).where(
+                        Realm.kind == "group", Realm.id.in_({c.realm_id for c in clients})
+                    )
+                )
+            ).scalars()
+        )
         out = []
         for c in clients:
-            policy = await self.policy_of(session, c)
-            if policy["access"] == "members" and c.client_id not in member_of and not include_all:
+            if await self.members_only(session, c) and c.client_id not in member_of and not include_all:
                 continue
             out.append(
                 {
                     "client_id": c.client_id,
                     "name": c.name,
                     "member": c.client_id in member_of,
+                    "administrator": c.client_id in mine and mine[c.client_id].is_admin,
+                    "in_group": c.realm_id in groups,
                     "same_pool": c.realm_id == realm_id,  # false: QAuth's administrator, setting it up
                     "two_step_required": await self.mfa_required(session, c),
                     "two_step": bool(mfa.get(c.client_id)),

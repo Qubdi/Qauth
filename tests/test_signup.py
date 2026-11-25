@@ -36,17 +36,20 @@ async def test_invitations_are_still_the_default(c) -> None:  # type: ignore[no-
 async def test_an_admin_opens_sign_up_and_closes_it_again(c) -> None:  # type: ignore[no-untyped-def]
     await bootstrap(c)
     admin = await signed_in(c)
-    c.q.registry.set_role("viewer", ["qplan.issue.create"])
-    r = await admin_sets(c, admin, mode="open", role="viewer")
-    assert r.status_code == 200 and r.json()["mode"] == "open" and r.json()["role"] == "viewer"
+    r = await admin_sets(c, admin, mode="open")
+    assert r.status_code == 200 and r.json()["mode"] == "open" and "role" not in r.json()
     assert (await c.get("/auth/config")).json()["signup_mode"] == "open"
 
     made = await c.post("/auth/register", json=join())
     assert made.status_code == 201, made.text
     async with c.factory() as s:
         user = (await s.execute(select(User).where(User.email == "new@example.com"))).scalar_one()
-        roles = (await s.execute(select(RoleAssignment.role))).scalars().all()
-    assert user.self_registered and not user.is_admin and "viewer" in roles
+        roles = (
+            (await s.execute(select(RoleAssignment.role).where(RoleAssignment.user_id == user.id)))
+            .scalars()
+            .all()
+        )
+    assert user.self_registered and not user.is_admin and roles == []  # no role comes with it
     assert (
         await c.post(
             "/auth/login", json={"email": "new@example.com", "password": join()["password"]}
@@ -75,31 +78,6 @@ async def test_open_sign_up_can_be_limited_to_some_email_domains(c) -> None:  # 
     assert (await c.post("/auth/register", json=join("a@corp.example"))).status_code == 201
     bad = await admin_sets(c, admin, mode="open", domains=["not a domain"])
     assert bad.status_code == 422
-
-
-async def test_new_people_can_never_be_given_an_administration_role(c) -> None:  # type: ignore[no-untyped-def]
-    await bootstrap(c)
-    admin = await signed_in(c)
-    admin_roles = [
-        r
-        for r in c.q.registry.roles()
-        if any(p.startswith("qauth.") or p == "*" for p in c.q.registry.role_patterns(r))
-    ]
-    assert admin_roles
-    for role in (*admin_roles, "no_such_role"):
-        r = await admin_sets(c, admin, mode="open", role=role)
-        assert r.status_code == 422, role
-
-
-async def test_a_role_widened_after_it_was_chosen_does_not_reach_new_people(c) -> None:  # type: ignore[no-untyped-def]
-    await bootstrap(c)
-    admin = await signed_in(c)
-    c.q.registry.set_role("viewer", ["qplan.issue.create"])
-    assert (await admin_sets(c, admin, mode="open", role="viewer")).status_code == 200
-    c.q.registry.set_role("viewer", ["qplan.issue.create", "qauth.user.manage"])  # redefined later
-    assert (await c.post("/auth/register", json=join())).status_code == 201
-    async with c.factory() as s:
-        assert "viewer" not in (await s.execute(select(RoleAssignment.role))).scalars().all()
 
 
 async def test_an_invitation_does_not_work_once_sign_up_is_closed(c) -> None:  # type: ignore[no-untyped-def]

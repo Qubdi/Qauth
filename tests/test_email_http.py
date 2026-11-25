@@ -174,7 +174,7 @@ async def test_admin_reset_link_endpoint(plain) -> None:  # type: ignore[no-unty
     assert (await login(plain, "ann@example.com", NEW)).status_code == 200
 
 
-async def test_open_sign_up_role_waits_for_the_mailbox(web) -> None:  # type: ignore[no-untyped-def]
+async def test_open_sign_up_gives_no_role_and_still_waits_for_the_mailbox(web) -> None:  # type: ignore[no-untyped-def]
     from qauth.models import RoleAssignment
 
     async def roles() -> list[str]:
@@ -182,19 +182,17 @@ async def test_open_sign_up_role_waits_for_the_mailbox(web) -> None:  # type: ig
             return list((await s.execute(select(RoleAssignment.role))).scalars().all())
 
     await bootstrap(web)
-    web.q.registry.set_role("viewer", ["qplan.issue.create"])
+    before = await roles()
     async with web.factory() as s:
-        await web.q.signup.update(s, mode="open", role="viewer")
+        await web.q.signup.update(s, mode="open")
     made = await web.post(
         "/auth/register", json={"email": "new@example.com", "password": PW, "display_name": "N"}
     )
     assert made.status_code == 201
-    assert "viewer" not in await roles()  # the address is not proven yet
     link = await last_token(web, "new@example.com")
     assert (await web.post("/auth/verify-email", json={"token": link})).status_code == 204
-    assert "viewer" in await roles()
     assert (await web.post("/auth/verify-email", json={"token": link})).status_code == 400
-    assert (await roles()).count("viewer") == 1
+    assert await roles() == before  # QAuth only says who the person is
 
 
 async def test_an_administrator_invitation_needs_a_step_up(web) -> None:  # type: ignore[no-untyped-def]

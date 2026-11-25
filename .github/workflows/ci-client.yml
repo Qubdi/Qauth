@@ -3,9 +3,9 @@
 name: ci-client
 on:
   push:
-    paths: ["clients/typescript/**", "docs/TOKEN-CONTRACT.md", "scripts/gen_ts_fixtures.py", ".github/workflows/ci-client.yml"]
+    paths: ["clients/typescript/**", "examples/own-screens/**", "docs/TOKEN-CONTRACT.md", "scripts/gen_ts_fixtures.py", ".github/workflows/ci-client.yml"]
   pull_request:
-    paths: ["clients/typescript/**", "docs/TOKEN-CONTRACT.md", "scripts/gen_ts_fixtures.py", ".github/workflows/ci-client.yml"]
+    paths: ["clients/typescript/**", "examples/own-screens/**", "docs/TOKEN-CONTRACT.md", "scripts/gen_ts_fixtures.py", ".github/workflows/ci-client.yml"]
 permissions:
   contents: read
 concurrency:
@@ -26,3 +26,13 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: npm pack --dry-run
+  own-screens-example:
+    # the typed wrapper that docs/OWN-SCREENS.md walks through must keep compiling
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults: { run: { working-directory: examples/own-screens } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: "22" }
+      - run: npx --yes -p typescript@5 tsc -p tsconfig.json

@@ -34,11 +34,11 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `csrf_failed` | The `X-CSRF-Token` header did not match the CSRF cookie |
 | `cannot_grant_more_than_you_hold` | A role, invitation or admin grant would exceed the caller's own rights |
 | `instance_admin_required` | Changing identity providers or the password-login switch needs an instance administrator |
-| `pool_private` | QAuth's administrators may not read an app's people (members, invitations, activity, reports); only a person of that app's pool may |
-| `realm_has_users` | 409: the pool still has people, so the app cannot move out of it (or the group be deleted) |
+| `pool_private` | QAuth's administrators may not read an app's people (members, invitations, activity, reports); only a person of that app may |
+| `realm_has_users` | 409: its people still has people, so the app cannot move out of it (or the group be deleted) |
 | `realm_has_apps` | 409: a group that still has apps cannot be deleted |
 | `admin_only_in_instance` | 422: only QAuth's own people can be administrators of QAuth |
-| `cannot_manage_admin` | Only instance admins may act on instance admins, and a user manager may not reset the MFA or password of, or make a reset link for, someone whose roles hold more than their own, and a project user manager may not act on someone whose project roles hold more than their own |
+| `cannot_manage_admin` | Only instance admins may act on instance admins, and a user manager may not reset the MFA or password of, or make a reset link for, someone whose roles hold more than their own, and an app user manager may not act on someone whose app roles hold more than their own |
 | `signup_disabled` | Registration is closed, or sign-up without an invitation is not open, or the first user already exists |
 | `email_domain_not_allowed` | Open sign-up only accepts the email domains an administrator listed |
 | `aal2_required` | The session proved only one factor (for example single sign-on) and the action or app needs two. Step up with the second factor (`/auth/step-up`) |
@@ -52,7 +52,7 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 
 ## Not found (404)
 
-`user_not_found`, `session_not_found`, `invitation_not_found`, `token_not_found`, `role_not_found`, `provider_not_found`, `security_key_not_found`, `client_not_found`, `not_available` (email flows when email is not set up). Someone else's session or token looks the same as one that does not exist. Adding a project member by email never answers `user_not_found`: the answer is the same for an unknown address.
+`user_not_found`, `session_not_found`, `invitation_not_found`, `token_not_found`, `role_not_found`, `provider_not_found`, `security_key_not_found`, `client_not_found`, `not_available` (email flows when email is not set up). Someone else's session or token looks the same as one that does not exist. Adding an app member by email never answers `user_not_found`: the answer is the same for an unknown address.
 
 ## Conflict (409)
 
@@ -90,9 +90,18 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `smtp_test_failed`, `sso_test_failed`, `webhook_test_failed` | 502 | The test connection failed (`reason` is shown to the admin) |
 | `invalid_project_policy` | 422 | A per-app choice is not one of the allowed values, or "only these providers" lists none |
 | `unknown_project` | 422 | An invitation names an app that is not registered |
-| `not_a_member` | — | Given to an app as `access_denied` / `not_a_member` when a members-only project is opened by someone who was not added to it |
+| `not_a_member` | — | Given to an app as `access_denied` / `not_a_member` when a members-only app is opened by someone who was not added to it |
 | `invalid_report_period` | 422 | A report covers 1 to 90 days |
-| `invalid_signup_settings` | 422 | The sign-up mode, role or domain list is not acceptable (the role may not hold administration permissions) |
+| `unsupported_token_type` | 400 | (OAuth shape) An access token cannot be revoked on its own |
+| `invalid_mail_link` | 422 | A mail link template needs `{token}` once, an https address, and an origin the app registered |
+| `invalid_origin` | 422 | Not an origin: scheme and host only, https (or http for localhost), no wildcard |
+| `origin_not_allowed` | 403 | A browser preflight from an origin no app listed |
+| `domain_not_verified` | 409 | The DNS record proving an email domain was not found (yet) |
+| `dns_unavailable` | 503 | The DNS lookup could not be made; try again |
+| `invalid_domain` | 422 | Not a domain name |
+| `roles_are_not_kept_for_apps` | 422 | A role cannot be given at an app's scope: apps keep their own roles (use the administrator flag) |
+| `invalid_invitation_scope` | 422 | An invitation to an app carries no role; use `administrator`. `POST /auth/invitations` is for QAuth's own people |
+| `invalid_signup_settings` | 422 | The sign-up mode or domain list is not acceptable |
 | `email_not_set_up` | 409 | "Require a verified email" needs email to be set up first |
 | `verified_email_required` | 409 | Email cannot be turned off while "require a verified email" is on (turn that off first) |
 | `smtp_not_tested` | 409 | An app cannot use its own mail server until a real test message has been delivered with it |

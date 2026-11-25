@@ -15,7 +15,7 @@ route("/verify-email", verifyEmailView);
 route("/confirm-email-change", confirmChangeView);
 route(/^\/account(\/[a-z-]+)?$/, accountView);
 route(/^\/admin(\/[a-z]+)?(\/[A-Za-z0-9_-]+)?$/, adminView);
-route(/^\/p\/([A-Za-z0-9_-]+)(\/[a-z-]+)?$/, projectArea);
+route(/^\/p\/([A-Za-z0-9_-]+)(\/[a-z-]+(?:\/[a-z-]+)?)?$/, projectArea);
 
 // A page load: if the refresh cookie is still good, we are signed in already.
 await loadConfig();

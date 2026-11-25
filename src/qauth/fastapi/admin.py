@@ -6,12 +6,13 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import AfterValidator
+from sqlalchemy import select
 
 from ..audit import CATEGORIES, Actor, Events, audit_to_csv
-from ..authz import Scope
+from ..authz import APP_ADMIN_ROLE, Scope
 from ..config import RequestContext
 from ..errors import AuthError, Conflict, Forbidden, NotFound
-from ..models import INSTANCE_REALM_ID, AuditLog, Invitation, User
+from ..models import INSTANCE_REALM_ID, AuditLog, Invitation, ProjectMember, User
 from ..principal import Principal
 from . import schemas as sc
 
@@ -124,14 +125,18 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         session: Any, manager: Principal, client_id: str, user_id: uuid.UUID
     ) -> User:
         """The person a project member action is about: like `target_of`, plus nobody may act on
-        someone whose project roles hold more than they do (a peer or a project administrator),
-        so a user manager cannot strip the administrators of the project or itself."""
+        someone who administers the project unless they do too, so a user manager cannot strip the
+        administrators of the project or itself."""
         user = await target_of(session, manager, user_id)
         if not manager.is_admin:
             scope = Scope("project", client_id)
-            for a in await q.rbac.list_assignments(session, user_id=user.id, scope=scope):
-                if not await q.rbac.may_grant(session, manager, a.role, scope):
-                    raise Forbidden("cannot_manage_admin")
+            member = await session.get(ProjectMember, (user.id, client_id))
+            if (
+                member is not None
+                and member.is_admin
+                and not await q.rbac.may_grant(session, manager, APP_ADMIN_ROLE, scope)
+            ):
+                raise Forbidden("cannot_manage_admin")
         return user
 
     async def credential_target(session: Any, manager: Principal, user_id: uuid.UUID) -> User:
@@ -143,6 +148,16 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             for a in await q.rbac.list_assignments(session, user_id=user.id):
                 scope = Scope(a.scope_type, a.scope_id)
                 if not await q.rbac.may_grant(session, manager, a.role, scope):
+                    raise Forbidden("cannot_manage_admin")
+            flagged = await session.execute(
+                select(ProjectMember.client_id).where(
+                    ProjectMember.user_id == user.id, ProjectMember.is_admin.is_(True)
+                )
+            )
+            for (client_id,) in flagged.all():
+                if not await q.rbac.may_grant(
+                    session, manager, APP_ADMIN_ROLE, Scope("project", client_id)
+                ):
                     raise Forbidden("cannot_manage_admin")
         return user
 
@@ -481,10 +496,8 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     # --- who may sign up (settings permission, step-up for changes) ---
 
     @router.get("/signup")
-    async def get_signup(_: SettingsReader, session: SessionDep) -> sc.SignupViewOut:
-        return sc.SignupViewOut(
-            **await q.signup.settings(session), roles=q.signup.assignable_roles()
-        )
+    async def get_signup(_: SettingsReader, session: SessionDep) -> sc.SignupSettingsOut:
+        return sc.SignupSettingsOut(**await q.signup.settings(session))
 
     @router.put("/signup")
     async def put_signup(
@@ -493,7 +506,6 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         return sc.SignupSettingsOut(**await q.signup.update(
             session,
             mode=body.mode,
-            role=body.role or None,
             domains=body.domains,
             require_verified=body.require_verified,
             actor=actor_of(admin),
@@ -505,7 +517,6 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         realm = await realm_of_app(session, client_id)
         return sc.PoolSignupOut(
             **await q.signup.pool_settings(session, realm),
-            roles=q.signup.assignable_roles(),
             email_ready=await q.email.enabled(session, project=client_id),
         )
 
@@ -531,12 +542,61 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             await realm_of_app(session, client_id),
             client_id,
             mode=body.mode,
-            role=body.role or None,
             domains=body.domains,
             actor=actor_of(admin),
             ctx=ctx,
         )
         return await pool_signup_out(session, client_id)
+
+    @router.put("/projects/{client_id}/origins")
+    async def put_origins(
+        client_id: str,
+        body: sc.OriginsIO,
+        admin: ProjectSettingsWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> sc.OriginsIO:
+        """The websites whose pages may call this API from a browser for this app (CORS): exact
+        origins such as `https://app.example.com`. Replaces the list."""
+        origins = await q.projects.set_origins(
+            session, client_id, body.origins, actor=actor_of(admin), ctx=ctx
+        )
+        return sc.OriginsIO(origins=origins)
+
+    @router.put("/projects/{client_id}/mail-links")
+    async def put_mail_links(
+        client_id: str,
+        body: sc.MailLinksIO,
+        admin: ProjectSettingsWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> sc.MailLinksIO:
+        """Where the links in this app's mail lead (verification, password reset, invitation, email
+        change): into the app's own screens, on an address it registered. Replaces the set."""
+        links = await q.projects.set_mail_links(
+            session, client_id, body.model_dump(), actor=actor_of(admin), ctx=ctx
+        )
+        return sc.MailLinksIO(**links)
+
+    @router.get("/projects/{client_id}/domains")
+    async def project_domains(
+        client_id: str, _: ProjectSsoReader, session: SessionDep
+    ) -> list[sc.DomainOut]:
+        """The email domains this app's pool lists (for sign-up and for providers), each with
+        whether its ownership is proved and the DNS record to publish. A domain rule counts only
+        for verified domains."""
+        realm = await realm_of_app(session, client_id)
+        return [sc.DomainOut(**d) for d in await q.domains.status(session, realm)]
+
+    @router.post("/projects/{client_id}/domains/{domain}/verify")
+    async def verify_project_domain(
+        client_id: str, domain: str, admin: ProjectSsoWriter, session: SessionDep, ctx: CtxDep
+    ) -> sc.DomainOut:
+        """Look for the DNS record now. `409 domain_not_verified` if it is not there (yet)."""
+        realm = await realm_of_app(session, client_id)
+        return sc.DomainOut(
+            **await q.domains.verify(session, realm, domain, actor=actor_of(admin), ctx=ctx)
+        )
 
     @router.get("/app-defaults")
     async def get_app_defaults(_: SettingsReader, session: SessionDep) -> sc.AppDefaultsIO:
@@ -573,6 +633,8 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             sso_providers=body.sso.providers if body.sso else None,
             email=body.email,
             password=body.password.model_dump() if body.password else None,
+            extra_mfa=body.extra_mfa,
+            extra_members_only=body.extra_members_only,
             actor=actor_of(admin),
             ctx=ctx,
         ))
@@ -589,7 +651,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             raise NotFound("not_found")
         inv, token = await q.invitations.create(
             session,
-            role=body.role,
+            project_admin=True,
             scope_type="project",
             scope_id=client_id,
             email=body.email,
@@ -607,11 +669,14 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             ctx=ctx,
             target_type="oidc_client",
             target_id=client_id,
-            details={"role": body.role, "invitation_id": str(inv.id)},
+            details={"invitation_id": str(inv.id)},
         )
         await session.commit()
         return sc.ProjectInvitationOut(
-            id=str(inv.id), token=None if inv.emailed else token, email=inv.email, role=inv.role
+            id=str(inv.id),
+            token=None if inv.emailed else token,
+            email=inv.email,
+            administrator=True,
         )
 
     @router.post("/projects/{client_id}/reset-password")
@@ -674,11 +739,35 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
                 session,
                 client_id,
                 user.id,
-                role=body.role or None,
+                administrator=body.administrator,
                 granter=admin,
                 actor=actor_of(admin),
                 ctx=ctx,
             )
+        return [sc.MemberOut(**m) for m in await q.projects.members(session, client_id)]
+
+    @router.put("/projects/{client_id}/members/{user_id}/administrator")
+    async def set_project_administrator(
+        client_id: str,
+        user_id: uuid.UUID,
+        body: sc.AdministratorIn,
+        admin: ProjectUserWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> list[sc.MemberOut]:
+        """Make a member an administrator of the app, or take that away."""
+        await member_target(session, admin, client_id, user_id)
+        if not await q.projects.is_member(session, user_id, client_id):
+            raise NotFound("user_not_found")
+        await q.projects.add_member(
+            session,
+            client_id,
+            user_id,
+            administrator=body.administrator,
+            granter=admin,
+            actor=actor_of(admin),
+            ctx=ctx,
+        )
         return [sc.MemberOut(**m) for m in await q.projects.members(session, client_id)]
 
     @router.delete("/projects/{client_id}/members/{user_id}", status_code=204)
@@ -774,6 +863,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
                 scope_type=i.scope_type,
                 scope_id=i.scope_id,
                 make_admin=i.make_admin,
+                administrator=i.project_admin,
                 project=i.project,
                 expires_at=i.expires_at,
                 max_uses=i.max_uses,
@@ -796,11 +886,13 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         scope = Scope("project", client_id)
         if body.max_uses > PROJECT_INVITE_MAX_USES:
             raise AuthError("invalid_max_uses", status=422)
-        if body.role and not await q.rbac.may_grant(session, principal, body.role, scope):
+        if body.administrator and not await q.rbac.may_grant(
+            session, principal, APP_ADMIN_ROLE, scope
+        ):
             raise Forbidden("cannot_grant_more_than_you_hold")
         inv, token = await q.invitations.create(
             session,
-            role=body.role,
+            project_admin=body.administrator,
             scope_type="project",
             scope_id=client_id,
             email=body.email,
@@ -812,7 +904,10 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             ctx=ctx,
         )
         return sc.ProjectInvitationOut(
-            id=str(inv.id), token=None if inv.emailed else token, email=inv.email, role=inv.role
+            id=str(inv.id),
+            token=None if inv.emailed else token,
+            email=inv.email,
+            administrator=inv.project_admin,
         )
 
     @router.delete("/projects/{client_id}/invitations/{invitation_id}", status_code=204)
@@ -1023,6 +1118,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             public=c.secret_hash is None,
             enabled=c.enabled,
             backchannel_logout_uri=c.backchannel_logout_uri,
+            post_logout_redirect_uris=list(c.post_logout_redirect_uris or []),
             lifecycle_uri=c.lifecycle_uri,
             realm_id=c.realm_id,
             client_secret=secret,
@@ -1043,6 +1139,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             scopes=body.scopes,
             public=body.public,
             backchannel_logout_uri=body.backchannel_logout_uri,
+            post_logout_redirect_uris=body.post_logout_redirect_uris,
             lifecycle_uri=body.lifecycle_uri,
             realm_id=body.realm_id,
             actor=actor_of(admin),
@@ -1065,6 +1162,8 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             enabled=body.enabled,
             rotate_secret=body.rotate_secret,
             lifecycle_uri=body.lifecycle_uri,
+            post_logout_redirect_uris=body.post_logout_redirect_uris,
+            scopes=body.scopes,
             actor=actor_of(admin),
             ctx=ctx,
         )

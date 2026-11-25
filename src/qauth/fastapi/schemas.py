@@ -224,6 +224,7 @@ class InvitationOut(BaseModel):
     scope_type: str
     scope_id: str
     make_admin: bool
+    administrator: bool = False  # an invitation to an app: the person becomes its administrator
     email: str | None
     expires_at: datetime
     max_uses: int
@@ -509,7 +510,8 @@ class ProjectOut(BaseModel):
     two_step_required: bool
     two_step: bool
     can_manage: bool
-    roles: list[str]
+    administrator: bool = False  # an administrator of this app
+    in_group: bool = False  # the app shares its people with the other apps of a group
     same_pool: bool = True  # false for QAuth's administrator: they set the app up but are not its people
 
 
@@ -559,11 +561,14 @@ class OidcClientIn(Body):
     scopes: list[str] = Field(default_factory=lambda: ["openid", "profile", "email"], max_length=8)
     public: bool = False
     backchannel_logout_uri: str | None = Field(default=None, max_length=500)
+    post_logout_redirect_uris: list[str] = Field(default_factory=list, max_length=10)
     lifecycle_uri: str | None = Field(default=None, max_length=500)
 
 
 class OidcClientPatchIn(Body):
     redirect_uris: list[str] | None = Field(default=None, max_length=10)
+    post_logout_redirect_uris: list[str] | None = Field(default=None, max_length=10)
+    scopes: list[str] | None = Field(default=None, max_length=8)
     lifecycle_uri: str | None = Field(default=None, max_length=500)  # "": stop sending events
     enabled: bool | None = None
     rotate_secret: bool = False
@@ -577,6 +582,7 @@ class OidcClientOut(BaseModel):
     public: bool
     enabled: bool
     backchannel_logout_uri: str | None
+    post_logout_redirect_uris: list[str] = Field(default_factory=list)
     lifecycle_uri: str | None = None
     realm_id: uuid.UUID
     client_secret: str | None = None  # shown once, when created or rotated
@@ -602,6 +608,8 @@ class RealmOut(BaseModel):
     kind: str  # group | standalone
     users: int
     apps: list[RealmAppOut]
+    # a group's key settings (sso, sso_only, sign_up, two_step), for its badges; none for an app's own people
+    settings: dict[str, Any] | None = None
 
 
 class RealmIn(Body):
@@ -631,7 +639,7 @@ class PasswordChoiceIn(Body):
 
 class ProjectInvitationIn(Body):
     email: str | None = Field(default=None, max_length=320)
-    role: str | None = Field(default=None, max_length=64)
+    administrator: bool = False  # the person becomes an administrator of the app
     ttl_days: int = Field(default=7, ge=1, le=365)
     max_uses: int = Field(default=1, ge=1, le=1000)
     send_email: bool = False
@@ -641,7 +649,6 @@ class FirstAdminIn(Body):
     """Break-glass: invite the first administrator of an app's pool."""
 
     email: str = Field(max_length=320)
-    role: str = Field(max_length=64)
     ttl_days: int = Field(default=7, ge=1, le=30)
     send_email: bool = False
 
@@ -652,7 +659,24 @@ class PoolPasswordResetIn(Body):
 
 class MemberIn(Body):
     email: str = Field(max_length=320)
-    role: str | None = Field(default=None, max_length=64)
+    administrator: bool | None = None  # also set or clear their flag as an administrator of the app
+
+
+class AdministratorIn(Body):
+    administrator: bool
+
+
+class MailLinksIO(Body):
+    """Where the links in an app's mail lead: a template holding `{token}`, or nothing for QAuth's page."""
+
+    verify: str | None = Field(default=None, max_length=500)
+    reset: str | None = Field(default=None, max_length=500)
+    invite: str | None = Field(default=None, max_length=500)
+    email_change: str | None = Field(default=None, max_length=500)
+
+
+class OriginsIO(Body):
+    origins: list[str] = Field(default_factory=list, max_length=20)
 
 
 class ProjectPolicyIn(Body):
@@ -661,11 +685,13 @@ class ProjectPolicyIn(Body):
     sso: SsoChoiceIn | None = None
     email: str | None = Field(default=None, pattern="^(inherit|own|off)$")
     password: PasswordChoiceIn | None = None
+    # an app in a group, for this app only and on top of its group (never lower than the group)
+    extra_mfa: bool | None = None
+    extra_members_only: bool | None = None
 
 
 class SignupIO(Body):
     mode: str = Field(pattern="^(invite_only|open|closed)$")
-    role: str | None = Field(default=None, max_length=64)
     domains: list[str] = Field(default_factory=list, max_length=100)
     require_verified: bool = False
 
@@ -726,6 +752,7 @@ class ExportProvider(BaseModel):
 class ExportMembership(BaseModel):
     client_id: str
     since: str
+    administrator: bool = False
 
 
 class ExportAuthenticator(BaseModel):
@@ -775,27 +802,31 @@ class UserExportOut(BaseModel):
 
 class SignupSettingsOut(BaseModel):
     mode: str
-    role: str | None
     domains: list[str]
     require_verified: bool
 
 
-class SignupViewOut(SignupSettingsOut):
-    roles: list[str]
-
-
 class PoolSignupIn(Body):
     mode: str = Field(max_length=16)  # invite_only | open
-    role: str | None = Field(default=None, max_length=64)
     domains: list[str] = Field(default_factory=list, max_length=100)
 
 
 class PoolSignupOut(BaseModel):
     mode: str
-    role: str | None
     domains: list[str]
-    roles: list[str]  # the roles a person who signs up may be given
     email_ready: bool  # sign-up can only be opened when email works for this app
+
+
+class DomainOut(BaseModel):
+    """A company email domain the pool lists, and whether its ownership is proved."""
+
+    domain: str
+    verified: bool
+    verified_at: str | None
+    checked_at: str | None
+    used_for: list[str]  # "sign-up" and/or "provider:<slug>"
+    record_name: str  # publish a TXT record here ...
+    record_value: str  # ... with this value
 
 
 class SsoTestOut(BaseModel):
@@ -808,7 +839,7 @@ class ProjectInvitationOut(BaseModel):
     id: str
     token: str | None  # shown once; none when the link was emailed (only the mailbox gets it)
     email: str | None
-    role: str | None
+    administrator: bool = False
 
 
 class MemberOut(BaseModel):
@@ -816,7 +847,7 @@ class MemberOut(BaseModel):
     email: str
     display_name: str
     status: str
-    roles: list[str]
+    administrator: bool
     two_step: bool
     since: str
     member: bool
@@ -844,6 +875,10 @@ class ProjectViewOut(BaseModel):
     client_id: str
     name: str
     redirect_uris: list[str]
+    post_logout_redirect_uris: list[str] = Field(default_factory=list)
+    mail_links: dict[str, str] = Field(default_factory=dict)
+    allowed_origins: list[str] = Field(default_factory=list)
+    scopes: list[str] = Field(default_factory=list)
     public: bool
     enabled: bool
     access: str
@@ -851,8 +886,10 @@ class ProjectViewOut(BaseModel):
     mfa: str
     mfa_required: bool
     mfa_default: str
+    extra: dict[str, bool] = Field(default_factory=dict)  # this app only: mfa, members_only
+    group_asks_mfa: bool = False  # the group (or the app's own choice) already requires it
+    group_asks_members_only: bool = False
     providers: list[ProjectProviderOut]
-    roles: list[str]
     sso: ProjectSsoOut
     sso_effective: list[str]
     email: str
