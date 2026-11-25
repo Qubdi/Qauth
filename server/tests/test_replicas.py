@@ -1,0 +1,123 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Running several copies of one instance: Redis is mandatory, jobs take turns, a stopping copy drains."""
+
+import asyncio
+
+import httpx
+import pytest
+import uvicorn
+from qauth_server.__main__ import Server
+from qauth_server.app import create_app
+from qauth_server.background import Workers
+from qauth_server.settings import Settings, SettingsError
+
+PG = "postgresql+asyncpg://u:p@db/qauth"
+
+
+def env(**extra: str) -> dict[str, str]:
+    return {"QAUTH_SECRET_KEY": "k" * 40, "QAUTH_DATABASE_URL": PG, **extra}
+
+
+def test_a_replicated_instance_needs_redis_and_postgres() -> None:
+    with pytest.raises(SettingsError, match="QAUTH_REDIS_URL"):
+        Settings.from_env(env(QAUTH_REPLICATED="true"))
+    with pytest.raises(SettingsError, match="Postgres"):
+        Settings.from_env(
+            env(QAUTH_REPLICATED="true", QAUTH_REDIS_URL="redis://r:6379/0", QAUTH_DATABASE_URL="sqlite+aiosqlite:///x.db")
+        )
+    ok = Settings.from_env(env(QAUTH_REPLICATED="true", QAUTH_REDIS_URL="redis://r:6379/0"))
+    assert ok.replicated and ok.shutdown_delay == 5 and ok.shutdown_timeout == 25  # a pause for the balancer
+    quick = Settings.from_env(env(QAUTH_REPLICATED="true", QAUTH_REDIS_URL="redis://r:6379/0", QAUTH_SHUTDOWN_DELAY="0"))
+    assert quick.shutdown_delay == 0
+    single = Settings.from_env(env())  # one copy needs neither
+    assert not single.replicated and single.shutdown_delay is None
+    with pytest.raises(SettingsError, match="negative"):
+        Settings.from_env(env(QAUTH_SHUTDOWN_TIMEOUT="-1"))
+
+
+def local(tmp_path) -> Settings:  # type: ignore[no-untyped-def]
+    return Settings.from_env(
+        {
+            "QAUTH_SECRET_KEY": "k" * 40,
+            "QAUTH_DATABASE_URL": f"sqlite+aiosqlite:///{tmp_path}/s.db",
+            "QAUTH_COOKIE_SECURE": "false",
+            "QAUTH_BACKGROUND": "false",
+            "QAUTH_AUTO_MIGRATE": "true",
+            "QAUTH_UI": "false",
+        }
+    )
+
+
+async def test_ready_says_when_to_send_requests_and_health_stays_up_while_draining(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    app = create_app(local(tmp_path))
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c,
+    ):
+        ok = await c.get("/auth/ready")
+        assert ok.status_code == 200 and ok.json() == {"status": "ok"}
+        assert ok.headers["cache-control"] == "no-store"
+        app.state.draining = True
+        draining = await c.get("/auth/ready")
+        assert draining.status_code == 503 and draining.json() == {"status": "draining"}
+        assert (await c.get("/auth/health")).status_code == 200  # alive: let it finish what it holds
+
+
+async def test_copies_take_turns_at_each_job(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    app = create_app(local(tmp_path))
+    async with app.router.lifespan_context(app):
+        q, factory = app.state.qauth, app.state.session_factory
+        ran: list[str] = []
+
+        def copy(take_turns: bool) -> Workers:
+            w = Workers(q, factory, take_turns=take_turns)
+            for name in ("_outbox", "_sinks", "_app_events", "_domains", "_maintenance"):
+                async def job(name: str = name) -> None:
+                    ran.append(name)
+                setattr(w, name, job)
+            return w
+
+        a, b = copy(True), copy(True)
+        a.start(), b.start()
+        await asyncio.sleep(0.4)
+        await asyncio.gather(a.stop(), b.stop())
+        assert sorted(ran) == sorted(["_outbox", "_sinks", "_app_events", "_domains", "_maintenance"])  # once each, not twice
+
+        ran.clear()
+        c, d = copy(False), copy(False)  # one copy per instance: no claims, every job runs
+        c.start(), d.start()
+        await asyncio.sleep(0.4)
+        await asyncio.gather(c.stop(), d.stop())
+        assert len(ran) == 10
+
+
+async def test_a_stop_signal_drains_first_and_then_stops() -> None:
+    class Dummy:
+        class state:
+            draining = False
+
+    app = Dummy()
+    server = Server(uvicorn.Config(app, log_level="critical"), app, 1)  # type: ignore[arg-type]
+    server.handle_exit(15, None)
+    assert app.state.draining is True and server.should_exit is False  # told the balancer, still serving
+    await asyncio.sleep(1.2)
+    assert server.should_exit is True
+
+    now = Dummy()
+    now.state.draining = False
+    immediate = Server(uvicorn.Config(now, log_level="critical"), now, 0)  # type: ignore[arg-type]
+    immediate.handle_exit(15, None)
+    assert immediate.should_exit is True
+
+
+async def test_a_second_signal_while_draining_stops_at_once() -> None:
+    class Dummy:
+        class state:
+            draining = False
+
+    app = Dummy()
+    server = Server(uvicorn.Config(app, log_level="critical"), app, 30)  # type: ignore[arg-type]
+    server.handle_exit(15, None)
+    assert server.should_exit is False
+    server.handle_exit(2, None)
+    assert server.should_exit is True

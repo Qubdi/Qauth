@@ -36,10 +36,11 @@ services:
     image: qauth-server:load
     depends_on:
       db: {condition: service_healthy}
-    cpus: ${LOAD_APP_CPUS:-1}
+    cpus: ${LOAD_APP_CPUS:-1}              # per copy
     mem_limit: ${LOAD_APP_MEM:-1g}
     memswap_limit: ${LOAD_APP_MEM:-1g}   # no swap: a memory limit means what it says
-    ports: ["127.0.0.1:${LOAD_PORT:-18090}:8080"]
+    networks: { default: { aliases: [qauth] } }   # the name deploy/haproxy.cfg looks for
+    # no published port: every run goes through `lb`, scaled with --scale app=N (REPLICAS in run.sh)
     environment:
       QAUTH_DATABASE_URL: postgresql+asyncpg://qauth:${LOAD_DB_PASSWORD}@db:5432/qauth
       QAUTH_SECRET_KEY: ${LOAD_SECRET_KEY:?run this through run.sh}
@@ -50,6 +51,8 @@ services:
       QAUTH_REFRESH_IN_BODY: "true"
       QAUTH_LOG_LEVEL: warning
       QAUTH_REDIS_URL: ${LOAD_REDIS_URL:-}
+      QAUTH_REPLICATED: ${LOAD_REPLICATED:-false}   # several copies need Redis
+      QAUTH_TRUSTED_PROXIES: 172.16.0.0/12
       QAUTH_RATE_LIMIT_PER_MINUTE: "100000000"
       QAUTH_LOGIN_ATTEMPTS: "100000000"
       QAUTH_ACCOUNT_CEILING_MULTIPLIER: "1000"
@@ -61,13 +64,24 @@ services:
       timeout: 3s
       retries: 60
 
+  lb:
+    image: haproxy:3.2-alpine@sha256:7816a9801a6846b912bc37e48529808e2fa87c3c47992441940f68e393ebcfeb
+    depends_on: [app]
+    ports: ["127.0.0.1:${LOAD_PORT:-18090}:8080"]
+    volumes: ["../../deploy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8080"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
   k6:
     image: grafana/k6:latest@sha256:3d8e5c7f1d53ec59408c2ffbd9943602a0985ffcbd4a2430ec00f3ffca89796e
     profiles: [tools]
     working_dir: /load
     volumes: ["./:/load"]
     environment:
-      BASE_URL: http://app:8080
+      BASE_URL: http://lb:8080
       LOAD_PASSWORD: ${LOAD_PASSWORD:-}
       USERS: ${USERS:-500}
       THINK: ${THINK:-30}

@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: Apache-2.0
+# Several copies of one QAuth instance behind a load balancer, on one machine (docs/SCALING.md).
+#   cp .env.example .env     # fill in POSTGRES_PASSWORD, QAUTH_SECRET_KEY, QAUTH_SETUP_TOKEN
+#   docker compose -f deploy/docker-compose.replicas.yml up --build -d --scale qauth=3
+# The same copies share one database, one Redis and one QAUTH_SECRET_KEY. People reach the balancer
+# on port 8080 only; the copies are not published.
+name: qauth-replicas
+services:
+  db:
+    image: postgres:19@sha256:766ddae4967301b9802b341bb596905f11dd5c558149690a7a4d80c2f61bbcf9
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: qauth
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: qauth
+    # every copy keeps up to DB_POOL_SIZE + DB_MAX_OVERFLOW connections: copies x 15 must stay under this
+    command: [postgres, -c, max_connections=100]
+    volumes: [qauth-db:/var/lib/postgresql]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U qauth -d qauth"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:8@sha256:1f88291b4c57bdf249f02eb085a8669889b2d2954e91d4de5118a5da6b78dd53
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  # runs once, then exits: the tables are created or upgraded before any copy starts
+  migrate:
+    build: { context: .., dockerfile: server/Dockerfile }
+    image: qauth-server:local
+    command: ["qauth", "migrate"]
+    depends_on: { db: { condition: service_healthy } }
+    environment: &env
+      QAUTH_DATABASE_URL: postgresql+asyncpg://qauth:${POSTGRES_PASSWORD}@db:5432/qauth
+      QAUTH_SECRET_KEY: ${QAUTH_SECRET_KEY:?set QAUTH_SECRET_KEY in .env}
+      QAUTH_PUBLIC_URL: ${QAUTH_PUBLIC_URL:-http://localhost:8080}
+      QAUTH_SETUP_TOKEN: ${QAUTH_SETUP_TOKEN:-}
+      QAUTH_COOKIE_SECURE: ${QAUTH_COOKIE_SECURE:-false}  # true behind HTTPS
+      QAUTH_REDIS_URL: redis://redis:6379/0
+      QAUTH_REPLICATED: "true"
+      # the balancer's address range (Docker's networks), so the real client address is read from X-Forwarded-For
+      QAUTH_TRUSTED_PROXIES: ${QAUTH_TRUSTED_PROXIES:-172.16.0.0/12}
+      QAUTH_AUTO_MIGRATE: "false"
+    restart: "no"
+  qauth:
+    image: qauth-server:local
+    restart: unless-stopped
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    environment: *env
+    # a stopping copy answers /auth/ready with 503 for QAUTH_SHUTDOWN_DELAY seconds (5), then finishes its
+    # requests for up to QAUTH_SHUTDOWN_TIMEOUT seconds (25): give it longer than both before a kill
+    stop_grace_period: 40s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/auth/health', timeout=2).status == 200 else 1)"]
+      start_period: 20s
+      interval: 10s
+      timeout: 3s
+      retries: 3
+  lb:
+    image: haproxy:3.2-alpine@sha256:7816a9801a6846b912bc37e48529808e2fa87c3c47992441940f68e393ebcfeb
+    restart: unless-stopped
+    depends_on: [qauth]
+    ports: ["${HOST_BIND_ADDRESS:-127.0.0.1}:${HOST_PORT:-8080}:8080"]
+    volumes: ["./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"]
+volumes:
+  qauth-db:

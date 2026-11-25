@@ -36,6 +36,7 @@ Running it for real (HTTPS, proxy, backups, replicas): [docs/SERVER.md](docs/SER
 | [docs/ERRORS.md](docs/ERRORS.md) | Error codes, statuses and what to do |
 | [docs/UPGRADING.md](docs/UPGRADING.md) | Versioning and migration policy |
 | [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) | What it defends against, with the test for each control |
+| [docs/SCALING.md](docs/SCALING.md) | Run several copies behind a load balancer (Redis required), with examples |
 | [docs/RISK.md](docs/RISK.md) | Sign-ins from a new device or country: notice, or an emailed code |
 | [docs/PROVISIONING.md](docs/PROVISIONING.md) | Bulk invite from a CSV, and directory sync (SCIM) |
 | [docs/APPS.md](docs/APPS.md) | Per-app choices for two-step verification, single sign-on and email |

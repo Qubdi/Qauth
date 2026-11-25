@@ -5,6 +5,12 @@ All notable changes. The server (the `qauth-server` image) and the TypeScript cl
 
 ## [Unreleased]
 
+### Several copies of one instance (replication)
+- `QAUTH_REPLICATED=true` declares that the instance runs as several `qauth-server` copies against one Postgres, and makes Redis (`QAUTH_REDIS_URL`) and Postgres mandatory: the server refuses to start without them. The copies share their fast state through Redis and **take turns at the background jobs** (each tick of the email, log-delivery, app-event, domain-recheck and tidy-up jobs is claimed once, instead of every copy doing it). One copy still needs no Redis.
+- New `GET /auth/ready` for a load balancer: 503 while the copy is stopping or cannot reach Postgres (`/auth/health` stays the liveness check). On SIGTERM a copy answers 503 for `QAUTH_SHUTDOWN_DELAY` seconds (5 when replicated), then stops accepting and lets requests in flight finish for up to `QAUTH_SHUTDOWN_TIMEOUT` seconds (25); a second signal stops it at once.
+- `deploy/` has a Docker Compose example (three copies behind HAProxy, with a migration service) and Kubernetes manifests (migration Job, Deployment with probes, Service, PodDisruptionBudget, autoscaler). `docs/SCALING.md` explains what is shared and what each copy holds (with how stale each in-memory cache can be, pinned by a test), pool sizing, rolling upgrades and a rolling secret rotation, read replicas (not supported) and the real client address behind a proxy.
+- Checks: `scripts/replicas-live.sh` (a graceful stop of one copy loses no sign-in; killing another loses only the requests it held), `REPLICAS=2 scripts/e2e-ui.sh` (the browser suite against two copies, migrating at the same moment), and `REPLICAS=<n> scripts/load/run.sh` (throughput with n copies).
+
 ### Shipped as a product, not as a library
 - QAuth is released as the `qauth-server` Docker image and the TypeScript client. The Python package (`qubdi-auth`, import name `qauth`) is no longer published to PyPI and its Python API has no stability promise; the `lib-v*` release tag and the PyPI publish job are gone. The README now starts from the Docker quickstart and the two ways to connect an app (OpenID Connect, REST API). The old integration guide is now `docs/EMBEDDING.md` ("not a supported way"), `docs/UPGRADING.md` lists what is released, and `docs/DESIGN.md` and `docs/PLAN.md` carry the decision. The code, its tests and the image build are unchanged, so publishing the package later is a one-line release change.
 

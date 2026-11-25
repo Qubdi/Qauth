@@ -37,6 +37,9 @@ SERVER_ONLY = {
     "UI_NAME",
     "UI_THEME",
     "METRICS_TOKEN",
+    "REPLICATED",
+    "SHUTDOWN_DELAY",
+    "SHUTDOWN_TIMEOUT",
 }
 SKIP = {"clock"}
 LOG_LEVELS = {"critical", "error", "warning", "info", "debug"}
@@ -117,6 +120,13 @@ class Settings:
     ui_theme: str | None = None  # extra CSS (theme variables) served at /_ui/custom.css
     # a secret a scraper sends as a bearer token to read `/metrics`; unset: there is no such page
     metrics_token: str | None = None
+    # this instance runs as several copies against one database (docs/SCALING.md). It makes Redis
+    # mandatory (the copies share their fast state and take turns at background jobs through it)
+    replicated: bool = False
+    # on a stop signal the copy first answers /ready with 503 for this many seconds, so the load
+    # balancer stops sending it requests, and then stops accepting; unset: 5 when replicated, else 0
+    shutdown_delay: int | None = None
+    shutdown_timeout: int = 25  # seconds the requests in flight get to finish once it stops accepting
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -172,6 +182,9 @@ class Settings:
             ("prefix", str),
             ("ui_name", str),
             ("ui_theme", str),
+            ("replicated", bool),
+            ("shutdown_delay", int),
+            ("shutdown_timeout", int),
         ):
             raw = _read(env, attr.upper())
             if raw is not None:
@@ -187,4 +200,18 @@ class Settings:
                 raise SettingsError(f"QAUTH_{name.upper()}: must be at least 1")
         if int(extra.get("db_max_overflow", 0)) < 0:  # type: ignore[call-overload]
             raise SettingsError("QAUTH_DB_MAX_OVERFLOW: must not be negative")
+        for name in ("shutdown_delay", "shutdown_timeout"):
+            if name in extra and int(extra[name]) < 0:  # type: ignore[call-overload]
+                raise SettingsError(f"QAUTH_{name.upper()}: must not be negative")
+        if extra.get("replicated"):
+            if not config.redis_url:
+                raise SettingsError(
+                    "QAUTH_REPLICATED=true needs QAUTH_REDIS_URL: several copies share their fast "
+                    "state and take turns at background jobs through Redis (docs/SCALING.md)"
+                )
+            if not database_url.startswith("postgresql"):
+                raise SettingsError(
+                    "QAUTH_REPLICATED=true needs Postgres: copies cannot share a SQLite file"
+                )
+            extra.setdefault("shutdown_delay", 5)
         return cls(config=config, database_url=database_url, **extra)  # type: ignore[arg-type]

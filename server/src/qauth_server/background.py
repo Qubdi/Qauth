@@ -2,7 +2,9 @@
 """Background work inside the server process: send queued email, deliver audit events, and tidy up.
 
 Each job is safe to run on several replicas at once (the outbox claims rows with SKIP LOCKED, each
-sink has a locked cursor, and maintenance is idempotent), so scaling the server needs no extra setup.
+sink has a locked cursor, and maintenance is idempotent). On a replicated instance
+(`QAUTH_REPLICATED`) the copies also take turns: each job tick is claimed through the shared store
+(Redis), so one copy runs it and the others skip it, instead of every copy doing the same work.
 """
 
 from __future__ import annotations
@@ -24,11 +26,16 @@ DOMAINS_EVERY = 3600.0  # each verified domain is looked at again after `domain_
 
 
 async def _every(
-    name: str, seconds: float, job: Callable[[], Awaitable[None]], stop: asyncio.Event
+    name: str,
+    seconds: float,
+    job: Callable[[], Awaitable[None]],
+    stop: asyncio.Event,
+    turn: Callable[[], Awaitable[bool]] | None = None,
 ) -> None:
     while not stop.is_set():
         try:
-            await job()
+            if turn is None or await turn():
+                await job()
         except Exception:
             log.exception("background job %s failed", name)
         with contextlib.suppress(TimeoutError):
@@ -36,8 +43,11 @@ async def _every(
 
 
 class Workers:
-    def __init__(self, q: Qauth, factory: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(
+        self, q: Qauth, factory: async_sessionmaker[AsyncSession], *, take_turns: bool = False
+    ) -> None:
         self.q, self.factory = q, factory
+        self.take_turns = take_turns  # several copies: one runs each tick (see the module note)
         self._stop = asyncio.Event()
         self._tasks: list[asyncio.Task[None]] = []
 
@@ -64,6 +74,24 @@ class Workers:
             removed = await run_maintenance(self.q, session)
             log.info("maintenance: %s", removed)
 
+    def _turn(self, name: str, seconds: float) -> Callable[[], Awaitable[bool]] | None:
+        """True for the copy that gets to run this tick of a job. The claim lasts a little less than
+        the interval, so the next tick is free for whichever copy wakes first. Without Redis in
+        reach the claim falls back to Postgres, which every copy shares as well."""
+        if not self.take_turns:
+            return None
+        ttl = max(1, int(seconds * 0.8))
+
+        async def mine() -> bool:
+            async with self.factory() as session:
+                won = await self.q.stores.ephemeral.claim(
+                    session, f"job:{name}", ttl=ttl, now=self.q.clock()
+                )
+                await session.commit()
+                return won
+
+        return mine
+
     def start(self) -> None:
         for name, seconds, job in (
             ("outbox", OUTBOX_EVERY, self._outbox),
@@ -73,7 +101,9 @@ class Workers:
             ("maintenance", MAINTENANCE_EVERY, self._maintenance),
         ):
             self._tasks.append(
-                asyncio.create_task(_every(name, seconds, job, self._stop), name=name)
+                asyncio.create_task(
+                    _every(name, seconds, job, self._stop, self._turn(name, seconds)), name=name
+                )
             )
 
     async def stop(self) -> None:
