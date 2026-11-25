@@ -3,7 +3,7 @@
 # Run the suite against real Postgres 19 and Redis 8 containers. Usage: scripts/test-services.sh [pytest args]
 set -euo pipefail
 cd "$(dirname "$0")/.."
-docker build -q -f Dockerfile.dev -t qauth-dev . >/dev/null
+docker build -q -f scripts/Dockerfile.dev -t qauth-dev . >/dev/null
 docker network create qauth-net >/dev/null 2>&1 || true
 cleanup() { docker rm -f qauth-pg qauth-redis >/dev/null 2>&1 || true; docker network rm qauth-net >/dev/null 2>&1 || true; }
 trap cleanup EXIT
