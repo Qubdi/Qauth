@@ -224,6 +224,7 @@ class ReportService:
                     Invitation.revoked_at.is_(None),
                     Invitation.expires_at > now,
                     Invitation.uses < Invitation.max_uses,
+                    Invitation.project.is_(None),  # an app's invitations belong to its pool
                 )
             )
         ).scalar_one()
@@ -284,6 +285,8 @@ class ReportService:
         rows = (
             await session.execute(
                 select(RoleAssignment.role, func.count(func.distinct(RoleAssignment.user_id)))
+                .join(User, User.id == RoleAssignment.user_id)
+                .where(User.realm_id == INSTANCE_REALM_ID)
                 .group_by(RoleAssignment.role)
                 .order_by(RoleAssignment.role)
             )
@@ -329,6 +332,7 @@ class ReportService:
             await session.execute(
                 select(AuditLog.occurred_at, AuditLog.event, AuditLog.actor_id).where(
                     AuditLog.occurred_at >= since,
+                    AuditLog.target_type == "oidc_client",
                     AuditLog.target_id == client_id,
                     AuditLog.event.in_((Events.OIDC_TOKEN, Events.OIDC_FAILED)),
                 )
@@ -359,7 +363,11 @@ class ReportService:
         events = (
             await session.execute(
                 select(AuditLog.event, AuditLog.outcome, func.count())
-                .where(AuditLog.occurred_at >= since, AuditLog.target_id == client_id)
+                .where(
+                    AuditLog.occurred_at >= since,
+                    AuditLog.target_type == "oidc_client",
+                    AuditLog.target_id == client_id,
+                )
                 .group_by(AuditLog.event, AuditLog.outcome)
             )
         ).all()
