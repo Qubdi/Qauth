@@ -7,6 +7,7 @@ Existing providers belong to QAuth's own pool. A group or an app can now connect
 and a person who signs in through it is looked up (or invited) in that pool only.
 """
 
+# SPDX-License-Identifier: Apache-2.0
 import sqlalchemy as sa
 from alembic import op
 

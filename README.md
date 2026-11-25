@@ -98,3 +98,11 @@ The host needs only Docker.
 scripts/test.sh              # lint and tests on SQLite
 scripts/test-services.sh     # the same on Postgres 19 and Redis 8
 ```
+
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) to run the tests and propose a change, [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and [docs/GOVERNANCE.md](docs/GOVERNANCE.md) (who decides, and use of the name). To report a vulnerability, follow [SECURITY.md](SECURITY.md); do not open a public issue.
+
+## Licence
+
+Apache 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).

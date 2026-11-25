@@ -5,7 +5,7 @@ description = "qauth as a ready-to-run service: the identity API, a web UI, and 
 requires-python = ">=3.12"
 license = { text = "Apache-2.0" }
 dependencies = [
-    "qubdi-qauth[fastapi,postgres,redis]>=0.1.0",
+    "qubdi-auth[fastapi,postgres,redis]>=0.1.0",
     "uvicorn>=0.30",
     "segno>=1.6",
 ]

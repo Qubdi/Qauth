@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Optional Redis stores (`pip install "qubdi-qauth[redis]"`), used on top of Postgres.
+"""Optional Redis stores (`pip install "qubdi-auth[redis]"`), used on top of Postgres.
 
 Redis only holds short-lived state under the `qauth:` prefix; nothing lives only in Redis. The
 rules are the same pure functions the Postgres stores use, applied under WATCH/MULTI so concurrent
