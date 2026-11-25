@@ -15,7 +15,7 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -327,3 +327,28 @@ class FallbackEphemeralStore:
                 self._breaker.trip("claim", exc)
         # Redis said yes, or was down: Postgres has the last word (and keeps the mark)
         return await self._fallback.claim(session, key, ttl=ttl, now=now)
+
+
+class RedisBus:
+    """Pub/sub on one channel. Publishing uses the shared client (with its short timeouts); a
+    subscriber opens a connection of its own with no read timeout, because waiting is its job."""
+
+    def __init__(self, client: Redis, url: str, prefix: str = "qauth:", timeout: float = 2.0) -> None:
+        self._client, self._url, self._timeout = client, url, timeout
+        self._channel = prefix + "invalidate"
+
+    async def publish(self, message: str) -> None:
+        await self._client.publish(self._channel, message)
+
+    async def subscribe(self) -> AsyncIterator[str]:
+        sub = Redis.from_url(self._url, socket_connect_timeout=self._timeout, health_check_interval=30)
+        pubsub = sub.pubsub()
+        try:
+            await pubsub.subscribe(self._channel)
+            async for item in pubsub.listen():
+                if item.get("type") == "message":
+                    data = item["data"]
+                    yield data.decode() if isinstance(data, bytes) else str(data)
+        finally:
+            await pubsub.aclose()
+            await sub.aclose()

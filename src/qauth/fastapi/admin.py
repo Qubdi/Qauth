@@ -74,6 +74,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     """Returns the `/admin` router and the `/me` router."""
     q = kit.q
     SessionDep, CtxDep, UserSession = kit.SessionDep, kit.CtxDep, kit.UserSession
+    ReadSessionDep = kit.ReadSessionDep  # a read replica, when there is one: only for routes that just read
 
     # signed in is the floor for every admin route, so a route added without its own permission
     # guard is still closed to strangers (each route adds the permission it needs)
@@ -471,7 +472,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.get("/reports")
     async def reports(
-        _: AuditReaderPlain, session: SessionDep, days: Annotated[int, Query()] = 30
+        _: AuditReaderPlain, session: ReadSessionDep, days: Annotated[int, Query()] = 30
     ) -> dict[str, Any]:
         return await q.reports.overview(session, days)
 
@@ -959,7 +960,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     async def project_reports(
         client_id: str,
         _: ProjectAuditor,
-        session: SessionDep,
+        session: ReadSessionDep,
         days: Annotated[int, Query()] = 30,
     ) -> dict[str, Any]:
         return await q.reports.project(session, client_id, days)
@@ -991,7 +992,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     async def project_audit(
         client_id: str,
         _: ProjectAuditor,
-        session: SessionDep,
+        session: ReadSessionDep,
         event: Annotated[Text | None, Query(max_length=64)] = None,
         outcome: Annotated[str | None, Query(pattern="^(success|failure)$")] = None,
         category: Annotated[str | None, Query(pattern=_CATEGORY)] = None,
@@ -1758,7 +1759,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     @router.get("/audit")
     async def read_audit(
         principal: AuditReader,
-        session: SessionDep,
+        session: ReadSessionDep,
         event: Annotated[Text | None, Query(max_length=64)] = None,
         outcome: Annotated[str | None, Query(pattern="^(success|failure)$")] = None,
         actor_id: Annotated[Text | None, Query(max_length=64)] = None,

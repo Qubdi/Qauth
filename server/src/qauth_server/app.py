@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import logging
 from collections.abc import AsyncIterator
@@ -21,20 +22,25 @@ from qauth.migrations import migrate
 
 from .background import Workers
 from .headers import SecurityHeadersMiddleware
+from .replica import ReplicaMonitor
 from .settings import Settings
 
 
-def engine_options(settings: Settings) -> dict[str, Any]:
+def engine_options(settings: Settings, *, read_only: bool = False) -> dict[str, Any]:
     """Pool and timeout settings. They only apply to Postgres: SQLite (tests, tiny setups) has
-    its own pool rules and no network to wait on."""
+    its own pool rules and no network to wait on. `read_only` (the replica's engine) makes every
+    transaction read-only, so a write sent there by mistake fails instead of changing anything."""
     options: dict[str, Any] = {"pool_pre_ping": True}
     if settings.database_url.startswith("postgresql"):
+        connect_args: dict[str, Any] = {"timeout": settings.db_connect_timeout}  # asyncpg, seconds
+        if read_only:
+            connect_args["server_settings"] = {"default_transaction_read_only": "on"}
         options.update(
             pool_size=settings.db_pool_size,
             max_overflow=settings.db_max_overflow,
             pool_recycle=settings.db_pool_recycle,
             pool_timeout=settings.db_pool_timeout,
-            connect_args={"timeout": settings.db_connect_timeout},  # asyncpg, seconds
+            connect_args=connect_args,
         )
     return options
 
@@ -76,24 +82,56 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         async with factory() as session:
             yield session
 
+    # an optional read replica for the heavy read-only admin queries (docs/SCALING.md): used only while its
+    # heartbeat is fresh, else the primary answers
+    monitor: ReplicaMonitor | None = None
+    replica_engine = None
+    if settings.replica_database_url:
+        replica_engine = create_async_engine(settings.replica_database_url, **engine_options(settings, read_only=True))
+        monitor = ReplicaMonitor(
+            q,
+            factory,
+            async_sessionmaker(replica_engine, expire_on_commit=False),
+            max_lag=settings.replica_max_lag,
+            take_turns=settings.replicated,
+        )
+        q.replica_status = monitor.status
+
+    async def get_read_session() -> AsyncIterator[object]:
+        async with (monitor.factory() if monitor is not None else factory)() as session:
+            yield session
+
     kit = AuthKit(
         q,
         get_session,
         prefix=settings.prefix,
         cookie_secure=settings.cookie_secure,
         refresh_in_body=settings.refresh_in_body,
+        get_read_session=get_read_session if monitor is not None else None,
     )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if settings.auto_migrate:
             await migrate(engine)
+        # every copy listens for changes the others announce (allowed websites, roles, signing keys), whatever
+        # QAUTH_BACKGROUND says: it is about the requests this copy serves, not about jobs
+        listener = asyncio.create_task(q.invalidation.listen(), name="invalidation") if q.stores.bus else None
         workers = Workers(q, factory, take_turns=settings.replicated)
         if settings.background:
             workers.start()
+        if monitor is not None:
+            monitor.start()
         yield
+        if monitor is not None:
+            await monitor.stop()
         await workers.stop()
+        if listener is not None:
+            listener.cancel()
+            await asyncio.gather(listener, return_exceptions=True)
         await engine.dispose()
+        if replica_engine is not None:
+            await replica_engine.dispose()
         if maintenance_engine is not None:
             await maintenance_engine.dispose()
 
@@ -126,11 +164,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     if settings.metrics_token:
-        _install_metrics(app, q, factory, settings.metrics_token)
+        _install_metrics(app, q, (lambda: monitor.factory()()) if monitor is not None else factory, settings.metrics_token)
     if settings.ui:
         from .ui import install_ui
 
         install_ui(app, kit, settings)
     app.state.qauth, app.state.kit, app.state.settings = q, kit, settings
+    app.state.monitor = monitor
     app.state.session_factory = factory
     return app

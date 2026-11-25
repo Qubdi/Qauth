@@ -26,6 +26,7 @@ from . import events
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError, Conflict, Forbidden, NotFound
+from .invalidation import ROLES
 from .models import CustomRole, ProjectMember, RoleAssignment, User
 from .principal import Principal
 from .rbac import RegistryError, matches
@@ -69,6 +70,10 @@ class Rbac:
         rows = (await session.execute(select(CustomRole))).scalars().all()
         self.q.registry.replace_custom({r.name: r.permissions for r in rows})
         self._custom_loaded = time.monotonic()
+
+    def forget_roles(self) -> None:
+        """Read the roles administrators defined again on the next use (another copy changed one)."""
+        self._custom_loaded = float("-inf")
 
     async def sync_roles(self, session: AsyncSession) -> None:
         """Pick up roles created or changed by another process (at most every 10 s); changes made
@@ -144,6 +149,7 @@ class Rbac:
         )
         await session.commit()
         await self.load_custom_roles(session)
+        await q.invalidation.announce(ROLES)
 
     async def update_role(
         self,
@@ -183,6 +189,7 @@ class Rbac:
         )
         await session.commit()
         await self.load_custom_roles(session)  # holders are affected on their next request
+        await q.invalidation.announce(ROLES)
 
     async def delete_role(
         self,
@@ -234,6 +241,7 @@ class Rbac:
         )
         await session.commit()
         await self.load_custom_roles(session)
+        await q.invalidation.announce(ROLES)
         for user_id, scope_type, scope_id in affected:
             await q.events.emit(
                 events.ROLE_CHANGED,

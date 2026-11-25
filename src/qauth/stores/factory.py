@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from .base import EphemeralStore, RevocationCache, ThrottleStore
+from .base import Bus, EphemeralStore, RevocationCache, ThrottleStore
 from .db import DbEphemeralStore, DbThrottleStore, NullRevocationCache
 
 
@@ -15,6 +15,7 @@ class Stores:
     revocation: RevocationCache
     backend: str  # "postgres" | "redis"
     ping: Callable[[], Awaitable[bool]] | None = None  # Redis reachability (None without Redis)
+    bus: Bus | None = None  # a channel between copies (Redis pub/sub); None: one copy only
 
 
 def build_stores(
@@ -36,6 +37,7 @@ def build_stores(
         from .redis_store import (
             FallbackEphemeralStore,
             FallbackThrottleStore,
+            RedisBus,
             RedisEphemeralStore,
             RedisRevocationCache,
             RedisThrottleStore,
@@ -61,4 +63,5 @@ def build_stores(
         RedisRevocationCache(client, prefix, revocation_ttl),
         "redis",
         ping,
+        RedisBus(client, redis_url, prefix, timeout),
     )

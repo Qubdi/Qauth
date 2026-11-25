@@ -286,7 +286,9 @@ async function health(c, out) {
       row("Failed sign-ins, last hour", d.failed_sign_ins_last_hour), row("Lockouts, last hour", d.lockouts_last_hour),
       row("Signing key age", d.signing_key_age_days === null ? "none yet" : `${d.signing_key_age_days} days`),
       row("Log delivery behind", Object.keys(d.audit_sink_lag).length ? JSON.stringify(d.audit_sink_lag) : "no sinks"),
-      row("Security log rows", d.audit_rows), row("Storage", `${d.backend}, Redis ${d.redis}`)))),
+      row("Security log rows", d.audit_rows), row("Storage", `${d.backend}, Redis ${d.redis}`),
+      row("Changes from other copies", d.changes === "local" ? "this copy only (no Redis)" : d.changes),
+      row("Read replica", !d.replica || d.replica.state === "disabled" ? "none" : d.replica.lag_seconds === null ? d.replica.state : `${d.replica.state}, ${d.replica.lag_seconds} s behind (limit ${d.replica.max_lag_seconds} s)`)))),
     h("p", { class: "row" }, h("button", { type: "button", onclick: () => health(c, out) }, "Refresh"),
       h("button", { type: "button", onclick: action(out, async () => { const r = await api("/admin/metrics", { raw: true }); text.textContent = await r.text(); }) }, "Show metrics")),
     text));
