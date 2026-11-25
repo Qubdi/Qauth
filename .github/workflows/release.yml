@@ -39,7 +39,8 @@ jobs:
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
       - id: meta
         run: |
-          version="${GITHUB_REF_NAME#server-v}"
+          # a branch name (feat/x) is not a valid image tag: only a tag ref gives a version
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#server-v}"; else version=""; fi
           image="ghcr.io/${{ github.repository_owner }}/qauth-server"
           tags="${image}:${version:-dry-run}"
           # "latest" only for a stable version (no pre-release suffix such as -rc.1)

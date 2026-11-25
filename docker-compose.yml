@@ -8,6 +8,8 @@ services:
       dockerfile: server/Dockerfile
     image: ${QAUTH_IMAGE:-qubdi/qauth-server}:${QAUTH_VERSION:-local}  # run.sh builds, runs and pushes this name
     restart: unless-stopped
+    mem_limit: ${QAUTH_MEM_LIMIT:-512m}
+    cpus: ${QAUTH_CPUS:-2}
     stop_grace_period: 40s  # the server drains for up to QAUTH_SHUTDOWN_TIMEOUT (25 s) plus its delay; Docker kills at 10 s by default
     # Any other QAUTH_* setting the UI or docs mention (SMTP, SSO, limits...) can go in .env; the values below win.
     env_file:
@@ -33,6 +35,8 @@ services:
   db:
     image: postgres:19@sha256:766ddae4967301b9802b341bb596905f11dd5c558149690a7a4d80c2f61bbcf9
     restart: unless-stopped
+    mem_limit: ${DB_MEM_LIMIT:-1g}
+    cpus: ${DB_CPUS:-2}
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]  # what the image entrypoint needs to prepare its data directory and drop to postgres
     security_opt: ["no-new-privileges:true"]
@@ -51,6 +55,8 @@ services:
     image: redis:8@sha256:1f88291b4c57bdf249f02eb085a8669889b2d2954e91d4de5118a5da6b78dd53
     profiles: [redis]
     restart: unless-stopped
+    mem_limit: ${REDIS_MEM_LIMIT:-256m}
+    cpus: ${REDIS_CPUS:-1}
     cap_drop: [ALL]
     cap_add: [SETGID, SETUID, SETPCAP]  # the image entrypoint drops to the redis user
     security_opt: ["no-new-privileges:true"]

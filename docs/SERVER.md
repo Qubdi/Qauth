@@ -51,6 +51,7 @@ Server-only settings:
 | `QAUTH_METRICS_TOKEN` | none | At least 32 characters. When set, `GET /metrics` answers (Prometheus text) to this bearer token only; unset, there is no such page. Also accepts `QAUTH_METRICS_TOKEN_FILE` |
 | `QAUTH_PREFIX` | `/auth` | Where the API is mounted |
 | `QAUTH_LOG_LEVEL` | `info` | |
+| `QAUTH_LOG_FORMAT` | `text` | `json` writes one JSON object per line (time, level, logger, message, exception) |
 
 ## The container
 
