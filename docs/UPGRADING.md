@@ -5,7 +5,7 @@ Every product that embeds qauth runs qauth's schema in its own database, so a br
 
 ## Pre-release warning
 
-qauth `0.1.0` is **not published yet** (it is listed as unreleased in the release notes). Until the first release tag, the migrations (`0001_initial_schema`, `0002_integrity_and_indexes`) may still be edited as the design settles. **Do not run a pre-release build against data you keep.** From the first tag on, a released migration is never edited.
+qauth `0.1.0` is **not published yet** (it is unreleased). Until the first release tag, the migrations may still be edited as the design settles (see `src/qauth/migrations/versions/` for the current set). **Do not run a pre-release build against data you keep.** From the first tag on, a released migration is never edited.
 
 ## Semantic versioning
 
@@ -15,7 +15,7 @@ qauth `0.1.0` is **not published yet** (it is listed as unreleased in the releas
 | New feature, new optional setting, additive migration (new table or nullable column) | minor |
 | Removing or renaming a table, column, endpoint, error code, setting or public Python name; a behavior change that needs product code to change | major |
 
-Before 1.0, minor releases may include breaking changes, and the release notes say so first.
+Before 1.0, minor releases may include breaking changes, and [CHANGELOG.md](../CHANGELOG.md) says so first.
 
 ## How the schema is upgraded
 
@@ -45,7 +45,7 @@ This lets a product roll back one version without a database restore, and lets s
 
 ## What a product should do on upgrade
 
-1. Read the release notes of every version between the old and the new.
+1. Read the changelog entries ([CHANGELOG.md](../CHANGELOG.md)) of every version between the old and the new.
 2. Run `qauth migrate` against a copy of production data first.
 3. Run the product's own tests, in particular any that use `kit.require(...)` and `kit.Principal`.
 4. Deploy: migrate, then roll out the application.

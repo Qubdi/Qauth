@@ -6,8 +6,8 @@
 Shared Python identity module for **Qbase**, **QDoc** and **QPlan** (Apache 2.0).
 Working name: `qauth`.
 
-**Status:** draft v1. Merges the QBase and QPlan auth flows from `auth-comparison-qbase-vs-qplan.md`.
-**Caveat:** QBase specifics (thresholds, rule IDs, event names, TOTP parameters) are placeholders until checked against `QBase/server/src/auth/*`.
+**Status:** draft v1. Merges the QBase and QPlan auth flows.
+**Caveat:** QBase specifics (thresholds, rule IDs, event names, TOTP parameters) were drafted from memory of that code and are superseded by the implementation and the other docs.
 
 **Review score: 74/100.** Strong on security design and flow coverage. Weak on specificity (endpoints, full schema, error catalog), RBAC detail, and verification against the QBase source. See section 21.
 

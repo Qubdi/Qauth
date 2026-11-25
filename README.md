@@ -47,6 +47,8 @@ send people to it, or call its API from their own sign-in screens.
 
 ## Quick start
 
+Release images are published to `ghcr.io/<owner>/qauth-server` (the owner is this repository's); the tag of a release is its version, and `latest` is the newest stable one. To pull one instead of building: `docker pull ghcr.io/<owner>/qauth-server:<version>`.
+
 You only need [Docker](https://docs.docker.com/get-docker/) with Compose v2 and `git`. There is nothing to install besides that; QAuth is built from the clone, and Compose starts a PostgreSQL for it.
 
 1. **Get the code.**
