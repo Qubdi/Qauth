@@ -1,0 +1,44 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# QAuth documentation
+
+Start with the [project README](../README.md) for the Docker quickstart. Then pick a guide by what you are doing.
+
+## Run it
+
+| Guide | What it covers |
+|---|---|
+| [SERVER.md](SERVER.md) | The `qauth-server` image: run it, first administrator, health and readiness |
+| [CONFIGURATION.md](CONFIGURATION.md) | Every setting and environment variable |
+| [SCALING.md](SCALING.md) | Several copies behind a load balancer (Redis required), read replica |
+| [PERFORMANCE.md](PERFORMANCE.md) | Requests per second by kind, and how to measure it |
+| [UPGRADING.md](UPGRADING.md) | Moving between versions |
+
+## Connect an app
+
+| Guide | What it covers |
+|---|---|
+| [FEDERATION.md](FEDERATION.md) | OpenID Connect: one login for several apps |
+| [OWN-SCREENS.md](OWN-SCREENS.md) | The REST API, for apps that show their own sign-in screens |
+| [TOKEN-CONTRACT.md](TOKEN-CONTRACT.md) | How apps in any language verify tokens |
+| [ERRORS.md](ERRORS.md) | Error codes and what they mean |
+| [APPS.md](APPS.md) | Per-app choices for two-step verification, single sign-on and email |
+| [REGISTRATION.md](REGISTRATION.md) | Who may create an account, and how |
+| [PROVISIONING.md](PROVISIONING.md) | Bulk invite from a CSV, and directory sync (SCIM) |
+
+## Security and governance
+
+| Guide | What it covers |
+|---|---|
+| [THREAT-MODEL.md](THREAT-MODEL.md) | What QAuth defends against, and what it does not |
+| [ASSURANCE.md](ASSURANCE.md) | Sign-in strength and step-up |
+| [RISK.md](RISK.md) | Sign-ins from a new device or country |
+| [GOVERNANCE.md](GOVERNANCE.md) | Roles, access and audit |
+
+## Design and history
+
+| Document | What it covers |
+|---|---|
+| [DESIGN.md](DESIGN.md) | The full design |
+| [PLAN.md](PLAN.md) | Build plan and progress (history) |
+| [EMBEDDING.md](EMBEDDING.md) | Using the Python code in-process (not published, not a supported way) |
+| [QPLAN-INTEGRATION.md](QPLAN-INTEGRATION.md) | How QPlan could adopt it (deferred) |
