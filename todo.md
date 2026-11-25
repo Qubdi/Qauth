@@ -46,8 +46,8 @@ Bulk invite from a pasted list or a CSV (QAuth, each app and group) and SCIM 2.0
 ### 18. Create accounts on first SSO sign-in - done
 A provider can create the account at first sign-in for its allowed domains (proved ones for an app or group), when the provider vouches for the address. Never for administrators, no role. See `docs/PROVISIONING.md`. Open: Microsoft Entra ID does not send `email_verified` by default, so real-provider trials (item 16) should check what each provider sends and whether a per-provider "trust the address" option is needed.
 
-### 19. Passkey autofill (small)
-Offer passkeys in the browser's autofill on the email field (conditional UI), so they are found without a button.
+### 19. Passkey autofill - done
+The sign-in page's email field offers passkeys through the browser's autofill (conditional UI) next to the existing button; no server change. The browser's autofill list cannot be driven in the Playwright test, so the test checks that the field is marked and the quiet request is open, not a full sign-in by autofill: try it by hand in Chrome, Safari and Firefox with a real passkey. Apps with their own screens can do the same with the two existing passkey endpoints, only on QAuth's own address (see `docs/OWN-SCREENS.md`).
 
 ### 20. Risk-based sign-in (medium)
 Ask for a second step on a new device or country, and notify people about suspicious sign-ins. Known addresses and alerts already exist.

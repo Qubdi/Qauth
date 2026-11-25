@@ -5,6 +5,9 @@ All notable changes. The library (`qubdi-auth`), the server (`qauth-server`) and
 
 ## [Unreleased]
 
+### Passkeys in the browser's autofill
+- On QAuth's sign-in page the email field now offers the passkeys the browser holds for this site (conditional UI, `autocomplete="username webauthn"`), so a person finds one without pressing a button. A quiet request waits for a pick and is renewed before its 5-minute challenge runs out; typing a password sign-in or pressing "Sign in with a passkey" takes over. Browsers without conditional mediation see the page as before. No server change: the existing `POST /auth/passkey/options` and `/auth/passkey/login` serve it.
+
 ### Create accounts on first single sign-on
 - A provider can be set to create the account the first time someone from its allowed domains signs in (`auto_create` on `POST|PATCH .../sso-providers`; a checkbox when adding a provider and a button on its card). It needs a restricted list of domains (proved ones for an app or group), an address the provider vouches for, and never creates or links administrators; new people have no role and join the pool's apps. New migration `0016_sso_auto_create`, error `auto_create_needs_domains`. See `docs/PROVISIONING.md`.
 

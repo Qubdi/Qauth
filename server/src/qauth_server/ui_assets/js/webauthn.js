@@ -27,8 +27,13 @@ export async function create(options) {
     response: { clientDataJSON: toB64(cred.response.clientDataJSON), attestationObject: toB64(cred.response.attestationObject), transports: cred.response.getTransports?.() || [] },
   };
 }
-export async function get(options) {
-  const cred = await ask(() => navigator.credentials.get({ publicKey: prepare(options) }));
+/** Can the browser offer passkeys in the autofill list of a text field (conditional mediation)? */
+export async function conditionalAvailable() {
+  try { return supported() && !!PublicKeyCredential.isConditionalMediationAvailable && (await PublicKeyCredential.isConditionalMediationAvailable()); } catch { return false; }
+}
+/** `conditional`: wait quietly until the person picks a passkey from the autofill list; `signal` ends the wait. */
+export async function get(options, { conditional = false, signal } = {}) {
+  const cred = await ask(() => navigator.credentials.get({ publicKey: prepare(options), ...(conditional ? { mediation: "conditional" } : {}), ...(signal ? { signal } : {}) }));
   const r = cred.response;
   return {
     id: cred.id, rawId: toB64(cred.rawId), type: cred.type,
