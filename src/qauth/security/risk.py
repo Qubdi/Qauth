@@ -159,6 +159,8 @@ class RiskService:
     async def remember(self, session: AsyncSession, user: User, ctx: RequestContext) -> str:
         """Once a sign-in is complete: note its device and country. Returns the device id to hand
         back to the browser (the one it sent, or a new one)."""
+        if (await self.policy(session, user.realm_id))["mode"] == "off":
+            return ctx.device or ""  # nobody judges devices or countries here, so none is recorded
         device = ctx.device or secrets.token_urlsafe(32)
         now = self.q.clock()
         wanted = [("device", device)] + ([("country", ctx.country)] if ctx.country else [])
