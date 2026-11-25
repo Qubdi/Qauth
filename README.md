@@ -55,7 +55,7 @@ The host needs only Docker.
 ```bash
 scripts/test.sh              # lint and tests on SQLite
 scripts/test-services.sh     # the same on Postgres 19 and Redis 8
-scripts/load.sh              # load test with 1, 2 and 4 copies; writes an HTML report (scripts/load.sh quick for a short one)
+bash load.sh                 # load test (a menu): 1, 2 and 4 copies, with an HTML report; `bash load.sh quick` is a short one
 ```
 
 ## Contributing and security

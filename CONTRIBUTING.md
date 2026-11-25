@@ -17,7 +17,7 @@ scripts/test.sh tests/test_x.py # pass pytest arguments through
 COVERAGE=1 scripts/test.sh      # with coverage (CI requires 90%)
 scripts/test-services.sh        # the same against Postgres and Redis
 scripts/e2e-ui.sh               # browser tests (Playwright); REPLICAS=2 runs them against two copies
-scripts/load.sh                 # load test with an HTML report (scripts/load.sh quick for a short one)
+bash load.sh                    # load test with an HTML report (a menu; bash load.sh quick for a short one)
 ```
 
 The TypeScript client is in `clients/typescript` (`npm ci && npm test`).
