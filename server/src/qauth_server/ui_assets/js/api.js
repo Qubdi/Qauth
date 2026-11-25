@@ -8,10 +8,9 @@ export class ApiError extends Error {
   constructor(status, body) {
     const code = body?.error?.code || "error";
     super(code);
-    this.status = status; this.code = code; this.extra = body?.error || {}; this.retryAfter = body?.retryAfter;
+    this.status = status; this.code = code; this.extra = body?.error || {};
   }
 }
-export const token = () => access;
 // The shell registers what to do when a session cannot be renewed (clear state, go to sign-in).
 let onSessionLost = () => {};
 export const setSessionLostHandler = (fn) => { onSessionLost = fn; };

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Runtime dependencies of the server image: the qauth package (with the server extras) and the server's own.
-# Keep in step with pyproject.toml and server/pyproject.toml; regenerate server/requirements.txt (see docs/DEPLOYMENT.md or the Dockerfile).
+# Keep in step with pyproject.toml and server/pyproject.toml; regenerate server/requirements.txt (see server/Dockerfile).
 sqlalchemy[asyncio]>=2.1
 argon2-cffi>=25.1
 pyjwt[crypto]>=2.12

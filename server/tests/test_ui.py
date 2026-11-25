@@ -206,7 +206,7 @@ async def test_the_ui_can_be_switched_off(tmp_path) -> None:  # type: ignore[no-
 def test_the_scripts_never_write_markup() -> None:
     """The UI builds DOM with textContent only, so nothing from the server can become HTML."""
     forbidden = re.compile(
-        r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|setAttribute\(\s*['\"]on"
+        r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|setAttribute\(\s*['\"](?:on|srcdoc)|createContextualFragment|DOMParser|\.srcdoc\b"
     )
     for path in ASSETS.rglob("*.js"):
         assert not forbidden.search(path.read_text()), path.name

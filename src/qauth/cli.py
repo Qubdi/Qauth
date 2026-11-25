@@ -44,8 +44,20 @@ def _operator() -> str:
 CLI_ACTOR = Actor("system", "cli", _operator())
 
 
+def _opt(name: str) -> str | None:
+    """The variable, or the contents of the file named by `<name>_FILE` (Docker secrets)."""
+    path = os.environ.get(f"{name}_FILE")
+    if path:
+        try:
+            with open(path, encoding="utf-8") as handle:
+                return handle.read().strip() or None
+        except OSError as exc:
+            raise SystemExit(f"error: {name}_FILE: cannot read {path}: {exc.strerror}") from exc
+    return os.environ.get(name) or None
+
+
 def _env(name: str, default: str | None = None) -> str:
-    value = os.environ.get(name, default)
+    value = _opt(name) or default
     if not value:
         raise SystemExit(f"error: set {name}")
     return value
@@ -71,9 +83,9 @@ async def _run(args: argparse.Namespace) -> int:
         q = Qauth(
             QauthConfig(
                 secret_key=_env("QAUTH_SECRET_KEY"),
-                secret_key_previous=os.environ.get("QAUTH_SECRET_KEY_PREVIOUS") or None,
+                secret_key_previous=_opt("QAUTH_SECRET_KEY_PREVIOUS"),
                 product=os.environ.get("QAUTH_PRODUCT", "cli"),
-                redis_url=os.environ.get("QAUTH_REDIS_URL") or None,
+                redis_url=_opt("QAUTH_REDIS_URL"),
             )
         )
         factory = async_sessionmaker(engine, expire_on_commit=False)

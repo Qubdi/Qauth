@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { TokenError, bearerToken, expressMiddleware, fastifyPreHandler } from "../src/index.js";
+import { KeySetError, TokenError, bearerToken, expressMiddleware, fastifyPreHandler } from "../src/index.js";
 import type { AccessClaims, Verifier } from "../src/index.js";
 
 const claims: AccessClaims = { sub: "u", sid: "s", sv: 1, iss: "qauth", typ: "access", iat: 1, exp: 2, jti: "j" };
@@ -98,5 +98,13 @@ describe("fastifyPreHandler", () => {
     assert.equal(reply.statusCode, 401);
     assert.equal(reply.headers["WWW-Authenticate"], "Bearer");
     assert.deepEqual(reply.payload, { error: { code: "token_expired" } });
+  });
+
+  it("rethrows a key set outage instead of answering 401", async () => {
+    const outage = { verify: async () => { throw new KeySetError(); } } as unknown as Verifier;
+    await assert.rejects(
+      fastifyPreHandler(outage)({ headers: { authorization: "Bearer tok" } }, fakeReply()),
+      (e: unknown) => e instanceof KeySetError,
+    );
   });
 });

@@ -158,7 +158,10 @@ async def test_a_copy_that_lost_its_connection_forgets_everything_when_it_return
     forgot = []
     q.invalidation.on("origins", lambda: forgot.append("origins"))
     task = asyncio.create_task(q.invalidation.listen())
-    await asyncio.sleep(1.4)  # the first connection fails; it tries again after a second
+    for _ in range(100):  # the first connection fails; it tries again after a second
+        if bus.tries >= 2 and forgot:
+            break
+        await asyncio.sleep(0.1)
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
     assert bus.tries == 2 and forgot == ["origins"]  # forgot once, in case something was missed meanwhile

@@ -107,8 +107,8 @@ Providers are added by an admin (`/auth/admin/sso-providers`), not in configurat
 |---|---|---|
 | `sso_link_by_email` | `True` | An identity provider login links to an existing account when the provider vouches for the email. Never for an administrator, and never for an account that signed itself up and has not verified its email (those fail with `admin_needs_linked_identity` or `account_email_unverified` in the audit log) |
 | `dns_servers` | `()` | DNS resolvers (IP addresses) used to check email domain ownership; empty uses the system's |
-| `domain_recheck_hours` | `24` | How often a verified email domain is checked again (the job runs with the housekeeping job) |
-| `allow_private_idp` | `False` | Allow an identity provider (or audit webhook) on a private address |
+| `domain_recheck_hours` | `24` | How often a verified email domain is checked again (its own hourly background job, or run `qauth recheck-domains`) |
+| `allow_private_idp` | `False` | Allow an identity provider on a private address |
 | `sso_clock_leeway` | `60` s | Clock difference tolerated on identity tokens |
 
 ## Security keys (WebAuthn)
@@ -128,7 +128,8 @@ See [FEDERATION.md](FEDERATION.md). Off by default.
 | `oidc_provider_enabled` | `False` | Make this instance an OpenID Connect provider that apps sign in against |
 | `oidc_code_ttl` | `60` s | Life of an authorization code |
 | `oidc_id_token_ttl` | `300` s | Life of an ID token |
-| `introspection_secret` | `None` | Shared secret (at least 32 characters) for `POST /auth/introspect`; unset means the endpoint does not exist ([TOKEN-CONTRACT.md](TOKEN-CONTRACT.md)). An app can instead use its own client id and secret (Basic auth) and then sees only its own members and roles |
+| `oidc_refresh_ttl` | `30` days | How long an app's refresh token lives after its last use |
+| `introspection_secret` | `None` | Shared secret (at least 32 characters) for `POST /auth/introspect`; unset means the instance secret is off and the endpoint answers 404 unless an app sends its own client credentials ([TOKEN-CONTRACT.md](TOKEN-CONTRACT.md)). An app can instead use its own client id and secret (Basic auth) and then sees only its own members and roles |
 | `allow_private_smtp` | `False` | Let an app's own SMTP server be on a private address (the instance SMTP settings are not restricted). App servers must use port 25, 465, 587 or 2525 either way |
 
 ## Support impersonation
@@ -191,8 +192,11 @@ AuthKit(q, get_session, prefix="/auth", cookie_secure=True, refresh_in_body=Fals
 |---|---|
 | `QAUTH_DATABASE_URL` | SQLAlchemy async URL |
 | `QAUTH_SECRET_KEY` | The same secret the application uses |
+| `QAUTH_SECRET_KEY_PREVIOUS` | Optional; only while rotating the secret key |
 | `QAUTH_REDIS_URL` | Optional |
 | `QAUTH_PRODUCT` | Name recorded in audit rows (default `cli`) |
+
+Each of these also accepts `QAUTH_<NAME>_FILE` (a file holding the value). The CLI reads only these variables; every other `QAUTH_*` setting is ignored by it.
 
 ## Password rules per app or group of people
 

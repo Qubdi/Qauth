@@ -80,7 +80,7 @@ async def test_a_directory_creates_finds_changes_disables_and_removes_people(c) 
     async with c.factory() as s:
         assert (await s.get(User, __import__("uuid").UUID(ann["id"]))).status == "disabled"
     sign_in = await c.post("/auth/login", json={"email": "ann@example.com", "password": PW})
-    assert sign_in.status_code != 200
+    assert sign_in.status_code == 401 and sign_in.json()["error"]["code"] == "invalid_credentials"
     on = await c.patch(f"{BASE}/Users/{ann['id']}", headers=h, json={"Operations": [{"op": "replace", "value": {"active": True, "displayName": "Ann L."}}]})
     assert on.json()["active"] is True and on.json()["displayName"] == "Ann L."
     renamed = await c.put(f"{BASE}/Users/{ann['id']}", headers=h, json={"userName": "ann@example.com", "displayName": "Ann Lee", "active": True})

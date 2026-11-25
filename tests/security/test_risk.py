@@ -76,7 +76,7 @@ async def test_a_new_device_gets_a_code_and_the_right_code_signs_in(qm, session_
             await qm.mfa.complete_login(s, ticket=odd.mfa_ticket, code=wrong, ctx=HOME)
         done = await qm.mfa.complete_login(s, ticket=odd.mfa_ticket, code=code, ctx=HOME)
         assert done.status == "ok" and done.tokens is not None and done.device_id
-        with pytest.raises(Exception):  # noqa: B017 - a ticket works once
+        with pytest.raises(AuthError):  # a ticket works once
             await qm.mfa.complete_login(s, ticket=odd.mfa_ticket, code=code, ctx=HOME)
         # now that browser is known too
         assert (await sign_in(qm, s, replace(HOME, device=done.device_id))).status == "ok"

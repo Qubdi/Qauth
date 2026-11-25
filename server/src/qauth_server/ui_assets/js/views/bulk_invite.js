@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, mount, message, copyButton, downloadBlob } from "../dom.js";
+import { h, mount, message, downloadBlob } from "../dom.js";
 import { api } from "../api.js";
 import { action } from "../shell.js";
 
