@@ -18,6 +18,7 @@ from fastapi import FastAPI, Request, Response
 from qauth import Qauth
 from qauth.fastapi import AuthKit
 from qauth.fastapi.cors import OriginsMiddleware
+from qauth.fastapi.net import BodyLimit
 from qauth.migrations import migrate
 
 from .background import Workers
@@ -151,6 +152,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.build_middleware_stack = build_with_headers  # type: ignore[method-assign]
     # the websites an app listed may call the API from a browser (CORS)
+    app.add_middleware(BodyLimit, limit=settings.config.max_body_bytes, prefix="/_ui")
     app.add_middleware(OriginsMiddleware, q=q, factory=factory, prefix=settings.prefix)
     kit.install(app)
     app.state.draining = False  # set when a stop signal arrives (see __main__.py)
