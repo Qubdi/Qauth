@@ -8,6 +8,7 @@ services:
       dockerfile: server/Dockerfile
     image: ${QAUTH_IMAGE:-qubdi/qauth-server}:${QAUTH_VERSION:-local}  # run.sh builds, runs and pushes this name
     restart: unless-stopped
+    stop_grace_period: 40s  # the server drains for up to QAUTH_SHUTDOWN_TIMEOUT (25 s) plus its delay; Docker kills at 10 s by default
     # Any other QAUTH_* setting the UI or docs mention (SMTP, SSO, limits...) can go in .env; the values below win.
     env_file:
       - path: .env

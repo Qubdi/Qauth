@@ -32,25 +32,32 @@ kind: Job
 metadata: { name: qauth-migrate }
 spec:
   backoffLimit: 2
+  ttlSecondsAfterFinished: 3600  # a finished Job cleans itself up, so the next release's apply can create a fresh one
   template:
     spec:
       restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: { seccompProfile: { type: RuntimeDefault } }
       containers:
         - name: migrate
           image: ghcr.io/qubdi/qauth-server:0.1.0
           command: ["qauth", "migrate"]
           envFrom: [{ configMapRef: { name: qauth } }, { secretRef: { name: qauth } }]
+          resources: { requests: { cpu: 250m, memory: 256Mi }, limits: { memory: 512Mi } }
+          securityContext: { readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, runAsNonRoot: true, capabilities: { drop: [ALL] } }
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata: { name: qauth }
 spec:
-  replicas: 3
+  # no spec.replicas: the HorizontalPodAutoscaler below owns the count, and each apply would reset it
   strategy: { type: RollingUpdate, rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }  # old and new copies run side by side for a while
   selector: { matchLabels: { app: qauth } }
   template:
     metadata: { labels: { app: qauth } }
     spec:
+      automountServiceAccountToken: false  # the server never calls the Kubernetes API
+      securityContext: { seccompProfile: { type: RuntimeDefault } }
       terminationGracePeriodSeconds: 45  # longer than QAUTH_SHUTDOWN_DELAY + QAUTH_SHUTDOWN_TIMEOUT
       topologySpreadConstraints:
         - { maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: { matchLabels: { app: qauth } } }
