@@ -223,6 +223,8 @@ async def test_role_admin_over_http(q, session_factory: Factory) -> None:  # typ
         assert (
             await c.delete("/auth/admin/roles/triager", headers=bearer(admin))
         ).status_code == 204
+        page = await c.get("/auth/admin/roles/assignments?limit=1", headers=bearer(admin))
+        assert page.status_code == 200 and len(page.json()) <= 1
         # a role named like a route is refused, so it can never become undeletable
         reserved = await c.post(
             "/auth/admin/roles", headers=bearer(admin), json={"name": "assignments"}

@@ -1648,8 +1648,10 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         _: RoleManager,
         session: SessionDep,
         user_id: uuid.UUID | None = None,
+        limit: Annotated[int, Query(ge=1, le=1000)] = 1000,
+        offset: Annotated[int, Query(ge=0)] = 0,
     ) -> list[sc.RoleAssignmentOut]:
-        rows = await q.rbac.list_assignments(session, user_id=user_id)
+        rows = await q.rbac.list_assignments(session, user_id=user_id, limit=limit, offset=offset)
         return [
             sc.RoleAssignmentOut(
                 user_id=a.user_id, role=a.role, scope_type=a.scope_type, scope_id=a.scope_id

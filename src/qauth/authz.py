@@ -404,10 +404,14 @@ class Rbac:
         *,
         user_id: uuid.UUID | None = None,
         scope: Scope | None = None,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> list[RoleAssignment]:
         stmt = select(RoleAssignment).order_by(
             RoleAssignment.scope_type, RoleAssignment.scope_id, RoleAssignment.role
         )
+        if limit is not None:
+            stmt = stmt.limit(limit).offset(offset)
         if user_id is not None:
             stmt = stmt.where(RoleAssignment.user_id == user_id)
         if scope is not None:

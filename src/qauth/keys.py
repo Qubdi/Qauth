@@ -28,7 +28,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .crypto import SecretBox
-from .errors import AuthError, InvalidToken
+from .errors import AuthError, InvalidToken, NotFound
 from .models import INSTANCE_REALM_ID, SigningKey
 
 REFRESH_INTERVAL = 60.0  # seconds before a process re-reads the key table
@@ -164,9 +164,12 @@ class KeyStore:
         realm_id = self._kid_realm.get(kid)
         if realm_id is not None and kid == self._rings[realm_id].active:
             raise AuthError("cannot_retire_active_key", status=409)
-        await session.execute(
+        result = await session.execute(
             update(SigningKey).where(SigningKey.kid == kid).values(retired_at=self._clock())
         )
+        if not result.rowcount:  # type: ignore[attr-defined]
+            await session.rollback()
+            raise NotFound("key_not_found")
         await session.commit()
         await self.reload(session)
         if self.on_change is not None:
