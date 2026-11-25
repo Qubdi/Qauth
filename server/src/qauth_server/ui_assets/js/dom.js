@@ -32,7 +32,8 @@ export function field(id, label, attrs = {}, hint) {
   // no spellchecking of emails, codes or user names; the hint is tied to the input for screen readers
   const plain = attrs.type === "email" || /^(username|one-time-code)/.test(attrs.autocomplete || "");
   const extra = { ...(plain ? { spellcheck: "false", autocapitalize: "none" } : {}), ...(hint ? { "aria-describedby": `${id}-hint` } : {}) };
-  return h("div", {}, h("label", { for: id }, label), h("input", { id, name: id, ...extra, ...attrs }), hint ? h("p", { class: "hint", id: `${id}-hint` }, hint) : null);
+  // the hint sits above the input, so the browser's autofill list does not cover it
+  return h("div", {}, h("label", { for: id }, label), hint ? h("p", { class: "hint", id: `${id}-hint` }, hint) : null, h("input", { id, name: id, ...extra, ...attrs }));
 }
 // Validation bridge: a field the browser refuses is marked aria-invalid until the person edits it.
 document.addEventListener("invalid", (e) => { if (e.target instanceof HTMLElement) e.target.setAttribute("aria-invalid", "true"); }, true);

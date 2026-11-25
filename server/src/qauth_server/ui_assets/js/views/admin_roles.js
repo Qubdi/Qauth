@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { h, mount, field, message, actionsHead } from "../dom.js";
 import { api, ApiError } from "../api.js";
-import { action, withStepUp } from "../shell.js";
+import { action, confirmDialog, withStepUp } from "../shell.js";
 
 const v = (id) => document.getElementById(id).value;
 
@@ -47,6 +47,6 @@ export async function rolesView(body, box) {
         h("td", { class: "mono" }, r.permissions.join(", ") || "nothing"),
         h("td", {}, r.builtin ? null : h("div", { class: "row" },
           h("button", { type: "button", onclick: () => mount(out, editor(r)) }, "Edit"),
-          h("button", { type: "button", class: "danger", onclick: () => remove(r, false) }, "Delete"))))))))),
+          h("button", { type: "button", class: "danger", onclick: async () => { if (await confirmDialog(`Delete the role “${r.name}”?`, "People who hold it are asked about before it is taken from them.", "Delete role")) await remove(r, false); } }, "Delete"))))))))),
     h("p", {}, h("button", { type: "button", class: "primary", onclick: () => mount(out, editor(null)) }, "Create a role")));
 }

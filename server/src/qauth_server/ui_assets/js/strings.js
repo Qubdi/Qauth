@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// All visible wording lives here, so a translation is one file.
+// Most visible wording lives here (error messages, password rules); some page text is still written in the views.
 /** Filled in from /config once it is loaded. */
 export const policy = {
   minLength: 12,

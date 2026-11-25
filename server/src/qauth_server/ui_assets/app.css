@@ -90,13 +90,19 @@ p { margin: 0 0 12px; }
 label { display: block; font-weight: 600; font-size: .88rem; margin: 14px 0 5px; }
 form > div:first-child > label:first-child, .card > label:first-child, .row > div > label:first-child { margin-top: 0; }
 input, select, textarea {
-  width: 100%; padding: 9px 12px; font: inherit; color: var(--text); background: var(--surface);
+  width: 100%; padding: 9px 12px; font: inherit; font-size: 1rem; /* 16px: iOS Safari zooms the page on focus below that */ color: var(--text); background: var(--surface);
   border: 1px solid var(--border-strong); border-radius: var(--radius-sm); min-height: 40px;
   transition: border-color .15s, box-shadow .15s;
 }
 textarea { min-height: 88px; resize: vertical; }
 input:focus-visible, select:focus-visible, textarea:focus-visible {
-  outline: none; box-shadow: none; border-color: color-mix(in srgb, var(--text) 60%, var(--border-strong));  /* no glow: just a darker edge, so keyboard users can still see where they are */
+  outline: 2px solid currentColor; outline-offset: 1px; box-shadow: none; border-color: color-mix(in srgb, var(--text) 60%, var(--border-strong));
+}
+input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="true"], input:user-invalid { border-color: var(--danger, #b3261e); border-width: 2px; }
+.table-wrap:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@media (pointer: coarse) {
+  button, .button, input, select, summary, .copy, .reveal { min-height: 44px; }
+  .copy, .reveal { min-width: 44px; }
 }
 input::placeholder, textarea::placeholder { color: var(--muted); }
 input[type="checkbox"], input[type="radio"] { width: 1.05rem; height: 1.05rem; min-height: 0; padding: 0; margin-right: 8px; vertical-align: -3px; }
@@ -475,3 +481,4 @@ details.more > summary:focus-visible { outline: 2px solid currentColor; outline-
 details.more[open] > summary { margin-bottom: 0.5rem; }
 .checklist ul, ul.checklist { list-style: none; margin: 0; padding: 0; }
 .checklist li { padding: 0.35rem 0; }
+label + .hint { margin: -2px 0 6px; }  /* a hint written above its input */

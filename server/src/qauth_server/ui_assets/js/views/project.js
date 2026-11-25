@@ -31,7 +31,7 @@ const POOL_ONLY = new Set(["two-step", "people", "invitations", "activity", "rep
 const v = (id) => document.getElementById(id)?.value ?? "";
 
 export async function projectArea({ match, query }) {
-  if (!state.me) return navigate(`/login?next=${encodeURIComponent(location.pathname)}`, { replace: true });
+  if (!state.me) return navigate(`/login?next=${encodeURIComponent(location.pathname + location.search)}`, { replace: true });
   const cid = match[1];
   const page = (match[2] || "").replace(/^\//, "");
   if (!state.projects.length) await loadApps();
@@ -156,7 +156,7 @@ async function activity(body, box, p) {
       h("td", {}, eventName(r.event), r.outcome === "failure" ? [" ", h("span", { class: "badge off" }, "failed")] : null),
       h("td", { class: "hide-sm" }, r.actor_email || r.actor_type), h("td", { class: "hide-sm" }, r.ip))));
     if (!before && !page.items.length) rows.append(h("tr", {}, h("td", { colspan: "4" }, "Nothing matches. Try another filter.")));
-    mount(more, page.next_before_id ? h("button", { type: "button", onclick: () => load(page.next_before_id) }, "Show older") : null);
+    mount(more, page.next_before_id ? h("button", { type: "button", onclick: action(box, () => load(page.next_before_id)) }, "Show older") : null);
   }
   const query = () => `${v("pa-cat") ? `&category=${v("pa-cat")}` : ""}${v("pa-out") ? `&outcome=${v("pa-out")}` : ""}`;
   mount(body, h("form", { class: "card", onsubmit: (e) => { e.preventDefault(); filters = query(); action(box, () => load())(e); } },

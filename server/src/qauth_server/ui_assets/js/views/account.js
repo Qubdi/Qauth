@@ -2,7 +2,7 @@
 import { h, mount, field, message, fmt, avatar, actionsHead, copyButton, eventName, downloadBlob } from "../dom.js";
 import { api, ApiError, prefix, setToken } from "../api.js";
 import { explain, policy } from "../strings.js";
-import { action, loadMe, navigate, state, stepUpDialog, withStepUp } from "../shell.js";
+import { action, confirmDialog, loadMe, navigate, state, stepUpDialog, withStepUp } from "../shell.js";
 import * as webauthn from "../webauthn.js";
 
 const v = (id) => document.getElementById(id).value;
@@ -18,7 +18,7 @@ const PAGES = {
 };
 
 export async function accountView({ match, query }) {
-  if (!state.me) return navigate(`/login?next=${encodeURIComponent(location.pathname)}`, { replace: true });
+  if (!state.me) return navigate(`/login?next=${encodeURIComponent(location.pathname + location.search)}`, { replace: true });
   const tab = (match[1] || "").replace(/^\//, "");
   const box = h("div", {});
   const body = h("div", {});
@@ -223,6 +223,7 @@ async function drawKeys(box) {
   })(e);
   const rows = list.map((k) => h("tr", {}, h("td", {}, k.name, " ", k.passkey ? h("span", { class: "badge ok" }, "passkey") : null), h("td", { class: "hide-sm" }, fmt(k.created_at)), h("td", {}, fmt(k.last_used_at)),
     h("td", {}, h("button", { type: "button", class: "danger", onclick: action(out, async () => {
+      if (!(await confirmDialog(`Remove the security key “${k.name}”?`, "You will no longer be able to sign in with it.", "Remove"))) return;
       await withStepUp(() => api(`/webauthn/${k.id}`, { method: "DELETE" })); await loadMe(); await drawKeys(box);
     }) }, "Remove"))));
   mount(box, out,
@@ -275,7 +276,7 @@ async function history(body) {
   async function load(before) {
     const page = await api(`/me/history${before ? `?before_id=${before}` : ""}`);
     page.items.forEach((r) => table.append(h("tr", {}, h("td", {}, fmt(r.occurred_at)), h("td", {}, eventName(r.event), r.outcome === "failure" ? " (failed)" : ""), h("td", { class: "hide-sm" }, r.ip))));
-    mount(more, page.next_before_id ? h("button", { type: "button", onclick: () => load(page.next_before_id) }, "Show older") : null);
+    mount(more, page.next_before_id ? h("button", { type: "button", onclick: action(box, () => load(page.next_before_id)) }, "Show older") : null);
   }
   mount(body, h("div", { class: "card" }, h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "What"), h("th", { class: "hide-sm" }, "Address"))), table)), more));
   await load();

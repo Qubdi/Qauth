@@ -13,7 +13,7 @@ const TITLES = { "": ["Users", "Everyone who has an account here."], invitations
 const v = (id) => document.getElementById(id)?.value ?? ""; // null-safe: the first load runs before the page is on screen
 
 export async function adminView({ match }) {
-  if (!state.me) return navigate(`/login?next=${encodeURIComponent(location.pathname)}`, { replace: true });
+  if (!state.me) return navigate(`/login?next=${encodeURIComponent(location.pathname + location.search)}`, { replace: true });
   if (!state.me.user.is_admin) return { title: "Administration", nodes: [message("error", "Only administrators can open this area.")] };
   const tab = (match[1] || "").replace(/^\//, "");
   const sub = (match[2] || "").replace(/^\//, "");
@@ -117,7 +117,7 @@ async function audit(body, box) {
     if (!before) table.replaceChildren();
     page.items.forEach((r) => table.append(h("tr", {}, h("td", {}, fmt(r.occurred_at)), h("td", {}, eventName(r.event), r.outcome === "failure" ? [" ", h("span", { class: "badge off" }, "failed")] : null, h("br", {}), h("span", { class: "hint mono" }, r.event)),
       h("td", { class: "hide-sm" }, r.actor_email || r.actor_type), h("td", { class: "hide-sm" }, r.ip))));
-    mount(more, page.next_before_id ? h("button", { type: "button", onclick: () => load(page.next_before_id) }, "Show older") : null);
+    mount(more, page.next_before_id ? h("button", { type: "button", onclick: action(box, () => load(page.next_before_id)) }, "Show older") : null);
   }
   mount(body, h("form", { class: "card", onsubmit: (e) => { e.preventDefault(); filters = `${v("ev") ? `&event=${encodeURIComponent(v("ev"))}` : ""}${v("oc") ? `&outcome=${v("oc")}` : ""}`; action(box, () => load())(e); } },
     h("div", { class: "row end" }, h("div", {}, h("label", { for: "ev" }, "Event"), h("input", { id: "ev", placeholder: "auth.sign_in_failed" })),
