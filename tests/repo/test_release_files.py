@@ -39,3 +39,15 @@ def test_workflows_do_not_leak_secrets_or_use_unpinned_shell_downloads(path: Pat
         "secrets." not in text or path.name == "release.yml"
     )  # only the release workflow handles secrets
     assert text.startswith("# SPDX-License-Identifier: Apache-2.0")
+
+
+@pytest.mark.parametrize("path", sorted((ROOT / ".github" / "workflows").glob("*.yml")))
+def test_workflows_pin_actions_by_commit_and_declare_permissions(path: Path) -> None:
+    import re
+
+    text = path.read_text()
+    for ref in re.findall(r"^\s*-?\s*uses:\s*(\S+)", text, flags=re.MULTILINE):
+        if ref.startswith("./"):
+            continue
+        assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", ref), f"{path.name}: {ref} is not pinned by commit"
+    assert re.search(r"^permissions:", text, flags=re.MULTILINE) or "    permissions:" in text, path.name
