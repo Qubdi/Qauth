@@ -35,6 +35,17 @@ export function field(id, label, attrs = {}, hint) {
   // the hint sits above the input, so the browser's autofill list does not cover it
   return h("div", {}, h("label", { for: id }, label), hint ? h("p", { class: "hint", id: `${id}-hint` }, hint) : null, h("input", { id, name: id, ...extra, ...attrs }));
 }
+/** A password input with a show/hide toggle (one fixed label, state in aria-pressed). */
+export function passwordInput(id, label, autocomplete, hint) {
+  const input = h("input", { id, name: id, type: "password", autocomplete, required: true, ...(hint ? { "aria-describedby": `${id}-hint` } : {}) });
+  const toggle = h("button", { type: "button", class: "reveal", "aria-pressed": "false", "aria-label": "Show password", onclick: () => {
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    toggle.setAttribute("aria-pressed", String(show));
+    toggle.replaceChildren(icon(show ? "eye-off" : "eye"));
+  } }, icon("eye"));
+  return h("div", {}, h("label", { for: id }, label), hint ? h("p", { class: "hint", id: `${id}-hint` }, hint) : null, h("div", { class: "pw" }, input, toggle));
+}
 // Validation bridge: a field the browser refuses is marked aria-invalid until the person edits it.
 document.addEventListener("invalid", (e) => { if (e.target instanceof HTMLElement) e.target.setAttribute("aria-invalid", "true"); }, true);
 document.addEventListener("input", (e) => { if (e.target instanceof HTMLElement) e.target.removeAttribute("aria-invalid"); });

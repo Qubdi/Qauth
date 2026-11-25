@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, mount, field, message, icon } from "../dom.js";
+import { h, mount, field, message, icon, passwordInput } from "../dom.js";
 import { api, ApiError, prefix, setToken } from "../api.js";
 import { explain, policy } from "../strings.js";
 import { action, loadConfig, loadMe, navigate, state } from "../shell.js";
@@ -154,7 +154,7 @@ function setupView(box, body) {
     state.config.setup_token_required ? field("token", "Setup token", { autocomplete: "off", required: true }, "The value of QAUTH_SETUP_TOKEN in the server's settings.") : null,
     field("email", "Email", { type: "email", autocomplete: "username", required: true }),
     field("name", "Your name", { autocomplete: "name" }),
-    field("password", "Password", { type: "password", autocomplete: "new-password", required: true }, policy.hint()),
+    passwordInput("password", "Password", "new-password", policy.hint()),
     field("again", "Repeat the password", { type: "password", autocomplete: "new-password", required: true }),
     h("p", {}, h("button", { class: "primary", type: "submit" }, "Create administrator"))));
   return { title: "Set up", lead: "Nobody has an account yet. Create the first administrator.", hero: true, nodes: [box, body] };
@@ -180,7 +180,7 @@ export async function registerView({ query }) {
   }) },
     field("email", "Email", { type: "email", autocomplete: "username", required: true }),
     field("name", "Your name", { autocomplete: "name" }),
-    field("password", "Password", { type: "password", autocomplete: "new-password", required: true }, policy.hint()),
+    passwordInput("password", "Password", "new-password", policy.hint()),
     field("again", "Repeat the password", { type: "password", autocomplete: "new-password", required: true }),
     h("p", {}, h("button", { class: "primary", type: "submit" }, "Create account")));
   return { title: "Create your account", lead: invite ? "You were invited. Choose how you will sign in." : "It takes a minute.", narrow: true, nodes: [box, form] };
@@ -209,7 +209,7 @@ export async function resetView({ query }) {
     await api("/reset-password", { method: "POST", auth: false, body: { token, new_password: v("password") } });
     return navigate("/login?notice=reset", { replace: true });
   }) },
-  field("password", "New password", { type: "password", autocomplete: "new-password", required: true }, policy.hint()),
+  passwordInput("password", "New password", "new-password", policy.hint()),
   field("again", "Repeat the password", { type: "password", autocomplete: "new-password", required: true }),
   h("p", {}, h("button", { class: "primary", type: "submit" }, "Change password")));
   return { title: "Choose a new password", narrow: true, nodes: [box, token ? form : h("p", {}, "This link is incomplete. Request a new one.")] };
