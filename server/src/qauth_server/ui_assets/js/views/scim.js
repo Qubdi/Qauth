@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, mount, field, message, fmt, copyButton } from "../dom.js";
+import { h, mount, field, message, fmt, copyButton, actionsHead } from "../dom.js";
 import { api, ApiError } from "../api.js";
 import { explain } from "../strings.js";
 import { action, withStepUp, confirmDialog } from "../shell.js";
@@ -15,7 +15,7 @@ export function scimCard(base) {
     mount(card, h("h2", {}, "Directory sync (SCIM)"),
       h("p", { class: "hint" }, "Let a company directory such as Microsoft Entra ID or Okta create people here, change their names, turn them off and remove them. QAuth's own administrators are never changed this way. People are matched by email; they still sign in through single sign-on or a password they set by email."),
       out,
-      keys.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Key"), h("th", {}, "Made"), h("th", {}, "Last used"), h("th", {}, ""))),
+      keys.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Key"), h("th", {}, "Made"), h("th", {}, "Last used"), actionsHead())),
         h("tbody", {}, keys.map((k) => h("tr", {}, h("td", {}, k.name), h("td", {}, fmt(k.created_at)), h("td", {}, k.last_used_at ? fmt(k.last_used_at) : "never"),
           h("td", {}, h("button", { type: "button", class: "danger", onclick: action(out, async () => {
             if (!(await confirmDialog(`Revoke the key “${k.name}”?`, "The directory using it stops syncing at once.", "Revoke"))) return;

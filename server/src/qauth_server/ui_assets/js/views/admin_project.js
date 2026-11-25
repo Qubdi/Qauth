@@ -214,7 +214,7 @@ export async function projectView(body, box, clientId, notice, part = "sign-in")
   const drawPeople = async () => {
     const rows = await api(`/admin/projects/${clientId}/members`);
     mount(peopleBox,
-      rows.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Person", "Administrator", "Two-step", ""].map((t) => h("th", {}, t)))),
+      rows.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Person", "Administrator", "Two-step"].map((t) => h("th", {}, t)), actionsHead())),
         h("tbody", {}, rows.map((m) => h("tr", {},
           h("td", {}, h("strong", {}, m.display_name || m.email), h("br", {}), m.email),
           h("td", {}, m.administrator ? h("span", { class: "badge ok" }, "yes") : h("span", { class: "hint" }, "no")),

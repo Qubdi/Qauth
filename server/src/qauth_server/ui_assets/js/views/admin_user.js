@@ -24,7 +24,7 @@ export async function userDetail(body, box, id) {
         u.email_verified ? h("span", { class: "badge" }, "email verified") : h("span", { class: "badge" }, "email not verified")),
       h("p", { class: "hint" }, `Created ${fmt(u.created_at)} · last sign-in ${fmt(u.last_login_at)}`),
       me ? h("p", { class: "hint" }, "This is you. Use your own account pages to change your settings.") : null,
-      h("form", { onsubmit: action(out, async () => { await api(`/admin/users/${id}`, { method: "PATCH", body: { display_name: v("dn") } }); mount(out, message("ok", "Saved.")); reload(); }) },
+      h("form", { onsubmit: action(out, async () => { await api(`/admin/users/${id}`, { method: "PATCH", body: { display_name: v("dn") } }); mount(out, message("ok", "Saved.")); await reload(); }) },
         field("dn", "Name", { value: u.display_name }), h("p", {}, h("button", { type: "submit" }, "Save name")))),
 
     h("div", { class: "card" }, h("h2", {}, "Apps"),
@@ -36,10 +36,10 @@ export async function userDetail(body, box, id) {
     h("div", { class: "card" }, h("h2", {}, "Roles"),
       assignments.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Role"), h("th", {}, "Where"), actionsHead())),
         h("tbody", {}, assignments.map((a) => h("tr", {}, h("td", {}, a.role), h("td", {}, a.scope_type === "instance" ? "everywhere" : `${a.scope_type} ${a.scope_id}`),
-          h("td", {}, h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api("/admin/roles/assignments", { method: "DELETE", body: a })); reload(); }) }, "Remove"))))))) : h("p", {}, "No roles."),
+          h("td", {}, h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api("/admin/roles/assignments", { method: "DELETE", body: a })); await reload(); }) }, "Remove"))))))) : h("p", {}, "No roles."),
       h("form", { onsubmit: action(out, async () => {
         await withStepUp(() => api("/admin/roles/assignments", { method: "POST", body: { user_id: id, role: v("ar-role"), scope_type: v("ar-type"), scope_id: v("ar-scope") } }));
-        reload();
+        await reload();
       }) },
         h("div", { class: "row end" },
           h("div", {}, h("label", { for: "ar-role" }, "Role"), roles.length ? h("select", { id: "ar-role" }, roles.map((r) => h("option", { value: r.name }, r.name))) : h("input", { id: "ar-role", placeholder: "member" })),
@@ -50,7 +50,7 @@ export async function userDetail(body, box, id) {
     me ? null : h("div", { class: "card" }, h("h2", {}, "Administrator"),
       h("p", {}, u.is_admin ? "This person is an administrator." : "This person is not an administrator."),
       h("button", { type: "button", onclick: action(out, async () => {
-        await withStepUp(() => api(`/admin/users/${id}`, { method: "PATCH", body: { is_admin: !u.is_admin } })); reload();
+        await withStepUp(() => api(`/admin/users/${id}`, { method: "PATCH", body: { is_admin: !u.is_admin } })); await reload();
       }) }, u.is_admin ? "Remove administrator rights" : "Make administrator")),
 
     me || u.is_admin || !state.config?.impersonation ? null : h("div", { class: "card" }, h("h2", {}, "Sign in as this person (support)"),
