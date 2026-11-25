@@ -262,7 +262,11 @@ class Accounts:
                     select(Invitation.project).where(Invitation.token_hash == hash_token(token))
                 )
             ).scalar_one_or_none()
-            pool = (await self.q.realms.of_client(session, project) if project else None) or INSTANCE_REALM_ID
+            pool = INSTANCE_REALM_ID
+            if project:
+                pool = await self.q.realms.of_client(session, project)
+                if pool is None:  # never fall back to the instance's own pool
+                    raise InvitationInvalid()
             if not await self.q.sso.password_login_enabled(session, pool):
                 raise Forbidden("password_login_disabled")  # a pool that requires single sign-on
             rules = await self.q.realms.password_rules_of_client(session, project)
@@ -309,7 +313,11 @@ class Accounts:
 
         realm_id = INSTANCE_REALM_ID
         if inv.project:  # an invitation to an app puts the person in that app's pool
-            realm_id = await self.q.realms.of_client(session, inv.project) or INSTANCE_REALM_ID
+            found = await self.q.realms.of_client(session, inv.project)
+            if found is None:
+                await session.commit()
+                raise InvitationInvalid()
+            realm_id = found
         user = self._new_user(
             email,
             password,
@@ -792,7 +800,10 @@ class Invitations:
             raise AuthError("too_many_rows", status=422)
         realm_id = INSTANCE_REALM_ID
         if project:
-            realm_id = await self.q.realms.of_client(session, project) or INSTANCE_REALM_ID
+            found = await self.q.realms.of_client(session, project)
+            if found is None:
+                raise NotFound("not_found")
+            realm_id = found
         out: list[BulkInviteResult] = []
         seen: set[str] = set()
         for raw in addresses:
