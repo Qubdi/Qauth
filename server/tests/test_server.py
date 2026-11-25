@@ -220,10 +220,9 @@ async def test_the_metrics_page_exists_only_with_a_token_and_answers_only_to_it(
 
 
 async def test_sqlite_connections_enforce_foreign_keys(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from qauth_server.app import sqlite_foreign_keys
     from sqlalchemy import text
     from sqlalchemy.ext.asyncio import create_async_engine
-
-    from qauth_server.app import sqlite_foreign_keys
 
     engine = sqlite_foreign_keys(create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/fk.db"))
     async with engine.connect() as conn:
