@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from urllib.parse import urlsplit
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -209,9 +209,12 @@ class SyslogSink:
 
     def _send_blocking(self, lines: list[str]) -> None:
         if self.protocol == "udp":
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            family, _, _, _, addr = socket.getaddrinfo(
+                self.host, self.port, type=socket.SOCK_DGRAM
+            )[0]
+            with socket.socket(family, socket.SOCK_DGRAM) as sock:
                 for line in lines:
-                    sock.sendto(line.encode()[:60000], (self.host, self.port))
+                    sock.sendto(line.encode()[:60000], addr)
             return
         with socket.create_connection((self.host, self.port), timeout=10) as sock:
             for line in lines:
@@ -302,6 +305,8 @@ class AuditSinks:
         row = await session.get(InstanceSetting, WEBHOOK_SETTING)
         if row is not None:
             await session.delete(row)
+            # forget the cursor too, or its lag would grow forever in the metrics
+            await session.execute(delete(SinkState).where(SinkState.name == WEBHOOK_SINK))
             self.q.audit.write(
                 session,
                 Events.SINK_SETTINGS,
