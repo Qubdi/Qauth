@@ -252,6 +252,7 @@ class RealmService:
         self.q.audit.write(
             session, Events.REALM_CHANGED, actor=actor, ctx=ctx, target_type="realm",
             target_id=str(realm.id), details={"action": "password_rules", **clean},
+            realm_id=realm.id,
         )
         await session.commit()
         return self._rules_over(await self.instance_rules(session), clean)
