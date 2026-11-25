@@ -27,3 +27,7 @@ updates:
     directory: "/server"
     schedule: { interval: weekly }
     open-pull-requests-limit: 0
+  - package-ecosystem: docker
+    directory: "/scripts"
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 0

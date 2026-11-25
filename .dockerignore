@@ -8,7 +8,7 @@ clients/*/node_modules
 clients/*/dist
 clients/*/build-test
 docs
-tests
+**/tests
 .env
 .env.*
 e2e
