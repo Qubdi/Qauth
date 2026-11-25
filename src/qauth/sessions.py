@@ -164,6 +164,8 @@ class Sessions:
             changed = user.password_changed_at or user.created_at
             if max_age is not None and now - changed > timedelta(days=max_age):
                 user.must_change_password = True
+        if stored is not None:
+            await self._recheck_breach(session, user, password, ctx)
         new_address = not await self._is_known(session, user, ip_hash) and await self._has_history(
             session, user
         )
@@ -289,6 +291,45 @@ class Sessions:
         pair = await self.start_session(session, user, ctx, method="passkey")
         await session.commit()
         return LoginResult("ok", tokens=pair, device_id=device)
+
+    async def _recheck_breach(
+        self, session: AsyncSession, user: User, password: str, ctx: RequestContext
+    ) -> None:
+        """The password is right. If the breach check is on, look it up again (a password can
+        appear in a breach long after it was chosen) at most every `breach_recheck_hours` per
+        person; if it is listed now, the person must choose a new one before anything else. They
+        are not locked out, and an unreachable service changes nothing."""
+        q, cfg = self.q, self.q.config
+        checker = q.breach_checker
+        if checker is None or cfg.breach_recheck_hours <= 0 or user.must_change_password:
+            return
+        if not await q.stores.ephemeral.claim(
+            session, f"breach-recheck:{user.id.hex}", ttl=cfg.breach_recheck_hours * 3600, now=q.clock()
+        ):
+            return
+        lookup = getattr(checker, "lookup", None)
+        try:
+            found = await lookup(password) if lookup else await checker.is_breached(password)
+        except Exception:  # noqa: BLE001 - a broken checker must never stop a sign-in
+            return
+        if not found:
+            return
+        user.must_change_password = True
+        q.audit.write(
+            session,
+            Events.PASSWORD_BREACHED,
+            actor=_user_actor(user),
+            ctx=ctx,
+            target_type="user",
+            target_id=str(user.id),
+        )
+        q.recovery.alert(
+            session,
+            user,
+            "Choose a new password",
+            "The password you use to sign in has appeared in a known data breach, so you will be asked"
+            " to choose a new one. Do not use it anywhere else.",
+        )
 
     def _risk_alert(self, session: AsyncSession, user: User, ctx: RequestContext, risk: Any) -> None:
         """Tell the person about a sign-in from somewhere new (the pool's choice may be off)."""

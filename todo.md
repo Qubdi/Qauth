@@ -52,8 +52,8 @@ The sign-in page's email field offers passkeys through the browser's autofill (c
 ### 20. Risk-based sign-in - done
 Devices (cookie, or `device_id` for apps with their own screens) and countries (proxy header) are remembered; each pool chooses a notice, an emailed code for people without two-step on a new device or country, or nothing. See `docs/RISK.md`. Left: the code step for single sign-on and passkeys, impossible-travel checks, a country database inside QAuth (it uses the proxy's header), and trying the cookie across real browsers and a real mail server.
 
-### 21. Breached-password re-check at sign-in (small)
-Check against known breaches when someone signs in, not only when they set a password.
+### 21. Breached-password re-check at sign-in - done
+With the breach check on, a password sign-in looks the password up again (once a day per person by default) and a listed password must be changed: `must_change_password`, an email, and a log entry. See `docs/CONFIGURATION.md` (`breach_recheck_hours`). Left: checking people who sign in only through single sign-on or passkeys is not needed (they have no password here); a report of how many people still use a listed password.
 
 ### 22. Run several copies of one instance (replication) (medium to large)
 One instance has a limit on what a single server process can handle, and larger users will need more. Support running several copies of the server against the same database natively, so capacity grows by adding copies, not by buying a bigger machine.
