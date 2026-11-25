@@ -457,7 +457,7 @@ a.chip[aria-current="page"]:hover { color: var(--accent-text); }
 .row > div:has(> button:only-child) { min-width: 0; }                          /* a lone button is as wide as it is, not 12rem */
 .meter-row { display: grid; grid-template-columns: minmax(80px, 1fr) minmax(9rem, auto); gap: 4px 14px; }
 .meter-row progress { width: 100%; max-width: none; flex: none; }
-.report-head + .stats, .report-head + .stats-wrap { margin-top: 14px; }
+.report-head + .stats { margin-top: 14px; }
 .card > h2 + .badge, .card > h2 + p > .badge:first-child { margin-top: 2px; }
 .card > .hint + .empty { margin-top: 10px; }
 input[type="checkbox"], input[type="radio"] { margin-left: 0; }                /* the browser's own 4px left margin pushed boxes off the text edge */

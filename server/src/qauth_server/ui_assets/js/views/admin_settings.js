@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, mount, field, message, fmt, icon, copyButton } from "../dom.js";
+import { h, mount, field, message, fmt } from "../dom.js";
 import { riskCard } from "./risk.js";
 import { choices, defaultsCard } from "./admin_project.js";
 import { ssoProviders } from "./sso_providers.js";
