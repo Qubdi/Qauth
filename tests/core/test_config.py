@@ -101,3 +101,16 @@ def test_trusted_proxies_must_be_addresses_and_a_zero_prefix_warns(caplog) -> No
     with caplog.at_level("WARNING", logger="qauth.config"):
         QauthConfig(secret_key=SECRET, trusted_proxies=("0.0.0.0/0",))
     assert "X-Forwarded-For" in caplog.text
+
+
+@pytest.mark.parametrize("name", ["redis_timeout", "redis_cooldown"])
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+def test_non_finite_redis_floats_rejected(name, bad):
+    with pytest.raises(ValueError, match="finite"):
+        QauthConfig(secret_key="k" * 32, **{name: bad})
+
+
+@pytest.mark.parametrize("name", ["access_ttl", "refresh_ttl", "session_max_age", "known_address_days"])
+def test_absurd_durations_rejected(name):
+    with pytest.raises(ValueError, match="at most"):
+        QauthConfig(secret_key="k" * 32, **{name: 10**12})
