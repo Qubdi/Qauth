@@ -133,3 +133,18 @@ def test_main_exits_with_a_clear_message_on_bad_settings(monkeypatch, capsys) ->
             monkeypatch.delenv(key)
     assert main() == 2
     assert "QAUTH_SECRET_KEY" in capsys.readouterr().err
+
+
+def test_log_format_json_is_accepted_and_formats_one_object_per_line() -> None:
+    import json
+    import logging
+
+    from qauth_server.app import _JsonFormatter
+
+    assert load().log_format == "text"
+    assert load(QAUTH_LOG_FORMAT="JSON").log_format == "json"
+    with pytest.raises(SettingsError, match="QAUTH_LOG_FORMAT"):
+        load(QAUTH_LOG_FORMAT="xml")
+    record = logging.LogRecord("qauth.test", logging.WARNING, __file__, 1, "hello %s", ("you",), None)
+    line = json.loads(_JsonFormatter().format(record))
+    assert line["message"] == "hello you" and line["level"] == "warning" and line["logger"] == "qauth.test"
