@@ -207,6 +207,8 @@ Under **Admin → Apps → (an app) → Password rules** you can change, for tha
 
 ## Rotating the secret key
 
+Running several copies? Follow the rolling procedure in [SCALING.md](SCALING.md) instead of restarting them all at once with the new key.
+
 `secret_key` encrypts the stored signing keys, single sign-on provider secrets, mail and log-delivery passwords and authenticator secrets, and keys the hashes of recovery codes and of failed-sign-in identifiers. Change it when it may have leaked (incident response) or on a schedule. Do it this way, which needs no downtime:
 
 1. **Back up the database.**

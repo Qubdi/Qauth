@@ -21,6 +21,7 @@ const loginMs = new Trend('login_ms', true);
 const failed = new Rate('failed');
 
 export const options = {
+  setupTimeout: '600s', // the sign-ins that make the tokens are slow on a small CPU limit
   scenarios: {
     users: {
       executor: 'constant-arrival-rate',

@@ -16,6 +16,7 @@ Cleanup:
 - Internal docs (DESIGN, PLAN, QPLAN-INTEGRATION, THREAT-MODEL, UPGRADING) still say "product" and "pool". Add the new features (bulk invite, SCIM, first sign-in accounts, risk-based sign-in, breach re-check) to THREAT-MODEL.
 
 Possible extensions of what was built:
+- Replication: a read-replica path (public key sets and token checks on a replica), invalidating the in-memory caches across copies at once instead of within 10 to 60 seconds, and a load test on bigger hardware with the database on its own machine (the numbers in `docs/SCALING.md` come from one shared 6-core laptop). Try the Kubernetes manifests in `deploy/kubernetes/` on a real cluster; they were not run.
 - SCIM: groups and roles, bulk operations, `externalId`. A CSV import that creates accounts directly (with a temporary password) instead of invitations.
 - Risk-based sign-in: the code step for single sign-on and passkey sign-ins, impossible-travel checks, a country database inside QAuth (today it uses the proxy's header).
 - A report of how many people still use a password that is now in a breach.
@@ -36,21 +37,6 @@ Try Google, Microsoft, Okta and Keycloak as providers, and have the code reviewe
 - Check that the name is still free: the product and the GitHub repository are QAuth, the Docker image is `qauth-server`, the npm client is `@qubdi/qauth-client` (`qauth` is taken on PyPI and npm by unrelated projects). The Python package `qubdi-auth` is not published; if that changes, the name is free on PyPI.
 - The rewritten history was force-pushed, but GitHub keeps the old commits reachable by hash (and in merged pull request #10) until GitHub Support purges them. Ask for that if the old author emails must disappear completely.
 - `.claude/`, `audit/` and `design/` are public on purpose; look at `audit/` again once its findings are fixed.
-
-## After release
-
-### 22. Run several copies of one instance (replication) (medium to large)
-One instance has a limit on what a single server process can handle, and larger users will need more. Support running several copies of the server against the same database natively, so capacity grows by adding copies, not by buying a bigger machine.
-
-What to do:
-- Find everything that lives in one process's memory and make it safe with several copies: rate limits and failed-sign-in counters, the cached allowed origins (10 seconds), the cached settings, one-time state for sign-in flows, and anything else kept in a dict or lru_cache.
-- Background work (hourly domain re-check, maintenance purge, event delivery to apps, mail sending) must run once, not once per copy: a database lock or lease so one copy takes each job, and the others skip it.
-- Migrations: only one copy runs them at start (a lock), and an upgrade works with old and new copies running side by side for a short time.
-- Signing keys and `QAUTH_SECRET_KEY` are shared by all copies; key rotation and `qauth rotate-secret` must not leave a copy on the old key (say how to roll it out).
-- Database: use a connection pool sized per copy, document read replicas as an option (reads of public keys, introspection) and what must stay on the primary.
-- Health and readiness endpoints for a load balancer, and a graceful shutdown that finishes requests.
-- Document the setup (Docker Compose and Kubernetes examples with 2 to 3 copies behind a proxy) and show the real client address behind the proxy.
-- Test it: run the browser and live checks against two copies, kill one during a sign-in, and measure throughput with one, two and four copies (a load test script in `tools/`), so "improves performance" is a number in the docs.
 
 ## Later
 

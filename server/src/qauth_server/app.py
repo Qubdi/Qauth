@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, Request, Response
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.types import ASGIApp
 
@@ -87,7 +88,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if settings.auto_migrate:
             await migrate(engine)
-        workers = Workers(q, factory)
+        workers = Workers(q, factory, take_turns=settings.replicated)
         if settings.background:
             workers.start()
         yield
@@ -109,6 +110,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # the websites an app listed may call the API from a browser (CORS)
     app.add_middleware(OriginsMiddleware, q=q, factory=factory, prefix=settings.prefix)
     kit.install(app)
+    app.state.draining = False  # set when a stop signal arrives (see __main__.py)
+
+    @app.get(f"{settings.prefix}/ready", include_in_schema=False)
+    async def ready(request: Request) -> Response:
+        """For a load balancer: 200 while this copy should get requests, 503 while it is
+        draining (a stop signal came) or cannot reach the database. `/health` is the liveness
+        check: it stays 200 while draining, so the copy is not killed before it has finished."""
+        if app.state.draining:
+            return JSONResponse({"status": "draining"}, status_code=503, headers={"Cache-Control": "no-store"})
+        async with factory() as session:
+            down = await q.ops.status(session) == "down"
+        return JSONResponse(
+            {"status": "down" if down else "ok"}, status_code=503 if down else 200, headers={"Cache-Control": "no-store"}
+        )
+
     if settings.metrics_token:
         _install_metrics(app, q, factory, settings.metrics_token)
     if settings.ui:
@@ -116,4 +132,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         install_ui(app, kit, settings)
     app.state.qauth, app.state.kit, app.state.settings = q, kit, settings
+    app.state.session_factory = factory
     return app

@@ -1,0 +1,100 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Running several copies of one instance
+
+One server process has a limit. A larger installation runs several copies of the `qauth-server` image against the same database, behind a load balancer, so capacity grows by adding copies. **Redis is mandatory** for this: the copies share their fast state and take turns at background jobs through it. One copy needs no Redis.
+
+## What you need
+
+- one Postgres (the same for every copy), and one Redis;
+- the same `QAUTH_SECRET_KEY` on every copy;
+- `QAUTH_REPLICATED=true` and `QAUTH_REDIS_URL=redis://...` on every copy. The server refuses to start with `QAUTH_REPLICATED=true` and no Redis, or on SQLite;
+- a load balancer that sends requests only to copies that answer `GET /auth/ready` with 200;
+- the real client address: list the balancer's address range in `QAUTH_TRUSTED_PROXIES`, and the copies read `X-Forwarded-For` from it and from nobody else. Without it every sign-in looks like it comes from the balancer, and the per-address limits and the "new address" notices become useless.
+
+Ready-made examples: [`deploy/docker-compose.replicas.yml`](../deploy/docker-compose.replicas.yml) with [`deploy/haproxy.cfg`](../deploy/haproxy.cfg) (three copies on one machine), and [`deploy/kubernetes/qauth.yaml`](../deploy/kubernetes/qauth.yaml). The Compose example is run by the checks at the end of this page; the Kubernetes manifests follow the same settings but have not been run on a cluster yet, so read them as a starting point.
+
+```bash
+docker compose -f deploy/docker-compose.replicas.yml --env-file .env up --build -d --scale qauth=3
+```
+
+## What is shared, and what each copy holds
+
+| Where | What |
+|---|---|
+| Postgres (the source of truth) | accounts, sessions, tokens, keys, settings, the security log, the email outbox |
+| Redis, on top of Postgres | failed-sign-in counters and rate limits, one-time marks (a second step works once, an invitation is used once), the cache of "is this session still valid", and which copy runs each background job. **Nothing lives only in Redis.** If Redis is unreachable the copies use Postgres for the same jobs after a few seconds (`redis_cooldown`), and `/auth/health` for administrators says "degraded" |
+| In each copy's memory | the few things below. A change made through one copy reaches the others within the time shown |
+
+| Held in memory | Stale for at most | After a change on another copy |
+|---|---|---|
+| Websites an app allows to call the API (CORS) | 10 s | a removed website works for up to 10 s on a copy that has not looked yet |
+| Roles an administrator defined | 10 s | the same |
+| The table of signing keys | 60 s; an unknown key id forces a re-read within 5 s | a copy that rotated a key signs with the new one at once; the others verify it as soon as they meet its key id, and keep signing with the old one for up to 60 s. The old key stays published, so nothing breaks |
+| A single sign-on provider's own documents (discovery, keys) | 1 h and 10 min | the provider's, not ours |
+| Counts on the health page and in metrics | 30 s | |
+
+A test (`tests/test_process_memory.py`) pins these times, so a longer cache cannot be added by accident.
+
+## Background jobs run once, not once per copy
+
+Each copy runs the same jobs: send queued email (every 20 s), deliver security-log events (30 s) and people events to apps (15 s), look at verified email domains again (hourly) and tidy up (every 6 h). With `QAUTH_REPLICATED=true` each tick of each job is first claimed through the shared store, so one copy runs it and the others skip it. The jobs are also safe if two copies do run one (the outbox claims rows with `SKIP LOCKED`, each log sink has a locked cursor, tidying is idempotent), so a Redis outage that makes two copies claim the same tick costs a little duplicate work and nothing else. To run them on a dedicated copy only, set `QAUTH_BACKGROUND=false` on the others.
+
+## Migrations and upgrades
+
+- Run `qauth migrate` once per release, before the new copies start: a Job (Kubernetes), the `migrate` service (the Compose example), or `docker compose run --rm qauth qauth migrate`. Keep `QAUTH_AUTO_MIGRATE=false` on the copies.
+- If copies do migrate at start anyway, a Postgres advisory lock lets one run at a time; the others wait and then find nothing to do (`REPLICAS=2 scripts/e2e-ui.sh` starts two copies at the same moment against an empty database).
+- **Rolling upgrade rule.** Migrate first, then replace the copies one by one, so for a while the new schema runs under old and new copies. From the first release, a migration must therefore work with the previous release still running: add tables and columns (nullable or with a default), and remove or rename only one release after nothing reads them. A release that cannot keep that rule says so under its CHANGELOG entry ("stop all copies first"). Before the first release some migrations (for example 0010, which drops application roles) do not follow it.
+
+## Keys and secrets
+
+`QAUTH_SECRET_KEY` is the same on every copy. Rotating a **signing key** (the Signing keys page, or its schedule) can be done on any copy; see the table above for how fast the others follow. Rotating the **server secret** (`qauth rotate-secret`, [CONFIGURATION.md](CONFIGURATION.md)) needs every copy to know both keys while it runs:
+
+A copy writes under its current key and reads with both, so a roll in which some copies hold only the old key and others already write under the new one would leave the old ones unable to read what the new ones wrote. Teach every copy the new key before any copy uses it:
+
+1. Set `QAUTH_SECRET_KEY=<old>` and `QAUTH_SECRET_KEY_PREVIOUS=<new>` everywhere, and roll the copies one by one. Every copy can now read both keys and still writes under the old one.
+2. Swap them (`QAUTH_SECRET_KEY=<new>`, `QAUTH_SECRET_KEY_PREVIOUS=<old>`) and roll again. Copies on either side of this roll read everything.
+3. Run `qauth rotate-secret --yes` once.
+4. Remove `QAUTH_SECRET_KEY_PREVIOUS` and roll once more.
+
+If you can stop every copy for a moment, the shorter steps in [CONFIGURATION.md](CONFIGURATION.md) apply as they are.
+
+## Database connections
+
+Each copy keeps up to `QAUTH_DB_POOL_SIZE + QAUTH_DB_MAX_OVERFLOW` (5 + 10) connections. **copies x that, plus the migration job and your own tools, must stay under Postgres `max_connections`.** Three copies need 45; the Compose example sets `max_connections=100`. Lower the two settings, not the number of copies, when the database is the smaller side.
+
+Read replicas are not supported: every query goes to the one primary. The reads that could move to a replica are the public key sets (`/auth/jwks/*`) and token checks (`/auth/introspect`); everything that signs in, refreshes, revokes or changes something must stay on the primary, and a replica's lag would make a just-revoked session look valid. Protect the database with your provider's failover instead. Postgres and Redis are single points of failure for the instance: use managed, highly available services for both.
+
+## Health, readiness and stopping a copy
+
+| Endpoint | Answers 200 when | Use it for |
+|---|---|---|
+| `GET /auth/health` | the copy is alive (503 if it cannot reach Postgres) | liveness; Docker `HEALTHCHECK` |
+| `GET /auth/ready` | the copy should get requests: not draining, and Postgres reachable | the load balancer, Kubernetes `readinessProbe` |
+
+When a copy gets SIGTERM it first answers `/auth/ready` with 503 for `QAUTH_SHUTDOWN_DELAY` seconds (5 when replicated, 0 otherwise) while still serving, so the balancer takes it out of rotation; then it stops accepting, lets requests in flight finish for up to `QAUTH_SHUTDOWN_TIMEOUT` seconds (25), stops its jobs and closes its connections. A second SIGTERM during the wait stops it at once. Give the container a grace period longer than both (45 s in the examples), and probe often enough that the balancer notices in under the delay (every 2 s in the examples).
+
+## Check it yourself
+
+- `scripts/replicas-live.sh` starts the Compose example with three copies, signs people in continuously from six threads, stops one copy with SIGTERM and kills another with SIGKILL. In the last run (three copies, 12 s per phase): with all copies up, 322 sign-ins succeeded and none failed; while one copy was stopped with SIGTERM, 223 succeeded and **none failed**; after another was killed with SIGKILL, 229 succeeded and 3 failed (`502`: the requests that copy was holding).
+- `REPLICAS=2 scripts/e2e-ui.sh` runs the whole browser suite (28 tests) against two copies behind the balancer, with Redis, the copies migrating at the same moment.
+- `server/tests/test_replicas.py`: Redis is required, jobs take turns, a stopping copy drains, `/auth/ready` and `/auth/health` differ while draining.
+- `REPLICAS=<n> USERS=<n> CPUS=0.5 scripts/load/run.sh one` measures throughput with n copies behind the balancer.
+
+## What adding copies buys
+
+Measured with `scripts/load/run.sh` on one 6-core machine that also ran the load generator, the balancer, Postgres 19 and Redis 8: every copy limited to 0.5 CPU and 512 MB, 30 s per level, 98 % token checks and 2 % sign-ins (password hashing). "Offered" is requests per second. **pass** means no errors, no dropped requests, token-check p95 under 500 ms and sign-in p95 under 1.5 s. Each cell shows the token-check p95 and the sign-in p95.
+
+| Copies | 20 req/s | 40 req/s | 80 req/s | 120 req/s | 160 req/s |
+|---|---|---|---|---|---|
+| 1, Postgres only | pass, 94 ms / 1.1 s | fail, 550 ms / 1.6 s | fail, 1.8 s / 2.4 s | | fail, 51 % errors |
+| 1, with Redis | pass, 158 ms / 1.0 s | fail, 2.1 s / 2.8 s | fail, 14 % errors | | |
+| 2, with Redis | pass, 43 ms / 0.2 s | pass, 57 ms / 0.4 s | pass, 247 ms / 0.9 s | fail, 13 s queueing | fail, 14 % errors |
+| 4, with Redis | pass, 35 ms / 0.4 s | pass, 34 ms / 0.4 s | pass, 48 ms / 0.4 s | fail, 9 s queueing | fail, 5 % errors |
+
+What it says, and what it does not:
+
+- One copy at 0.5 CPU held 20 req/s and not 40. Two copies held 80, so adding the second copy at least doubled, and up to quadrupled, the load held (a copy past its limit queues, so the step is bigger than the CPU added).
+- Four copies held the same 80 req/s as two with a token-check p95 five times lower (48 ms against 247 ms), but neither carried 120 on this machine. There the copies were no longer the limit: Postgres, the load generator and the balancer shared six cores with eight copy-halves of CPU. So these figures measure this test machine and its database, not a ceiling of the product; size the database together with the copies (connections above), and measure on your own hardware with the same script.
+- Redis alone did not help one small copy much (token-check p95 158 ms against 94 ms in this run, within the noise of a shared machine); it is required for copies to share their fast state, and the numbers above are what the shared state costs and buys together.
+
+Reproduce one cell: `REPLICAS=2 USERS=2400 CPUS=0.5 MEM=512m DURATION=30s scripts/load/run.sh one` (USERS / 30 = offered req/s), results in `scripts/load/results/summary.csv`.
