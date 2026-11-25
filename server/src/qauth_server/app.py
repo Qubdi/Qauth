@@ -136,7 +136,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await maintenance_engine.dispose()
 
     app = FastAPI(
-        title="qauth", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
+        title="qauth",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        redirect_slashes=False,  # a redirect would be built from the Host header and the http scheme
     )
     # outermost, so that Starlette's own 500 answer carries the security headers too
     build = app.build_middleware_stack
