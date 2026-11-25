@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, mount, field, message, fmt, avatar, stat, eventName, icon, actionsHead, copyButton } from "../dom.js";
+import { h, mount, field, message, fmt, avatar, stat, eventName, icon, actionsHead, copyButton, downloadBlob } from "../dom.js";
 import { api, ApiError } from "../api.js";
 import { explain } from "../strings.js";
 import { action, navigate, state, withStepUp } from "../shell.js";
@@ -125,8 +125,8 @@ async function audit(body, box) {
       h("div", {}, h("button", { id: "f", class: "primary", type: "submit" }, "Filter")),
       h("div", {}, h("button", { id: "x", type: "button", onclick: action(box, async () => {
         // api() renews an expired token and raises step_up_required, which withStepUp answers with the dialog
-        const r = await withStepUp(() => api("/admin/audit/export?format=csv", { raw: true }));
-        const a = h("a", { href: URL.createObjectURL(await r.blob()), download: "audit.csv" }); document.body.append(a); a.click(); a.remove();
+        const r = await withStepUp(() => api(`/admin/audit/export?format=csv${filters}`, { raw: true }));
+        downloadBlob(await r.blob(), "audit.csv");
       }) }, "Export CSV")))),
     h("div", { class: "card" }, h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "What"), h("th", { class: "hide-sm" }, "Who"), h("th", { class: "hide-sm" }, "Address"))), table)), more));
   await load();
