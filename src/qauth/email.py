@@ -359,10 +359,11 @@ class EmailService:
                         )
                     else:
                         data = await self.settings(session)
-                    if self.q.mailer is None or mode == "own":
-                        # disabled or untested settings must not send queued mail
-                        if not data or not data.get("enabled"):
-                            raise AuthError("not_available", status=404)
+                    # disabled or untested settings must not send queued mail
+                    if (self.q.mailer is None or mode == "own") and not (
+                        data and data.get("enabled")
+                    ):
+                        raise AuthError("not_available", status=404)
                     mailers[project] = self._mailer(data, own=mode == "own")
                 except AuthError:
                     mailers[project] = None

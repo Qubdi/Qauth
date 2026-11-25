@@ -1005,7 +1005,12 @@ class AuthKit:
         @router.post("/resend-verification", status_code=202)
         async def resend_verification(principal: UserSession, session: SessionDep) -> sc.StatusOut:
             user = await q.accounts.get(session, principal.user_id)
-            await q.recovery.send_verification(session, user)
+            # one mail a minute per person: each call adds a token row and an outbox row
+            if await q.stores.ephemeral.claim(
+                session, f"resend-verification:{user.id.hex}", ttl=60, now=q.clock()
+            ):
+                await q.recovery.send_verification(session, user)
+            await session.commit()
             return sc.StatusOut()
 
         @router.post("/email-change", status_code=202)
