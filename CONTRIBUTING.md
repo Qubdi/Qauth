@@ -1,0 +1,47 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Contributing to qauth
+
+Thank you for helping. This page covers how to run the tests, the code style and how to propose a change.
+
+## Licence of contributions
+
+qauth is Apache 2.0. Under section 5 of that licence, anything you send in a pull request is licensed under the same terms unless you say otherwise. There is no CLA. We ask for no sign-off either; if you want to add `Signed-off-by` (DCO) to your commits, that is welcome but not required.
+
+## Run the tests
+
+The host needs only Docker.
+
+```bash
+scripts/test.sh                 # ruff and pytest on SQLite
+scripts/test.sh tests/test_x.py # pass pytest arguments through
+COVERAGE=1 scripts/test.sh      # with coverage (CI requires 90%)
+scripts/test-services.sh        # the same against Postgres and Redis
+scripts/e2e-ui.sh               # browser tests (Playwright)
+```
+
+The TypeScript client is in `clients/typescript` (`npm ci && npm test`).
+
+## Code style
+
+- Python 3.12 or newer, formatted and linted by `ruff` (line length 100). `scripts/test.sh` runs it; CI fails on any warning.
+- Every source file starts with `SPDX-License-Identifier: Apache-2.0` (a comment, or an HTML comment in Markdown). A new migration needs it too.
+- Add a test with the change. A fix starts with a test that fails.
+- Keep both ways of integrating in step. If a change touches tokens, claims, events or errors, change the redirect (OpenID Connect) and REST paths together, and update both sets of docs.
+- Use the project's words in the interface and docs: *app*, *group*, *person*. Do not reintroduce *product* or *pool*.
+- A schema change needs an Alembic migration that works on SQLite and Postgres. See [docs/UPGRADING.md](docs/UPGRADING.md).
+- Add a line to [CHANGELOG.md](CHANGELOG.md) for anything a user can see.
+
+## Propose a change
+
+1. For anything bigger than a small fix, open an issue first so we can agree on the approach.
+2. Fork, create a branch from `main`, make the change, and run `scripts/test.sh`.
+3. Open a pull request. Say what changed and why, and how you tested it. Keep it focused: one change per pull request.
+4. A maintainer reviews it. CI must pass before it is merged.
+
+## Security problems
+
+Do not open a public issue. Follow [SECURITY.md](SECURITY.md).
+
+## Conduct
+
+By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md). Governance and the use of the name are in [docs/GOVERNANCE.md](docs/GOVERNANCE.md).

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Changelog
 
-All notable changes. The library (`qubdi-qauth`), the server (`qauth-server`) and the TypeScript client (`@qubdi/qauth-client`) are released separately with tags `lib-v*`, `server-v*` and `client-v*`; this file covers all three. Format: [Keep a Changelog](https://keepachangelog.com/), versions: [Semantic Versioning](https://semver.org/) (before 1.0, a minor version may include breaking changes and says so first).
+All notable changes. The library (`qubdi-auth`), the server (`qauth-server`) and the TypeScript client (`@qubdi/qauth-client`) are released separately with tags `lib-v*`, `server-v*` and `client-v*`; this file covers all three. Format: [Keep a Changelog](https://keepachangelog.com/), versions: [Semantic Versioning](https://semver.org/) (before 1.0, a minor version may include breaking changes and says so first).
 
 ## [Unreleased]
 

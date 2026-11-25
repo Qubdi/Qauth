@@ -26,7 +26,7 @@ Checked November 2026 and re-checked at each phase. The oldest supported Python 
 
 `qauth` is an **embedded Python library** (Apache 2.0) that gives a product a complete identity layer: invite-only registration, login, sessions, MFA, step-up, RBAC, audit and API tokens.
 
-- Installed with `pip install qubdi-qauth` and mounted in a FastAPI product (QPlan, the rewritten QDoc, future Python products).
+- Installed with `pip install qubdi-auth` and mounted in a FastAPI product (QPlan, the rewritten QDoc, future Python products).
 - **Isolated by default.** Each product has its own `qauth_*` tables, keys, sessions and audit log in its own Postgres. Nothing is shared between products.
 - **Optional federation.** An admin may connect an external identity provider (Keycloak, Okta, Google) through OIDC client login. `qauth` never acts as an OIDC provider in v1.
 - **Postgres only by default.** Redis, SMTP and SSO are all optional. With no Redis, everything runs on Postgres. If an admin or deployer adds Redis, it runs **on top of** Postgres: Postgres stays the source of truth, and Redis only takes over the fast, short-lived work (see 1a).
@@ -48,7 +48,7 @@ Qauth/
 └── docker-compose.yml      # qauth-server + postgres (+ optional redis)
 ```
 
-- **Library:** `pip install qubdi-qauth` (extras `fastapi`, `redis`, `postgres`). The default for Python products.
+- **Library:** `pip install qubdi-auth` (extras `fastapi`, `redis`, `postgres`). The default for Python products.
 - **Server:** the library wrapped as a Docker image with the UI built in. Each product install can run its own container (isolated, the default), or several products can point at one (optional shared login).
 - **Rules:** the library never imports from `server/` or `ui/` (a test enforces it). Library tests must pass without the server or UI installed. CI jobs run per changed folder. One changelog. Tags `lib-vX`, `server-vX` if release rhythms drift.
 - **Server mode specifics:** products verify EdDSA JWTs through a JWKS endpoint. Roles travel as a token claim, and fine-grained resource rules stay in each product. Revocation is either strict (shared Redis or a call to the server) or short-lived tokens (5 to 10 minutes). The UI starts small, server-rendered and unbranded.
@@ -158,7 +158,7 @@ Each step ends with tests passing and a short commit. A step is not done until i
 - [x] **S4. Tokens and key ring.** Opaque tokens and hashing. `KeyStore`: generate, store encrypted (Fernet from `secret_key`), rotate, retire, verify by `kid`, EdDSA only. *Acceptance:* tests that `alg=none`, HS256 with the public key, unknown `kid` and expired tokens are rejected, and that rotation keeps old tokens valid.
 - [x] **S5. Audit writer.** Event names, outcome, actor and target, same-transaction write, keyed hash for failed-login identifiers, redaction rules. *Acceptance:* test that secrets never appear in `details`, and that rollback removes the row.
 - [x] **S6. Store interfaces and Postgres stores.** `ThrottleStore`, `RevocationCache` and `EphemeralStore` interfaces, with DB and in-memory implementations, fixed-window lock, known-address table. *Acceptance:* tests for the three tiers, the known-address exemption and the per-minute limit.
-- [x] **S6b. Redis stores (optional extra).** Redis implementations of the three interfaces (`pip install qubdi-qauth[redis]`), a `Qauth` factory that picks stores from `redis_url`, automatic fallback to Postgres when Redis is down, and fail-closed behavior for revocation. *Acceptance:* the same store test suite passes against both backends (run against a `redis:8` container), killing Redis mid-test does not break login, and a revocation made with Redis on is honored after Redis is turned off.
+- [x] **S6b. Redis stores (optional extra).** Redis implementations of the three interfaces (`pip install qubdi-auth[redis]`), a `Qauth` factory that picks stores from `redis_url`, automatic fallback to Postgres when Redis is down, and fail-closed behavior for revocation. *Acceptance:* the same store test suite passes against both backends (run against a `redis:8` container), killing Redis mid-test does not break login, and a revocation made with Redis on is honored after Redis is turned off.
 - [x] **S7. Events and RBAC registry.** `EventBus`, `PermissionRegistry`, role definitions, wildcard matching. *Acceptance:* handler errors never break the caller, and wildcard tests pass.
 
 ### Phase 2: Accounts and sessions
@@ -244,7 +244,7 @@ Error codes (stable): `invalid_credentials`, `invalid_token`, `token_expired`, `
 2. **Async or sync:** I plan async SQLAlchemy to match QPlan. QDoc's rewrite should also be async. OK?
 3. **Lockout style:** fixed lockout window in v1 (simple), exponential backoff later. OK?
 4. **QBase values:** I'll mark password rules, TOTP parameters and thresholds as placeholders until you let me read `QBase/server/src/auth/*`. Should I read it before S3?
-5. **Package name:** `qauth` on PyPI is taken by an unrelated package. DECIDED: import name `qauth`, distribution `qubdi-qauth`.
+5. **Package name:** `qauth` on PyPI is taken by an unrelated package. DECIDED: import name `qauth`, distribution `qubdi-auth`.
 6. **Where does it run in tests:** the `qauth-dev` Docker image I built from `qplan-pydev` (the host has no `pip`). OK?
 7. **Repo layout:** library, server, UI and TypeScript client live in this one repo (section 1b). Approved.
 8. **Redis:** optional and on top of Postgres, in v1 (F21, S6b). Without it, revocation is a database lookup on every authenticated request (plus a tiny in-process cache of a few seconds, which delays revocation by at most that long; or set it to 0 for strict). Is a small in-process cache acceptable, or do you want strict immediate revocation even without Redis?

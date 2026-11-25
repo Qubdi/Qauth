@@ -24,22 +24,14 @@ The rule: whatever one way can do, the other should be able to do, so neither is
 
 ## So it can be published
 
-### 14. Open source preparation (Apache 2.0)
-The project is released as open source under Apache 2.0. The licence itself is already in place (`LICENSE`, `NOTICE`, `Apache-2.0` in all three packages, an SPDX header on the source files).
+### 14. Open source preparation (Apache 2.0) - mostly done
+Done: SPDX header on migration 0007, `CONTRIBUTING.md` (no CLA, DCO optional), `CODE_OF_CONDUCT.md`, `docs/GOVERNANCE.md` (who decides, the name policy for forks), issue and pull request templates, README links, `.claude/worktrees/` ignored. Dependency licences scanned: all MIT, BSD, Apache, ISC, PSF or Unlicense, plus `certifi` and Playwright's two MPL-2.0 packages (file-level copyleft, used unmodified, fine). No secrets in the tracked files or history; `.env.example` has dummy values only.
 
-Missing for an open source project:
-- Add the SPDX header to `src/qauth/migrations/versions/0007_sso_providers_per_pool.py`, the only file without one.
-- `CONTRIBUTING.md`: how to run the tests (`scripts/test.sh`), the code style, and how to propose a change. Decide between a DCO sign-off and no extra paperwork (Apache 2.0 already covers contributions, so a CLA is not needed unless wanted).
-- `CODE_OF_CONDUCT.md`: a short standard one.
-- Name and trademark: check that "QAuth" is not already used by another project before announcing it. Apache 2.0 grants no rights to the name, so say what forks may call themselves.
-- Governance in a few lines: who decides, and how to report a security problem (`SECURITY.md` exists; link it from the README).
-- Issue and pull request templates.
-
-Things to check before publishing:
-- Dependency licences: scan the Python and JavaScript dependencies (for example `pip-licenses` and `license-checker`). MIT, BSD and Apache are fine; GPL and AGPL are not compatible.
-- Secrets and personal data in the repository and its history. `.env.example` must keep only dummy values.
-- Keep `.claude/worktrees/` out of the repository with a `.gitignore` entry.
-- Decide whether `audit/` (audit reports) and `design/` (logos, QR files) are public, and check the licence of the design files.
+Still to decide:
+- Name: decided. The PyPI package is `qubdi-auth` (free; `qauth` is taken on PyPI by QuantumAuth and on npm by a Twitter OAuth helper). The npm client stays `@qubdi/qauth-client`. Check GitHub once more right before announcing.
+- Decided: `.claude/` stays in the repository, and `audit/` and `design/` stay public for now.
+- Whether `audit/` (security reports) and `design/` (logos, QR) are public; the audit reports may describe weaknesses, so publish them only after the fixes.
+- Commit history carries two personal author emails; rewrite history only if that matters.
 
 ### 15. Browser tests in CI (small to medium)
 Run the Playwright suite in CI and check the new pages (group settings, passkeys, activity log, signing keys).

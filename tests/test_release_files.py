@@ -29,7 +29,7 @@ def test_the_package_names_do_not_collide_with_the_public_index_name() -> None:
     import tomllib
 
     names = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["name"]
-    assert names == "qubdi-qauth"  # an unrelated package called "qauth" exists on PyPI
+    assert names == "qubdi-auth"  # an unrelated package called "qauth" exists on PyPI
 
 
 @pytest.mark.parametrize("path", sorted((ROOT / ".github" / "workflows").glob("*.yml")))

@@ -1,5 +1,5 @@
 [project]
-name = "qubdi-qauth"
+name = "qubdi-auth"
 version = "0.1.0"
 description = "Embedded identity module for Qbase, QDoc and QPlan: registration, sessions, MFA, RBAC, audit, API tokens"
 requires-python = ">=3.12"

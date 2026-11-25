@@ -17,7 +17,7 @@ COPY server/requirements.txt /tmp/requirements.txt
 # Regenerate the lock after changing dependencies (needs docker, run from the repository root):
 #   docker run --rm -v "$PWD/server":/w -w /w python:3.15-slim sh -c 'pip install -q pip-tools && pip-compile --generate-hashes --allow-unsafe --strip-extras --no-header --upgrade -o requirements.txt requirements.in'
 RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements.txt \
- && pip install --no-cache-dir --no-deps /dist/qubdi_qauth-*.whl /dist/qauth_server-*.whl \
+ && pip install --no-cache-dir --no-deps /dist/qubdi_auth-*.whl /dist/qauth_server-*.whl \
  && rm -rf /dist /tmp/requirements.txt
 RUN useradd --system --uid 10001 --no-create-home qauth
 USER 10001
