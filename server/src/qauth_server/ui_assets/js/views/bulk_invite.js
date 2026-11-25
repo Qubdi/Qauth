@@ -11,7 +11,10 @@ const WHY = {
   unknown_role: "unknown role",
 };
 
-function csvCell(s) { return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s; }
+function csvCell(s) {
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; // a spreadsheet would run it as a formula
+  return /[",\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+}
 
 /** "Invite many people": paste addresses or load a CSV. `path` is the bulk address, `call` wraps the
  * request (for example with the confirm-it-is-you step), `extra` adds fields such as a role, and
