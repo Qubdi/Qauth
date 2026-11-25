@@ -35,7 +35,7 @@ docker compose -f deploy/docker-compose.replicas.yml --env-file .env up --build 
 
 Every copy listens for those announcements whatever `QAUTH_BACKGROUND` says. The announcement is sent after the change is committed, so a copy that reads again sees the new state; it is best effort, and a copy that loses its connection to Redis forgets all three once when it comes back. The admin Health page shows "Changes from other copies: listening" (or "not listening", or "this copy only" without Redis). Checked live with two copies by `scripts/invalidation-live.sh`: allowing a website through one copy was seen by the other 0.4 s later.
 
-A test (`tests/integration/test_process_memory.py`) pins the times, so a longer cache cannot be added by accident, and `tests/core/test_invalidation.py` covers the announcements, a lost one and a lost connection.
+A test (`tests/core/test_process_memory.py`) pins the times, so a longer cache cannot be added by accident, and `tests/core/test_invalidation.py` covers the announcements, a lost one and a lost connection.
 
 ## Background jobs run once, not once per copy
 

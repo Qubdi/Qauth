@@ -8,9 +8,9 @@ from datetime import timedelta
 import httpx
 import pyotp
 import pytest
-from fastapi import FastAPI
 from sqlalchemy import func, select
 
+from fastapi import FastAPI
 from http_helpers import (
     NEW,
     PW,
