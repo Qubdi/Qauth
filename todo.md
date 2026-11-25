@@ -27,11 +27,10 @@ The rule: whatever one way can do, the other should be able to do, so neither is
 ### 14. Open source preparation (Apache 2.0) - mostly done
 Done: SPDX header on migration 0007, `CONTRIBUTING.md` (no CLA, DCO optional), `CODE_OF_CONDUCT.md`, `docs/GOVERNANCE.md` (who decides, the name policy for forks), issue and pull request templates, README links, `.claude/worktrees/` ignored. Dependency licences scanned: all MIT, BSD, Apache, ISC, PSF or Unlicense, plus `certifi` and Playwright's two MPL-2.0 packages (file-level copyleft, used unmodified, fine). No secrets in the tracked files or history; `.env.example` has dummy values only.
 
-Still to decide:
-- Name: decided. The PyPI package is `qubdi-auth` (free; `qauth` is taken on PyPI by QuantumAuth and on npm by a Twitter OAuth helper). The npm client stays `@qubdi/qauth-client`. Check GitHub once more right before announcing.
-- Decided: `.claude/` stays in the repository, and `audit/` and `design/` stay public for now.
-- Whether `audit/` (security reports) and `design/` (logos, QR) are public; the audit reports may describe weaknesses, so publish them only after the fixes.
-- Commit history carries two personal author emails; rewrite history only if that matters.
+Decided:
+- Name: the product and the GitHub repository are called QAuth; the PyPI package is `qubdi-auth` (`qauth` is taken on PyPI by QuantumAuth and on npm by a Twitter OAuth helper). The npm client stays `@qubdi/qauth-client`. Check the name again right before announcing.
+- `.claude/`, `audit/` and `design/` stay in the repository and public for now.
+- History was rewritten to remove the personal author emails and force-pushed. Old commits stay reachable on GitHub by hash until GitHub Support purges them.
 
 ### 15. Browser tests in CI (small to medium)
 Run the Playwright suite in CI and check the new pages (group settings, passkeys, activity log, signing keys).
