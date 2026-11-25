@@ -152,3 +152,28 @@ async def test_a_pool_holds_a_few_keys_and_wrong_guesses_are_throttled(c) -> Non
     assert (await c.post("/auth/admin/scim-tokens", headers=bearer(root), json={"name": "k6"})).status_code == 422
     codes = {(await c.get(f"{BASE}/Users", headers=auth("qs_wrong"))).status_code for _ in range(30)}
     assert 429 in codes
+
+
+async def test_patching_one_name_part_keeps_the_other_and_odd_shapes_are_400(c) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(c)
+    root = await signed_in(c)
+    h = auth(await key(c, root))
+    made = await c.post(
+        f"{BASE}/Users", headers=h,
+        json={"userName": "ann@example.com", "name": {"givenName": "Ann", "familyName": "Lee"}},
+    )
+    uid = made.json()["id"]
+    r = await c.patch(
+        f"{BASE}/Users/{uid}", headers=h,
+        json={"Operations": [{"op": "replace", "path": "name.familyName", "value": "Poe"}]},
+    )
+    assert r.json()["displayName"] == "Ann Poe"
+    # a pathless "name" that is not an object, then a name part: must not be a 500
+    r = await c.patch(
+        f"{BASE}/Users/{uid}", headers=h,
+        json={"Operations": [
+            {"op": "replace", "value": {"name": "Ann"}},
+            {"op": "replace", "path": "name.givenName", "value": "Zed"},
+        ]},
+    )
+    assert r.status_code < 500

@@ -90,7 +90,7 @@ async def failure_reason(s: AsyncSession) -> str:
 
 async def test_provider_setup_and_validation(qs, make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
-        p = await provider(qs, s, allowed_domains=[" Example.com ", ""])
+        p = await provider(qs, s, allowed_domains=[" Example.com ", "", "@example.com."])
         assert (
             p.allowed_domains == ["example.com"] and "idp-client-secret" not in p.client_secret_enc
         )
