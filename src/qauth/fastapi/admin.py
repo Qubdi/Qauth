@@ -4,9 +4,10 @@
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import AfterValidator
 from sqlalchemy import select
+
+from fastapi import APIRouter, Depends, Query, Request, Response
 
 from ..audit import CATEGORIES, Actor, Events, audit_to_csv
 from ..authz import APP_ADMIN_ROLE, Scope

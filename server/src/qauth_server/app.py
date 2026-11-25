@@ -10,11 +10,11 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.types import ASGIApp
 
+from fastapi import FastAPI, Request, Response
 from qauth import Qauth
 from qauth.fastapi import AuthKit
 from qauth.fastapi.cors import OriginsMiddleware

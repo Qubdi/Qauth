@@ -8,8 +8,9 @@ import re
 import uuid
 from collections.abc import Iterable
 
-from fastapi import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from fastapi import Request
 
 from ..config import RequestContext
 from ..errors import AuthError

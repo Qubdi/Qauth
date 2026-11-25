@@ -5,8 +5,9 @@ import functools
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import JSONResponse
+
+from fastapi import APIRouter, Query, Request, Response
 
 from ..errors import AuthError
 from ..federation.scim import MAX_PAGE, SCHEMA_LIST, SCHEMA_USER, Scim, ScimError
