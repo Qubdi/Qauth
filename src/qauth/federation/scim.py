@@ -373,7 +373,9 @@ class Scim:
                     changes["displayName"] = ""
                 continue  # removing anything else changes nothing here
             if "." in path and path.split(".", 1)[0] == "name":
-                changes.setdefault("name", {})[path.split(".", 1)[1]] = value
+                if not isinstance(changes.get("name"), dict):
+                    changes["name"] = {}
+                changes["name"][path.split(".", 1)[1]] = value
             else:
                 changes[path] = value
         name = _name_of(changes)

@@ -332,6 +332,7 @@ class OidcProvider:
             "subject_types_supported": ["public"],
             "id_token_signing_alg_values_supported": ["EdDSA"],
             "scopes_supported": list(SCOPES),
+            "response_modes_supported": ["query"],
             "code_challenge_methods_supported": ["S256"],
             "acr_values_supported": ["aal1", "aal2"],
             "token_endpoint_auth_methods_supported": [
@@ -1019,6 +1020,6 @@ class OidcProvider:
                 )
             finally:
                 await client.aclose()
-            return response.status_code == 200
+            return 200 <= response.status_code < 300
         except Exception:  # noqa: BLE001  (a client that is down must never block a logout)
             return False
