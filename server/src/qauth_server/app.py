@@ -12,6 +12,7 @@ from typing import Any
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.types import ASGIApp
 
@@ -45,6 +46,20 @@ def engine_options(settings: Settings, *, read_only: bool = False) -> dict[str, 
     return options
 
 
+def sqlite_foreign_keys(engine: Any) -> Any:
+    """SQLite ignores foreign keys (and so every ON DELETE CASCADE) unless asked on each
+    connection. Postgres needs nothing. Returns the engine."""
+    if engine.dialect.name == "sqlite":
+
+        @event.listens_for(engine.sync_engine, "connect")
+        def _on_connect(dbapi_connection: Any, _record: Any) -> None:
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
+
+    return engine
+
+
 def _install_metrics(app: FastAPI, q: Qauth, factory: Any, token: str) -> None:
     """`GET /metrics` for Prometheus, answered only to the configured bearer token. Without a
     token in the settings the page does not exist."""
@@ -66,16 +81,18 @@ def _install_metrics(app: FastAPI, q: Qauth, factory: Any, token: str) -> None:
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     logging.basicConfig(level=settings.log_level.upper())
-    engine = create_async_engine(settings.database_url, **engine_options(settings))
+    engine = sqlite_foreign_keys(
+        create_async_engine(settings.database_url, **engine_options(settings))
+    )
     factory = async_sessionmaker(engine, expire_on_commit=False)
     q = Qauth(settings.config)
     maintenance_engine = None
     if settings.maintenance_database_url:
-        maintenance_engine = create_async_engine(
+        maintenance_engine = sqlite_foreign_keys(create_async_engine(
             settings.maintenance_database_url, pool_pre_ping=True, pool_size=2, max_overflow=0
         ) if settings.maintenance_database_url.startswith("postgresql") else create_async_engine(
             settings.maintenance_database_url
-        )
+        ))
         q.audit.maintenance_factory = async_sessionmaker(maintenance_engine, expire_on_commit=False)
 
     async def get_session() -> AsyncIterator[object]:
