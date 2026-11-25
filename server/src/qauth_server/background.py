@@ -23,6 +23,7 @@ log = logging.getLogger("qauth_server.background")
 
 OUTBOX_EVERY, SINKS_EVERY, MAINTENANCE_EVERY, APP_EVENTS_EVERY = 20.0, 30.0, 6 * 3600.0, 15.0
 DOMAINS_EVERY = 3600.0  # each verified domain is looked at again after `domain_recheck_hours`
+STOP_GRACE = 5.0  # seconds a job that is mid-send gets to finish when the workers stop
 
 
 async def _every(
@@ -108,6 +109,8 @@ class Workers:
 
     async def stop(self) -> None:
         self._stop.set()
-        for task in self._tasks:
+        # let a job that is mid-send finish (briefly) before cancelling what is left
+        _, pending = await asyncio.wait(self._tasks, timeout=STOP_GRACE) if self._tasks else (set(), set())
+        for task in pending:
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)

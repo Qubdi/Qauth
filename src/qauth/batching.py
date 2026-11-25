@@ -19,7 +19,9 @@ async def delete_batched(
     primary key). Commits after each slice and returns the number removed."""
     total = 0
     while True:
-        ids = select(key).where(*where).limit(batch)
+        # oldest key first, and rows another copy is already deleting are skipped, so replicas
+        # running housekeeping together take different slices instead of waiting on each other
+        ids = select(key).where(*where).order_by(key).limit(batch).with_for_update(skip_locked=True)
         result = await session.execute(delete(model).where(key.in_(ids)))
         removed = int(result.rowcount or 0)  # type: ignore[attr-defined]
         await session.commit()
