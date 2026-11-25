@@ -50,8 +50,9 @@ class LoginResult:
     mfa_ticket: str | None = None
     must_change_password: bool = False
     mfa_enrollment_required: bool = False  # signed in, but must set up MFA before anything else
-    mfa_methods: tuple[str, ...] = ()  # what the person can use: totp, webauthn, recovery
+    mfa_methods: tuple[str, ...] = ()  # what the person can use: totp, webauthn, recovery, email
     webauthn_options: dict[str, Any] | None = None  # for navigator.credentials.get()
+    device_id: str | None = None  # the device id to hand back to the browser after a sign-in
 
 
 def _user_actor(user: User) -> Actor:
@@ -166,16 +167,39 @@ class Sessions:
         new_address = not await self._is_known(session, user, ip_hash) and await self._has_history(
             session, user
         )
-        if new_address:
-            q.recovery.alert(
-                session,
-                user,
-                "New sign-in to your account",
-                f"Your account was just signed in to from a new address ({ctx.ip or 'unknown'}).",
-            )
+        risk = await q.risk.assess(session, user, ctx, address_new=new_address)
+        asks_code = (
+            not user.mfa_enabled and risk.challenging and await q.risk.can_challenge(session, user)
+        )
+        if not asks_code:  # a code mail says it already
+            self._risk_alert(session, user, ctx, risk)
         if stored is not None and q.hasher.needs_rehash(stored):
             user.password_hash = await asyncio.to_thread(q.hasher.hash, password)
         user.last_login_at = now
+        if asks_code:
+            # an unusual place and no authenticator: a code sent to their own verified email
+            code, digest = q.risk.new_code(user)
+            ticket = await self._mfa_ticket(session, user, {"rk": "email", "ec": digest})
+            q.email.queue(
+                session,
+                user.email,
+                "Your sign-in code",
+                f"Your sign-in code is {code}. It works once, for {cfg.mfa_ticket_ttl // 60} minutes."
+                " Someone is signing in to your account from a new "
+                f"{' and '.join(r.removeprefix('new ') for r in risk.reasons() if r != 'new address')}."
+                "\n\nIf this was not you, do not give anyone this code.",
+            )
+            q.audit.write(
+                session,
+                Events.RISK_CHALLENGE,
+                actor=_user_actor(user),
+                ctx=ctx,
+                target_type="user",
+                target_id=str(user.id),
+                details={"signals": risk.reasons(), "method": "email"},
+            )
+            await session.commit()
+            return LoginResult("mfa_required", mfa_ticket=ticket, mfa_methods=("email",))
         if user.mfa_enabled:
             made = await q.passkeys.authentication_options(session, user)
             ticket = await self._mfa_ticket(
@@ -193,7 +217,7 @@ class Sessions:
                 mfa_methods=methods,
                 webauthn_options=made[0] if made else None,
             )
-        await self.sign_in_succeeded(session, user, ctx)
+        device = await self.sign_in_succeeded(session, user, ctx)
         pair = await self.start_session(session, user, ctx, method="password")
         await session.commit()
         return LoginResult(
@@ -201,6 +225,7 @@ class Sessions:
             tokens=pair,
             must_change_password=user.must_change_password,
             mfa_enrollment_required=await q.accounts.mfa_enrollment_required(session, user),
+            device_id=device,
         )
 
     async def passkey_login(
@@ -253,24 +278,35 @@ class Sessions:
         ):
             await session.commit()
             raise AuthError("email_not_verified", status=403)
-        if not await self._is_known(session, user, ip_hash) and await self._has_history(
+        new_address = not await self._is_known(session, user, ip_hash) and await self._has_history(
             session, user
-        ):
-            q.recovery.alert(
-                session,
-                user,
-                "New sign-in to your account",
-                f"Your account was just signed in to from a new address ({ctx.ip or 'unknown'}).",
-            )
+        )
+        self._risk_alert(
+            session, user, ctx, await q.risk.assess(session, user, ctx, address_new=new_address)
+        )
         user.last_login_at = now
-        await self.sign_in_succeeded(session, user, ctx)
+        device = await self.sign_in_succeeded(session, user, ctx)
         pair = await self.start_session(session, user, ctx, method="passkey")
         await session.commit()
-        return LoginResult("ok", tokens=pair)
+        return LoginResult("ok", tokens=pair, device_id=device)
+
+    def _risk_alert(self, session: AsyncSession, user: User, ctx: RequestContext, risk: Any) -> None:
+        """Tell the person about a sign-in from somewhere new (the pool's choice may be off)."""
+        if not risk.unusual:
+            return
+        what = ", ".join(r.removeprefix("new ") for r in risk.reasons())
+        self.q.recovery.alert(
+            session,
+            user,
+            "New sign-in to your account",
+            f"Your account was just signed in to from a new {what} (address {ctx.ip or 'unknown'}"
+            + (f", country {ctx.country}" if ctx.country else "")
+            + ").",
+        )
 
     async def sign_in_succeeded(
         self, session: AsyncSession, user: User, ctx: RequestContext
-    ) -> None:
+    ) -> str:
         """Called once every step of a sign-in has passed (after two-step verification when it is
         on): only now is the address trusted and the address-and-account failure count cleared. A
         password alone must not lift a lockout or mark an address as the owner's."""
@@ -279,6 +315,7 @@ class Sessions:
         acct = q.keyed.hash(canonical_email(user.email))
         await q.stores.throttle.reset(session, f"login:ae:{acct}:{ip_hash}")
         await self._remember(session, user, ip_hash)
+        return await q.risk.remember(session, user, ctx)  # the device id to give the browser
 
     async def _fail(
         self,

@@ -11,12 +11,15 @@ export interface Tokens {
   mfa_enrollment_required: boolean;
   /** only when the QAuth deployment returns it in the body (QAUTH_REFRESH_IN_BODY=true) */
   refresh_token?: string | null;
+  /** keep it per browser or device and send it back at the next sign-in (see `login`) */
+  device_id?: string | null;
 }
 
 export interface MfaRequired {
   status: "mfa_required";
   mfa_ticket: string;
-  /** "totp" and/or "webauthn" */
+  /** "totp", "webauthn" and/or "recovery"; or just "email": a code was sent to the person's email
+   * because this sign-in came from a new device or country (see docs/RISK.md) */
   methods: string[];
   webauthn_options?: Record<string, unknown> | null;
 }
@@ -94,9 +97,10 @@ export function createScreens(options: { baseUrl: string; clientId: string; fetc
      * code and call `verifyMfa`. A wrong password, an unknown address, a disabled or a locked
      * account all give `invalid_credentials` (honour `retryAfter`).
      */
-    login: (email: string, password: string) =>
-      call<Tokens | MfaRequired>("POST", "/login", { email, password, client_id: id }),
-    verifyMfa: (ticket: string, code: string) => call<Tokens | MfaRequired>("POST", "/mfa/verify", { ticket, code }),
+    login: (email: string, password: string, deviceId?: string) =>
+      call<Tokens | MfaRequired>("POST", "/login", { email, password, client_id: id, device_id: deviceId }),
+    verifyMfa: (ticket: string, code: string, deviceId?: string) =>
+      call<Tokens | MfaRequired>("POST", "/mfa/verify", { ticket, code, device_id: deviceId }),
 
     /** Trade the refresh token for new tokens (and a new refresh token: keep the new one). */
     refresh: (refreshToken: string) => call<Tokens>("POST", "/refresh", { refresh_token: refreshToken }),

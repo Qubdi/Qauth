@@ -268,13 +268,20 @@ class Mfa:
         q, cfg = self.q, self.q.config
         claims = await q.keys.verify(session, ticket, typ="mfa")
         user = await session.get(User, uuid.UUID(claims["sub"]), with_for_update=True)
-        if user is None or user.status != "active" or not user.mfa_enabled:
+        emailed = claims.get("rk") == "email"  # a code sent because the sign-in looked unusual
+        if user is None or user.status != "active" or (user.mfa_enabled == emailed):
             raise InvalidCredentials()
         if claims.get("sv") != user.session_version:
             raise InvalidCredentials()
         await self._guard(session, user, ctx)
         method: str | None
-        if webauthn is not None:
+        if emailed:
+            method = (
+                "email"
+                if webauthn is None and q.risk.code_matches(user, code or "", str(claims.get("ec", "")))
+                else None
+            )
+        elif webauthn is not None:
             method = "webauthn"
             try:
                 if "wch" not in claims:
@@ -293,12 +300,16 @@ class Mfa:
             await session.rollback()
             raise InvalidToken()
         await q.stores.throttle.reset(session, self._key(user))
-        await q.sessions.sign_in_succeeded(session, user, ctx)
+        device = await q.sessions.sign_in_succeeded(session, user, ctx)
         pair = await q.sessions.start_session(session, user, ctx, method=f"password+{method}")
         await session.commit()
         return LoginResult(
-            "ok", tokens=pair, must_change_password=user.must_change_password
-        )  # MFA is on, so no enrollment is pending
+            "ok",
+            tokens=pair,
+            must_change_password=user.must_change_password,
+            mfa_enrollment_required=emailed and await q.accounts.mfa_enrollment_required(session, user),
+            device_id=device,
+        )
 
     # ---- managing MFA ----
 

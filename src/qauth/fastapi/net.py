@@ -115,8 +115,31 @@ def _request_id(sent: str) -> str:
     return sent if _REQUEST_ID.fullmatch(sent) else uuid.uuid4().hex
 
 
+DEVICE_COOKIES = ("__Host-qauth_device", "qauth_device")
+_DEVICE = re.compile(r"^[A-Za-z0-9_-]{32,64}$")
+_COUNTRY = re.compile(r"^[A-Za-z]{2}$")
+
+
+def device_of(request: Request, claimed: str | None = None) -> str:
+    """The device id of a request: the cookie, else an id the client sent (an app with its own
+    screens has no cookie). Anything that is not a well-formed id is no device."""
+    for value in (claimed, *(request.cookies.get(n) for n in DEVICE_COOKIES)):
+        if value and _DEVICE.match(value):
+            return value
+    return ""
+
+
+def country_of(request: Request, header: str | None) -> str:
+    value = (request.headers.get(header, "") if header else "").strip()
+    return value.upper() if _COUNTRY.match(value) and value.upper() not in ("XX", "ZZ", "T1") else ""
+
+
 def request_context(
-    request: Request, trusted: list[Network], *, allow_unknown: bool = False
+    request: Request,
+    trusted: list[Network],
+    *,
+    allow_unknown: bool = False,
+    country_header: str | None = None,
 ) -> RequestContext:
     """Who is calling. A request with no client address (for example over a unix socket) would
     share one rate-limit key with every other such caller, so it is refused with 400 unless
@@ -128,4 +151,6 @@ def request_context(
         ip=ip,
         user_agent=request.headers.get("user-agent", "")[:400],
         request_id=_request_id(request.headers.get("x-request-id", "")),
+        device=device_of(request),
+        country=country_of(request, country_header),
     )

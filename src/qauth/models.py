@@ -213,6 +213,20 @@ class KnownAddress(Base):
     last_success: Mapped[datetime] = mapped_column(UTCDateTime)
 
 
+class KnownSignal(Base):
+    """A device (a browser's cookie) or country a person has signed in from, kept as a keyed hash.
+    A sign-in from one that is not here, when the person has others, is unusual (see risk.py)."""
+
+    __tablename__ = "qauth_known_signals"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("qauth_users.id", ondelete="CASCADE"), primary_key=True
+    )
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)  # device | country
+    value_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    last_success: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
 class ApiToken(Base):
     __tablename__ = "qauth_api_tokens"
 

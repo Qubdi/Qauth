@@ -122,7 +122,7 @@ export async function loginView({ query }) {
         const done = await api("/mfa/verify", { method: "POST", auth: false, body: { ticket: r.mfa_ticket, code: $v("code").trim() } });
         return signedIn(done, next);
       }, { ctx: "mfa" }) },
-        h("p", {}, methods.includes("totp") ? "Enter the 6-digit code from your authenticator app, or a recovery code." : "Enter one of your recovery codes."),
+        h("p", {}, methods.includes("email") ? "You are signing in from somewhere new. Enter the 6-digit code we emailed you." : methods.includes("totp") ? "Enter the 6-digit code from your authenticator app, or a recovery code." : "Enter one of your recovery codes."),
         field("code", "Code", { autocomplete: "one-time-code", inputmode: "text", required: true }),
         h("p", { class: "row" },
           h("button", { class: "primary", type: "submit" }, "Verify"),

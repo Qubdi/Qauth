@@ -2,6 +2,7 @@
 // One app's own choices. Each of two-step verification, single sign-on and email either follows
 // the instance setting (the default) or is decided for this app alone.
 import { h, mount, field, message, pill, copyButton } from "../dom.js";
+import { riskCard } from "./risk.js";
 import { api, ApiError } from "../api.js";
 import { explain } from "../strings.js";
 import { action, state, withStepUp } from "../shell.js";
@@ -260,7 +261,7 @@ export async function projectView(body, box, clientId, notice, part = "sign-in")
         h("p", {}, `Set by the group “${p.realm.name}”. ${text}`),
         h("p", { class: "hint" }, h("a", { href: groupHref, "data-link": true }, "Change it on the group's page")),
         extra || null)];
-  const ssoBox = h("div", {}), pwBox = h("div", {}), signBox = h("div", {}), domBox = h("div", {});
+  const ssoBox = h("div", {}), pwBox = h("div", {}), riskBox = h("div", {}), signBox = h("div", {}), domBox = h("div", {});
   const providersAreDeniedNote = (text) => mount(ssoBox, h("div", { class: "card" }, h("h2", {}, "Single sign-on"), h("p", { class: "hint" }, text)));
   const needsSso = ["sign-in", "access", "group"].includes(part);
   if (needsSso) {
@@ -275,6 +276,7 @@ export async function projectView(body, box, clientId, notice, part = "sign-in")
           h("p", { class: "hint" }, h("a", { href: groupHref, "data-link": true }, "Change it on the group's page"))));
       }
       if (part !== "access") passwordLoginCard(pwBox, out, clientId, p, inGroup, onGroupPage, groupHref);
+      if (part !== "access" && (!inGroup || onGroupPage)) mount(riskBox, riskCard(`/admin/projects/${clientId}/risk`));
       if (part !== "sign-in") signupCard(signBox, out, clientId, p, inGroup, onGroupPage, groupHref).then((editable) => (editable === false ? null : domainsCard(domBox, out, clientId)));
     }).catch(() => providersAreDeniedNote(inGroup
       ? `Single sign-on for the group “${p.realm.name}” is set up by the administrators of its people. QAuth's own providers sign in QAuth's own people only.`
@@ -293,11 +295,11 @@ export async function projectView(body, box, clientId, notice, part = "sign-in")
   const keysParts = wantsAdvanced ? groupOr(keys, "Signing keys", "Its apps sign people in with the group's keys.") : [];
   const retentionParts = wantsAdvanced ? groupOr(retentionCard(clientId, p, out), "Activity log", "Its apps share the group's log.") : [];
   const cards = {
-    "sign-in": [mfaParts, more(ssoBox, pwBox)],
+    "sign-in": [mfaParts, more(ssoBox, pwBox, riskBox)],
     access: [accessParts, more(signBox, domBox)],
     email: [emailParts, more(mailLinksCard)],
     advanced: [rulesParts, keysParts, retentionParts, originsCard, events],
-    group: [groupHeader(p, clientId), mfaParts, accessParts, ssoBox, pwBox, signBox, domBox, emailParts, rulesParts, keysParts, retentionParts],
+    group: [groupHeader(p, clientId), mfaParts, accessParts, ssoBox, pwBox, riskBox, signBox, domBox, emailParts, rulesParts, keysParts, retentionParts],
   }[part];
   const intro = part === "group" ? null
     : h("div", { class: "card tone" }, h("p", { class: "hint" }, "A choice made here applies to this app only."));

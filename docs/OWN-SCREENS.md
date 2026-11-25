@@ -40,6 +40,7 @@ if ("mfa_ticket" in result) {
 ```
 
 - A success is `{access_token, expires_in, refresh_token?, must_change_password, mfa_enrollment_required}`. The access token lasts `expires_in` seconds (10 minutes by default); send it as `Authorization: Bearer …`.
+- `device_id`: QAuth remembers the devices a person signs in from. Your screens have no QAuth cookie, so keep the `device_id` of a completed sign-in (per browser or device, for example in local storage) and send it as `device_id` to `login` and `verifyMfa` next time. Without it, a pool that chose "ask for a code on a new device" asks for a code at every sign-in. The code step is an `mfa_required` answer with `methods: ["email"]`: show a code field and send it with `verifyMfa`. See [RISK.md](RISK.md).
 - `must_change_password`: a temporary password; send the person to a change-password screen before anything else. `mfa_enrollment_required`: QAuth demands a second step and the grace period is over; only the enrollment calls work until it is set up (`POST /auth/mfa/enroll` and `/confirm`).
 - A wrong password, an unknown address, a disabled or locked account and a wrong code all answer `401 invalid_credentials`, on purpose. Show one message, and when `Retry-After` is present, wait that long. `403 email_not_verified` (when its people requires it) means "open the link we mailed you".
 - `GET /auth/me` says who the person is (`user.id` is what your own roles and data hang on). **QAuth tells you who; what they may do in your app is yours.**

@@ -537,7 +537,7 @@ async def test_T11_cookies_are_secure_unless_explicitly_turned_off(
         await bootstrap(c)
         r = await login(c)
     headers = r.headers.get_list("set-cookie")
-    assert [h.split("=")[0] for h in headers] == ["__Host-qauth_refresh", "__Host-qauth_csrf"]
+    assert [h.split("=")[0] for h in headers] == ["__Host-qauth_refresh", "__Host-qauth_csrf", "__Host-qauth_device"]
     assert all("Secure" in h and "Path=/" in h and "Domain" not in h for h in headers)
 
 

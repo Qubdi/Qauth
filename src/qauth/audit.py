@@ -97,6 +97,8 @@ class Events:
     RESET_LINK_ISSUED = "password.reset_link_issued"
     USER_UPDATED = "user.updated"
     DATA_EXPORTED = "data.exported"
+    RISK_SETTINGS = "risk.settings_changed"
+    RISK_CHALLENGE = "auth.risk_challenge"
     SCIM_TOKEN_CREATED = "scim.token_created"
     SCIM_TOKEN_REVOKED = "scim.token_revoked"
 

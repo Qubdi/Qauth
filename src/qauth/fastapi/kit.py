@@ -6,6 +6,7 @@ function is defined, and these functions are built inside a class from per-insta
 """
 
 import base64
+import dataclasses
 import hmac
 import logging
 import secrets
@@ -35,7 +36,7 @@ from ..sessions import LoginResult
 from ..sso import SsoFailed
 from ..tokens import hash_token
 from . import schemas as sc
-from .net import BodyLimit, parse_networks, read_capped, request_context
+from .net import BodyLimit, device_of, parse_networks, read_capped, request_context
 
 log = logging.getLogger(__name__)
 
@@ -136,7 +137,10 @@ class AuthKit:
 
         def get_ctx(request: Request) -> RequestContext:
             return request_context(
-                request, self._trusted, allow_unknown=q.config.allow_unknown_client_address
+                request,
+                self._trusted,
+                allow_unknown=q.config.allow_unknown_client_address,
+                country_header=q.config.country_header,
             )
 
         self.CtxDep = Annotated[RequestContext, Depends(get_ctx)]
@@ -318,12 +322,27 @@ class AuthKit:
             )
         assert result.tokens is not None
         self._set_cookies(request, response, result.tokens.refresh_token)
+        if result.device_id:
+            self._set_device_cookie(request, response, result.device_id)
         return sc.LoginOut(
             access_token=result.tokens.access_token,
             expires_in=result.tokens.expires_in,
             must_change_password=result.must_change_password,
             mfa_enrollment_required=result.mfa_enrollment_required,
             refresh_token=result.tokens.refresh_token if self._body else None,
+            device_id=result.device_id,
+        )
+
+    def _set_device_cookie(self, request: Request, response: Response, device: str) -> None:
+        """The browser's device id: long-lived, so a person's own browser is recognised for months."""
+        response.set_cookie(
+            "__Host-qauth_device" if self._is_secure() else "qauth_device",
+            device,
+            max_age=self.q.config.known_address_days * 86400,
+            httponly=True,
+            secure=self._is_secure(),
+            samesite="lax",
+            path="/",
         )
 
     # ---- the router ----
@@ -508,7 +527,7 @@ class AuthKit:
                 session,
                 email=body.email,
                 password=body.password,
-                ctx=ctx,
+                ctx=dataclasses.replace(ctx, device=device_of(request, body.device_id) or ctx.device),
                 realm_id=await q.realms.for_sign_in(session, body.client_id),
             )
             return kit._login_out(result, request, response)
@@ -549,7 +568,11 @@ class AuthKit:
             ctx: CtxDep,
         ) -> sc.LoginOut | sc.MfaRequiredOut:
             result = await q.mfa.complete_login(
-                session, ticket=body.ticket, code=body.code, webauthn=body.webauthn, ctx=ctx
+                session,
+                ticket=body.ticket,
+                code=body.code,
+                webauthn=body.webauthn,
+                ctx=dataclasses.replace(ctx, device=device_of(request, body.device_id) or ctx.device),
             )
             return kit._login_out(result, request, response)
 

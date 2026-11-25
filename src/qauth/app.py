@@ -41,6 +41,7 @@ from .rbac import PermissionRegistry
 from .realms import RealmService
 from .recovery import Recovery
 from .reports import ReportService
+from .risk import RiskService
 from .scim import Scim
 from .secret_rotation import SecretRotation
 from .sessions import Sessions
@@ -152,6 +153,7 @@ class Qauth:
         self.domains = DomainService(self)
         self.reports = ReportService(self)
         self.scim = Scim(self)
+        self.risk = RiskService(self)
         for service in (
             self.accounts,
             self.invitations,

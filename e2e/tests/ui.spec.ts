@@ -933,6 +933,28 @@ test("directory sync: a key is made and shown once, a directory can use it, and 
   expect((await request.get(api("/Users"), { headers })).status()).toBe(401);
 });
 
+test("what a sign-in from somewhere new leads to is chosen on the sign-in settings", async ({ page }) => {
+  await adminSignIn(page);
+  await refillRecoveryIfLow(page, 6);
+  await page.goto("/admin/settings/sign-in");
+  const card = page.locator(".card", { has: page.getByRole("heading", { name: "Sign-ins from somewhere new" }) });
+  await expect(card.getByRole("radio", { name: /Tell the person/ })).toBeChecked(); // the default
+  await card.getByRole("radio", { name: /Do nothing/ }).check();
+  await card.getByRole("button", { name: "Save" }).click();
+  await confirmIfAsked(page);
+  await expect(card.getByText("Saved.")).toBeVisible();
+  await expect(card.getByRole("radio", { name: /Do nothing/ })).toBeChecked();
+  await card.getByRole("radio", { name: /Ask for a code/ }).check(); // codes travel by email, which is not set up here
+  await card.getByRole("button", { name: "Save" }).click();
+  await confirmIfAsked(page);
+  await expect(page.getByRole("alert")).toBeVisible();
+  await card.getByRole("radio", { name: /Tell the person/ }).check();
+  await card.getByRole("button", { name: "Save" }).click();
+  await confirmIfAsked(page);
+  await expect(card.getByText("Saved.")).toBeVisible();
+  expect(await axeProblems(page), "risk").toEqual([]);
+});
+
 test("signing keys: one key signs, rotating makes a new one, and the automatic schedule is saved", async ({ page }) => {
   await adminSignIn(page);
   await refillRecoveryIfLow(page, 6);

@@ -49,8 +49,8 @@ A provider can create the account at first sign-in for its allowed domains (prov
 ### 19. Passkey autofill - done
 The sign-in page's email field offers passkeys through the browser's autofill (conditional UI) next to the existing button; no server change. The browser's autofill list cannot be driven in the Playwright test, so the test checks that the field is marked and the quiet request is open, not a full sign-in by autofill: try it by hand in Chrome, Safari and Firefox with a real passkey. Apps with their own screens can do the same with the two existing passkey endpoints, only on QAuth's own address (see `docs/OWN-SCREENS.md`).
 
-### 20. Risk-based sign-in (medium)
-Ask for a second step on a new device or country, and notify people about suspicious sign-ins. Known addresses and alerts already exist.
+### 20. Risk-based sign-in - done
+Devices (cookie, or `device_id` for apps with their own screens) and countries (proxy header) are remembered; each pool chooses a notice, an emailed code for people without two-step on a new device or country, or nothing. See `docs/RISK.md`. Left: the code step for single sign-on and passkeys, impossible-travel checks, a country database inside QAuth (it uses the proxy's header), and trying the cookie across real browsers and a real mail server.
 
 ### 21. Breached-password re-check at sign-in (small)
 Check against known breaches when someone signs in, not only when they set a password.

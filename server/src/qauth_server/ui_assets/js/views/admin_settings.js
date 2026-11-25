@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { h, mount, field, message, fmt, icon, copyButton } from "../dom.js";
+import { riskCard } from "./risk.js";
 import { choices, defaultsCard } from "./admin_project.js";
 import { ssoProviders } from "./sso_providers.js";
 import { api, ApiError, prefix } from "../api.js";
@@ -269,7 +270,8 @@ async function signIn(c, out) {
     h("button", { type: "button", class: on ? "danger" : "primary", onclick: action(out, async () => {
       await withStepUp(() => api("/admin/password-login", { method: "PUT", body: { enabled: !on } }));
       await loadConfig(); signIn(c, out);
-    }) }, on ? "Turn password sign-in off" : "Turn password sign-in on")));
+    }) }, on ? "Turn password sign-in off" : "Turn password sign-in on")),
+    riskCard("/admin/risk"));
 }
 
 async function health(c, out) {
