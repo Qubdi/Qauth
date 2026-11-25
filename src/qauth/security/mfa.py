@@ -222,6 +222,12 @@ class Mfa:
             target_type="user",
             target_id=str(user.id),
         )
+        self.q.recovery.alert(
+            session,
+            user,
+            "A recovery code was used",
+            "One of your two-step recovery codes was just used to sign in.",
+        )
         return "recovery"
 
     async def require_code(
