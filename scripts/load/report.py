@@ -221,7 +221,7 @@ table{{border-collapse:collapse;width:100%;font-size:.95rem}}th,td{{padding:6px 
 <div class="wrap"><table class="wide"><thead><tr><th scope=col>Setup</th><th scope=col>Offered, req/s</th><th scope=col>Result</th><th scope=col>Token check p95</th><th scope=col>Sign-in p95</th><th scope=col>Why it failed</th></tr></thead><tbody>{''.join(rows_html)}</tbody></table></div>
 <h2>How it was run</h2>
 <div class="wrap"><table><tbody>{setup_html}</tbody></table></div>
-<p class="muted">The load generator, the balancer, Postgres and Redis ran on the same machine as the copies, so the figures describe this machine and not a limit of the product. Run it again on your own hardware with <code>scripts/load.sh</code>.</p>
+<p class="muted">The load generator, the balancer, Postgres and Redis ran on the same machine as the copies, so the figures describe this machine and not a limit of the product. Run it again on your own hardware with <code>bash load.sh</code>.</p>
 </main></body></html>
 """
 
