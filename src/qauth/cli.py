@@ -29,7 +29,19 @@ from .migrations import migrate
 from .models import INSTANCE_REALM_ID
 from .operations.maintenance import run_maintenance
 
-CLI_ACTOR = Actor("system", "cli", "")
+
+def _operator() -> str:
+    """Who ran the command: QAUTH_OPERATOR, else the operating-system user."""
+    name = os.environ.get("QAUTH_OPERATOR", "")
+    if not name:
+        try:
+            name = getpass.getuser()
+        except Exception:  # no passwd entry (a container with an arbitrary uid)
+            name = ""
+    return name[:100]
+
+
+CLI_ACTOR = Actor("system", "cli", _operator())
 
 
 def _env(name: str, default: str | None = None) -> str:
