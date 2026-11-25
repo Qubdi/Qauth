@@ -8,8 +8,8 @@
 `QauthConfig.signup_mode` is only the starting point. Once an administrator saves a choice it is
 kept in the database and wins. Invitations keep working in `invite_only` and `open`.
 
-Open sign-up never grants more than a plain role: the role given to new people may not hold any
-administration permission, and the first administrator is always created locally.
+Open sign-up grants no role: QAuth only says who a person is, and an app keeps its own roles. The
+first administrator is always created locally.
 """
 
 from __future__ import annotations
@@ -22,7 +22,6 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import events
 from .accounts import normalize_email
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .audit import realm_of as _realm_of
@@ -33,7 +32,6 @@ from .models import (
     InstanceSetting,
     OidcClient,
     ProjectMember,
-    RoleAssignment,
     User,
 )
 
@@ -58,7 +56,6 @@ class SignupService:
         mode = saved.get("mode")
         return {
             "mode": mode if mode in MODES else self.q.config.signup_mode,
-            "role": saved.get("role") or None,
             "domains": [str(d) for d in saved.get("domains", [])],
             "require_verified": bool(saved.get("require_verified", False)),
         }
@@ -75,7 +72,6 @@ class SignupService:
         saved = dict(row.value) if row is not None else {}
         return {
             "mode": saved.get("mode") if saved.get("mode") in POOL_MODES else "invite_only",
-            "role": saved.get("role") or None,
             "domains": [str(d) for d in saved.get("domains", [])],
         }
 
@@ -86,14 +82,12 @@ class SignupService:
         client_id: str,
         *,
         mode: str,
-        role: str | None = None,
         domains: list[str] | None = None,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> dict[str, Any]:
         if mode not in POOL_MODES:
             raise AuthError("invalid_signup_settings", status=422, reason="unknown mode")
-        self._check_role(role)
         clean = self._domains(domains or [])
         if mode == "open":
             # an address is only worth anything once its owner has proved it: without working
@@ -102,12 +96,13 @@ class SignupService:
                 raise Conflict("email_not_set_up")
             if not await self.q.sso.password_login_enabled(session, realm_id):
                 raise Conflict("password_login_disabled")  # sign-up makes a password account
-        value = {"mode": mode, "role": role, "domains": clean}
+        value = {"mode": mode, "domains": clean}
         row = await session.get(InstanceSetting, f"{POOL_KEY}{realm_id}")
         if row is None:
             session.add(InstanceSetting(key=f"{POOL_KEY}{realm_id}", value=value))
         else:
             row.value = value
+        await self.q.domains.track(session, realm_id, clean)  # each gets a value to publish in DNS
         self.q.audit.write(
             session,
             Events.SIGNUP_SETTINGS,
@@ -132,7 +127,7 @@ class SignupService:
     ) -> User:
         """Create an account in an app's pool without an invitation, when its administrators opened
         sign-up. The account can do nothing until its address is verified: then the person becomes
-        a member of the pool's apps (with the sign-up role, if one is set)."""
+        a member of the pool's apps."""
         q = self.q
         realm_id = await q.realms.of_client(session, client_id)
         if realm_id is None or realm_id == INSTANCE_REALM_ID:
@@ -142,7 +137,9 @@ class SignupService:
             raise Forbidden("signup_disabled")
         await q.accounts._rate_limit_redemptions(session, ctx)
         email = normalize_email(email)
-        if cfg["domains"] and email.rpartition("@")[2] not in cfg["domains"]:
+        # a listed domain counts only once its owner has proved it (see domains.py)
+        allowed = await q.domains.effective(session, realm_id, cfg["domains"])
+        if allowed is not None and email.rpartition("@")[2] not in allowed:
             raise Forbidden("email_domain_not_allowed")
         rules = await q.realms.password_rules(session, realm_id)
         await q.check_password(password, email, policy=rules.policy)
@@ -173,23 +170,16 @@ class SignupService:
         await q.recovery.send_verification(session, user)
         return user
 
-    async def _grant_pool_access(self, session: AsyncSession, user: User) -> str | None:
+    async def _grant_pool_access(self, session: AsyncSession, user: User) -> None:
         """Once a self-registered person's address is verified: make them a member of every app in
-        their pool and give them the sign-up role in each (single sign-on and the other settings of
-        a group are the group's, so joining the group is joining its apps)."""
+        their pool (single sign-on and the other settings of a group are the group's, so joining
+        the group is joining its apps). They get no role: an app decides that itself."""
         q = self.q
         if not user.self_registered:
-            return None
+            return
         cfg = await self.pool_settings(session, user.realm_id)
         if cfg["mode"] != "open":
-            return None
-        role: str | None = cfg["role"]
-        if role is not None:
-            try:
-                self._check_role(role)
-            except AuthError:
-                log.warning("sign-up role %r is no longer allowed; account made without it", role)
-                role = None
+            return
         apps = (
             (await session.execute(select(OidcClient.client_id).where(OidcClient.realm_id == user.realm_id)))
             .scalars()
@@ -203,48 +193,9 @@ class SignupService:
                 )
             ).scalars()
         )
-        held = set(
-            (
-                await session.execute(
-                    select(RoleAssignment.scope_id).where(
-                        RoleAssignment.user_id == user.id,
-                        RoleAssignment.role == (role or ""),
-                        RoleAssignment.scope_type == "project",
-                    )
-                )
-            ).scalars()
-        )
-        if role is not None:
-            await q.rbac.sync_roles(session)
-            q.accounts.start_mfa_grace(user, role)
-        given: list[str] = []
         for client_id in apps:
             if client_id not in member_of:
                 session.add(ProjectMember(user_id=user.id, client_id=client_id, created_at=now))
-            if role is not None and client_id not in held:
-                session.add(
-                    RoleAssignment(
-                        user_id=user.id, role=role, scope_type="project", scope_id=client_id
-                    )
-                )
-                given.append(client_id)
-        user._announce_scopes = given  # type: ignore[attr-defined]  # for announce_role, after the commit
-        return role
-
-    def _administers(self, role: str) -> bool:
-        return any(p == "*" or p.startswith("qauth.") for p in self.q.registry.role_patterns(role))
-
-    def assignable_roles(self) -> list[str]:
-        """Roles that may be given to people who sign themselves up: none that administer."""
-        return [r for r in self.q.registry.roles() if not self._administers(r)]
-
-    def _check_role(self, role: str | None) -> None:
-        if role is None:
-            return
-        if not self.q.registry.has_role(role):
-            raise AuthError("invalid_signup_settings", status=422, reason="unknown role")
-        if self._administers(role):
-            raise AuthError("invalid_signup_settings", status=422, reason="role may not administer")
 
     @staticmethod
     def _domains(values: list[str]) -> list[str]:
@@ -263,7 +214,6 @@ class SignupService:
         session: AsyncSession,
         *,
         mode: str,
-        role: str | None = None,
         domains: list[str] | None = None,
         require_verified: bool = False,
         actor: Actor = NO_ACTOR,
@@ -271,11 +221,10 @@ class SignupService:
     ) -> dict[str, Any]:
         if mode not in MODES:
             raise AuthError("invalid_signup_settings", status=422, reason="unknown mode")
-        self._check_role(role)
         clean = self._domains(domains or [])
         if require_verified and not await self.q.email.enabled(session):
             raise Conflict("email_not_set_up")  # nobody could ever verify
-        value = {"mode": mode, "role": role, "domains": clean, "require_verified": require_verified}
+        value = {"mode": mode, "domains": clean, "require_verified": require_verified}
         row = await session.get(InstanceSetting, KEY)
         if row is None:
             session.add(InstanceSetting(key=KEY, value=value))
@@ -359,12 +308,6 @@ class SignupService:
             if not await q.email.enabled(session):
                 raise Conflict("email_taken") from None
             return await self._already_registered(session, user, ctx)
-        # With working email the role waits until the address is proven (`grant_pending_role`, called
-        # when the link is opened): the domain allow-list and the role must not be reachable with a
-        # mailbox the person does not own. Without email nobody could ever verify, so it is given now.
-        role = None
-        if not await q.email.enabled(session):
-            role = await self.grant_pending_role(session, user)
         q.audit.write(
             session,
             Events.REGISTERED,
@@ -372,64 +315,15 @@ class SignupService:
             ctx=ctx,
             target_type="user",
             target_id=str(user.id),
-            details={"source": "open", "role": role},
+            details={"source": "open"},
         )
         await session.commit()
         await q.recovery.send_verification(session, user)
-        await self.announce_role(user, role)
         return user
 
-    async def grant_pending_role(self, session: AsyncSession, user: User) -> str | None:
-        """Give a self-registered account the open sign-up role, once. Adds the rows and returns the
-        role; the caller commits and then calls `announce_role`. Nothing happens when the account
-        did not come from open sign-up, sign-up is no longer open, no role is set, the saved role
-        stopped being allowed (roles can be redefined after it was chosen) or it is already held."""
-        q = self.q
-        if not user.self_registered:
-            return None
-        if user.realm_id != INSTANCE_REALM_ID:
-            return await self._grant_pool_access(session, user)
-        cfg = await self.settings(session)
-        role = cfg["role"] or None
-        if cfg["mode"] != "open" or role is None:
-            return None
-        try:
-            self._check_role(role)
-        except AuthError:
-            log.warning("open sign-up role %r is no longer allowed; account made without it", role)
-            return None
-        held = await session.execute(
-            select(RoleAssignment.id).where(
-                RoleAssignment.user_id == user.id,
-                RoleAssignment.role == role,
-                RoleAssignment.scope_type == "instance",
-            )
-        )
-        if held.first() is not None:
-            return None
-        await q.rbac.sync_roles(session)
-        q.accounts.start_mfa_grace(user, role)
-        session.add(RoleAssignment(user_id=user.id, role=role, scope_type="instance", scope_id=""))
-        return role
-
-    async def announce_role(self, user: User, role: str | None) -> None:
-        if role and user.realm_id != INSTANCE_REALM_ID:
-            for client_id in getattr(user, "_announce_scopes", []):
-                await self.q.events.emit(
-                    events.ROLE_CHANGED,
-                    user_id=user.id,
-                    role=role,
-                    scope_type="project",
-                    scope_id=client_id,
-                    action="assigned",
-                )
-            return
-        if role:
-            await self.q.events.emit(
-                events.ROLE_CHANGED,
-                user_id=user.id,
-                role=role,
-                scope_type="instance",
-                scope_id="",
-                action="assigned",
-            )
+    async def grant_pending_access(self, session: AsyncSession, user: User) -> None:
+        """Once a self-registered person of a group or app has proved their address: make them a
+        member of its apps. The caller commits. Nothing happens for QAuth's own people, for
+        accounts that did not come from open sign-up, or when sign-up is no longer open."""
+        if user.self_registered and user.realm_id != INSTANCE_REALM_ID:
+            await self._grant_pool_access(session, user)

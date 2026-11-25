@@ -11,13 +11,13 @@ import uuid
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .config import RequestContext
 from .errors import AuthError, Conflict, NotFound
-from .models import INSTANCE_REALM_ID, InstanceSetting, OidcClient, Realm, User
+from .models import INSTANCE_REALM_ID, InstanceSetting, OidcClient, PoolDomain, Realm, User
 from .passwords import PasswordPolicy
 
 if TYPE_CHECKING:
@@ -136,9 +136,24 @@ class RealmService:
                 "apps": [
                     {"client_id": a.client_id, "name": a.name} for a in apps if a.realm_id == r.id
                 ],
+                "settings": await self._key_settings(session, r) if r.kind == GROUP else None,
             }
             for r in realms
         ]
+
+    async def _key_settings(self, session: AsyncSession, realm: Realm) -> dict[str, object]:
+        """A group's key settings, for the badges on the Groups list (no people, no secrets)."""
+        q = self.q
+        row = await session.get(InstanceSetting, f"pool_policy:{realm.id}")
+        mfa = (row.value if row is not None else {}).get("mfa", "inherit")
+        if mfa == "inherit":
+            mfa = (await q.projects.defaults(session))["mfa"]
+        return {
+            "sso": bool(await q.sso.public_providers(session, realm.id)),
+            "sso_only": not await q.sso.password_login_enabled(session, realm.id),
+            "sign_up": (await q.signup.pool_settings(session, realm.id))["mode"],
+            "two_step": mfa == "required",
+        }
 
     # ---- password rules ----
 
@@ -303,6 +318,13 @@ class RealmService:
             created_at=self.q.clock(), password_rules=(await self.instance_rules(session)).as_dict(),
         )
         session.add(realm)
+        # the defaults for new apps are copied into the new group: changing them later leaves it alone
+        session.add(
+            InstanceSetting(
+                key=f"pool_policy:{realm.id}",
+                value=self.q.projects.normalized({"mfa": (await self.q.projects.defaults(session))["mfa"]}),
+            )
+        )
         self.q.audit.write(
             session, Events.REALM_CHANGED, actor=actor, ctx=ctx, target_type="realm",
             target_id=str(realm.id), details={"action": "group_created", "name": realm.name},
@@ -381,6 +403,7 @@ class RealmService:
         ).scalar_one()
         if used:
             raise Conflict("realm_has_apps")
+        await session.execute(delete(PoolDomain).where(PoolDomain.realm_id == realm.id))
         await session.delete(realm)
         self.q.audit.write(
             session, Events.REALM_CHANGED, actor=actor, ctx=ctx, target_type="realm",

@@ -61,7 +61,7 @@ function overview(body) {
       h("ul", { class: "checklist", role: "list" },
         step(!!state.config?.email, "Email", "Needed for password resets, verification and security alerts.", "/admin/settings/email"),
         step((state.config?.sso_providers || []).length > 0, "Single sign-on", "Let people sign in with Google, Microsoft, Okta or another OpenID Connect provider.", "/admin/settings/sso"),
-        step(!!state.config?.oidc_provider, "Apps", "Let your other products sign in here, each with its own two-step, single sign-on and email choices.", "/admin/settings/shared-login"))) : null,
+        step(!!state.config?.oidc_provider, "Apps", "Let your other apps sign in here, each with its own two-step, single sign-on and email choices.", "/admin/settings/shared-login"))) : null,
     state.me.roles.length ? h("div", { class: "card" }, h("h2", {}, "Your roles"), h("ul", { class: "plain" }, state.me.roles.map((r) => h("li", {}, h("span", { class: "badge" }, r.role), r.scope_id ? ` in ${r.scope_type} ${r.scope_id}` : "")))) : null);
 }
 
@@ -106,13 +106,13 @@ function twoStep(body, box, query) {
       await navigate(location.pathname, { replace: true });
     }) }, toApp ? "Confirm and continue to the app" : "Confirm my second step")) : null) : null;
   mount(body, raise && toApp ? null : back, level,
-    h("div", { class: "card" }, h("h2", {}, "Authenticator app"), h("p", { class: "hint" }, "For your account: signing in here and to the administration area. A 6-digit code from an app such as Google Authenticator, 1Password or Authy. Projects have their own, below."), mfaBox),
+    h("div", { class: "card" }, h("h2", {}, "Authenticator app"), h("p", { class: "hint" }, "For your account: signing in here and to the administration area. A 6-digit code from an app such as Google Authenticator, 1Password or Authy. Apps have their own, below."), mfaBox),
     h("div", { class: "card" }, h("h2", {}, "Security keys"), h("p", { class: "hint" }, "A hardware key or your device's passkey (fingerprint, face or PIN)."), keyBox),
     );
   drawMfa(mfaBox); drawKeys(keyBox);
 }
 
-/** One authenticator per project: its own QR code, its own codes. Used inside the project. */
+/** One authenticator per project: its own QR code, its own codes. Used inside the app. */
 export function projectAuthenticator(p, { next = "", redraw }) {
   const focus = p.client_id;
   const toApp = next.startsWith(`${prefix}/oidc/authorize?`);
@@ -123,7 +123,7 @@ export function projectAuthenticator(p, { next = "", redraw }) {
     const goOn = () => (focus === cid && toApp ? h("p", {}, h("a", { class: "button primary", href: next }, "Continue to the app")) : null);
     const body = [];
     if (!p.two_step) {
-      body.push(h("p", { class: "hint" }, "Scan a QR code that belongs to this project only. Codes for other projects will not work here."),
+      body.push(h("p", { class: "hint" }, "Scan a QR code that belongs to this app only. Codes for other apps will not work here."),
         h("p", {}, h("button", { type: "button", onclick: action(msg, async () => {
           const { secret, uri } = await api(`/projects/${cid}/mfa/enroll`, { method: "POST" });
           const svg = await (await api("/_ui/qr", { method: "POST", body: { uri }, raw: true })).text();
@@ -143,18 +143,18 @@ export function projectAuthenticator(p, { next = "", redraw }) {
         await api(`/projects/${cid}/mfa/verify`, { method: "POST", body: { code: document.getElementById(`pv-${cid}`).value.trim() } });
         if (focus === cid && toApp) { location.assign(next); return; }
         mount(msg, message("ok", `Confirmed for this sign-in. ${p.name} will let you in.`));
-      }, { ctx: "mfa" }) }, field(`pv-${cid}`, "Code for this project", { autocomplete: "one-time-code", required: true }),
+      }, { ctx: "mfa" }) }, field(`pv-${cid}`, "Code for this app", { autocomplete: "one-time-code", required: true }),
         h("div", {}, h("button", { class: "primary", type: "submit" }, focus === cid && toApp ? "Confirm and continue" : "Confirm for this sign-in"))),
         h("p", {}, h("button", { type: "button", class: "danger", onclick: () => mount(setup, h("form", { onsubmit: action(msg, async () => {
           await withStepUp(() => api(`/projects/${cid}/mfa/disable`, { method: "POST", body: { code: document.getElementById(`po-${cid}`).value.trim() } }));
           redraw();
-        }, { ctx: "mfa" }) }, field(`po-${cid}`, "A current code (or recovery code) for this project", { autocomplete: "one-time-code", required: true }),
-        h("p", {}, h("button", { class: "danger", type: "submit" }, "Turn it off for this project")))) }, "Turn off")));
+        }, { ctx: "mfa" }) }, field(`po-${cid}`, "A current code (or recovery code) for this app", { autocomplete: "one-time-code", required: true }),
+        h("p", {}, h("button", { class: "danger", type: "submit" }, "Turn it off for this app")))) }, "Turn off")));
     }
     return h("div", { class: `card${focus === cid ? " tone" : ""}`, id: `project-${cid}` },
       h("h2", {}, p.name),
       h("p", {}, p.two_step ? h("span", { class: "badge ok" }, "authenticator on") : h("span", { class: "badge warn" }, "no authenticator"), " ",
-        p.two_step_required ? h("span", { class: "badge" }, "required for this project") : h("span", { class: "hint" }, "optional here")),
+        p.two_step_required ? h("span", { class: "badge" }, "required for this app") : h("span", { class: "hint" }, "optional here")),
       msg, body, setup);
   }
 }

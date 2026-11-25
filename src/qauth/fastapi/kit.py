@@ -724,6 +724,8 @@ class AuthKit:
                     "authorization_endpoint": f"{base}/oidc/authorize",
                     "token_endpoint": f"{base}/oidc/token",
                     "userinfo_endpoint": f"{base}/oidc/userinfo",
+                    "revocation_endpoint": f"{base}/oidc/revoke",
+                    "end_session_endpoint": f"{base}/oidc/logout",
                     "jwks_uri": f"{base}/jwks",
                 },
             )
@@ -740,6 +742,8 @@ class AuthKit:
                     "authorization_endpoint": f"{base}/oidc/authorize",
                     "token_endpoint": f"{base}/oidc/token",
                     "userinfo_endpoint": f"{base}/oidc/userinfo",
+                    "revocation_endpoint": f"{base}/oidc/revoke",
+                    "end_session_endpoint": f"{base}/oidc/logout",
                     "jwks_uri": f"{base}/jwks/{realm_id}",
                 },
             )
@@ -778,8 +782,8 @@ class AuthKit:
                 result.url, status_code=302, headers={"Cache-Control": "no-store"}
             )
 
-        @router.post("/oidc/token")
-        async def oidc_token(request: Request, session: SessionDep, ctx: CtxDep) -> Response:
+        async def oidc_form(request: Request) -> tuple[dict[str, str], tuple[str, str] | None]:
+            """The form a client posts to the token or revocation endpoint, and its Basic login."""
             form = {
                 k: v[0]
                 for k, v in parse_qs((await read_capped(request, q.config.max_body_bytes)).decode(errors="replace")).items()
@@ -791,8 +795,13 @@ class AuthKit:
                     user, _, secret = base64.b64decode(header[6:]).decode().partition(":")
                     basic = (unquote(user), unquote(secret))
                 except ValueError:
-                    return oidc_error(OidcError("invalid_client", status=401))
+                    raise OidcError("invalid_client", status=401) from None
+            return form, basic
+
+        @router.post("/oidc/token")
+        async def oidc_token(request: Request, session: SessionDep, ctx: CtxDep) -> Response:
             try:
+                form, basic = await oidc_form(request)
                 tokens = await q.oidc.exchange(
                     session, form, basic=basic, issuer=q.oidc_issuer, ctx=ctx
                 )
@@ -802,6 +811,49 @@ class AuthKit:
                 kind = "server_error" if exc.status >= 500 else "invalid_request"
                 return oidc_error(OidcError(kind, exc.code, status=exc.status))
             return JSONResponse(tokens, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
+
+        @router.post("/oidc/revoke")
+        async def oidc_revoke(request: Request, session: SessionDep, ctx: CtxDep) -> Response:
+            """An app withdraws one of its refresh tokens (RFC 7009). `200` with no body, also for
+            a token that is not known."""
+            try:
+                form, basic = await oidc_form(request)
+                await q.oidc.revoke(session, form, basic=basic, ctx=ctx)
+            except OidcError as exc:
+                return oidc_error(exc)
+            except AuthError as exc:
+                kind = "server_error" if exc.status >= 500 else "invalid_request"
+                return oidc_error(OidcError(kind, exc.code, status=exc.status))
+            return Response(status_code=200, headers={"Cache-Control": "no-store"})
+
+        @router.api_route("/oidc/logout", methods=["GET", "POST"])
+        async def oidc_logout(request: Request, session: SessionDep, ctx: CtxDep) -> Response:
+            """RP-initiated logout: an app sends the browser here with its `id_token_hint` to sign
+            the person out. Then the browser goes back to the app's registered address."""
+            if request.method == "POST":
+                params = {
+                    k: v[0]
+                    for k, v in parse_qs((await read_capped(request, q.config.max_body_bytes)).decode(errors="replace")).items()
+                }
+            else:
+                params = dict(request.query_params)
+            refresh_name, _ = kit._names(request)
+            cookie = request.cookies.get(refresh_name)
+            browser = await q.sessions.peek_refresh(session, cookie) if cookie else None
+            try:
+                target = await q.oidc.end_session(session, params, browser=browser, ctx=ctx)
+            except OidcError as exc:
+                return oidc_error(exc)
+            except AuthError as exc:
+                kind = "server_error" if exc.status >= 500 else "invalid_request"
+                return oidc_error(OidcError(kind, exc.code, status=exc.status))
+            reply = RedirectResponse(
+                target or site("/login?notice=signed_out"),
+                status_code=302,
+                headers={"Cache-Control": "no-store"},
+            )
+            kit._clear_cookies(request, reply)
+            return reply
 
         @router.api_route("/oidc/userinfo", methods=["GET", "POST"])
         async def oidc_userinfo(request: Request, session: SessionDep) -> Response:
@@ -834,6 +886,7 @@ class AuthKit:
                 body.email,
                 ctx=ctx,
                 realm_id=await q.realms.for_sign_in(session, body.client_id),
+                client_id=body.client_id,
             )
 
             async def finish() -> None:  # the account lookup and mail run after the answer
@@ -1045,16 +1098,8 @@ class AuthKit:
             )
             scopes = [Scope("project", item["client_id"]) for item in items]
             can_manage = await q.rbac.can_many(session, principal, "qauth.settings.manage", scopes)
-            mine: dict[str, list[str]] = {}
-            for a in await q.rbac.list_assignments(session, user_id=principal.user_id):
-                if a.scope_type == "project":
-                    mine.setdefault(a.scope_id, []).append(a.role)
             return [
-                sc.ProjectOut(
-                    **item,
-                    can_manage=can_manage[scope],
-                    roles=mine.get(item["client_id"], []),
-                )
+                sc.ProjectOut(**item, can_manage=can_manage[scope])
                 for item, scope in zip(items, scopes, strict=True)
             ]
 
@@ -1175,6 +1220,7 @@ class AuthKit:
                 scope_type=inv.scope_type,
                 scope_id=inv.scope_id,
                 make_admin=inv.make_admin,
+                administrator=inv.project_admin,
                 project=inv.project,
                 email=inv.email,
                 expires_at=inv.expires_at,
@@ -1197,6 +1243,10 @@ class AuthKit:
         async def create_invitation(
             body: sc.InvitationIn, principal: Inviter, session: SessionDep, ctx: CtxDep
         ) -> sc.InvitationOut:
+            if body.project or body.scope_type == "project":
+                # an app invites its own people (and their administrators) from its own page, and
+                # keeps its own roles
+                raise AuthError("invalid_invitation_scope", status=422)
             scope = Scope(body.scope_type, body.scope_id)
             if body.make_admin:
                 if not principal.is_admin:

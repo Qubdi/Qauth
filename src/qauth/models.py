@@ -18,6 +18,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     Uuid,
+    false,
     text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -145,6 +146,8 @@ class Invitation(Base):
     scope_type: Mapped[str] = mapped_column(String(64), default="instance")
     scope_id: Mapped[str] = mapped_column(String(128), default="")
     make_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    # an invitation to an app: the person becomes an administrator of it
+    project_admin: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     project: Mapped[str | None] = mapped_column(String(64), default=None)  # client_id it is for
     emailed: Mapped[bool] = mapped_column(Boolean, default=False)  # sent by the system to `email`
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
@@ -470,6 +473,19 @@ class OidcClient(Base):
     redirect_uris: Mapped[list[str]] = mapped_column(JSON, default=list)
     scopes: Mapped[list[str]] = mapped_column(JSON, default=list)
     backchannel_logout_uri: Mapped[str | None] = mapped_column(String(500), default=None)
+    # origins (`https://app.example.com`) whose pages may call the API from a browser (CORS)
+    allowed_origins: Mapped[list[str]] = mapped_column(
+        JSON, default=list, server_default=text("'[]'")
+    )
+    # where the links in the mail to this app's people lead: `{kind: template}` for kind in verify,
+    # reset, invite, email_change; a template holds `{token}`. Missing: QAuth's own page.
+    mail_links: Mapped[dict[str, str]] = mapped_column(
+        JSON, default=dict, server_default=text("'{}'")
+    )
+    # where the app may send the browser after it ends the session here (RP-initiated logout)
+    post_logout_redirect_uris: Mapped[list[str]] = mapped_column(
+        JSON, default=list, server_default=text("'[]'")
+    )
     # where the app is told when a person of its pool is created, disabled, enabled or deleted
     lifecycle_uri: Mapped[str | None] = mapped_column(String(500), default=None)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -494,6 +510,34 @@ class OidcGrant(Base):
     __table_args__ = (Index("ix_qauth_oidc_grants_client", "client_id"),)
 
 
+class OidcRefreshToken(Base):
+    """A refresh token an app holds (scope `offline_access`). It is bound to the sign-in it came
+    from: it works while that session lives (using it counts as activity) and stops with it.
+    Each use hands out a successor; a token used again after the short grace window means it was
+    copied, so everything the app holds for that sign-in is withdrawn."""
+
+    __tablename__ = "qauth_oidc_refresh_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("qauth_sessions.id", ondelete="CASCADE")
+    )
+    client_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("qauth_oidc_clients.client_id", ondelete="CASCADE")
+    )
+    scope: Mapped[list[str]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+    replays: Mapped[int] = mapped_column(Integer, default=0)
+
+    __table_args__ = (
+        Index("ix_qauth_oidc_refresh_grant", "session_id", "client_id"),
+        Index("ix_qauth_oidc_refresh_expires", "expires_at"),
+    )
+
+
 class ProjectMember(Base):
     """A person's access to one project (an OIDC client). Without a row they cannot open it,
     unless the project is set to let everyone on the instance in."""
@@ -506,10 +550,31 @@ class ProjectMember(Base):
     client_id: Mapped[str] = mapped_column(
         String(64), ForeignKey("qauth_oidc_clients.client_id", ondelete="CASCADE"), primary_key=True
     )
+    # administrator of this app: may manage its settings and its people. A plain flag, not a role:
+    # what a person may do inside an app is the app's own business.
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
     added_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, default=None)
 
     __table_args__ = (Index("ix_qauth_project_members_client", "client_id"),)
+
+
+class PoolDomain(Base):
+    """A company email domain a pool lists (for self sign-up, or as a provider's allowed domains),
+    and whether its owner has proved it by publishing `token` in a DNS TXT record. A domain rule
+    counts only for a verified domain."""
+
+    __tablename__ = "qauth_pool_domains"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
+    realm_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("qauth_realms.id", ondelete="CASCADE"))
+    domain: Mapped[str] = mapped_column(String(253))
+    token: Mapped[str] = mapped_column(String(64))  # what is published in DNS
+    verified_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+    checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+    __table_args__ = (UniqueConstraint("realm_id", "domain", name="uq_qauth_pool_domain"),)
 
 
 class ProjectMfa(Base):

@@ -21,7 +21,14 @@ from qauth.models import (
 )
 from test_isolation import project_admin
 from test_mfa import code_at
-from test_oidc_provider import ISSUER_HOST, authorize_params, location, register, sign_in_here
+from test_oidc_provider import (
+    ISSUER_HOST,
+    REDIRECT,
+    authorize_params,
+    location,
+    register,
+    sign_in_here,
+)
 
 
 @pytest.fixture
@@ -57,18 +64,32 @@ async def user_row(idp, email="ann@example.com"):  # type: ignore[no-untyped-def
 # ---- two-step verification ----
 
 
-async def test_projects_follow_the_instance_default_until_they_choose(idp) -> None:  # type: ignore[no-untyped-def]
-    client, _ = await register(idp)
+async def test_new_apps_start_from_the_defaults_as_copies(idp) -> None:  # type: ignore[no-untyped-def]
+    client, _ = await register(idp)  # made while the default is "not required": it starts like that
     await sign_in_here(idp)
     # nothing is forced by default: a person without two-step gets in
     assert (await authorize(idp, client))[0].endswith("/callback")
-    # the instance now asks for it from every project that has not chosen
+    # the default now asks for it: apps that exist are not changed, new ones start with it
     await set_defaults(idp, "required")
+    assert (await authorize(idp, client))[0].endswith("/callback")
+    solo, _ = await register(idp, name="Solo", realm_id=None)  # an app with its own people
+    from qauth.models import Realm
+
+    async with idp.factory() as s:
+        view = await idp.q.projects.view(s, solo.client_id)
+        assert view["mfa"] == "required" and view["mfa_required"] is True
+        assert (await idp.q.projects.view(s, client.client_id))["mfa_required"] is False
+        # a group made now copies it too; one that joins an existing group follows that group
+        group = await idp.q.realms.create_group(s, "New suite")
+        newcomer, _ = await idp.q.oidc.create_client(s, name="In", redirect_uris=[REDIRECT], realm_id=group.id)
+        assert (await idp.q.projects.view(s, newcomer.client_id))["mfa_required"] is True
+        assert await s.get(Realm, group.id) is not None
+    # and the app can still choose for itself (here, the group of the first app) at any time
+    await update(idp, client, mfa="required")
     url, query = await authorize(idp, client)
     assert url.endswith(f"/p/{client.client_id}/two-step") and query["notice"] == "app_mfa"
     assert query["next"].startswith("/auth/oidc/authorize?")  # and they come back afterwards
-    # the choice belongs to the group, so an app opting out lets the whole group's apps in
-    other, _ = await register(idp, name="Wiki")
+    other, _ = await register(idp, name="Wiki")  # the choice belongs to the group
     assert (await authorize(idp, other))[0].endswith(f"/p/{other.client_id}/two-step")
     await update(idp, client, mfa="off")
     assert (await authorize(idp, client))[0].endswith("/callback")
@@ -86,7 +107,7 @@ async def test_only_apps_with_their_own_people_have_choices_of_their_own(idp) ->
         views = {
             c.client_id: await idp.q.projects.view(s, c.client_id) for c in (one, two, a, b)
         }
-    assert [views[c.client_id]["mfa"] for c in (one, two)] == ["required", "inherit"]
+    assert [views[c.client_id]["mfa"] for c in (one, two)] == ["required", "off"]  # "off" is the default it was copied from
     assert views[one.client_id]["policy_scope"] == views[two.client_id]["policy_scope"] == "app"
     # a group has one set of choices: B has them without having been touched
     assert views[a.client_id]["policy_scope"] == views[b.client_id]["policy_scope"] == "group"
@@ -307,7 +328,7 @@ async def test_project_choices_over_http(idp) -> None:  # type: ignore[no-untype
     got = await idp.get(path, headers=bearer(admin))
     assert got.status_code == 200
     body = got.json()
-    assert body["mfa"] == "inherit" and body["mfa_required"] is False and body["email"] == "inherit"
+    assert body["mfa"] == "off" and body["mfa_required"] is False and body["email"] == "inherit"  # two-step: the default, copied
     assert body["sso"] == {"mode": "inherit", "providers": []}
     # changing it needs a fresh confirmation, like the other settings
     r = await idp.patch(path, headers=bearer(admin), json={"mfa": "required"})
@@ -387,21 +408,22 @@ async def test_only_administrators_with_the_settings_permission_may_read_or_chan
         assert r.status_code == 403, (method, path)
 
 
-async def test_project_activity_includes_role_changes_in_the_project(idp) -> None:  # type: ignore[no-untyped-def]
+async def test_project_activity_includes_administrator_changes_in_the_project(idp) -> None:  # type: ignore[no-untyped-def]
+    from qauth.audit import Events
+
     client, _ = await register(idp)
     user = await sign_in_here(idp)
-    from qauth import Scope
-
     async with idp.factory() as s:
         await idp.q.projects.add_member(s, client.client_id, user.id)
-        await idp.q.rbac.assign(s, user.id, "viewer", Scope("project", client.client_id))
-        await idp.q.rbac.assign(s, user.id, "viewer", Scope("project", "c_other"))
-        await idp.q.rbac.remove(s, user.id, "viewer", Scope("project", client.client_id))
+        await idp.q.projects.add_member(s, client.client_id, user.id, administrator=True)
+        await idp.q.projects.add_member(s, client.client_id, user.id, administrator=False)
         rows = await idp.q.audit.query(s, project=client.client_id)
-    events = [(r.event, r.scope_id) for r in rows]
-    assert ("role.assigned", client.client_id) in events
-    assert ("role.removed", client.client_id) in events
-    assert all(scope in ("", client.client_id) for _, scope in events)  # not the other project's
+    changes = [r.details for r in rows if r.event == Events.PROJECT_MEMBER]
+    assert [(d["action"], d["administrator"]) for d in changes] == [
+        ("updated", False),
+        ("updated", True),
+        ("added", False),
+    ]
 
 
 async def test_project_invitations_are_capped_and_stay_in_their_project(idp) -> None:  # type: ignore[no-untyped-def]
@@ -429,7 +451,7 @@ async def test_project_invitations_are_capped_and_stay_in_their_project(idp) -> 
     assert (await idp.post(path, headers=bearer(admin), json={})).status_code == 201
 
 
-async def test_a_project_introspects_only_its_own_people_and_roles(idp) -> None:  # type: ignore[no-untyped-def]
+async def test_a_project_introspects_only_its_own_people_and_gets_no_roles(idp) -> None:  # type: ignore[no-untyped-def]
     import base64
 
     from qauth import Scope
@@ -440,8 +462,6 @@ async def test_a_project_introspects_only_its_own_people_and_roles(idp) -> None:
     access = await token_for(idp)
     async with idp.factory() as s:
         await idp.q.projects.add_member(s, client.client_id, user.id)
-        await idp.q.rbac.assign(s, user.id, "viewer", Scope("project", client.client_id))
-        await idp.q.rbac.assign(s, user.id, "viewer", Scope("project", other.client_id))
         await idp.q.rbac.assign(s, user.id, "viewer", Scope("workspace", "w1"))
 
     def basic(cid, sec):  # type: ignore[no-untyped-def]
@@ -452,9 +472,7 @@ async def test_a_project_introspects_only_its_own_people_and_roles(idp) -> None:
 
     mine = await ask(basic(client.client_id, secret))
     assert mine.status_code == 200 and mine.json()["active"] is True
-    assert mine.json()["roles"] == [
-        {"role": "viewer", "scope_type": "project", "scope_id": client.client_id}
-    ]  # not the other project's role, not the workspace role
+    assert "roles" not in mine.json()  # an app keeps its own roles
     # another project (the person is not a member there) learns nothing, and a secret of one
     # project does not open another
     assert (await ask(basic(other.client_id, secret))).status_code == 401

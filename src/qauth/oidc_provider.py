@@ -3,9 +3,14 @@
 
 Authorization code flow with PKCE (S256, required for every client). Clients are registered by an
 admin with exact redirect URIs. Tokens are signed with the same Ed25519 keys as everything else
-(`id_token_signing_alg_values_supported: ["EdDSA"]`). The ID token carries the person's email and,
-with the `roles` scope, their roles, so each product can map roles to what they may do there.
-There are no refresh tokens: a product opens its own session after verifying the ID token.
+(`id_token_signing_alg_values_supported: ["EdDSA"]`). The ID token says who the person is (`sub`, email, name) and nothing about what they may do:
+each product keeps its own roles, keyed on `sub`.
+
+A product opens its own session after verifying the ID token. One that wants to stay signed in
+past the short access token asks for the `offline_access` scope (and its client is allowed it) and
+gets a refresh token: it is bound to the sign-in it came from, lives while that session does, is
+replaced on every use, and is withdrawn if one is used twice. A product can end its session here
+(RP-initiated logout: `end_session_endpoint`) and withdraw a refresh token (`revocation_endpoint`).
 """
 
 from __future__ import annotations
@@ -19,6 +24,7 @@ import re
 import secrets
 import uuid
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode, urlsplit
 
@@ -31,7 +37,6 @@ from .app_events import check_uri
 from .assurance import acr_for, amr_for
 from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .audit import realm_of as _realm_of
-from .authz import Scope
 from .config import RequestContext
 from .errors import AuthError, Conflict, InvalidToken, NotFound
 from .models import (
@@ -41,10 +46,11 @@ from .models import (
     Invitation,
     OidcClient,
     OidcGrant,
+    OidcRefreshToken,
+    PoolDomain,
     ProjectMember,
     ProjectMfa,
     Realm,
-    RoleAssignment,
     User,
 )
 from .sinks import ensure_public_host, pin_address
@@ -54,7 +60,8 @@ if TYPE_CHECKING:
     from .app import Qauth
 
 log = logging.getLogger(__name__)
-SCOPES = ("openid", "profile", "email", "roles")
+SCOPES = ("openid", "profile", "email", "offline_access")
+RETIRED_SCOPES = ("roles",)  # an app keeps its own roles; asking for the scope is ignored
 BACKCHANNEL_EVENT = "http://schemas.openid.net/event/backchannel-logout"
 _VERIFIER = re.compile(r"[A-Za-z0-9\-._~]{43,128}")
 
@@ -113,6 +120,7 @@ class OidcProvider:
         scopes: list[str] | None = None,
         public: bool = False,
         backchannel_logout_uri: str | None = None,
+        post_logout_redirect_uris: list[str] | None = None,
         lifecycle_uri: str | None = None,
         realm_id: uuid.UUID | None = None,
         actor: Actor = NO_ACTOR,
@@ -126,7 +134,7 @@ class OidcProvider:
             raise AuthError("invalid_client_settings", status=422)
         if not all(valid_redirect_uri(u) for u in redirect_uris):
             raise AuthError("invalid_redirect_uri", status=422)
-        granted = scopes or ["openid", "profile", "email"]
+        granted = [x for x in (scopes or ["openid", "profile", "email"]) if x not in RETIRED_SCOPES]
         if "openid" not in granted or not set(granted) <= set(SCOPES):
             raise AuthError("invalid_scope", status=422)
         if backchannel_logout_uri is not None:
@@ -134,6 +142,9 @@ class OidcProvider:
                 raise AuthError("invalid_logout_uri", status=422)
             host = urlsplit(backchannel_logout_uri).hostname or ""
             await ensure_public_host(host, allow_private=self.q.config.allow_private_webhooks)
+        logout_to = list(post_logout_redirect_uris or [])
+        if len(logout_to) > 10 or not all(valid_redirect_uri(u) for u in logout_to):
+            raise AuthError("invalid_redirect_uri", status=422)
         if lifecycle_uri:
             await check_uri(self.q, lifecycle_uri)
         secret = None if public else new_opaque_token(32)
@@ -152,10 +163,15 @@ class OidcProvider:
             redirect_uris=list(redirect_uris),
             scopes=granted,
             backchannel_logout_uri=backchannel_logout_uri,
+            post_logout_redirect_uris=logout_to,
             lifecycle_uri=lifecycle_uri or None,
             enabled=True,
             created_at=self.q.clock(),
         )
+        if realm_id is None:
+            # the defaults for new apps are copied into an app with its own people: changing them
+            # later leaves it alone (an app that joins a group follows the group's choices)
+            client.policy = {"mfa": (await self.q.projects.defaults(session))["mfa"]}
         session.add(client)
         self.q.audit.write(
             session,
@@ -189,6 +205,8 @@ class OidcProvider:
         enabled: bool | None = None,
         rotate_secret: bool = False,
         lifecycle_uri: str | None = None,
+        post_logout_redirect_uris: list[str] | None = None,
+        scopes: list[str] | None = None,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> tuple[OidcClient, str | None]:
@@ -205,6 +223,17 @@ class OidcProvider:
             ):
                 raise AuthError("invalid_redirect_uri", status=422)
             client.redirect_uris = list(redirect_uris)
+        if post_logout_redirect_uris is not None:
+            if len(post_logout_redirect_uris) > 10 or not all(
+                valid_redirect_uri(u) for u in post_logout_redirect_uris
+            ):
+                raise AuthError("invalid_redirect_uri", status=422)
+            client.post_logout_redirect_uris = list(post_logout_redirect_uris)
+        if scopes is not None:
+            granted = [x for x in scopes if x not in RETIRED_SCOPES]
+            if "openid" not in granted or not set(granted) <= set(SCOPES):
+                raise AuthError("invalid_scope", status=422)
+            client.scopes = granted
         if lifecycle_uri is not None:
             client.lifecycle_uri = await check_uri(self.q, lifecycle_uri) if lifecycle_uri else None
         if enabled is not None:
@@ -249,13 +278,11 @@ class OidcProvider:
             .values(revoked_at=self.q.clock())
         )
         await session.execute(delete(OidcGrant).where(OidcGrant.client_id == client_id))
+        await session.execute(
+            delete(OidcRefreshToken).where(OidcRefreshToken.client_id == client_id)
+        )
         await session.execute(delete(ProjectMember).where(ProjectMember.client_id == client_id))
         await session.execute(delete(ProjectMfa).where(ProjectMfa.client_id == client_id))
-        await session.execute(
-            delete(RoleAssignment).where(
-                RoleAssignment.scope_type == "project", RoleAssignment.scope_id == client_id
-            )
-        )
         await session.delete(client)
         await session.execute(
             delete(InstanceSetting).where(InstanceSetting.key == f"email:{client_id}")
@@ -280,6 +307,7 @@ class OidcProvider:
             )
             for user_id in ids:
                 await self.q.privacy.delete_user(session, user_id, actor=actor, ctx=ctx)
+            await session.execute(delete(PoolDomain).where(PoolDomain.realm_id == realm_id))
             await session.delete(realm)
             await session.commit()
 
@@ -297,7 +325,7 @@ class OidcProvider:
             "issuer": issuer,
             **endpoints,
             "response_types_supported": ["code"],
-            "grant_types_supported": ["authorization_code"],
+            "grant_types_supported": ["authorization_code", "refresh_token"],
             "subject_types_supported": ["public"],
             "id_token_signing_alg_values_supported": ["EdDSA"],
             "scopes_supported": list(SCOPES),
@@ -322,10 +350,14 @@ class OidcProvider:
                 "email",
                 "email_verified",
                 "name",
-                "roles",
             ],
             "backchannel_logout_supported": True,
             "backchannel_logout_session_supported": True,
+            "revocation_endpoint_auth_methods_supported": [
+                "client_secret_basic",
+                "client_secret_post",
+                "none",
+            ],
         }
 
     # ---- authorize ----
@@ -367,7 +399,7 @@ class OidcProvider:
             r"[A-Za-z0-9_-]{43}", challenge
         ):
             return back("invalid_request", "PKCE with S256 is required")
-        scope = params.get("scope", "").split()
+        scope = [x for x in params.get("scope", "").split() if x not in RETIRED_SCOPES]
         if "openid" not in scope or not set(scope) <= set(client.scopes):
             return back("invalid_scope")
         if who is None:
@@ -465,17 +497,21 @@ class OidcProvider:
         issuer: str,
         ctx: RequestContext = NO_CONTEXT,
     ) -> dict[str, Any]:
-        """The token endpoint: trade a code (and the PKCE verifier) for an ID token."""
+        """The token endpoint: trade a code (and the PKCE verifier) for tokens, or a refresh token
+        for new ones."""
         self._require_enabled()
         q = self.q
         client_id = basic[0] if basic else form.get("client_id", "")
         secret = basic[1] if basic else form.get("client_secret")
-        if form.get("grant_type") != "authorization_code":
+        grant = form.get("grant_type")
+        if grant not in ("authorization_code", "refresh_token"):
             raise OidcError("unsupported_grant_type")
         try:
             client = await self._authenticate_client(session, client_id, secret)
         except OidcError as exc:
             raise await self._fail(session, "client_authentication", client_id, ctx, exc) from None
+        if grant == "refresh_token":
+            return await self._exchange_refresh(session, form, client, issuer, ctx)
         try:
             claims = await q.keys.verify(session, form.get("code", ""), typ="oidc_code")
         except InvalidToken:
@@ -505,9 +541,43 @@ class OidcProvider:
             raise await self._fail(
                 session, "session_gone", client_id, ctx, OidcError("invalid_grant")
             )
+        return await self._respond(
+            session,
+            user,
+            sess,
+            client,
+            claims["sc"],
+            issuer=issuer,
+            ctx=ctx,
+            auth_time=claims["at"],
+            aal=int(claims.get("aal", 1)),
+            method=str(claims.get("am", "password")),
+            own_second_step=bool(claims.get("pf")),
+            nonce=claims.get("nonce"),
+            grant="authorization_code",
+        )
 
+    async def _respond(
+        self,
+        session: AsyncSession,
+        user: User,
+        sess: AuthSession,
+        client: OidcClient,
+        scope: list[str],
+        *,
+        issuer: str,
+        ctx: RequestContext,
+        auth_time: int,
+        aal: int,
+        method: str,
+        own_second_step: bool,
+        nonce: str | None,
+        grant: str,
+    ) -> dict[str, Any]:
+        """The tokens for one sign-in of a person to an app: an ID token, an access token and, for
+        an app that asked for `offline_access`, a refresh token. Commits."""
+        q = self.q
         now = int(q.clock().timestamp())
-        scope: list[str] = claims["sc"]
         issuer = self.issuer_for(issuer, user.realm_id)
         id_claims: dict[str, Any] = {
             "iss": issuer,
@@ -515,21 +585,19 @@ class OidcProvider:
             "aud": client.client_id,
             "iat": now,
             "exp": now + q.config.oidc_id_token_ttl,
-            "auth_time": claims["at"],
-            "sid": claims["sid"],
-            "acr": acr_for(int(claims.get("aal", 1))),
-            "amr": amr_for(str(claims.get("am", "password")), int(claims.get("aal", 1))),
+            "auth_time": auth_time,
+            "sid": str(sess.id),
+            "acr": acr_for(aal),
+            "amr": amr_for(method, aal),
         }
-        if claims.get("pf") and "otp" not in id_claims["amr"]:
+        if own_second_step and "otp" not in id_claims["amr"]:
             id_claims["amr"] = [*id_claims["amr"], "otp"]  # this project's own authenticator
-        if claims.get("nonce"):
-            id_claims["nonce"] = claims["nonce"]
+        if nonce:
+            id_claims["nonce"] = nonce
         if "email" in scope:
             id_claims.update(email=user.email, email_verified=user.email_verified)
         if "profile" in scope and user.display_name:
             id_claims["name"] = user.display_name
-        if "roles" in scope:
-            id_claims["roles"] = await self._roles_in(session, user.id, client.client_id)
         ring = await q.keys.ring(session, user.realm_id)  # the key of this person's pool
         id_token = self._sign(ring, id_claims)
         access_token = q.keys.issue(
@@ -541,9 +609,18 @@ class OidcProvider:
                 "aud": client.client_id,
                 "scope": " ".join(scope),
                 "iss": issuer,
-                "sid": claims["sid"],  # lets userinfo notice a revoked session
+                "sid": str(sess.id),  # lets userinfo notice a revoked session
             },
         )
+        out: dict[str, Any] = {
+            "access_token": access_token,
+            "token_type": "Bearer",
+            "expires_in": 600,
+            "id_token": id_token,
+            "scope": " ".join(scope),
+        }
+        if "offline_access" in scope and "offline_access" in (client.scopes or []):
+            out["refresh_token"] = self._new_refresh(session, sess, client, scope)
         try:
             async with session.begin_nested():
                 session.add(
@@ -558,28 +635,242 @@ class OidcProvider:
             ctx=ctx,
             target_type="oidc_client",
             target_id=client.client_id,
-            details={"scope": scope},
+            details={"scope": scope, "grant": grant},
         )
         await session.commit()
-        return {
-            "access_token": access_token,
-            "token_type": "Bearer",
-            "expires_in": 600,
-            "id_token": id_token,
-            "scope": " ".join(scope),
-        }
+        return out
 
-    async def _roles_in(
-        self, session: AsyncSession, user_id: uuid.UUID, client_id: str
-    ) -> list[dict[str, str]]:
-        """Only the roles the person holds in this project. What they hold elsewhere is not the
-        project's business, so it is never put in its tokens."""
-        return [
-            {"role": a.role, "scope_type": a.scope_type, "scope_id": a.scope_id}
-            for a in await self.q.rbac.list_assignments(
-                session, user_id=user_id, scope=Scope("project", client_id)
+    def _new_refresh(
+        self, session: AsyncSession, sess: AuthSession, client: OidcClient, scope: list[str]
+    ) -> str:
+        now = self.q.clock()
+        token = "qor_" + new_opaque_token(32)
+        session.add(
+            OidcRefreshToken(
+                token_hash=hash_token(token),
+                session_id=sess.id,
+                client_id=client.client_id,
+                scope=list(scope),
+                created_at=now,
+                expires_at=now + timedelta(seconds=self.q.config.oidc_refresh_ttl),
             )
-        ]
+        )
+        return token
+
+    async def _exchange_refresh(
+        self,
+        session: AsyncSession,
+        form: dict[str, str],
+        client: OidcClient,
+        issuer: str,
+        ctx: RequestContext,
+    ) -> dict[str, Any]:
+        """Trade a refresh token for new tokens (and a successor). The sign-in it came from must
+        still be alive, and the app's own rules (members only, two-step) are checked again."""
+        q, cfg = self.q, self.q.config
+        now = q.clock()
+
+        async def refuse(reason: str) -> OidcError:
+            return await self._fail(session, reason, client.client_id, ctx, OidcError("invalid_grant"))
+
+        presented = form.get("refresh_token", "")
+        row = (
+            await session.execute(
+                select(OidcRefreshToken)
+                .where(OidcRefreshToken.token_hash == hash_token(presented))
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if row is None or row.client_id != client.client_id:
+            raise await refuse("bad_refresh_token")
+        sess = await session.get(AuthSession, row.session_id, with_for_update=True)
+        user = await session.get(User, sess.user_id) if sess is not None else None
+        if sess is None or user is None or sess.revoked_at is not None or row.expires_at <= now:
+            raise await refuse("refresh_session_gone")
+        if q.sessions._session_problem(sess, user, now) is not None:
+            raise await refuse("refresh_session_gone")
+        if await q.projects.check_sign_in(session, client, user, sess.auth_method, sess.proofs):
+            raise await refuse("refresh_not_allowed")  # the app's rules changed: sign in again
+        scope: list[str] = list(row.scope)
+        if form.get("scope"):
+            asked = form["scope"].split()
+            if not set(asked) <= set(scope):
+                raise await self._fail(
+                    session, "scope_widened", client.client_id, ctx, OidcError("invalid_scope")
+                )
+            scope = [x for x in scope if x in asked]
+        if row.used_at is not None:
+            within = now - row.used_at <= timedelta(seconds=cfg.refresh_grace)
+            if not within or row.replays >= cfg.refresh_grace_max_replays:
+                # a copy of the token was used: nothing this app holds for the sign-in stays valid
+                await session.execute(
+                    delete(OidcRefreshToken).where(
+                        OidcRefreshToken.session_id == sess.id,
+                        OidcRefreshToken.client_id == client.client_id,
+                    )
+                )
+                q.audit.write(
+                    session,
+                    Events.OIDC_REFRESH_REUSE,
+                    outcome="failure",
+                    actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)),
+                    ctx=ctx,
+                    target_type="oidc_client",
+                    target_id=client.client_id,
+                )
+                await session.commit()
+                raise OidcError("invalid_grant")
+            row.replays += 1  # a retry after a lost answer: hand out a successor again
+        else:
+            row.used_at = now
+        sess.last_seen_at = now  # using a refresh token is activity: the sign-in stays alive
+        await session.execute(
+            delete(OidcRefreshToken).where(
+                OidcRefreshToken.session_id == sess.id,
+                OidcRefreshToken.client_id == client.client_id,
+                OidcRefreshToken.used_at < now - timedelta(seconds=cfg.refresh_grace * 2),
+            )
+        )
+        proofs = sess.proofs or []
+        return await self._respond(
+            session,
+            user,
+            sess,
+            client,
+            scope,
+            issuer=issuer,
+            ctx=ctx,
+            auth_time=int(sess.created_at.timestamp()),
+            aal=2 if client.client_id in proofs else sess.aal,
+            method=sess.auth_method,
+            own_second_step=client.client_id in proofs,
+            nonce=None,
+            grant="refresh_token",
+        )
+
+    # ---- revoking a refresh token (RFC 7009) ----
+
+    async def revoke(
+        self,
+        session: AsyncSession,
+        form: dict[str, str],
+        *,
+        basic: tuple[str, str] | None = None,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> None:
+        """An app withdraws one of its refresh tokens, and with it everything it holds for that
+        sign-in. Answers nothing (success) for a token it does not know. An access token cannot be
+        withdrawn on its own: it expires within ten minutes (`unsupported_token_type`)."""
+        self._require_enabled()
+        client_id = basic[0] if basic else form.get("client_id", "")
+        secret = basic[1] if basic else form.get("client_secret")
+        try:
+            client = await self._authenticate_client(session, client_id, secret)
+        except OidcError as exc:
+            raise await self._fail(session, "client_authentication", client_id, ctx, exc) from None
+        token = form.get("token", "")
+        if not token:
+            raise OidcError("invalid_request", "token is required")
+        row = (
+            await session.execute(
+                select(OidcRefreshToken).where(OidcRefreshToken.token_hash == hash_token(token))
+            )
+        ).scalar_one_or_none()
+        if row is not None:
+            if row.client_id == client.client_id:
+                await session.execute(
+                    delete(OidcRefreshToken).where(
+                        OidcRefreshToken.session_id == row.session_id,
+                        OidcRefreshToken.client_id == client.client_id,
+                    )
+                )
+                self.q.audit.write(
+                    session,
+                    Events.OIDC_REVOKED,
+                    ctx=ctx,
+                    realm_id=client.realm_id,
+                    target_type="oidc_client",
+                    target_id=client.client_id,
+                )
+                await session.commit()
+            return
+        try:
+            claims = await self.q.keys.verify(session, token, typ="oidc_access")
+        except InvalidToken:
+            return  # not a token of ours: nothing to do, and nothing is said about it
+        if claims.get("aud") == client.client_id:
+            raise OidcError("unsupported_token_type", "an access token expires in ten minutes")
+
+    # ---- ending the session from the app (RP-initiated logout) ----
+
+    async def end_session(
+        self,
+        session: AsyncSession,
+        params: dict[str, str],
+        *,
+        browser: tuple[User, AuthSession] | None,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> str | None:
+        """An app sends the browser here to sign the person out (`id_token_hint` is required: it
+        proves which app and which sign-in, so nobody can be signed out by a link). Ends that
+        sign-in, and the browser's own if it is the same person, which tells every app that
+        signed in through them. Returns where to send the browser next (the app's registered
+        `post_logout_redirect_uri` with `state`), or None for QAuth's own sign-in page."""
+        self._require_enabled()
+        import jwt
+
+        hint = params.get("id_token_hint", "")
+        if not hint:
+            raise OidcError("invalid_request", "id_token_hint is required")
+        try:
+            unverified = jwt.decode(hint, options={"verify_signature": False})
+            kid = jwt.get_unverified_header(hint).get("kid", "")
+            client = await self._client(session, str(unverified.get("aud", "")))
+            if client is None or not client.enabled:
+                raise OidcError("invalid_request", "unknown client")
+            ring = await self.q.keys.ring(session, client.realm_id)
+            if kid not in ring.keys:
+                raise OidcError("invalid_request", "id_token_hint is not ours")
+            claims = jwt.decode(
+                hint,
+                ring.keys[kid].public_key(),
+                algorithms=["EdDSA"],
+                audience=client.client_id,
+                # a token that has expired still says who it was; only the signature and audience matter
+                options={"verify_exp": False, "verify_iat": False, "verify_nbf": False},
+            )
+        except (jwt.PyJWTError, ValueError):
+            raise OidcError("invalid_request", "id_token_hint is not valid") from None
+        if params.get("client_id") and params["client_id"] != client.client_id:
+            raise OidcError("invalid_request", "client_id does not match id_token_hint")
+        target = params.get("post_logout_redirect_uri")
+        if target and target not in (client.post_logout_redirect_uris or []):
+            raise OidcError("invalid_request", "post_logout_redirect_uri is not registered")
+        sub = str(claims.get("sub", ""))
+        ending: list[uuid.UUID] = []
+        sid = claims.get("sid")
+        user_id = uuid.UUID(sub)
+        if sid:
+            sess = await session.get(AuthSession, uuid.UUID(str(sid)))
+            if sess is not None and sess.user_id == user_id and sess.revoked_at is None:
+                ending.append(sess.id)
+        if browser is not None and browser[0].id == user_id and browser[1].id not in ending:
+            ending.append(browser[1].id)
+        if ending:
+            await self.q.sessions._revoke(
+                session,
+                ending,
+                user_id,
+                "oidc_logout",
+                ctx,
+                Actor("user", str(user_id), "", realm_id=str(client.realm_id)),
+            )
+        if not target:
+            return None
+        if params.get("state"):
+            sep = "&" if "?" in target else "?"
+            target = f"{target}{sep}{urlencode({'state': params['state']})}"
+        return target
 
     def _sign(self, ring: Any, claims: dict[str, Any]) -> str:
         import jwt
@@ -604,7 +895,7 @@ class OidcProvider:
         client = await self._client(session, str(claims.get("aud", "")))
         if client is None or not client.enabled:
             raise InvalidToken()
-        if (await self.q.projects.policy_of(session, client))["access"] == "members" and not (
+        if await self.q.projects.members_only(session, client) and not (
             await self.q.projects.is_member(session, user.id, client.client_id)
         ):
             raise InvalidToken()
@@ -614,8 +905,6 @@ class OidcProvider:
             out.update(email=user.email, email_verified=user.email_verified)
         if "profile" in scope and user.display_name:
             out["name"] = user.display_name
-        if "roles" in scope:
-            out["roles"] = await self._roles_in(session, user.id, str(claims.get("aud", "")))
         return out
 
     # ---- telling clients about a logout here ----

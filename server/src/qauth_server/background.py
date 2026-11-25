@@ -20,6 +20,7 @@ from qauth.maintenance import run_maintenance
 log = logging.getLogger("qauth_server.background")
 
 OUTBOX_EVERY, SINKS_EVERY, MAINTENANCE_EVERY, APP_EVENTS_EVERY = 20.0, 30.0, 6 * 3600.0, 15.0
+DOMAINS_EVERY = 3600.0  # each verified domain is looked at again after `domain_recheck_hours`
 
 
 async def _every(
@@ -52,6 +53,12 @@ class Workers:
         async with self.factory() as session:
             await self.q.app_events.deliver(session)
 
+    async def _domains(self) -> None:
+        async with self.factory() as session:
+            lost = await self.q.domains.recheck(session)
+            if lost:
+                log.warning("%d email domain(s) stopped being verified", lost)
+
     async def _maintenance(self) -> None:
         async with self.factory() as session:
             removed = await run_maintenance(self.q, session)
@@ -62,6 +69,7 @@ class Workers:
             ("outbox", OUTBOX_EVERY, self._outbox),
             ("sinks", SINKS_EVERY, self._sinks),
             ("app-events", APP_EVENTS_EVERY, self._app_events),
+            ("domains", DOMAINS_EVERY, self._domains),
             ("maintenance", MAINTENANCE_EVERY, self._maintenance),
         ):
             self._tasks.append(

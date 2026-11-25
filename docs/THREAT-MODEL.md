@@ -75,7 +75,7 @@ Boundaries: network to application (the FastAPI layer), application to database,
 | CPU use from unauthenticated password hashing | Every login attempt costs an argon2 hash, and the per-address limit can be spread over many addresses | Rate limit at the proxy or WAF; size the workers |
 | Large request bodies | The library limits fields, not the whole body | Set a body size limit in the proxy (for example 64 KiB for `/auth`) |
 | Audit growth from failed sign-ins | Each failure is recorded | Retention (`qauth maintenance`), alerting on `auth.lockout` |
-| `secret_key` loss or leak | It protects MFA secrets, signing keys and the keyed hashes | Store in a secrets manager; rotate keys with `qauth rotate-keys`; losing it forces MFA re-enrollment and new keys |
+| `secret_key` loss or leak | It protects MFA secrets, signing keys and the keyed hashes | Store in a secrets manager; rotate signing keys with `qauth rotate-keys` and the secret itself with `qauth rotate-secret` (see CONFIGURATION.md); losing it forces MFA re-enrollment and new keys |
 | A database owner can edit audit rows | There is no hash chain | Use a separate role with INSERT and SELECT only for the application; ship audit to an external sink |
 | `X-Forwarded-For` trust | Wrong trusted-proxy settings let a client pick its address and bypass the per-address limits | Set `trusted_proxies` to exactly your proxies |
 | Revocation latency with a local cache | `LocalRevocationCache` can delay another process's revocation by its TTL | Keep it at 0 (the default) for strict revocation |

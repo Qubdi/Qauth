@@ -20,8 +20,7 @@ from http_helpers import (
     pool_user,
     signed_in,
 )
-from qauth import Scope
-from qauth.models import AuditLog, AuthSession, ProjectMember, ProjectMfa, RoleAssignment
+from qauth.models import AuthSession, ProjectMember, ProjectMfa, RoleAssignment
 from test_mfa import code_at
 from test_oidc_provider import (
     ISSUER_HOST,
@@ -94,29 +93,27 @@ async def test_a_project_can_be_opened_to_everyone_on_the_instance(idp) -> None:
     assert view["access"] == "everyone" and "code" in (await go(idp, shop))[1]
 
 
-async def test_roles_are_per_project_and_never_leak_into_another_projects_tokens(idp) -> None:  # type: ignore[no-untyped-def]
+async def test_tokens_carry_no_roles_and_the_administrator_flag_is_per_project(idp) -> None:  # type: ignore[no-untyped-def]
     (shop, secret1), (docs, secret2) = await project(idp, "Shop"), await project(idp, "Docs")
     await sign_in_here(idp)
     user = await user_of(idp)
     async with idp.factory() as s:
-        for p in (shop, docs):
-            await idp.q.projects.add_member(s, p.client_id, user.id)
-        # admin of Shop only; just a viewer of Docs
-        await idp.q.rbac.assign(s, user.id, "admin", Scope("project", shop.client_id))
-        await idp.q.rbac.assign(s, user.id, "viewer", Scope("project", docs.client_id))
-    claims = {}
+        await idp.q.projects.add_member(s, shop.client_id, user.id, administrator=True)
+        await idp.q.projects.add_member(s, docs.client_id, user.id)  # just a member of Docs
     for p, secret in ((shop, secret1), (docs, secret2)):
         code = await get_code(idp, p.client_id)
         body = (await token(idp, p, secret, code)).json()
-        claims[p.name] = verify_id_token(idp, body["id_token"], p.client_id)["roles"]
-    assert [r["role"] for r in claims["Shop"]] == ["admin"]
-    assert [r["role"] for r in claims["Docs"]] == ["viewer"]
+        assert "roles" not in verify_id_token(idp, body["id_token"], p.client_id)
+    async with idp.factory() as s:
+        assert (await s.get(ProjectMember, (user.id, shop.client_id))).is_admin is True
+        assert (await s.get(ProjectMember, (user.id, docs.client_id))).is_admin is False
+        assert (await s.execute(select(RoleAssignment))).first() is None  # nothing but a flag
 
 
 async def test_an_invitation_to_a_project_adds_them_to_it_only(idp) -> None:  # type: ignore[no-untyped-def]
     (shop, _), (docs, _) = await project(idp, "Shop"), await project(idp, "Docs")
     async with idp.factory() as s:
-        _, tok = await idp.q.invitations.create(s, role="viewer", project=shop.client_id)
+        _, tok = await idp.q.invitations.create(s, project=shop.client_id)
     r = await idp.post(
         "/auth/register",
         json={"token": tok, "email": "new@example.com", "password": "A-long-unusual-passphrase-42!"},
@@ -127,9 +124,7 @@ async def test_an_invitation_to_a_project_adds_them_to_it_only(idp) -> None:  # 
         members = (await s.execute(select(ProjectMember))).scalars().all()
         roles = (await s.execute(select(RoleAssignment))).scalars().all()
     assert [(m.user_id, m.client_id) for m in members] == [(user.id, shop.client_id)]
-    assert [(a.role, a.scope_type, a.scope_id) for a in roles] == [
-        ("viewer", "project", shop.client_id)  # the role applies in Shop, not everywhere
-    ]
+    assert roles == []  # no role: the app decides what the person may do
     await idp.post(
         "/auth/login",
         json={
@@ -201,34 +196,23 @@ async def test_someone_outside_a_project_cannot_even_start_its_authenticator(idp
     assert (await idp.get("/auth/projects", headers=bearer(tok))).json() == []
 
 
-async def test_leaving_a_project_removes_its_roles_and_its_authenticator(idp) -> None:  # type: ignore[no-untyped-def]
+async def test_leaving_a_project_removes_its_administrator_flag_and_its_authenticator(idp) -> None:  # type: ignore[no-untyped-def]
     (shop, _), (docs, _) = await project(idp, "Shop"), await project(idp, "Docs")
     await sign_in_here(idp)
     user = await user_of(idp)
     async with idp.factory() as s:
         for p in (shop, docs):
-            await idp.q.projects.add_member(s, p.client_id, user.id, role="viewer")
+            await idp.q.projects.add_member(s, p.client_id, user.id, administrator=True)
     tok = await access(idp)
     await enroll(idp, tok, shop.client_id)
     await enroll(idp, tok, docs.client_id)
-    changes: list[dict] = []  # type: ignore[type-arg]
-    idp.q.events.on("role.changed", lambda **kw: changes.append(kw))
     async with idp.factory() as s:
         await idp.q.projects.remove_member(s, shop.client_id, user.id)
-    assert [(c["role"], c["scope_id"], c["action"]) for c in changes] == [
-        ("viewer", shop.client_id, "removed")
-    ]
     async with idp.factory() as s:
-        rows = (
-            (await s.execute(select(AuditLog).where(AuditLog.event == "role.removed")))
-            .scalars()
-            .all()
-        )
-        assert [(r.scope_id, r.details["role"]) for r in rows] == [(shop.client_id, "viewer")]
+        assert await s.get(ProjectMember, (user.id, shop.client_id)) is None
+        assert await s.get(ProjectMember, (user.id, docs.client_id)) is not None  # untouched
         assert await s.get(ProjectMfa, (user.id, shop.client_id)) is None
         assert await s.get(ProjectMfa, (user.id, docs.client_id)) is not None  # untouched
-        kept = (await s.execute(select(RoleAssignment.scope_id))).scalars().all()
-    assert kept == [docs.client_id]
 
 
 async def test_administrators_manage_members_over_http(idp) -> None:  # type: ignore[no-untyped-def]
@@ -240,10 +224,10 @@ async def test_administrators_manage_members_over_http(idp) -> None:  # type: ig
     base = f"/auth/admin/projects/{shop.client_id}/members"
     await idp.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
     r = await idp.post(
-        base, headers=bearer(admin), json={"email": "ann@example.com", "role": "viewer"}
+        base, headers=bearer(admin), json={"email": "ann@example.com", "administrator": True}
     )
     mine = {m["email"]: m for m in r.json()}
-    assert r.status_code == 201 and mine["ann@example.com"]["roles"] == ["viewer"]
+    assert r.status_code == 201 and mine["ann@example.com"]["administrator"] is True
     assert mine["ann@example.com"]["two_step"] is False
     listed = {m["email"] for m in (await idp.get(base, headers=bearer(admin))).json()}
     assert listed == {"ann@example.com", "dana@example.com"}
@@ -312,14 +296,13 @@ async def test_deleting_a_project_removes_its_members_and_authenticators(idp) ->
     await sign_in_here(idp)
     user = await user_of(idp)
     async with idp.factory() as s:
-        await idp.q.projects.add_member(s, shop.client_id, user.id, role="viewer")
+        await idp.q.projects.add_member(s, shop.client_id, user.id, administrator=True)
     await enroll(idp, await access(idp), shop.client_id)
     async with idp.factory() as s:
         await idp.q.oidc.delete_client(s, shop.client_id)
     async with idp.factory() as s:
         assert (await s.execute(select(ProjectMember))).first() is None
         assert (await s.execute(select(ProjectMfa))).first() is None
-        assert (await s.execute(select(RoleAssignment))).first() is None
 
 
 # ---- inside one project: its own administrators ----
@@ -330,8 +313,7 @@ async def project_admin(idp, *clients):  # type: ignore[no-untyped-def]
     dana = await pool_user(idp, "dana@example.com", must_change_password=False)
     async with idp.factory() as s:
         for c in clients:
-            await idp.q.projects.add_member(s, c.client_id, dana.id)
-            await idp.q.rbac.assign(s, dana.id, "admin", Scope("project", c.client_id))
+            await idp.q.projects.add_member(s, c.client_id, dana.id, administrator=True)
     return dana, await signed_in(idp, "dana@example.com", idp.last_client)
 
 
@@ -351,13 +333,13 @@ async def test_a_project_administrator_manages_that_project_and_no_other(idp) ->
         await idp.patch(mine, headers=bearer(dana), json={"mfa": "required"})
     ).status_code == 200
     added = await idp.post(
-        f"{mine}/members", headers=bearer(dana), json={"email": "ann@example.com", "role": "viewer"}
+        f"{mine}/members", headers=bearer(dana), json={"email": "ann@example.com"}
     )
     assert added.status_code == 201 and {m["email"] for m in added.json()} == {
         "ann@example.com",
         "dana@example.com",
     }
-    inv = await idp.post(f"{mine}/invitations", headers=bearer(dana), json={"role": "viewer"})
+    inv = await idp.post(f"{mine}/invitations", headers=bearer(dana), json={})
     assert inv.status_code == 201 and inv.json()["token"]
     assert len((await idp.get(f"{mine}/invitations", headers=bearer(dana))).json()) == 1
     assert (await idp.get(f"{mine}/reports?days=7", headers=bearer(dana))).json()["members"] == 2
@@ -385,19 +367,36 @@ async def test_a_project_administrator_manages_that_project_and_no_other(idp) ->
         assert (await idp.get(path, headers=bearer(dana))).status_code == 403, path
 
 
-async def test_a_project_administrator_cannot_give_more_than_they_hold(idp) -> None:  # type: ignore[no-untyped-def]
+async def test_an_administrator_makes_and_unmakes_administrators_of_that_app_only(idp) -> None:  # type: ignore[no-untyped-def]
     await bootstrap(idp)
-    shop, _ = await project(idp, "Shop")
-    await pool_user(idp, "ann@example.com", must_change_password=False)
+    (shop, _), (docs, _) = await project(idp, "Shop"), await project(idp, "Docs")
+    ann = await pool_user(idp, "ann@example.com", must_change_password=False)
     _, dana = await project_admin(idp, shop)
     await idp.post("/auth/step-up", headers=bearer(dana), json={"password": PW})
     base = f"/auth/admin/projects/{shop.client_id}"
-    r = await idp.post(
-        f"{base}/members", headers=bearer(dana), json={"email": "ann@example.com", "role": "owner"}
+    await idp.post(f"{base}/members", headers=bearer(dana), json={"email": "ann@example.com"})
+    r = await idp.put(
+        f"{base}/members/{ann.id}/administrator", headers=bearer(dana), json={"administrator": True}
     )
-    assert r.status_code == 403 and r.json()["error"]["code"] == "cannot_grant_more_than_you_hold"
-    inv = await idp.post(f"{base}/invitations", headers=bearer(dana), json={"role": "owner"})
-    assert inv.status_code == 403
+    assert r.status_code == 200 and {m["email"]: m["administrator"] for m in r.json()} == {
+        "ann@example.com": True,
+        "dana@example.com": True,
+    }
+    r = await idp.put(
+        f"{base}/members/{ann.id}/administrator", headers=bearer(dana), json={"administrator": False}
+    )
+    assert {m["email"]: m["administrator"] for m in r.json()}["ann@example.com"] is False
+    inv = await idp.post(f"{base}/invitations", headers=bearer(dana), json={"administrator": True})
+    assert inv.status_code == 201 and inv.json()["administrator"] is True
+    # not in an app they do not administer
+    other = f"/auth/admin/projects/{docs.client_id}"
+    assert (
+        await idp.put(
+            f"{other}/members/{ann.id}/administrator",
+            headers=bearer(dana),
+            json={"administrator": True},
+        )
+    ).status_code == 403
 
 
 async def test_the_project_list_says_what_a_person_can_do_in_each(idp) -> None:  # type: ignore[no-untyped-def]
@@ -406,33 +405,9 @@ async def test_the_project_list_says_what_a_person_can_do_in_each(idp) -> None: 
     await project(idp, "Docs")
     _, dana = await project_admin(idp, shop)
     mine = (await idp.get("/auth/projects", headers=bearer(dana))).json()
-    assert [(p["name"], p["can_manage"], p["roles"]) for p in mine] == [("Shop", True, ["admin"])]
+    assert [(p["name"], p["can_manage"], p["administrator"]) for p in mine] == [("Shop", True, True)]
     root = await signed_in(idp)  # an instance administrator sees every project
     everything = (await idp.get("/auth/projects", headers=bearer(root))).json()
     assert {p["name"] for p in everything} == {"Shop", "Docs"} and all(
         p["can_manage"] for p in everything
     )
-
-
-async def test_a_user_manager_of_a_project_cannot_strip_its_administrators_or_itself(idp) -> None:  # type: ignore[no-untyped-def]
-    await bootstrap(idp)
-    shop, _ = await project(idp, "Shop")
-    idp.q.registry.set_role("userdesk", ["qauth.user.manage"])
-    uma = await pool_user(idp, "uma@example.com", must_change_password=False)
-    dana, _ = await project_admin(idp, shop)
-    ann = await pool_user(idp, "ann2@example.com", must_change_password=False)
-    async with idp.factory() as s:
-        for person, role in ((uma, "userdesk"), (ann, "viewer")):
-            await idp.q.projects.add_member(s, shop.client_id, person.id, role=role)
-    token = await signed_in(idp, "uma@example.com", idp.last_client)
-    await idp.post("/auth/step-up", headers=bearer(token), json={"password": PW})
-    base = f"/auth/admin/projects/{shop.client_id}/members"
-    for target in (dana.id, uma.id):  # the administrator, and herself
-        for tail in ("", "/mfa"):
-            r = await idp.delete(f"{base}/{target}{tail}", headers=bearer(token))
-            assert r.status_code in (403, 409), (target, tail, r.status_code)
-    async with idp.factory() as s:
-        assert await idp.q.projects.is_member(s, dana.id, shop.client_id)
-        assert await idp.q.projects.is_member(s, uma.id, shop.client_id)
-    # people with less than she holds are hers to manage
-    assert (await idp.delete(f"{base}/{ann.id}", headers=bearer(token))).status_code == 204

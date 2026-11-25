@@ -52,6 +52,8 @@ class Events:
     OIDC_CLIENT = "oidc.client_changed"
     OIDC_TOKEN = "oidc.token_issued"
     OIDC_FAILED = "oidc.token_failed"
+    OIDC_REFRESH_REUSE = "oidc.refresh_reuse"
+    OIDC_REVOKED = "oidc.token_revoked"
     OIDC_LOGOUT_SENT = "oidc.logout_sent"
     SSO_FAILED = "auth.sso_failed"
     SSO_LINKED = "auth.sso_linked"
@@ -61,6 +63,8 @@ class Events:
     REALM_FIRST_ADMIN = "realm.first_admin_invited"
     REALM_PASSWORD_RESET = "realm.password_reset"
     SIGNUP_SETTINGS = "signup.settings_changed"
+    DOMAIN_VERIFIED = "domain.verified"
+    DOMAIN_UNVERIFIED = "domain.unverified"
     PROJECT_MEMBER = "project.member_changed"
     PROJECT_MFA = "project.mfa_changed"
     PASSWORD_LOGIN = "auth.password_login_changed"
@@ -81,6 +85,7 @@ class Events:
     SINK_TESTED = "audit.sink_tested"
     SSO_TESTED = "sso.provider_tested"
     KEY_ROTATED = "key.rotated"
+    SECRET_ROTATED = "secret.rotated"
     KEY_RETIRED = "key.retired"
     AUDIT_RETENTION = "audit.retention_changed"
     KEY_SCHEDULE = "key.schedule_changed"
@@ -123,7 +128,12 @@ CATEGORIES: dict[str, tuple[str, ...]] = {
         Events.OIDC_TOKEN,
         Events.OIDC_FAILED,
     ),
-    "lockouts": (Events.LOCKOUT, Events.REFRESH_REUSE, Events.MFA_FAILED),
+    "lockouts": (
+        Events.LOCKOUT,
+        Events.REFRESH_REUSE,
+        Events.OIDC_REFRESH_REUSE,
+        Events.MFA_FAILED,
+    ),
     "roles": (
         Events.ROLE_ASSIGNED,
         Events.ROLE_REMOVED,
@@ -146,6 +156,8 @@ CATEGORIES: dict[str, tuple[str, ...]] = {
         Events.PASSWORD_RESET_BY_ADMIN,
         Events.REALM_PASSWORD_RESET,
         Events.REALM_FIRST_ADMIN,
+        Events.DOMAIN_VERIFIED,
+        Events.DOMAIN_UNVERIFIED,
         Events.MFA_ENROLLED,
         Events.MFA_DISABLED,
         Events.MFA_RESET,
@@ -425,13 +437,18 @@ class AuditWriter:
         return await delete_batched(session, AuditLog, AuditLog.id, *where)
 
     async def anonymise(
-        self, session: AsyncSession, user_id: uuid.UUID, pseudonym: str, identifier_hash: str
+        self,
+        session: AsyncSession,
+        user_id: uuid.UUID,
+        pseudonym: str,
+        identifier_hash: str | list[str],
     ) -> None:
         """Account erasure: swap a person's id for the pseudonym, blank their address and
         browser, and drop the failed-sign-in identifier hash of their email. Needs UPDATE, and is
         safe to run twice. Does not commit."""
+        wanted = [identifier_hash] if isinstance(identifier_hash, str) else identifier_hash
         stmt = select(AuditLog).where(
-            AuditLog.details["identifier_hash"].as_string() == identifier_hash
+            AuditLog.details["identifier_hash"].as_string().in_(wanted)
         )
         for row in (await session.execute(stmt)).scalars():
             row.details = {k: v for k, v in row.details.items() if k != "identifier_hash"}

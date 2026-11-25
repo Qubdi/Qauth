@@ -204,7 +204,7 @@ class Mfa:
                 .where(
                     RecoveryCode.user_id == user.id,
                     RecoveryCode.code_hash.in_(
-                        [self._hash_recovery(code), _legacy_hash_recovery(code)]
+                        [*self._hash_recovery_all(code), _legacy_hash_recovery(code)]
                     ),
                     RecoveryCode.used_at.is_(None),
                 )
@@ -301,6 +301,10 @@ class Mfa:
         )  # MFA is on, so no enrollment is pending
 
     # ---- managing MFA ----
+
+    def _hash_recovery_all(self, code: str) -> list[str]:
+        """The hash under the current key and, while the secret key is being rotated, the previous."""
+        return self.q.keyed.hashes("recovery:" + _NORMALIZE.sub("", code))
 
     def _hash_recovery(self, code: str) -> str:
         """Keyed hash (HMAC under the instance key): a stolen database cannot be searched offline."""

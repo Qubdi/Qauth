@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Token contract
 
-How a product written in any language checks who is calling it. Two ways, and you can use both:
+How an app written in any language checks who is calling it. Two ways, and you can use both:
 
 1. **Verify the access token yourself** with qauth's public keys. Fast, offline, but a revoked token keeps working until it expires (10 minutes by default).
-2. **Ask qauth** (`POST /auth/introspect`). One extra request, but revocation is seen at once, and you also get the person's roles.
+2. **Ask qauth** (`POST /auth/introspect`). One extra request, but revocation is seen at once, and you also get who the person is.
 
 ## 1. The access token
 
@@ -35,7 +35,7 @@ There are no roles, e-mail or permissions in the token, because they change whil
 
 ### The key set
 
-`GET <qauth>/auth/jwks` (public, no authentication) returns the JWKS of QAuth's own pool. **An app whose people live in their own pool or group uses that pool's key set: `GET <qauth>/auth/jwks/{realm_id}`** (the address is on the app's Connection tab). Tokens of a pool are signed only by that pool's keys and carry `rlm` (the pool id), so another pool's tokens do not verify. The JWKS looks like this:
+`GET <qauth>/auth/jwks` (public, no authentication) returns the JWKS of QAuth's own people. **An app whose people live in their own people or group uses that app or group's key set: `GET <qauth>/auth/jwks/{realm_id}`** (the address is on the app's Connection tab). Tokens of a set of people are signed only by that app or group's keys and carry `rlm` (its people id), so another app or group's tokens do not verify. The JWKS looks like this:
 
 ```json
 {"keys": [{"kty": "OKP", "crv": "Ed25519", "alg": "EdDSA", "use": "sig", "kid": "9f3a…", "x": "<base64url of the 32-byte public key>"}]}
@@ -59,11 +59,11 @@ Tokens beginning with `q_` (or the configured prefix) are not JWTs. They are lon
 
 ## 2. Revocation: what the 10 minutes mean
 
-Verifying a JWT locally cannot see that a session was revoked, a person was disabled, or a password was changed. Such a token is accepted for at most `access_ttl` seconds longer. If your product cannot accept that for an action (deleting data, paying, changing permissions), either introspect for that action, or require a recent step-up, or shorten `access_ttl`.
+Verifying a JWT locally cannot see that a session was revoked, a person was disabled, or a password was changed. Such a token is accepted for at most `access_ttl` seconds longer. If your app cannot accept that for an action (deleting data, paying, changing permissions), either introspect for that action, or require a recent step-up, or shorten `access_ttl`.
 
 ## 3. Introspection
 
-Enable by setting `introspection_secret` (a long random string) in qauth and giving the same secret to your product. Without it the endpoint answers `404`.
+Enable by setting `introspection_secret` (a long random string) in qauth and giving the same secret to your app. Without it the endpoint answers `404`.
 
 ```http
 POST /auth/introspect
@@ -73,7 +73,7 @@ Content-Type: application/json
 {"token": "<access token or q_… API token>"}
 ```
 
-**One project, not the whole instance.** A product that is registered as a project (an OIDC client with a secret) can authenticate with `Authorization: Basic base64(client_id:client_secret)` instead. It then gets `{"active": false}` for anyone who is not a member of its project, and `roles` holds only the roles given in that project (scope `project`/<client_id>). Prefer this over the instance-wide secret for every product that is not part of the same trust boundary as qauth itself. Wrong credentials are throttled like a wrong shared secret.
+**One app, not the whole instance.** An app that is registered as an app (an OIDC client with a secret) can authenticate with `Authorization: Basic base64(client_id:client_secret)` instead. It then gets `{"active": false}` for anyone who is not a member of its app, and the answer has no `roles` (an app keeps its own). Prefer this over the instance-wide secret for every app that is not part of the same trust boundary as qauth itself. Wrong credentials are throttled like a wrong shared secret.
 
 Answer for a valid token:
 
@@ -98,7 +98,7 @@ Answer for a valid token:
 
 Status codes: `200` (valid or `active:false`), `401` wrong or missing secret (`{"error": {"code": "invalid_token"}}`), `404` introspection is not enabled on this instance, `429` too many wrong secrets from one address (with `Retry-After`). Treat any other status or a malformed body as "qauth is unavailable" and fail closed. Never put the secret in a log line or an error message.
 
-Roles and permissions: qauth owns identity and which role someone holds at which scope. **Your product** decides what each role may do (the permission names it registered with qauth, or its own rules). Resolve "may this person do X here" from `roles` with your own mapping.
+Roles and permissions: for a registered app (an app), qauth owns identity only. **Your app** keeps its own roles and permissions, keyed on `sub`. The `roles` list in the answer is present only for the instance-wide secret, for apps built on the library that use qauth's own roles.
 
 ## 4. Errors a client may see
 

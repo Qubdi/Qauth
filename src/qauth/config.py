@@ -59,6 +59,7 @@ _POSITIVE = (
     "impersonation_ttl",
     "oidc_code_ttl",
     "oidc_id_token_ttl",
+    "oidc_refresh_ttl",
     "audit_retention_days",
     "expired_retention_days",
 )
@@ -80,6 +81,9 @@ class QauthConfig:
     # `secret_key` encrypts MFA secrets and signing keys at rest and keys the failed-login hashes.
     # Keep it stable and secret. Losing it makes MFA secrets and stored keys unreadable.
     secret_key: str
+    # While rotating `secret_key` (see docs/CONFIGURATION.md, "Rotating the secret key"): the key it
+    # replaces. Values written under either can be read; new ones are written under `secret_key`.
+    secret_key_previous: str | None = None
     issuer: str = "qauth"
     product: str = "app"
 
@@ -160,6 +164,8 @@ class QauthConfig:
     impersonation_ttl: int = 1800  # hard limit in seconds; no refresh
 
     sso_link_by_email: bool = True  # link an IdP login to an existing account by verified email
+    dns_servers: tuple[str, ...] = ()  # resolvers for domain ownership checks (default: the system's)
+    domain_recheck_hours: int = 24  # how often a verified email domain is checked again
     allow_private_idp: bool = False  # let an identity provider live on a private address
     allow_private_smtp: bool = False  # let a project's own SMTP server be on a private address
     sso_clock_leeway: int = 60  # seconds of clock difference tolerated on identity tokens
@@ -177,6 +183,7 @@ class QauthConfig:
     oidc_provider_enabled: bool = False
     oidc_code_ttl: int = 60  # seconds an authorization code lives
     oidc_id_token_ttl: int = 300
+    oidc_refresh_ttl: int = 30 * 86400  # an app's refresh token lives this long after its last use
 
     audit_retention_days: int = 365
     # how long a dead session, used or expired email token, API token or invitation is kept
@@ -188,6 +195,11 @@ class QauthConfig:
     def __post_init__(self) -> None:
         if len(self.secret_key) < 32:
             raise ValueError("secret_key must be at least 32 characters")
+        if self.secret_key_previous is not None:
+            if len(self.secret_key_previous) < 32:
+                raise ValueError("secret_key_previous must be at least 32 characters")
+            if self.secret_key_previous == self.secret_key:
+                raise ValueError("secret_key_previous must differ from secret_key")
         if self.introspection_secret is not None and len(self.introspection_secret) < 32:
             raise ValueError("introspection_secret must be at least 32 characters")
         if self.public_url is not None:

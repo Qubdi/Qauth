@@ -47,7 +47,6 @@ async def test_people_join_a_group_with_a_company_address_once_it_is_verified(id
     one, two = await app_in(idp, "One", realm), await app_in(idp, "Two", realm)
     root, boss = await pool_boss(idp, one)
     base = f"/auth/admin/projects/{one.client_id}/signup"
-    role = idp.q.signup.assignable_roles()[0]
 
     # by default nobody joins without an invitation, and QAuth's own administrators cannot change it
     assert (await idp.get("/auth/config", params={"client_id": one.client_id})).json()[
@@ -58,13 +57,29 @@ async def test_people_join_a_group_with_a_company_address_once_it_is_verified(id
     assert (await idp.put(base, headers=bearer(root), json={"mode": "open"})).status_code == 403
 
     opened = await idp.put(
-        base, headers=bearer(boss), json={"mode": "open", "domains": ["@Acme.com"], "role": role}
+        base, headers=bearer(boss), json={"mode": "open", "domains": ["@Acme.com"]}
     )
     assert opened.status_code == 200 and opened.json()["domains"] == ["acme.com"]
     # the whole group is open, and QAuth's own sign-up is not
     cfg = lambda cid: idp.get("/auth/config", params={"client_id": cid} if cid else {})
     assert (await cfg(two.client_id)).json()["signup_mode"] == "open"
     assert (await cfg(None)).json()["signup_mode"] != "open"
+
+    # a domain counts only once its owner has proved it with a DNS record
+    unproved = await idp.post("/auth/register", json=body)
+    assert unproved.status_code == 403 and unproved.json()["error"]["code"] == "email_domain_not_allowed"
+    shown = (await idp.get(f"/auth/admin/projects/{one.client_id}/domains", headers=bearer(boss))).json()
+    assert [(d["domain"], d["verified"]) for d in shown] == [("acme.com", False)]
+
+    async def dns(name):  # type: ignore[no-untyped-def]
+        return [shown[0]["record_value"]] if name == shown[0]["record_name"] else []
+
+    idp.q.domains.lookup = dns
+    await idp.post("/auth/step-up", headers=bearer(boss), json={"password": PW})
+    done = await idp.post(
+        f"/auth/admin/projects/{one.client_id}/domains/acme.com/verify", headers=bearer(boss)
+    )
+    assert done.status_code == 200 and done.json()["verified"] is True
 
     wrong = await idp.post("/auth/register", json={**body, "email": "eve@other.com"})
     assert wrong.status_code == 403 and wrong.json()["error"]["code"] == "email_domain_not_allowed"
@@ -90,13 +105,8 @@ async def test_people_join_a_group_with_a_company_address_once_it_is_verified(id
             ).scalars()
         )
         assert joined == {one.client_id, two.client_id}
-        roles = await idp.q.rbac.list_assignments(
-            s, user_id=(await idp.q.accounts.get_by_email(s, "ann@acme.com", realm)).id
-        )
-        assert {(r.role, r.scope_id) for r in roles} == {
-            (role, one.client_id),
-            (role, two.client_id),
-        }
+        # no role is given: an app decides what the person may do
+        assert await idp.q.rbac.list_assignments(s) == []
 
 
 async def test_opening_sign_up_needs_working_email(idp) -> None:  # type: ignore[no-untyped-def]

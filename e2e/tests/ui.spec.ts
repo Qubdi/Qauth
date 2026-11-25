@@ -24,7 +24,7 @@ test("the first administrator is created from the sign-in page, and then anonymo
   // nobody has an account yet: the sign-in page offers to create the first administrator
   await page.goto("/login");
   await expect(page.getByRole("heading", { name: "Set up" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Sign in" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toHaveCount(0);
   await page.getByLabel("Setup token").fill("not the token");
   await page.getByLabel("Email").fill(ADMIN);
   await page.getByLabel("Your name").fill("Root");
@@ -41,7 +41,7 @@ test("the first administrator is created from the sign-in page, and then anonymo
   await page.getByLabel("Repeat the password").fill(PASSWORD);
   await page.getByRole("button", { name: "Create administrator" }).click();
   await expect(page).toHaveURL(/\/login\?notice=registered/);
-  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible(); // the first-run form is gone for good
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible(); // the first-run form is gone for good
   await expect(page.getByRole("heading", { name: "Set up" })).toHaveCount(0);
   const again = await request.post("/auth/bootstrap", { data: { email: "other@example.com", password: PASSWORD, setup_token: SETUP_TOKEN } });
   expect(again.status()).toBe(403); // it works once
@@ -101,7 +101,9 @@ test("the keyboard can do everything on the sign-in page", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible(); // the screen is drawn
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
-  await page.keyboard.press("Tab"); // the sign-in page has no top bar, so the form comes right after the skip link
+  await page.keyboard.press("Tab"); // the sign-in page has no top bar: the passkey button, then the form, come right after the skip link
+  await expect(page.getByRole("button", { name: "Sign in with a passkey" })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(page.getByLabel("Email")).toBeFocused();
   await page.keyboard.type(ADMIN);
   await page.keyboard.press("Tab");
@@ -118,7 +120,7 @@ test("a hostile next address is ignored instead of breaking navigation", async (
   await page.goto("/login?next=%2F%09%2Fevil.example"); // "/", a tab, "/evil.example": the browser reads it as //evil.example
   await page.getByLabel("Email").fill(ADMIN);
   await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(/\/account$/);
   expect(new URL(page.url()).hostname).not.toBe("evil.example");
   expect(errors).toEqual([]);
@@ -225,13 +227,13 @@ test("a security key can be added and used to sign in (virtual authenticator)", 
   await page.goto("/login");
   await page.getByLabel("Email").fill(ADMIN);
   await page.getByLabel("Password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.getByLabel("Code").fill(nextRecovery());
   await page.getByRole("button", { name: "Verify" }).click();
   await expect(page).toHaveURL(/\/account$/);
 
   await page.goto("/account/two-step");
-  await page.getByLabel("Name for the new key").fill("Test key");
+  await page.getByLabel("Name for the new passkey or key").fill("Test key");
   await page.getByRole("button", { name: "Add a security key" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible(); // adding a key needs a fresh confirmation
@@ -373,7 +375,7 @@ test("the settings screens: email, single sign-on, shared login, log delivery, p
   await expect(page.getByText(/oidc\/\.well-known\/openid-configuration/)).toBeVisible();
   await page.getByLabel("Name", { exact: true }).fill("Shop");
   await page.locator("#oc-uris").fill("https://shop.example.test/callback");
-  await page.getByRole("button", { name: "Add product" }).click();
+  await page.getByRole("button", { name: "Add app" }).click();
   const first = await page.locator(".msg.ok .secret").innerText();
   expect(first.length).toBeGreaterThan(30);
   await page.getByRole("button", { name: "New secret" }).click();
@@ -381,26 +383,31 @@ test("the settings screens: email, single sign-on, shared login, log delivery, p
 
   // this app's own choices: nothing is global unless the app follows the instance
   await page.getByRole("link", { name: "Open" }).click();
-  await page.getByRole("link", { name: "Sign-in settings" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: /Sign-in settings/ })).toBeVisible();
+  await page.getByRole("navigation", { name: /sections/ }).getByRole("link", { name: "Settings", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+  await expect(page.locator(".scope")).toContainText("QAuth administrators"); // who this page is for
   const card = (title: string) => page.locator(".card", { has: page.getByRole("heading", { name: title }) });
-  await expect(card("Two-step verification (2FA)").getByRole("radio", { name: /Follow the instance setting/ })).toBeChecked();
+  // a new app starts from the defaults for new apps, copied: two-step is not required
+  await expect(card("Two-step verification (2FA)").getByRole("radio", { name: /Not required for this app/ })).toBeChecked();
   await card("Two-step verification (2FA)").getByRole("radio", { name: /Required for this app/ }).check();
   await card("Two-step verification (2FA)").getByRole("button", { name: "Save" }).click();
   await confirmIfAsked(page);
   await expect(page.getByText("Two-step verification choice saved.")).toBeVisible();
-  // single sign-on signs in QAuth's own people only, so an app has no choice to make about it
+  // single sign-on signs in QAuth's own people only, so an app has no choice to make about it (under "More options")
+  await page.getByText("More options").click();
   await expect(card("Single sign-on").getByText(/sign in QAuth's own people only/)).toBeVisible();
   await expect(card("Single sign-on").getByRole("radio")).toHaveCount(0);
+  await page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Email" }).click();
   await card("Email").getByRole("radio", { name: /No email for this app/ }).check();
   await card("Email").getByRole("button", { name: "Save email choice" }).click();
   await expect(page.getByText("Email choice saved.")).toBeVisible();
   await page.reload();
-  await expect(card("Two-step verification (2FA)").getByRole("radio", { name: /Required for this app/ })).toBeChecked();
   await expect(card("Email").getByRole("radio", { name: /No email for this app/ })).toBeChecked();
+  await page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Sign-in" }).click();
+  await expect(card("Two-step verification (2FA)").getByRole("radio", { name: /Required for this app/ })).toBeChecked();
   await page.goto("/admin/settings/shared-login");
   await page.getByRole("button", { name: "Delete" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Delete project" }).click(); // asks first
+  await page.getByRole("dialog").getByRole("button", { name: "Delete app" }).click(); // asks first
   await expect(page.getByText("None yet.")).toBeVisible();
 
   // log delivery
@@ -470,7 +477,7 @@ test("registration is chosen from the screen; projects are members-only with the
   await expect(anon).toHaveURL(/\/login\?notice=registered/);
   await anon.getByLabel("Email").fill("visitor@example.org");
   await anon.getByLabel("Password").fill("A-long-unusual-passphrase-42!");
-  await anon.getByRole("button", { name: "Sign in" }).click();
+  await anon.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(anon).toHaveURL(/\/account$/);
   await visitor.close();
 
@@ -501,7 +508,7 @@ test("registration is chosen from the screen; projects are members-only with the
     await page.goto("/admin/settings/shared-login");
     await page.getByLabel("Name", { exact: true }).fill(name);
     await page.locator("#oc-uris").fill(`https://${name.toLowerCase()}.example.test/callback`);
-    await page.getByRole("button", { name: "Add product" }).click();
+    await page.getByRole("button", { name: "Add app" }).click();
     await confirmIfAsked(page);
     await expect(page.locator(".msg.ok .secret")).toBeVisible();
   }
@@ -545,7 +552,7 @@ test("registration is chosen from the screen; projects are members-only with the
   await expect(bp.getByText(/account is ready/i)).toBeVisible();
   await bp.getByLabel("Email").fill("boss@shop.example.org");
   await bp.getByLabel("Password").fill(PASSWORD);
-  await bp.getByRole("button", { name: "Sign in" }).click();
+  await bp.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(bp).toHaveURL(/\/account$/);
   await bp.getByRole("button", { name: /QAuth/ }).first().click(); // the switcher
   await expect(bp.locator(".menu").getByRole("link", { name: "Docs" })).toHaveCount(0); // only her own pool's app
@@ -580,7 +587,7 @@ test("registration is chosen from the screen; projects are members-only with the
   await expect(dp).toHaveURL(/\/login\?notice=registered&client_id=/);
   await dp.getByLabel("Email").fill("dana@shop.example.org");
   await dp.getByLabel("Password").fill(PASSWORD);
-  await dp.getByRole("button", { name: "Sign in" }).click();
+  await dp.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(dp).toHaveURL(/\/account$/);
   await dp.getByRole("button", { name: /QAuth/ }).first().click();
   await dp.locator(".menu").getByRole("link", { name: "Shop" }).click();
@@ -602,10 +609,10 @@ test("registration is chosen from the screen; projects are members-only with the
   await expect(bp.getByRole("row", { name: /dana@shop.example.org/ })).toContainText("on");
   await bp.getByRole("button", { name: "Reset two-step" }).click();
   try { await bp.getByRole("dialog").waitFor({ state: "visible", timeout: 2500 }); await confirmWithPassword(bp); } catch { /* no confirmation was needed */ }
-  await expect(bp.getByText(/authenticator for this project was cleared/)).toBeVisible();
+  await expect(bp.getByText(/authenticator for this app was cleared/)).toBeVisible();
 
   // every page of the project area, for the pool's own administrator
-  for (const name of ["Overview", "My two-step", "People", "Invitations", "Sign-in settings", "Activity", "Reports", "Connection"]) {
+  for (const name of ["Overview", "My two-step", "People", "Invitations", "Settings", "Activity", "Reports", "Connection"]) {
     await bp.getByRole("navigation", { name: /sections/ }).getByRole("link", { name, exact: true }).click();
     await expect(bp.getByRole("heading", { level: 1 })).toBeVisible();
     await expect(bp.getByRole("navigation", { name: /sections/ }).getByRole("link", { name, exact: true })).toHaveAttribute("aria-current", "page");
@@ -631,7 +638,7 @@ test("registration is chosen from the screen; projects are members-only with the
   await page.goto("/admin/settings/shared-login");
   for (let i = 0; i < 2; i++) {
     await page.getByRole("button", { name: "Delete" }).first().click();
-    await page.getByRole("dialog").getByRole("button", { name: "Delete project" }).click(); // asks first
+    await page.getByRole("dialog").getByRole("button", { name: "Delete app" }).click(); // asks first
     await confirmIfAsked(page);
     await expect(page.getByRole("button", { name: "Delete" })).toHaveCount(1 - i); // the row is gone
   }
@@ -756,9 +763,11 @@ test("a group shares its people between apps, and an app moves only while its po
   const csp = await watchCsp(page);
   await adminSignIn(page);
   await refillRecoveryIfLow(page);
-  // groups have a page of their own in the side panel
+  // groups stay out of sight until one exists; an app starts with its own people and offers to make a group
   await page.getByRole("link", { name: "Apps and groups" }).click(); // a chapter of the side panel
-  await page.getByRole("navigation", { name: /pages/ }).getByRole("link", { name: "Groups", exact: true }).click(); // and a tab
+  await expect(page.getByRole("navigation", { name: /pages/ }).getByRole("link", { name: "Groups", exact: true })).toHaveCount(0);
+  await expect(page.getByText(/Share people with other apps\?/)).toBeVisible();
+  await page.getByRole("link", { name: "Create a group" }).first().click();
   await expect(page).toHaveURL(/\/admin\/settings\/groups$/);
   await expect(page.getByText("No groups. Every app has its own people.")).toBeVisible();
   expect(await axeProblems(page), "groups").toEqual([]);
@@ -772,13 +781,14 @@ test("a group shares its people between apps, and an app moves only while its po
   await button.click();
   await confirmIfAsked(page);
   await expect(page.getByText(/0 people · no apps yet/)).toBeVisible();
+  await expect(page.getByRole("navigation", { name: /pages/ }).getByRole("link", { name: "Groups", exact: true })).toBeVisible(); // now there is one
 
   await page.goto("/admin/settings/shared-login");
   for (const name of ["Alpha", "Beta"]) {
     await page.getByLabel("Name", { exact: true }).fill(name);
     await page.locator("#oc-uris").fill(`https://${name.toLowerCase()}.example.test/callback`);
     await page.locator("#oc-realm").selectOption({ index: 1 }); // the group
-    await page.getByRole("button", { name: "Add product" }).click();
+    await page.getByRole("button", { name: "Add app" }).click();
     await confirmIfAsked(page);
     await expect(page.locator(".msg.ok .secret")).toBeVisible();
   }
@@ -786,6 +796,23 @@ test("a group shares its people between apps, and an app moves only while its po
   await expect(apps.getByText("Group: Suite")).toHaveCount(2);
   await page.goto("/admin/settings/groups");
   await expect(page.getByText(/0 people · Alpha, Beta/)).toBeVisible();
+
+  // a group has one page for everything it decides; its apps show a short summary with a link to it
+  await page.getByRole("link", { name: "Open", exact: true }).first().click();
+  await expect(page).toHaveURL(/\/p\/[^/]+\/group$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Group" })).toBeVisible();
+  await expect(page.locator(".scope")).toContainText("QAuth administrators");
+  await expect(page.getByRole("heading", { name: "Suite", exact: true })).toBeVisible();
+  await expect(page.getByText(/share one sign-in across 2 apps/)).toBeVisible();
+  expect(await axeProblems(page), "group page").toEqual([]);
+  await page.getByRole("link", { name: "Open", exact: true }).first().click(); // one of its apps
+  await page.getByRole("navigation", { name: /sections/ }).getByRole("link", { name: "Settings", exact: true }).click();
+  await expect(page.getByText(/Set by the group “Suite”/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Change it on the group's page" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Group", exact: true })).toBeVisible(); // in the app's side panel too
+  expect(await axeProblems(page), "app settings in a group").toEqual([]);
+  await page.getByRole("link", { name: "People", exact: true }).first().click();
+  await page.goto("/admin/settings/shared-login");
 
   // Alpha shares its people with the group, and can leave while the group has nobody
   await page.goto("/admin/settings/shared-login");
@@ -805,7 +832,7 @@ test("a group shares its people between apps, and an app moves only while its po
   await page.goto("/admin/settings/shared-login");
   for (const name of ["Alpha", "Beta"]) {
     await apps.locator(".app-item", { hasText: name }).getByRole("button", { name: "Delete" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Delete project" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Delete app" }).click();
     await confirmIfAsked(page);
     await expect(apps.locator(".app-item", { hasText: name })).toHaveCount(0);
   }

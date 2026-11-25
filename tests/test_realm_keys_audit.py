@@ -166,7 +166,7 @@ async def test_qauth_admins_do_not_see_an_apps_audit_but_the_pool_admin_does(idp
     inv = await idp.post(
         f"{base}/first-admin",
         headers=bearer(root),
-        json={"email": "boss@shop.example.com", "role": "admin"},
+        json={"email": "boss@shop.example.com"},
     )
     await idp.post(
         "/auth/register",
@@ -194,7 +194,7 @@ async def test_pool_admin_sees_the_pools_sign_ins_filters_and_exports(idp) -> No
     inv = await idp.post(
         f"/auth/admin/projects/{shop.client_id}/first-admin",
         headers=bearer(root),
-        json={"email": "boss@shop.example.com", "role": "admin"},
+        json={"email": "boss@shop.example.com"},
     )
     await idp.post(
         "/auth/register",

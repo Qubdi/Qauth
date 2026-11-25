@@ -12,6 +12,7 @@ QauthConfig(secret_key="...", product="myapp", setup_token="...", trusted_proxie
 | Setting | Default | Meaning |
 |---|---|---|
 | `secret_key` | required, at least 32 characters | Encrypts MFA secrets and signing keys at rest and keys the failed-login hashes. Keep it stable and secret. Losing it makes stored MFA secrets and keys unreadable (people must re-enroll, new keys are created). Generate one with `QauthConfig.generate_secret()` |
+| `secret_key_previous` | `None` | Only while [rotating `secret_key`](#rotating-the-secret-key): the key it replaces. Values written under either can be read; new ones use `secret_key` |
 | `issuer` | `"qauth"` | The `iss` claim of access tokens |
 | `product` | `"app"` | Name recorded in every audit row |
 
@@ -42,8 +43,8 @@ QauthConfig(secret_key="...", product="myapp", setup_token="...", trusted_proxie
 | Setting | Default | Meaning |
 |---|---|---|
 | `password_min_length` | `12` | Minimum length. Every password also needs a capital letter, a number and a symbol (same rules as QBase). Rules: `min_length`, `too_long`, `uppercase`, `number`, `symbol`, `contains_email_name`, `too_common`, `all_same_char` |
-| `password_require_capital`, `password_require_number`, `password_require_symbol` | `True` | A password needs a capital letter, a number, a symbol. A project can turn on any of these that the instance leaves off (never turn one off) |
-| `password_block_common` | `True` | Refuse the passwords on the shipped common list. A project can turn it on if the instance leaves it off |
+| `password_require_capital`, `password_require_number`, `password_require_symbol` | `True` | A password needs a capital letter, a number, a symbol. An app can turn on any of these that the instance leaves off (never turn one off) |
+| `password_block_common` | `True` | Refuse the passwords on the shipped common list. An app can turn it on if the instance leaves it off |
 | `login_attempts` | `10` | Failures per account and address inside `login_window` before a lockout |
 | `login_window` | `300` s | The counting window |
 | `account_ceiling_multiplier` | `5` | Failures per account across all addresses, as a multiple of `login_attempts`. The owner's usual address is exempt |
@@ -70,7 +71,7 @@ QauthConfig(secret_key="...", product="myapp", setup_token="...", trusted_proxie
 |---|---|---|
 | `api_token_max_days` | `365` | Longest life of a new API token; `expires_in_days: null` is refused while this is set. `None` allows up to 3650 days and tokens without an end (library calls only: the HTTP body takes 1 to 3650) |
 | `max_body_bytes` | `1048576` | Largest request body the auth routes read; more answers `413 body_too_large` |
-| `api_token_prefix` | `"q"` | Tokens look like `q_<prefix>_<secret>`. Change it per product if you want to tell them apart |
+| `api_token_prefix` | `"q"` | Tokens look like `q_<prefix>_<secret>`. Change it per app if you want to tell them apart |
 
 ## Email (optional)
 
@@ -104,6 +105,8 @@ Providers are added by an admin (`/auth/admin/sso-providers`), not in configurat
 | Setting | Default | Meaning |
 |---|---|---|
 | `sso_link_by_email` | `True` | An identity provider login links to an existing account when the provider vouches for the email. Never for an administrator, and never for an account that signed itself up and has not verified its email (those fail with `admin_needs_linked_identity` or `account_email_unverified` in the audit log) |
+| `dns_servers` | `()` | DNS resolvers (IP addresses) used to check email domain ownership; empty uses the system's |
+| `domain_recheck_hours` | `24` | How often a verified email domain is checked again (the job runs with the housekeeping job) |
 | `allow_private_idp` | `False` | Allow an identity provider (or audit webhook) on a private address |
 | `sso_clock_leeway` | `60` s | Clock difference tolerated on identity tokens |
 
@@ -115,17 +118,17 @@ Providers are added by an admin (`/auth/admin/sso-providers`), not in configurat
 | `webauthn_rp_id` | host of `public_url` | Relying party id |
 | `webauthn_origin` | origin of `public_url` | The only origin a key is accepted on |
 
-## One login for several products (provider mode)
+## One login for several apps (provider mode)
 
 See [FEDERATION.md](FEDERATION.md). Off by default.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `oidc_provider_enabled` | `False` | Make this instance an OpenID Connect provider that products sign in against |
+| `oidc_provider_enabled` | `False` | Make this instance an OpenID Connect provider that apps sign in against |
 | `oidc_code_ttl` | `60` s | Life of an authorization code |
 | `oidc_id_token_ttl` | `300` s | Life of an ID token |
-| `introspection_secret` | `None` | Shared secret (at least 32 characters) for `POST /auth/introspect`; unset means the endpoint does not exist ([TOKEN-CONTRACT.md](TOKEN-CONTRACT.md)). A project can instead use its own client id and secret (Basic auth) and then sees only its own members and roles |
-| `allow_private_smtp` | `False` | Let a project's own SMTP server be on a private address (the instance SMTP settings are not restricted). Project servers must use port 25, 465, 587 or 2525 either way |
+| `introspection_secret` | `None` | Shared secret (at least 32 characters) for `POST /auth/introspect`; unset means the endpoint does not exist ([TOKEN-CONTRACT.md](TOKEN-CONTRACT.md)). An app can instead use its own client id and secret (Basic auth) and then sees only its own members and roles |
+| `allow_private_smtp` | `False` | Let an app's own SMTP server be on a private address (the instance SMTP settings are not restricted). App servers must use port 25, 465, 587 or 2525 either way |
 
 ## Support impersonation
 
@@ -189,12 +192,32 @@ AuthKit(q, get_session, prefix="/auth", cookie_secure=True, refresh_in_body=Fals
 | `QAUTH_REDIS_URL` | Optional |
 | `QAUTH_PRODUCT` | Name recorded in audit rows (default `cli`) |
 
-## Password rules per pool of people
+## Password rules per app or group of people
 
-The `password_*` settings above (`QAUTH_PASSWORD_MIN_LENGTH`, `QAUTH_PASSWORD_REQUIRE_CAPITAL`, `QAUTH_PASSWORD_REQUIRE_NUMBER`, `QAUTH_PASSWORD_REQUIRE_SYMBOL`, `QAUTH_PASSWORD_BLOCK_COMMON`, `QAUTH_PASSWORD_HISTORY`, `QAUTH_PASSWORD_MAX_AGE_DAYS`) are **QAuth's own** rules, and the defaults. An instance administrator can change them under **Admin → Settings → Password rules** (or `GET`/`PUT`/`DELETE /auth/admin/password-rules`, instance admin and a fresh step-up): what is saved there replaces the `.env` values until it is reset (the page shows which are in use). They are: they apply to QAuth's own people (its administrators) and are what every new pool starts from. Each app (or group of apps) has its own pool of people and its own **full set of rules**, so an app does not have to follow QAuth's choices.
+The `password_*` settings above (`QAUTH_PASSWORD_MIN_LENGTH`, `QAUTH_PASSWORD_REQUIRE_CAPITAL`, `QAUTH_PASSWORD_REQUIRE_NUMBER`, `QAUTH_PASSWORD_REQUIRE_SYMBOL`, `QAUTH_PASSWORD_BLOCK_COMMON`, `QAUTH_PASSWORD_HISTORY`, `QAUTH_PASSWORD_MAX_AGE_DAYS`) are **QAuth's own** rules, and the defaults. An instance administrator can change them under **Admin → Settings → Password rules** (or `GET`/`PUT`/`DELETE /auth/admin/password-rules`, instance admin and a fresh step-up): what is saved there replaces the `.env` values until it is reset (the page shows which are in use). They are: they apply to QAuth's own people (its administrators) and are what every new app or group starts from. Each app (or group of apps) has its own people of people and its own **full set of rules**, so an app does not have to follow QAuth's choices.
 
-Under **Admin → Apps → (an app) → Password rules** you can change, for that app's pool: the minimum length (8 to 200), the capital / number / symbol / not-a-common-password rules, how often a password must be changed (days, blank for never) and how many earlier passwords cannot be reused. Each can be looser or stricter than QAuth's. The same set goes through `PATCH /auth/admin/projects/{client_id}` as `{"password": {"min_length", "capital", "number", "symbol", "common", "max_age_days", "history"}}` (a whole set, every key; a value out of range is a 422). Apps in a group share their people, so they share the rules: changing them from one app changes them for the group.
+Under **Admin → Apps → (an app) → Password rules** you can change, for that app: the minimum length (8 to 200), the capital / number / symbol / not-a-common-password rules, how often a password must be changed (days, blank for never) and how many earlier passwords cannot be reused. Each can be looser or stricter than QAuth's. The same set goes through `PATCH /auth/admin/projects/{client_id}` as `{"password": {"min_length", "capital", "number", "symbol", "common", "max_age_days", "history"}}` (a whole set, every key; a value out of range is a 422). Apps in a group share their people, so they share the rules: changing them from one app changes them for the group.
 
 - A new group or standalone app **copies QAuth's values** when it is created; later changes to QAuth's settings do not move it.
-- The rules apply when someone in that pool sets a password (change, reset, admin reset, invitation) and, for age, at sign-in. Existing passwords are not re-checked.
+- The rules apply when someone in that app or group sets a password (change, reset, admin reset, invitation) and, for age, at sign-in. Existing passwords are not re-checked.
 - `GET /auth/config?client_id=` and `GET /auth/me` return the rules that apply (`password_rules`) so a form can show the right hint.
+
+
+## Rotating the secret key
+
+`secret_key` encrypts the stored signing keys, single sign-on provider secrets, mail and log-delivery passwords and authenticator secrets, and keys the hashes of recovery codes and of failed-sign-in identifiers. Change it when it may have leaked (incident response) or on a schedule. Do it this way, which needs no downtime:
+
+1. **Back up the database.**
+2. Set the new key and keep the old one: `QAUTH_SECRET_KEY=<new>` and `QAUTH_SECRET_KEY_PREVIOUS=<old>` (both at least 32 characters). Restart every server (and anything that runs `qauth`). From now on new values are written under the new key and values under either key can be read, so servers on the old and the new setting can run side by side during the restart.
+3. Look first: `qauth rotate-secret --check` counts what would change and writes nothing. If it reports values "could not be read with either key", one of the two keys is wrong: stop and fix that.
+4. Run `qauth rotate-secret --yes`. It re-encrypts everything stored under the old key under the new one in **one transaction**: all of it or none of it. A value that neither key opens stops the run with nothing written (`--skip-unreadable` leaves those values as they are and does the rest). Running it again is harmless; it finds nothing left to do.
+5. Remove `QAUTH_SECRET_KEY_PREVIOUS` and restart, once the next point is settled.
+
+**What cannot be carried over.** A keyed hash cannot be re-keyed without the value it was made from. These keep their old-key hash and are looked up under both keys while `QAUTH_SECRET_KEY_PREVIOUS` is set; after you remove it they stop matching:
+- **Unused recovery codes.** People's old recovery codes stop working once the previous key is gone; ask people to make new ones (Security page) before you remove it, or keep the previous key set for a few weeks.
+- **Failed-sign-in identifiers in the audit log.** Only used to find and drop a person's rows when their account is erased; rows older than the rotation are not found by that after the previous key is gone.
+- **Lockout and rate-limit counters.** Short-lived; they start again.
+
+**Rolling back.** Run the same steps with the two keys swapped (`QAUTH_SECRET_KEY=<old>`, `QAUTH_SECRET_KEY_PREVIOUS=<new>`, then `qauth rotate-secret --yes`). Nothing is lost as long as both keys are still known: that is why you keep the previous key until you are sure. If you restore the database from the backup instead, use the key that was current when the backup was taken.
+
+The run is recorded in the audit log (`secret.rotated`), with counts only.

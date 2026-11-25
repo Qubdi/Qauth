@@ -347,14 +347,15 @@ class ReportService:
                 day[1] += 1
         ok = sum(d[0] for d in per_day.values())
         failed = sum(d[1] for d in per_day.values())
-        roles = (
-            await session.execute(
-                select(RoleAssignment.role, func.count(func.distinct(RoleAssignment.user_id)))
-                .where(RoleAssignment.scope_type == "project", RoleAssignment.scope_id == client_id)
-                .group_by(RoleAssignment.role)
-                .order_by(RoleAssignment.role)
-            )
-        ).all()
+        administrators = int(
+            (
+                await session.execute(
+                    select(func.count())
+                    .select_from(ProjectMember)
+                    .where(ProjectMember.client_id == client_id, ProjectMember.is_admin.is_(True))
+                )
+            ).scalar_one()
+        )
         events = (
             await session.execute(
                 select(AuditLog.event, AuditLog.outcome, func.count())
@@ -380,7 +381,7 @@ class ReportService:
                     {"day": d, "ok": v[0], "failed": v[1]} for d, v in sorted(per_day.items())
                 ],
             },
-            "roles": [{"role": r, "people": int(n)} for r, n in roles],
+            "administrators": administrators,
             "events": sorted(
                 ({"event": e, "ok": v[0], "failed": v[1]} for e, v in merged.items()),
                 key=lambda r: (-(r["ok"] + r["failed"]), r["event"]),
