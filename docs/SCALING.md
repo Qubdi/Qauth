@@ -22,7 +22,7 @@ docker compose -f deploy/docker-compose.replicas.yml --env-file .env up --build 
 | Where | What |
 |---|---|
 | Postgres (the source of truth) | accounts, sessions, tokens, keys, settings, the security log, the email outbox |
-| Redis, on top of Postgres | failed-sign-in counters and rate limits, one-time marks (a second step works once, an invitation is used once), the cache of "is this session still valid", and which copy runs each background job. **Nothing lives only in Redis.** If Redis is unreachable the copies use Postgres for the same jobs after a few seconds (`redis_cooldown`), and `/auth/health` for administrators says "degraded" |
+| Redis, on top of Postgres | failed-sign-in counters and rate limits, one-time marks (a second step works once, an invitation is used once), the cache of "is this session still valid", and which copy runs each background job. Lockout and rate-limit state is written to Redis only while it is up, so a Redis restart clears the counters and lockouts it held (they are not mirrored to Postgres); everything else here can be rebuilt from Postgres. If Redis is unreachable the copies use Postgres for the same jobs after a few seconds (`redis_cooldown`), and `/auth/health` for administrators says "degraded" |
 | In each copy's memory | the few things below. A copy that changes one of the first three **tells the others through Redis, and they forget it at once**; the times in the table are what applies if that message is lost |
 
 | Held in memory | Told at once by the copy that changes it | Stale for at most, if the message is lost |

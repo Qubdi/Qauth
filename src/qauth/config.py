@@ -209,6 +209,10 @@ class QauthConfig:
                 raise ValueError("secret_key_previous must differ from secret_key")
         if self.introspection_secret is not None and len(self.introspection_secret) < 32:
             raise ValueError("introspection_secret must be at least 32 characters")
+        if self.setup_token is not None and len(self.setup_token) < 32:
+            raise ValueError("setup_token must be at least 32 characters")
+        if self.password_min_length < 8:
+            raise ValueError("password_min_length must be at least 8")
         if self.public_url is not None:
             _check_public_url(self.public_url)
         if self.signup_mode not in {"invite_only", "open", "closed"}:

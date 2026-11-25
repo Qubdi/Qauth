@@ -98,8 +98,9 @@ def _ask(server: str, query: bytes, qid: int, timeout: float) -> list[str]:
     family = socket.AF_INET6 if ":" in server else socket.AF_INET
     with socket.socket(family, socket.SOCK_DGRAM) as s:
         s.settimeout(timeout)
-        s.sendto(query, (server, 53))
-        data, _ = s.recvfrom(4096)
+        s.connect((server, 53))  # a connected socket drops replies from any other address
+        s.send(query)
+        data = s.recv(4096)
     records, truncated = parse_txt(data, qid)
     if not truncated:
         return records

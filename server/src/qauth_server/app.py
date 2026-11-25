@@ -10,14 +10,15 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.types import ASGIApp
 
+from fastapi import FastAPI, Request, Response
 from qauth import Qauth
 from qauth.fastapi import AuthKit
 from qauth.fastapi.cors import OriginsMiddleware
+from qauth.fastapi.net import BodyLimit
 from qauth.migrations import migrate
 
 from .background import Workers
@@ -136,7 +137,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await maintenance_engine.dispose()
 
     app = FastAPI(
-        title="qauth", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
+        title="qauth",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        redirect_slashes=False,  # a redirect would be built from the Host header and the http scheme
     )
     # outermost, so that Starlette's own 500 answer carries the security headers too
     build = app.build_middleware_stack
@@ -146,6 +152,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.build_middleware_stack = build_with_headers  # type: ignore[method-assign]
     # the websites an app listed may call the API from a browser (CORS)
+    app.add_middleware(BodyLimit, limit=settings.config.max_body_bytes, prefix="/_ui")
     app.add_middleware(OriginsMiddleware, q=q, factory=factory, prefix=settings.prefix)
     kit.install(app)
     app.state.draining = False  # set when a stop signal arrives (see __main__.py)

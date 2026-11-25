@@ -378,7 +378,15 @@ async def test_an_administrator_makes_and_unmakes_administrators_of_that_app_onl
         f"{base}/members/{ann.id}/administrator", headers=bearer(dana), json={"administrator": False}
     )
     assert {m["email"]: m["administrator"] for m in r.json()}["ann@example.com"] is False
-    inv = await idp.post(f"{base}/invitations", headers=bearer(dana), json={"administrator": True})
+    open_link = await idp.post(
+        f"{base}/invitations", headers=bearer(dana), json={"administrator": True}
+    )
+    assert open_link.status_code == 422  # an administrator's link names one person
+    inv = await idp.post(
+        f"{base}/invitations",
+        headers=bearer(dana),
+        json={"administrator": True, "email": "new@example.com", "max_uses": 1},
+    )
     assert inv.status_code == 201 and inv.json()["administrator"] is True
     # not in an app they do not administer
     other = f"/auth/admin/projects/{docs.client_id}"

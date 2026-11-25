@@ -12,14 +12,14 @@ docker run -d --name "$DB" --network "$NET" -e POSTGRES_USER=qauth -e POSTGRES_P
 for _ in $(seq 1 40); do docker exec "$DB" pg_isready -U qauth -d qauth >/dev/null 2>&1 && break; sleep 1; done; sleep 2
 docker run -d --name "$APP" --network "$NET" -p 127.0.0.1:$PORT:8080 --read-only --cap-drop ALL \
   -e QAUTH_DATABASE_URL=postgresql+asyncpg://qauth:smoke@$DB:5432/qauth \
-  -e QAUTH_SECRET_KEY=smoke-test-secret-key-0123456789abcdef -e QAUTH_SETUP_TOKEN=smoke-setup-token-1234 \
+  -e QAUTH_SECRET_KEY=smoke-test-secret-key-0123456789abcdef -e QAUTH_SETUP_TOKEN=smoke-setup-token-0123456789abcdef0123 \
   -e QAUTH_AUTO_MIGRATE=true -e QAUTH_COOKIE_SECURE=false -e QAUTH_PUBLIC_URL=http://localhost:$PORT qauth-server:smoke >/dev/null
 for _ in $(seq 1 40); do curl -fsS "http://127.0.0.1:$PORT/auth/health" >/dev/null 2>&1 && break; sleep 1; done
 echo "health:      $(curl -fsS http://127.0.0.1:$PORT/auth/health)"
 echo "config:      $(curl -fsS http://127.0.0.1:$PORT/auth/config | head -c 120)"
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:$PORT/auth/bootstrap -H 'content-type: application/json' -d '{"email":"root@example.com","password":"correct horse battery"}')
 echo "bootstrap without the setup token: HTTP $code (expect 403)"; [ "$code" = 403 ]
-code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:$PORT/auth/bootstrap -H 'content-type: application/json' -d '{"email":"root@example.com","password":"correct horse battery","setup_token":"smoke-setup-token-1234"}')
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:$PORT/auth/bootstrap -H 'content-type: application/json' -d '{"email":"root@example.com","password":"correct horse battery","setup_token":"smoke-setup-token-0123456789abcdef0123"}')
 echo "bootstrap with it:                 HTTP $code (expect 201)"; [ "$code" = 201 ]
 login=$(curl -s -X POST http://127.0.0.1:$PORT/auth/login -H 'content-type: application/json' -d '{"email":"root@example.com","password":"correct horse battery"}')
 token=$(echo "$login" | python3 -c 'import sys,json; print(json.load(sys.stdin)["access_token"])')

@@ -4,9 +4,10 @@
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import AfterValidator
 from sqlalchemy import select
+
+from fastapi import APIRouter, Depends, Query, Request, Response
 
 from ..audit import CATEGORIES, Actor, Events, audit_to_csv
 from ..authz import APP_ADMIN_ROLE, Scope
@@ -256,7 +257,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     async def disable_user(
         user_id: uuid.UUID, manager: Manager, session: SessionDep, ctx: CtxDep
     ) -> Response:
-        user = await target_of(session, manager, user_id)
+        user = await credential_target(session, manager, user_id)
         await q.accounts.disable_user(session, user.id, actor=actor_of(manager), ctx=ctx)
         return Response(status_code=204)
 
@@ -278,7 +279,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     ) -> Response:
         """End all of a person's sessions and, by default, revoke their API tokens too (the usual
         reason for a forced sign-out is a compromised account)."""
-        user = await target_of(session, manager, user_id)
+        user = await credential_target(session, manager, user_id)
         await q.sessions.revoke_user_sessions(
             session, user.id, "forced_by_admin", ctx=ctx, actor=actor_of(manager)
         )
@@ -327,7 +328,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     async def export_user(
         user_id: uuid.UUID, manager: ManagerStepUp, session: SessionDep, ctx: CtxDep
     ) -> sc.UserExportOut:
-        user = await target_of(session, manager, user_id)
+        user = await credential_target(session, manager, user_id)
         data = await q.privacy.export_user(session, user.id)
         await record_export(session, manager, ctx, "user_data", target_id=str(user.id))
         return sc.UserExportOut(**data)
@@ -337,7 +338,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         user_id: uuid.UUID, manager: ManagerStepUp, session: SessionDep, ctx: CtxDep
     ) -> Response:
         """Erase an account (its audit trail stays, anonymized)."""
-        user = await target_of(session, manager, user_id)
+        user = await credential_target(session, manager, user_id)
         await q.privacy.delete_user(session, user.id, actor=actor_of(manager), ctx=ctx)
         return Response(status_code=204)
 
@@ -887,6 +888,9 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         scope = Scope("project", client_id)
         if body.max_uses > PROJECT_INVITE_MAX_USES:
             raise AuthError("invalid_max_uses", status=422)
+        if body.administrator and (body.max_uses != 1 or not body.email):
+            # an administrator's link is for one named person, never a shared multi-use link
+            raise AuthError("administrator_invite_needs_email_and_single_use", status=422)
         if body.administrator and not await q.rbac.may_grant(
             session, principal, APP_ADMIN_ROLE, scope
         ):

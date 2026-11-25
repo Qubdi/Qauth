@@ -238,3 +238,22 @@ async def test_forcing_a_role_away_needs_holding_what_it_gives(qa, session_facto
             await qa.rbac.delete_role(s, "triager", force=True, granter=clerk)
         assert qa.registry.has_role("triager")
         assert await qa.rbac.delete_role(s, "triager", force=True) == 1  # the library caller
+
+
+async def test_a_pool_member_gets_no_instance_role(qa, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    import uuid
+
+    async with session_factory() as s:
+        user, _ = await person(qa, s)
+        user.realm_id = uuid.uuid4()
+        await s.flush()
+        with pytest.raises(NotFound):
+            await qa.rbac.assign(s, user.id, "member", W1)
+
+
+async def test_stripping_a_permission_needs_holding_it(qa, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        _, granter = await person(qa, s)
+        await qa.rbac.create_role(s, "triager", ["qplan.issue.create", "qplan.issue.delete"])
+        with pytest.raises(Forbidden):
+            await qa.rbac.update_role(s, "triager", permissions=["qplan.issue.create"], granter=granter)

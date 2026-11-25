@@ -16,12 +16,13 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any
 from urllib.parse import parse_qs, quote, unquote
 
-from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+
+from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Query, Request, Response
 
 from ..app import Qauth
 from ..audit import Actor, Events
@@ -36,7 +37,7 @@ from ..models import INSTANCE_REALM_ID, Invitation
 from ..principal import Principal
 from ..tokens import hash_token
 from . import schemas as sc
-from .net import BodyLimit, device_of, parse_networks, read_capped, request_context
+from .net import BodyLimit, NoStore, device_of, parse_networks, read_capped, request_context
 
 log = logging.getLogger(__name__)
 
@@ -245,6 +246,7 @@ class AuthKit:
     def install(self, app: FastAPI) -> None:
         add_error_handlers(app)
         app.add_middleware(BodyLimit, limit=self.q.config.max_body_bytes, prefix=self.prefix)
+        app.add_middleware(NoStore, prefix=self.prefix)
         app.include_router(self.router)
 
     # ---- cookies ----
@@ -627,7 +629,7 @@ class AuthKit:
                         await q.sessions.logout(session, principal, ctx=ctx)
                     except InvalidToken:
                         pass  # already signed out
-            reply = Response(status_code=204)
+            reply = Response(status_code=204, headers={"Clear-Site-Data": '"cache", "storage"'})
             kit._clear_cookies(request, reply)
             return reply
 
@@ -964,7 +966,7 @@ class AuthKit:
         @router.post("/logout-all", status_code=204)
         async def logout_all(principal: UserSession, session: SessionDep, ctx: CtxDep) -> Response:
             await q.sessions.logout_all(session, principal, ctx=ctx)
-            return Response(status_code=204)
+            return Response(status_code=204, headers={"Clear-Site-Data": '"cache", "storage"'})
 
         @router.get("/sessions")
         async def list_sessions(principal: UserSession, session: SessionDep) -> list[sc.SessionOut]:

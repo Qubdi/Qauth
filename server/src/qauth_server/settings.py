@@ -207,6 +207,14 @@ class Settings:
                 f"QAUTH_LOG_LEVEL: expected one of {', '.join(sorted(LOG_LEVELS))}, got {level!r}"
             )
         extra["log_level"] = level
+        if (
+            extra.get("cookie_secure") is False
+            and (config.public_url or "").lower().startswith("https://")
+        ):
+            raise SettingsError(
+                "QAUTH_COOKIE_SECURE=false with an https QAUTH_PUBLIC_URL drops the __Host- "
+                "cookie names and HSTS; leave it true"
+            )
         for name in ("db_pool_size", "db_pool_timeout", "db_pool_recycle", "db_connect_timeout"):
             if int(extra.get(name, 1)) < 1:  # type: ignore[call-overload]
                 raise SettingsError(f"QAUTH_{name.upper()}: must be at least 1")

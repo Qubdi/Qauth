@@ -353,7 +353,11 @@ class Sessions:
         password alone must not lift a lockout or mark an address as the owner's."""
         q = self.q
         ip_hash = q.keyed.hash(ctx.ip_key)
-        acct = q.keyed.hash(canonical_email(user.email))
+        email_norm = canonical_email(user.email)
+        # the key the failures were counted under: a pool's people have their own (see login)
+        acct = q.keyed.hash(
+            email_norm if user.realm_id == INSTANCE_REALM_ID else f"{user.realm_id}:{email_norm}"
+        )
         await q.stores.throttle.reset(session, f"login:ae:{acct}:{ip_hash}")
         await self._remember(session, user, ip_hash)
         return await q.risk.remember(session, user, ctx)  # the device id to give the browser

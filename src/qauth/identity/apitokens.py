@@ -232,6 +232,11 @@ class ApiTokens:
             await session.commit()
         return len(rows)
 
+    @staticmethod
+    async def _same_realm(session: AsyncSession, owner_id: uuid.UUID, by: Principal) -> bool:
+        owner = await session.get(User, owner_id)
+        return owner is not None and owner.realm_id == by.realm_id
+
     async def revoke(
         self,
         session: AsyncSession,
@@ -245,7 +250,11 @@ class ApiTokens:
         forbid_impersonated(by)
         row = await session.get(ApiToken, token_id, with_for_update=True)
         allowed = row is not None and (
-            row.user_id == by.user_id or await self.q.rbac.can(session, by, "qauth.apitoken.manage")
+            row.user_id == by.user_id
+            or (
+                await self.q.rbac.can(session, by, "qauth.apitoken.manage")
+                and await self._same_realm(session, row.user_id, by)
+            )
         )
         if row is None or not allowed:
             raise NotFound("token_not_found")

@@ -25,7 +25,7 @@ from ..audit import realm_of as _realm_of
 from ..config import RequestContext
 from ..errors import AuthError, Conflict, InvalidCredentials, NotFound
 from ..identity.impersonation import forbid_impersonated
-from ..models import AuthSession, OidcClient, ProjectMfa, User
+from ..models import INSTANCE_REALM_ID, AuthSession, OidcClient, ProjectMfa, User
 from ..principal import Principal
 from ..tokens import hash_token
 
@@ -68,6 +68,8 @@ class ProjectMfaService:
         return user
 
     async def _must_belong(self, session: AsyncSession, user: User, client: OidcClient) -> None:
+        if user.realm_id != (client.realm_id or INSTANCE_REALM_ID):
+            raise NotFound("not_found")  # an app's authenticator is for its own pool's people
         if await self.q.projects.members_only(session, client) and not await self.q.projects.is_member(
             session, user.id, client.client_id
         ):
@@ -286,6 +288,7 @@ class ProjectMfaService:
         row = await session.get(ProjectMfa, (user.id, client_id), with_for_update=True)
         if row is not None:
             await session.delete(row)
+        await self._strip_proofs(session, user.id, client_id)
         self.q.audit.write(
             session,
             Events.PROJECT_MFA,
@@ -296,6 +299,19 @@ class ProjectMfaService:
             details={"action": "disabled"},
         )
         await session.commit()
+
+    @staticmethod
+    async def _strip_proofs(session: AsyncSession, user_id: uuid.UUID, client_id: str) -> None:
+        """Sessions that passed this project's second step lose that proof."""
+        for sess in (
+            await session.execute(
+                select(AuthSession).where(
+                    AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None)
+                )
+            )
+        ).scalars():
+            if client_id in (sess.proofs or []):
+                sess.proofs = [p for p in sess.proofs if p != client_id]
 
     async def reset(
         self,
@@ -320,16 +336,7 @@ class ProjectMfaService:
             target_id=client_id,
             details={"action": "reset", "user_id": str(user_id)},
         )
-        # sessions that passed this project's second step with the old authenticator lose that proof
-        for sess in (
-            await session.execute(
-                select(AuthSession).where(
-                    AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None)
-                )
-            )
-        ).scalars():
-            if client_id in (sess.proofs or []):
-                sess.proofs = [p for p in sess.proofs if p != client_id]
+        await self._strip_proofs(session, user_id, client_id)
         user = await session.get(User, user_id)
         if user is not None:
             self.q.recovery.alert(
