@@ -34,11 +34,9 @@ Start with the [project README](../README.md) for the Docker quickstart. Then pi
 | [RISK.md](RISK.md) | Sign-ins from a new device or country |
 | [GOVERNANCE.md](GOVERNANCE.md) | Roles, access and audit |
 
-## Design and history
+## Design
 
 | Document | What it covers |
 |---|---|
 | [DESIGN.md](DESIGN.md) | The full design |
-| [PLAN.md](PLAN.md) | Build plan and progress (history) |
 | [EMBEDDING.md](EMBEDDING.md) | Using the Python code in-process (not published, not a supported way) |
-| [QPLAN-INTEGRATION.md](QPLAN-INTEGRATION.md) | How QPlan could adopt it (deferred) |
