@@ -44,7 +44,14 @@ async def test_models_and_migration_have_no_drift(raw_engine: AsyncEngine) -> No
 
 async def test_migrate_twice_is_a_noop(raw_engine: AsyncEngine) -> None:
     await migrate(raw_engine)
+    async with raw_engine.connect() as conn:
+        before = await conn.run_sync(_tables)
+        versions = (await conn.exec_driver_sql("SELECT version_num FROM qauth_alembic_version")).all()
     await migrate(raw_engine)
+    async with raw_engine.connect() as conn:
+        assert await conn.run_sync(_tables) == before
+        assert (await conn.exec_driver_sql("SELECT version_num FROM qauth_alembic_version")).all() == versions
+    assert len(versions) == 1
 
 
 async def test_downgrade_removes_tables(raw_engine: AsyncEngine) -> None:
