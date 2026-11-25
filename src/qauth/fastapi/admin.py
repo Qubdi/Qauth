@@ -888,6 +888,9 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         scope = Scope("project", client_id)
         if body.max_uses > PROJECT_INVITE_MAX_USES:
             raise AuthError("invalid_max_uses", status=422)
+        if body.administrator and (body.max_uses != 1 or not body.email):
+            # an administrator's link is for one named person, never a shared multi-use link
+            raise AuthError("administrator_invite_needs_email_and_single_use", status=422)
         if body.administrator and not await q.rbac.may_grant(
             session, principal, APP_ADMIN_ROLE, scope
         ):
