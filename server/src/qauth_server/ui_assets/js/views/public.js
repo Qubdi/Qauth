@@ -162,6 +162,7 @@ export async function registerView({ query }) {
   const app = query.get("client_id") || "";
   await loadConfig(app || undefined);
   const invite = query.get("invite") || "";
+  if (invite) stripToken(); // the token is in memory now; keep it out of the address bar and history
   const box = h("div", {});
   const open = state.config.signup_mode === "open";
   if (state.me && !invite) return navigate("/account", { replace: true });

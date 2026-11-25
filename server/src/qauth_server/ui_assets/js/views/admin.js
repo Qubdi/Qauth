@@ -25,7 +25,7 @@ export async function adminView({ match }) {
   else if (tab === "reports") run(() => reportsView(body, box));
   else if (tab === "settings") run(() => settingsView(body, box, sub));
   else if (tab === "projects" && sub) { navigate(`/p/${sub}/settings`, { replace: true }); return null; }
-  else ({ "": users, invitations, audit }[tab] || users)(body, box);
+  else run(() => ({ "": users, invitations, audit }[tab] || users)(body, box));
   const [title, lead] = TITLES[tab] || TITLES[""];
   const detail = tab === "users" && sub;
   return { title: tab === "settings" ? settingsTitle(sub) : detail ? "Account details" : title, lead: tab === "settings" ? "" : detail ? "" : lead, nodes: [box, body] };

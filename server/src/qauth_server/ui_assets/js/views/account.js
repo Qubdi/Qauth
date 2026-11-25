@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { h, mount, field, message, fmt, avatar, actionsHead, copyButton, eventName, downloadBlob } from "../dom.js";
-import { api, ApiError, prefix } from "../api.js";
+import { api, ApiError, prefix, setToken } from "../api.js";
 import { explain, policy } from "../strings.js";
 import { action, loadMe, navigate, state, stepUpDialog, withStepUp } from "../shell.js";
 import * as webauthn from "../webauthn.js";
@@ -223,7 +223,7 @@ async function drawKeys(box) {
   })(e);
   const rows = list.map((k) => h("tr", {}, h("td", {}, k.name, " ", k.passkey ? h("span", { class: "badge ok" }, "passkey") : null), h("td", { class: "hide-sm" }, fmt(k.created_at)), h("td", {}, fmt(k.last_used_at)),
     h("td", {}, h("button", { type: "button", class: "danger", onclick: action(out, async () => {
-      await withStepUp(() => api(`/webauthn/${k.id}`, { method: "DELETE" })); await loadMe(); drawKeys(box);
+      await withStepUp(() => api(`/webauthn/${k.id}`, { method: "DELETE" })); await loadMe(); await drawKeys(box);
     }) }, "Remove"))));
   mount(box, out,
     list.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", { class: "hide-sm" }, "Added"), h("th", {}, "Last used"), actionsHead())), h("tbody", {}, rows))) : h("p", {}, "No passkeys or security keys yet."),
@@ -243,7 +243,7 @@ async function sessions(body, box) {
       h("tbody", {}, rows.map((s) => h("tr", {}, h("td", {}, (s.user_agent || "Unknown device").slice(0, 80), " ", s.current ? h("span", { class: "badge" }, "this device") : null),
         h("td", { class: "hide-sm" }, s.ip), h("td", {}, fmt(s.last_seen_at)),
         h("td", {}, s.current ? null : h("button", { type: "button", onclick: action(box, async () => { await api(`/sessions/${s.id}`, { method: "DELETE" }); await sessions(body, box); }) }, "Sign out"))))))),
-    h("p", {}, h("button", { type: "button", class: "danger", onclick: action(box, async () => { await api("/logout-all", { method: "POST" }); navigate("/login"); }) }, "Sign out everywhere"))));
+    h("p", {}, h("button", { type: "button", class: "danger", onclick: action(box, async () => { await api("/logout-all", { method: "POST" }); setToken(null); state.me = null; navigate("/login"); }) }, "Sign out everywhere"))));
 }
 
 async function tokens(body, box) {
@@ -295,6 +295,7 @@ function data(body, box) {
     h("form", { onsubmit: action(out, async () => {
       if (!document.getElementById("sure").checked) throw new Error("Tick the box to confirm.");
       await withStepUp(() => api("/me", { method: "DELETE", body: { password: v("del-pw"), mfa_code: v("del-code").trim() || undefined } }));
+      setToken(null); state.me = null;
       navigate("/login");
     }) }, field("del-pw", "Password", { type: "password", autocomplete: "current-password", required: true }),
     state.me.user.mfa_enabled ? field("del-code", "Authenticator or recovery code", { autocomplete: "one-time-code" }) : h("input", { id: "del-code", type: "hidden" }),
