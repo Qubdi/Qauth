@@ -3,6 +3,7 @@
 // applies to this app only; outside it (at the QAuth level) the same kinds of screens apply to
 // QAuth itself.
 import { h, mount, field, message, stat, fmt, eventName, actionsHead, copyButton } from "../dom.js";
+import { bulkInviteCard } from "./bulk_invite.js";
 import { api, ApiError, prefix } from "../api.js";
 import { explain } from "../strings.js";
 import { action, confirmDialog, currentApp, loadApps, navigate, state, withStepUp } from "../shell.js";
@@ -137,7 +138,8 @@ async function invitations(body, box, p) {
   h("p", {}, h("label", {}, h("input", { type: "checkbox", id: "pi-admin" }), " They become an administrator of this app")),
   h("p", {}, h("label", {}, h("input", { type: "checkbox", id: "pi-mail" }), " Send it by email to the address above")),
   h("div", { class: "grid-2" }, field("pi-uses", "Number of uses", { type: "number", value: "1", min: "1" }), field("pi-days", "Valid for (days)", { type: "number", value: "7", min: "1", max: "365" })),
-  h("p", {}, h("button", { class: "primary", type: "submit" }, "Create invitation"))), list);
+  h("p", {}, h("button", { class: "primary", type: "submit" }, "Create invitation"))),
+  bulkInviteCard(box, `/admin/projects/${cid}/invitations/bulk`, { call: (f) => withStepUp(f), done: load, prefix: "pbi" }), list);
   await load();
 }
 

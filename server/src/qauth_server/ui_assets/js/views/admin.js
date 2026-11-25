@@ -7,6 +7,7 @@ import { userDetail } from "./admin_user.js";
 import { rolesView } from "./admin_roles.js";
 import { settingsView, settingsTitle } from "./admin_settings.js";
 import { reportsView } from "./admin_reports.js";
+import { bulkInviteCard } from "./bulk_invite.js";
 
 const TITLES = { "": ["Users", "Everyone who has an account here."], invitations: ["Invitations", "Invite people to create an account."], roles: ["Roles", "What each role may do, and custom roles of your own."], audit: ["Security log", "Every sign-in and change, in order."], reports: ["Reports", "Who is here, how they sign in, and how strong that sign-in is."], settings: ["Settings", ""], projects: ["App settings", "Who can open this app, and its own two-step verification, single sign-on and email."], users: ["Users", ""] };
 const v = (id) => document.getElementById(id)?.value ?? ""; // null-safe: the first load runs before the page is on screen
@@ -102,7 +103,8 @@ async function invitations(body, box) {
     h("p", { class: "hint" }, "An invitation for an app is emailed through that app's own email choice.")) : null,
   h("p", {}, h("label", {}, h("input", { type: "checkbox", id: "inv-mail" }), " Send it by email to the address above")),
   h("div", { class: "grid-2" }, field("inv-uses", "Number of uses", { type: "number", value: "1", min: "1" }), field("inv-days", "Valid for (days)", { type: "number", value: "7", min: "1", max: "365" })),
-  h("p", {}, h("button", { class: "primary", type: "submit" }, "Create invitation"))), list);
+  h("p", {}, h("button", { class: "primary", type: "submit" }, "Create invitation"))),
+  bulkInviteCard(box, "/invitations/bulk", { call: (f) => withStepUp(f), extra: () => ({ role: document.getElementById("inv-role")?.value || null }), done: load }), list);
   await load();
 }
 

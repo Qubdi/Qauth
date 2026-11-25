@@ -910,6 +910,33 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             administrator=inv.project_admin,
         )
 
+    @router.post("/projects/{client_id}/invitations/bulk", status_code=201)
+    async def create_project_invitations_bulk(
+        client_id: str,
+        body: sc.BulkInvitationIn,
+        principal: ProjectInviterWriter,
+        session: SessionDep,
+        ctx: CtxDep,
+    ) -> sc.BulkInvitationOut:
+        """Invite many people to this app at once (single-use links bound to their addresses).
+        Never makes administrators; an app keeps its own roles."""
+        if not await q.projects.exists(session, client_id):
+            raise NotFound("not_found")
+        if body.role or body.scope_type != "instance":
+            raise AuthError("invalid_invitation_scope", status=422)
+        results = await q.invitations.create_many(
+            session,
+            sc.bulk_addresses(body),
+            scope_type="project",
+            scope_id=client_id,
+            ttl_days=body.ttl_days if body.ttl_days is not None else 7,
+            send_email=body.send_email,
+            project=client_id,
+            actor=actor_of(principal),
+            ctx=ctx,
+        )
+        return sc.bulk_out(results)
+
     @router.delete("/projects/{client_id}/invitations/{invitation_id}", status_code=204)
     async def revoke_project_invitation(
         client_id: str,

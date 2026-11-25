@@ -7,9 +7,12 @@ is enforced by the HTTP layer and by products through `rbac.require`.
 
 from __future__ import annotations
 
+import csv
+import io
 import re
 import unicodedata
 import uuid
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
@@ -40,6 +43,8 @@ if TYPE_CHECKING:
 
 _EMAIL = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")  # no list or header syntax
 INVITE_PREFIX = "qi_"
+BULK_INVITE_MAX = 500  # addresses in one bulk invitation
+_EMAIL_HEADERS = {"email", "e-mail", "email address", "mail", "emailaddress"}
 
 
 def canonical_email(email: str) -> str:
@@ -52,6 +57,29 @@ def normalize_email(email: str) -> str:
     if len(value) > 320 or "\x00" in value or not _EMAIL.match(value):
         raise AuthError("invalid_email", status=422)
     return value
+
+
+def parse_invite_csv(text: str) -> list[str]:
+    """The addresses in a CSV (or one address per line): the `email` column when there is a
+    header, else the first column. Blank lines are skipped; nothing is validated here."""
+    rows = [r for r in csv.reader(io.StringIO(text.lstrip("\ufeff"))) if r and any(c.strip() for c in r)]
+    if not rows:
+        return []
+    column = 0
+    header = [c.strip().lower() for c in rows[0]]
+    named = [i for i, c in enumerate(header) if c in _EMAIL_HEADERS]
+    if named:
+        column, rows = named[0], rows[1:]
+    return [r[column].strip() for r in rows if len(r) > column and r[column].strip()]
+
+
+@dataclass
+class BulkInviteResult:
+    email: str
+    status: str  # "invited", "skipped" or "failed"
+    reason: str | None = None
+    invitation_id: uuid.UUID | None = None
+    token: str | None = None  # the link token, when it was not emailed
 
 
 class InvitationInvalid(AuthError):
@@ -735,6 +763,82 @@ class Invitations:
         )
         await session.commit()
         return inv, token
+
+    async def create_many(
+        self,
+        session: AsyncSession,
+        addresses: list[str],
+        *,
+        role: str | None = None,
+        scope_type: str = "instance",
+        scope_id: str = "",
+        ttl_days: int | None = None,
+        send_email: bool = False,
+        project: str | None = None,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
+    ) -> list[BulkInviteResult]:
+        """One single-use invitation, bound to its address, for each address. A bad address, one
+        that repeats, one that already has an account in the pool and one with a live invitation
+        for the same place are reported and skipped; the rest go ahead. Never makes administrators."""
+        if len(addresses) > BULK_INVITE_MAX:
+            raise AuthError("too_many_rows", status=422)
+        realm_id = INSTANCE_REALM_ID
+        if project:
+            realm_id = await self.q.realms.of_client(session, project) or INSTANCE_REALM_ID
+        out: list[BulkInviteResult] = []
+        seen: set[str] = set()
+        for raw in addresses:
+            try:
+                email = normalize_email(raw)
+            except AuthError:
+                out.append(BulkInviteResult(raw[:320], "failed", "invalid_email"))
+                continue
+            if email in seen:
+                out.append(BulkInviteResult(email, "skipped", "duplicate_in_list"))
+                continue
+            seen.add(email)
+            has_account = await session.execute(
+                select(User.id).where(User.realm_id == realm_id, User.email == email)
+            )
+            if has_account.first() is not None:
+                out.append(BulkInviteResult(email, "skipped", "already_has_account"))
+                continue
+            live = await session.execute(
+                select(Invitation.id).where(
+                    Invitation.email == email,
+                    Invitation.project.is_(None) if project is None else Invitation.project == project,
+                    Invitation.revoked_at.is_(None),
+                    Invitation.expires_at > self.q.clock(),
+                    Invitation.uses < Invitation.max_uses,
+                )
+            )
+            if live.first() is not None:
+                out.append(BulkInviteResult(email, "skipped", "already_invited"))
+                continue
+            try:
+                inv, token = await self.create(
+                    session,
+                    role=role,
+                    scope_type=scope_type,
+                    scope_id=scope_id,
+                    email=email,
+                    ttl_days=ttl_days,
+                    send_email=send_email,
+                    project=project,
+                    actor=actor,
+                    ctx=ctx,
+                )
+            except AuthError as err:
+                await session.rollback()
+                out.append(BulkInviteResult(email, "failed", err.code))
+                continue
+            out.append(
+                BulkInviteResult(
+                    email, "invited", invitation_id=inv.id, token=None if inv.emailed else token
+                )
+            )
+        return out
 
     async def list(self, session: AsyncSession, *, active_only: bool = False) -> list[Invitation]:
         stmt = select(Invitation).order_by(Invitation.created_at.desc(), Invitation.id)
