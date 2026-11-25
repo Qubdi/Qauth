@@ -13,7 +13,7 @@ The host needs only Docker.
 
 ```bash
 scripts/test.sh                 # ruff and pytest on SQLite
-scripts/test.sh tests/test_x.py # pass pytest arguments through
+scripts/test.sh tests/identity/test_sessions.py # pass pytest arguments through
 COVERAGE=1 scripts/test.sh      # with coverage (CI requires 90%)
 scripts/test-services.sh        # the same against Postgres and Redis
 scripts/e2e-ui.sh               # browser tests (Playwright); REPLICAS=2 runs them against two copies
@@ -44,7 +44,6 @@ The TypeScript client is in `clients/typescript` (`npm ci && npm test`).
 - Keep both ways of integrating in step. If a change touches tokens, claims, events or errors, change the redirect (OpenID Connect) and REST paths together, and update both sets of docs.
 - Use the project's words in the interface and docs: *app*, *group*, *person*. Do not reintroduce *product* or *pool*.
 - A schema change needs an Alembic migration that works on SQLite and Postgres. See [docs/UPGRADING.md](docs/UPGRADING.md).
-- Add a line to [CHANGELOG.md](CHANGELOG.md) for anything a user can see.
 
 ## Propose a change
 

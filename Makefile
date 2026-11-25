@@ -6,12 +6,12 @@
 .PHONY: help start test test-services smoke e2e load
 
 help:   ## List the commands
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/' | column -t -s "$$(printf '\t')"
+	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/' | column -t -s "$$(printf '\t')"
 
 start:  ## Make .env, build the image from this checkout and start it (bash run.sh start)
 	bash run.sh start
 
-test:   ## Lint and tests on SQLite; pass pytest arguments with ARGS="tests/test_x.py"
+test:   ## Lint and tests on SQLite; pass pytest arguments with ARGS="tests/identity/test_sessions.py"
 	bash scripts/test.sh $(ARGS)
 
 test-services: ## The same tests on Postgres and Redis

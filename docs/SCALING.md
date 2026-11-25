@@ -35,7 +35,7 @@ docker compose -f deploy/docker-compose.replicas.yml --env-file .env up --build 
 
 Every copy listens for those announcements whatever `QAUTH_BACKGROUND` says. The announcement is sent after the change is committed, so a copy that reads again sees the new state; it is best effort, and a copy that loses its connection to Redis forgets all three once when it comes back. The admin Health page shows "Changes from other copies: listening" (or "not listening", or "this copy only" without Redis). Checked live with two copies by `scripts/invalidation-live.sh`: allowing a website through one copy was seen by the other 0.4 s later.
 
-A test (`tests/test_process_memory.py`) pins the times, so a longer cache cannot be added by accident, and `tests/test_invalidation.py` covers the announcements, a lost one and a lost connection.
+A test (`tests/integration/test_process_memory.py`) pins the times, so a longer cache cannot be added by accident, and `tests/core/test_invalidation.py` covers the announcements, a lost one and a lost connection.
 
 ## Background jobs run once, not once per copy
 
@@ -45,7 +45,7 @@ Each copy runs the same jobs: send queued email (every 20 s), deliver security-l
 
 - Run `qauth migrate` once per release, before the new copies start: a Job (Kubernetes), the `migrate` service (the Compose example), or `docker compose run --rm qauth qauth migrate`. Keep `QAUTH_AUTO_MIGRATE=false` on the copies.
 - If copies do migrate at start anyway, a Postgres advisory lock lets one run at a time; the others wait and then find nothing to do (`REPLICAS=2 scripts/e2e-ui.sh` starts two copies at the same moment against an empty database).
-- **Rolling upgrade rule.** Migrate first, then replace the copies one by one, so for a while the new schema runs under old and new copies. From the first release, a migration must therefore work with the previous release still running: add tables and columns (nullable or with a default), and remove or rename only one release after nothing reads them. A release that cannot keep that rule says so under its CHANGELOG entry ("stop all copies first"). Before the first release some migrations (for example 0010, which drops application roles) do not follow it.
+- **Rolling upgrade rule.** Migrate first, then replace the copies one by one, so for a while the new schema runs under old and new copies. From the first release, a migration must therefore work with the previous release still running: add tables and columns (nullable or with a default), and remove or rename only one release after nothing reads them. A release that cannot keep that rule says so in its release notes ("stop all copies first"). Before the first release some migrations (for example 0010, which drops application roles) do not follow it.
 
 ## Keys and secrets
 
