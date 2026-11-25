@@ -3,7 +3,7 @@ import { createHmac } from "node:crypto";
 import type { Page } from "@playwright/test";
 
 export const PASSWORD = "Correct-horse-battery-9"; // meets the default rules: 12+ characters, a capital, a number, a symbol
-export const SETUP_TOKEN = process.env.SETUP_TOKEN ?? "e2e-setup-token-123456";
+export const SETUP_TOKEN = process.env.SETUP_TOKEN ?? "e2e-setup-token-0123456789abcdef0123";
 
 /** RFC 6238 TOTP (SHA-1, 6 digits, 30 s), the same thing an authenticator app computes. */
 export function totp(base32: string, atMs = Date.now()): string {
