@@ -87,6 +87,7 @@ Email is off until an admin saves SMTP settings (`PUT /auth/admin/email`) and a 
 | `outbox_max_attempts` | `6` | Delivery attempts (with backoff) before a message is marked failed |
 | `outbox_send_timeout` | `600` s | A message being sent is marked "sending" and its row is released; if the sender dies, it is queued again after this long |
 | `sink_commit_lag_seconds` | `10` | Audit sinks send only events older than this, so an event written by a slow transaction is not skipped by the cursor. Raise it if your transactions can stay open longer; `0` sends at once |
+| `sink_hold_for_open_transactions` | `False` | Postgres only (SRV-025). Audit sinks also wait for the oldest other open transaction, so a transaction that runs longer than `sink_commit_lag_seconds` cannot have its events skipped. A transaction left open for hours holds delivery back. The database user must see other sessions in `pg_stat_activity` (same role, or `pg_read_all_stats`) and the app and database clocks should agree |
 
 Send queued mail with `qauth send-outbox` every minute or so.
 

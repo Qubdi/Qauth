@@ -180,6 +180,11 @@ class QauthConfig:
     # Sinks deliver only events older than this, so one written by a slow transaction that commits
     # after a later one is not skipped (the log is read by id).
     sink_commit_lag_seconds: int = 10
+    # SRV-025 (Postgres, opt-in): audit sinks also wait for the oldest other open transaction in the
+    # database, so a slow transaction cannot have its events skipped. A transaction that stays open
+    # for hours holds delivery back. Needs the database user to see other sessions in
+    # pg_stat_activity (same role, or pg_read_all_stats), and the app and database clocks to agree.
+    sink_hold_for_open_transactions: bool = False
     # How long a message claimed by a sender may stay "sending" before it is queued again
     # (a crashed worker leaves it so).
     outbox_send_timeout: int = 600

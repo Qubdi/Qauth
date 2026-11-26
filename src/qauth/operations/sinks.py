@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from urllib.parse import urlsplit
 
 import httpx
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,6 +31,8 @@ from ..audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from ..config import RequestContext
 from ..errors import AuthError
 from ..models import INSTANCE_REALM_ID, AuditLog, InstanceSetting, SinkState
+from ..stores.db import DbEphemeralStore
+from ..upsert import insert_if_absent
 
 log = logging.getLogger(__name__)
 
@@ -229,18 +231,22 @@ UDP_MAX_LINE = 60000
 
 
 class SyslogSink:
-    """RFC 5424 lines over UDP or TCP (octet-counted)."""
+    """RFC 5424 lines over TCP (octet-counted, the default: a send that fails is retried, so the
+    cursor only moves once the receiver took the lines) or UDP (no acknowledgement: a line may be
+    lost without anyone knowing; use it only where the receiver is on the same network)."""
 
     def __init__(
         self,
         host: str,
         port: int = 514,
         *,
-        protocol: str = "udp",
+        protocol: str = "tcp",  # SRV-108: UDP has no ack, so it is opt-in
         facility: int = 13,
         hostname: str | None = None,
         name: str = "syslog",
     ) -> None:
+        if protocol not in ("tcp", "udp"):
+            raise ValueError("protocol must be 'tcp' or 'udp'")
         self.name, self.host, self.port, self.protocol = name, host, port, protocol
         self.facility, self.hostname = facility, hostname or socket.gethostname()
 
@@ -252,6 +258,16 @@ class SyslogSink:
             f"<{pri}>1 {event['occurred_at']} {self.hostname} qauth - {event['event']} - {payload}"
         )
 
+    def _udp_line(self, event: dict[str, Any]) -> str:
+        """A datagram holds about 64 KB. A longer event keeps its fields but loses `details`,
+        and says so inside the line, instead of being cut in the middle of the JSON (SRV-108)."""
+        line = self.format(event)
+        if len(line.encode()) <= UDP_MAX_LINE:
+            return line
+        log.warning("syslog event %s too long for UDP: details dropped", event.get("id"))
+        slim = {**event, "details": {"truncated": True, "original_bytes": len(line.encode())}}
+        return self.format(slim)[: UDP_MAX_LINE // 2 * 2]
+
     def _send_blocking(self, lines: list[str]) -> None:
         if self.protocol == "udp":
             family, _, _, _, addr = socket.getaddrinfo(
@@ -259,10 +275,7 @@ class SyslogSink:
             )[0]
             with socket.socket(family, socket.SOCK_DGRAM) as sock:
                 for line in lines:
-                    data = line.encode()
-                    if len(data) > UDP_MAX_LINE:  # SRV-108: UDP cannot carry it all; say so
-                        log.warning("syslog line of %d bytes truncated for UDP", len(data))
-                    sock.sendto(data[:UDP_MAX_LINE], addr)
+                    sock.sendto(line.encode()[:UDP_MAX_LINE], addr)
             return
         with socket.create_connection((self.host, self.port), timeout=10) as sock:
             for line in lines:
@@ -270,7 +283,8 @@ class SyslogSink:
                 sock.sendall(f"{len(data)} ".encode() + data)
 
     async def send(self, events: list[dict[str, Any]]) -> None:
-        await asyncio.to_thread(self._send_blocking, [self.format(e) for e in events])
+        make = self._udp_line if self.protocol == "udp" else self.format
+        await asyncio.to_thread(self._send_blocking, [make(e) for e in events])
 
 
 class MemorySink:
@@ -287,6 +301,8 @@ class MemorySink:
 
 SINK_BACKOFF_BASE = 5  # seconds; doubles per consecutive failure after the first
 SINK_BACKOFF_MAX = 300
+SINK_LEASE_SECONDS = 120  # a crashed copy's claim on a sink ends after this long
+_LEASES = DbEphemeralStore()  # in the database whatever the configured stores: copies share it
 
 
 @dataclass
@@ -453,67 +469,127 @@ class AuditSinks:
             failures, retry_at = self._backoff.get(sink.name, (0, self.q.clock()))
             if failures >= 2 and self.q.clock() < retry_at:
                 continue  # still backing off; the cursor stays where it is
+            # SRV-102: a short lease (a row in the database, shared by every copy) instead of a row
+            # lock held across the network send; the connection is free while the send runs
+            lease = f"sink-lease:{sink.name}"
+            if not await _LEASES.claim(session, lease, ttl=SINK_LEASE_SECONDS, now=self.q.clock()):
+                await session.commit()
+                continue  # another copy is delivering to this sink right now
+            await session.commit()
+            try:
+                await self._deliver_one(session, sink, result, backfill, batch, failures)
+            except BaseException:
+                await session.rollback()  # so the lease below can still be given back
+                raise
+            finally:
+                await _LEASES.release(session, lease)
+                await session.commit()
+        return results
+
+    async def _deliver_one(
+        self,
+        session: AsyncSession,
+        sink: AuditSink,
+        result: DeliveryResult,
+        backfill: bool,
+        batch: int,
+        failures: int,
+    ) -> None:
+        state = (
+            await session.execute(select(SinkState).where(SinkState.name == sink.name))
+        ).scalar_one_or_none()
+        if state is None:
+            start = (
+                0
+                if backfill
+                else (await session.execute(select(func.max(AuditLog.id)))).scalar() or 0
+            )
+            await insert_if_absent(
+                session, SinkState, name=sink.name, last_id=start, updated_at=self.q.clock()
+            )  # another copy may have made it first: either way the row is read next
             state = (
+                await session.execute(select(SinkState).where(SinkState.name == sink.name))
+            ).scalar_one()
+        last_id = state.last_id
+        settled = await self._settled(session)
+        rows = (
+            (
                 await session.execute(
-                    select(SinkState).where(SinkState.name == sink.name).with_for_update()
+                    select(AuditLog)
+                    .where(
+                        AuditLog.id > last_id,
+                        AuditLog.realm_id == INSTANCE_REALM_ID,  # an app's people stay out
+                    )
+                    .order_by(AuditLog.id)
+                    .limit(batch)
                 )
-            ).scalar_one_or_none()
-            if state is None:
-                start = (
-                    0
-                    if backfill
-                    else (await session.execute(select(func.max(AuditLog.id)))).scalar() or 0
-                )
-                state = SinkState(name=sink.name, last_id=start, updated_at=self.q.clock())
-                try:
-                    async with session.begin_nested():
-                        session.add(state)
-                except IntegrityError:  # another worker created it first: take its row
-                    state = (
-                        await session.execute(
-                            select(SinkState).where(SinkState.name == sink.name).with_for_update()
-                        )
-                    ).scalar_one()
-            # ids are handed out when a row is inserted but become visible when its transaction
-            # commits, so a later id can be seen first. Read only rows old enough that every
-            # earlier writer has committed, or the cursor would step over a late one.
-            settled = self.q.clock() - timedelta(seconds=self.q.config.sink_commit_lag_seconds)
-            rows = (
-                (
-                    await session.execute(
-                        select(AuditLog)
-                        .where(
-                            AuditLog.id > state.last_id,
-                            AuditLog.realm_id == INSTANCE_REALM_ID,  # an app's people stay out
-                        )
-                        .order_by(AuditLog.id)
-                        .limit(batch)
+            )
+            .scalars()
+            .all()
+        )
+        # stop at the first row that is too new: nothing after it may be sent yet either
+        for cut, row in enumerate(rows):
+            if row.occurred_at > settled:
+                rows = rows[:cut]
+                break
+        payload = [row_to_dict(r) for r in rows]
+        newest = rows[-1].id if rows else last_id
+        await session.commit()  # the connection goes back to the pool while the sink is called
+        error = ""
+        if rows:
+            try:
+                await sink.send(payload)
+            except Exception as exc:  # noqa: BLE001  (any failure means "retry this batch later")
+                error = failure_text(exc)
+                result.error = error
+                failures += 1
+                wait = min(SINK_BACKOFF_MAX, SINK_BACKOFF_BASE * 2 ** max(0, failures - 2))
+                self._backoff[sink.name] = (failures, self.q.clock() + timedelta(seconds=wait))
+            else:
+                self._backoff.pop(sink.name, None)
+                result.delivered = len(rows)
+        state = (
+            await session.execute(
+                select(SinkState)
+                .where(SinkState.name == sink.name)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if state is None:  # the webhook was removed while it was sending
+            return
+        if rows and not error:
+            state.last_id, state.last_error = max(state.last_id, newest), ""
+        elif error:
+            state.last_error = error
+        state.updated_at = self.q.clock()
+        await session.commit()
+
+    async def _settled(self, session: AsyncSession) -> datetime:
+        """Events with an `occurred_at` after this may not be committed yet and are not sent.
+        Ids are handed out when a row is inserted but become visible when its transaction commits,
+        so a later id can be seen first: read only rows old enough that every earlier writer has
+        committed, or the cursor would step over a late one. SRV-025: with
+        `sink_hold_for_open_transactions` (Postgres) the line is also held behind the start of
+        the oldest other open transaction, so a transaction that runs longer than the lag cannot
+        have its rows stepped over either."""
+        cfg = self.q.config
+        settled = self.q.clock() - timedelta(seconds=cfg.sink_commit_lag_seconds)
+        if cfg.sink_hold_for_open_transactions and session.get_bind().dialect.name == "postgresql":
+            oldest = (
+                await session.execute(
+                    text(
+                        "SELECT min(xact_start) FROM pg_stat_activity "
+                        "WHERE datname = current_database() AND pid <> pg_backend_pid() "
+                        "AND xact_start IS NOT NULL AND backend_type = 'client backend'"
                     )
                 )
-                .scalars()
-                .all()
-            )
-            # stop at the first row that is too new: nothing after it may be sent yet either
-            for cut, row in enumerate(rows):
-                if row.occurred_at > settled:
-                    rows = rows[:cut]
-                    break
-            if rows:
-                try:
-                    await sink.send([row_to_dict(r) for r in rows])
-                except Exception as exc:  # noqa: BLE001  (any failure means "retry this batch later")
-                    state.last_error = failure_text(exc)
-                    result.error = state.last_error
-                    failures += 1
-                    wait = min(SINK_BACKOFF_MAX, SINK_BACKOFF_BASE * 2 ** max(0, failures - 2))
-                    self._backoff[sink.name] = (failures, self.q.clock() + timedelta(seconds=wait))
-                else:
-                    self._backoff.pop(sink.name, None)
-                    state.last_id, state.last_error = rows[-1].id, ""
-                    result.delivered = len(rows)
-            state.updated_at = self.q.clock()
-            await session.commit()
-        return results
+            ).scalar()
+            if oldest is not None:
+                if oldest.tzinfo is None:
+                    oldest = oldest.replace(tzinfo=settled.tzinfo)
+                settled = min(settled, oldest)
+        return settled
 
     async def announce_erasure(
         self, session: AsyncSession, user_id: uuid.UUID, pseudonym: str
