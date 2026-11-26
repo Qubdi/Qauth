@@ -43,6 +43,7 @@ SERVER_ONLY = {
     "REPLICA_MAX_LAG",
     "SHUTDOWN_DELAY",
     "SHUTDOWN_TIMEOUT",
+    "MAX_CONCURRENCY",
 }
 SKIP = {"clock"}
 LOG_LEVELS = {"critical", "error", "warning", "info", "debug"}
@@ -130,6 +131,9 @@ class Settings:
     # on a stop signal the copy first answers /ready with 503 for this many seconds, so the load
     # balancer stops sending it requests, and then stops accepting; unset: 5 when replicated, else 0
     shutdown_delay: int | None = None
+    # SRV-077: most requests in flight per process; beyond it the server answers 503 at once instead
+    # of queueing them behind the database pool. None (the default) keeps the old behaviour: no limit.
+    max_concurrency: int | None = None
     shutdown_timeout: int = 25  # seconds the requests in flight get to finish once it stops accepting
     # a read replica of the database for the heavy read-only admin queries (reports, the activity log, /metrics):
     # used only while its heartbeat is at most `replica_max_lag` seconds old, else the primary answers (docs/SCALING.md)
@@ -199,6 +203,7 @@ class Settings:
             ("replicated", bool),
             ("shutdown_delay", int),
             ("shutdown_timeout", int),
+            ("max_concurrency", int),
             ("replica_max_lag", int),
         ):
             raw = _read(env, attr.upper())
@@ -238,6 +243,8 @@ class Settings:
             raise SettingsError("QAUTH_DB_MAX_OVERFLOW: must not be negative")
         if int(extra.get("replica_max_lag", 5)) < 1:  # type: ignore[call-overload]
             raise SettingsError("QAUTH_REPLICA_MAX_LAG: must be at least 1 second")
+        if "max_concurrency" in extra and int(extra["max_concurrency"]) < 1:  # type: ignore[call-overload]
+            raise SettingsError("QAUTH_MAX_CONCURRENCY: must be at least 1 (or unset)")
         for name in ("shutdown_delay", "shutdown_timeout"):
             if name in extra and int(extra[name]) < 0:  # type: ignore[call-overload]
                 raise SettingsError(f"QAUTH_{name.upper()}: must not be negative")
