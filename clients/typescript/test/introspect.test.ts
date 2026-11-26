@@ -155,3 +155,25 @@ describe("introspector", () => {
     await assert.rejects(() => intro.introspect("t"), (e: unknown) => e instanceof IntrospectionError && e.code === "bad_response");
   });
 });
+
+describe("introspector with app credentials", () => {
+  it("sends Basic with percent-encoded id and secret, and rejects ambiguous options", async () => {
+    let auth: string | undefined;
+    const s = await startServer([], (req) => {
+      if (req.url !== "/auth/introspect") return undefined;
+      auth = req.headers.authorization;
+      return { status: 200, json: { active: false } };
+    });
+    try {
+      const i = createIntrospector({ url: `${s.url}/auth/introspect`, clientId: "app:1", clientSecret: "p@ss word" });
+      assert.deepEqual(await i.introspect("t"), { active: false });
+      assert.equal(auth, `Basic ${Buffer.from("app%3A1:p%40ss%20word").toString("base64")}`);
+    } finally {
+      await s.close();
+    }
+    assert.throws(() => createIntrospector({ url: "https://x.example/i" }));
+    assert.throws(() => createIntrospector({ url: "https://x.example/i", secret: "a", clientId: "b", clientSecret: "c" }));
+    assert.throws(() => createIntrospector({ url: "https://x.example/i", clientId: "b" }));
+  });
+});
+
