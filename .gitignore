@@ -24,3 +24,4 @@ node_modules/
 
 # Editor settings are personal
 .vscode/
+backups/

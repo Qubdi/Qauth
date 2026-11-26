@@ -12,6 +12,7 @@ Start with the [project README](../README.md) for the Docker quickstart. Then pi
 | [SCALING.md](SCALING.md) | Several copies behind a load balancer (Redis required), read replica |
 | [PERFORMANCE.md](PERFORMANCE.md) | Requests per second by kind, and how to measure it |
 | [UPGRADING.md](UPGRADING.md) | Moving between versions |
+| [BACKUP.md](BACKUP.md) | Backing up, proving a backup restores, restoring |
 | [RUNBOOK.md](RUNBOOK.md) | Service down, failed migration, image rollback, database restore |
 
 ## Connect an app
