@@ -15,7 +15,7 @@ from collections import Counter
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, select
+from sqlalchemy import Date, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..audit import Events, _csv_safe
@@ -328,27 +328,38 @@ class ReportService:
         with_2fa = await count(
             ProjectMfa, ProjectMfa.client_id == client_id, ProjectMfa.enabled.is_(True)
         )
-        rows = (
-            await session.execute(
-                select(AuditLog.occurred_at, AuditLog.event, AuditLog.actor_id).where(
-                    AuditLog.occurred_at >= since,
-                    AuditLog.target_type == "oidc_client",
-                    AuditLog.target_id == client_id,
-                    AuditLog.event.in_((Events.OIDC_TOKEN, Events.OIDC_FAILED)),
-                )
-            )
-        ).all()
+        # SRV-060: counted by day and event in SQL; no audit row is loaded
+        if session.get_bind().dialect.name == "postgresql":
+            day_of = cast(func.timezone("UTC", AuditLog.occurred_at), Date)
+        else:
+            day_of = func.date(AuditLog.occurred_at)
+        scope = (
+            AuditLog.occurred_at >= since,
+            AuditLog.target_type == "oidc_client",
+            AuditLog.target_id == client_id,
+        )
         per_day: dict[str, list[int]] = {
             (since + timedelta(days=i)).date().isoformat(): [0, 0] for i in range(days + 1)
         }
-        people: set[str] = set()
-        for when, event, actor in rows:
-            day = per_day.setdefault(when.date().isoformat(), [0, 0])
-            if event == Events.OIDC_TOKEN:
-                day[0] += 1
-                people.add(actor)
-            else:
-                day[1] += 1
+        counted = (
+            await session.execute(
+                select(day_of, AuditLog.event, func.count())
+                .where(*scope, AuditLog.event.in_((Events.OIDC_TOKEN, Events.OIDC_FAILED)))
+                .group_by(day_of, AuditLog.event)
+            )
+        ).all()
+        for when, event, n in counted:
+            day = per_day.setdefault(str(when)[:10], [0, 0])
+            day[0 if event == Events.OIDC_TOKEN else 1] += int(n)
+        signed_in = int(
+            (
+                await session.execute(
+                    select(func.count(AuditLog.actor_id.distinct())).where(
+                        *scope, AuditLog.event == Events.OIDC_TOKEN
+                    )
+                )
+            ).scalar_one()
+        )
         ok = sum(d[0] for d in per_day.values())
         failed = sum(d[1] for d in per_day.values())
         administrators = int(
@@ -381,7 +392,7 @@ class ReportService:
             "members": members,
             "with_2fa": with_2fa,
             "with_2fa_percent": _pct(with_2fa, members),
-            "signed_in": len(people),
+            "signed_in": signed_in,
             "sign_ins": {
                 "ok": ok,
                 "failed": failed,
