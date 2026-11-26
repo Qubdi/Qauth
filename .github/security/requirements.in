@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# CI security tooling, pinned by hash (security.yml). Regenerate: docker run --rm -v "$PWD/.github/security":/w -w /w python:3.15-slim sh -c "pip install -q pip-tools && pip-compile --generate-hashes --allow-unsafe --strip-extras --no-header -o requirements.txt requirements.in"
+pip-audit
+bandit

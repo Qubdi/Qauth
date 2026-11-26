@@ -19,7 +19,7 @@ dependencies = [
 qauth = "qauth.cli:main"
 
 [project.optional-dependencies]
-fastapi = ["fastapi>=0.130", "pydantic>=2.12", "email-validator>=2.3"]
+fastapi = ["fastapi>=0.130", "pydantic>=2.12"]
 postgres = ["asyncpg>=0.31"]
 redis = ["redis>=7.0"]
 dev = [
@@ -31,8 +31,8 @@ dev = [
     "redis>=7.0",
     "httpx>=0.28",
     "fastapi>=0.130",
-    "email-validator>=2.3",
     "ruff>=0.15",
+    "mypy>=1.13",
 ]
 
 [build-system]
@@ -61,3 +61,35 @@ branch = false
 [tool.coverage.report]
 fail_under = 90
 skip_covered = true
+
+# Type check: `mypy` (CI runs it on src and server/src). The route modules build their FastAPI dependency aliases
+# (SessionDep, CtxDep, ...) inside a function, which mypy cannot see as types: valid-type is off and the modules that
+# only exist because of that pattern are skipped. The per-module list below is a baseline of known findings: fix one,
+# then delete its line so it cannot regress.
+[tool.mypy]
+files = ["src", "server/src"]
+python_version = "3.12"
+ignore_missing_imports = true
+warn_unused_ignores = false
+disable_error_code = ["valid-type"]
+
+[[tool.mypy.overrides]]
+module = [
+    "qauth.fastapi.kit",
+    "qauth.fastapi.admin",
+    "qauth.fastapi.scim",
+    "qauth.migrations.*",
+    "qauth.tenancy.app_events",
+    "qauth.operations.sinks",
+    "qauth.operations.reports",
+    "qauth.identity.passwords",
+    "qauth.identity.credentials",
+    "qauth.identity.accounts",
+    "qauth.federation.oidc_provider",
+    "qauth.federation.domains",
+    "qauth.stores.redis_store",
+    "qauth.email",
+    "qauth.cli",
+    "qauth_server.app",
+]
+ignore_errors = true
