@@ -2,6 +2,7 @@
 """Admin and audit endpoints. Like kit.py, this file must not use postponed annotations."""
 
 import uuid
+from collections.abc import Sequence
 from typing import Annotated, Any
 
 from pydantic import AfterValidator
@@ -1887,14 +1888,19 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             scope_id=scope_id if scope_type else None,
             limit=1000,
         )
-        # CSV is rendered page by page (SRV-070); JSON needs the rows to build its one document
+        # SRV-070: each page is rendered at once (CSV text or one JSON string per row) and the
+        # ORM rows are dropped, so only the rendered text is held, never 10000 mapped objects
         built = AuditCsv() if format == "csv" else None
-        collected: list[AuditLog] = []
-        if built is not None:
-            built.add(rows)
-        else:
-            collected = list(rows)
-        while len(rows) == 1000 and (built.rows if built is not None else len(collected)) < MAX_EXPORT_ROWS:
+        pieces: list[str] = []
+
+        def take(page: Sequence[AuditLog]) -> None:
+            if built is not None:
+                built.add(page, room=MAX_EXPORT_ROWS - built.rows)
+            else:
+                pieces.extend(_audit_out(r).model_dump_json() for r in page[: MAX_EXPORT_ROWS - len(pieces)])
+
+        take(rows)
+        while len(rows) == 1000 and (built.rows if built is not None else len(pieces)) < MAX_EXPORT_ROWS:
             rows = await fetch_audit(
                 session,
                 realm_id=principal.realm_id,
@@ -1905,25 +1911,20 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
                 limit=1000,
                 before_id=rows[-1].id,
             )
-            if built is not None:
-                built.add(rows, room=MAX_EXPORT_ROWS - built.rows)
-            else:
-                collected += rows
-        collected = collected[:MAX_EXPORT_ROWS]
+            take(rows)
         await record_export(
             session,
             principal,
             ctx,
             "audit",
             format=format,
-            rows=built.rows if built is not None else len(collected),
+            rows=built.rows if built is not None else len(pieces),
             scope_type=scope_type,
             scope_id=scope_id if scope_type else None,
         )
         if format == "json":
-            body = sc.AuditPage(items=[_audit_out(r) for r in collected], next_before_id=None)
             return Response(
-                body.model_dump_json(),
+                '{"items":[' + ",".join(pieces) + '],"next_before_id":null}',
                 media_type="application/json",
                 headers={"Content-Disposition": 'attachment; filename="audit.json"', "Cache-Control": "no-store"},
             )
