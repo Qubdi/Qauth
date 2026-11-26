@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+import time
 import unicodedata
 import uuid
 from dataclasses import dataclass
@@ -104,6 +105,15 @@ def _profile(user: User) -> dict[str, str]:
 class Accounts:
     def __init__(self, q: Qauth) -> None:
         self.q = q
+        # SRV-046: "does not owe MFA enrollment" answers, kept briefly per person in this process
+        self._not_owing: dict[uuid.UUID, tuple[float, tuple[bool, bool, object]]] = {}
+
+    def forget_enrollment(self, user_id: uuid.UUID | None = None) -> None:
+        """Drop the remembered answers (after a role or administrator change), one person or all."""
+        if user_id is None:
+            self._not_owing.clear()
+        else:
+            self._not_owing.pop(user_id, None)
 
     # ---- bootstrap ----
 
@@ -197,6 +207,8 @@ class Accounts:
         realm_id: uuid.UUID = INSTANCE_REALM_ID,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
+        disabled: bool = False,
+        disabled_by_directory: bool = False,
     ) -> User:
         """Create an account directly, in the instance pool or in `realm_id`. With a password it is a temporary one by default, so the
         person must choose their own at first sign-in. Without a password only SSO can sign in."""
@@ -212,6 +224,9 @@ class Accounts:
             must_change_password=must_change_password and password is not None,
             realm_id=realm_id,
         )
+        if disabled:  # SRV-089: born disabled, in the one transaction (SCIM "active": false)
+            user.status = "disabled"
+            user.disabled_by_directory = disabled_by_directory  # SEC-173
         session.add(user)
         try:
             await session.flush()
@@ -228,7 +243,19 @@ class Accounts:
             details={"is_admin": is_admin},
         )
         await self.q.app_events.enqueue(session, user, "user.created", **_profile(user))
+        if disabled:
+            self.q.audit.write(
+                session,
+                Events.DISABLED,
+                actor=actor,
+                ctx=ctx,
+                target_type="user",
+                target_id=str(user.id),
+            )
+            await self.q.app_events.enqueue(session, user, "user.disabled")
         await session.commit()
+        if disabled:
+            await self.q.events.emit(events.USER_DISABLED, user_id=user.id)
         if send_verification and password is not None:
             await self.q.recovery.send_verification(session, user)
         return user
@@ -250,27 +277,34 @@ class Accounts:
         """Redeem an invitation. `password=None` with an `identity` (provider id, subject) is the
         single sign-on path: the account has no password and the IdP vouches for the email. The use count, the new user and its role are written in one
         transaction under a row lock, so a one-use invitation has exactly one winner."""
-        if await self.q.signup.mode(session) == "closed":
+        # SRV-042: instance-wide "closed" sign-up shuts out instance invitations only; an invitation
+        # of a group or app belongs to that pool, whose own modes never include "closed".
+        # SRV-302: look the invitation up first, so a token that does not exist never reaches the
+        # (network) breached-password lookup.
+        row = (
+            await session.execute(
+                select(Invitation.project).where(Invitation.token_hash == hash_token(token))
+            )
+        ).first()
+        project = row[0] if row is not None else None
+        pool = INSTANCE_REALM_ID
+        if project:
+            pool = await self.q.realms.of_client(session, project)
+        if pool in (None, INSTANCE_REALM_ID) and await self.q.signup.mode(session) == "closed":
             raise Forbidden("signup_disabled")
         now = self.q.clock()
         await self._rate_limit_redemptions(session, ctx)
         email = normalize_email(email)
         if password is not None:
             # a weak password never burns an invitation; the invitation's project adds its demands
-            project = (
-                await session.execute(
-                    select(Invitation.project).where(Invitation.token_hash == hash_token(token))
-                )
-            ).scalar_one_or_none()
-            pool = INSTANCE_REALM_ID
-            if project:
-                pool = await self.q.realms.of_client(session, project)
-                if pool is None:  # never fall back to the instance's own pool
-                    raise InvitationInvalid()
+            if pool is None:  # never fall back to the instance's own pool
+                raise InvitationInvalid()
             if not await self.q.sso.password_login_enabled(session, pool):
                 raise Forbidden("password_login_disabled")  # a pool that requires single sign-on
             rules = await self.q.realms.password_rules_of_client(session, project)
-            await self.q.check_password(password, email, policy=rules.policy)
+            await self.q.check_password(
+                password, email, policy=rules.policy, breach_lookup=row is not None
+            )
 
         inv = (
             await session.execute(
@@ -474,6 +508,21 @@ class Accounts:
             return False  # still inside the grace period
         if user.is_admin:
             return True
+        # Only "no" is remembered (30 seconds, and only while the person's own flags are the same):
+        # a "yes" is always recomputed, so a newly required person is never let through for long.
+        state = (user.is_admin, user.mfa_enabled, grace)
+        seen = self._not_owing.get(user.id)
+        if seen is not None and seen[1] == state and time.monotonic() - seen[0] < 30:
+            return False
+        if not await self._owes_enrollment(session, user):
+            if len(self._not_owing) >= 10_000:
+                self._not_owing.clear()
+            self._not_owing[user.id] = (time.monotonic(), state)
+            return False
+        return True
+
+    async def _owes_enrollment(self, session: AsyncSession, user: User) -> bool:
+        cfg = self.q.config
         held = (
             await session.execute(
                 select(RoleAssignment.id)
@@ -500,6 +549,7 @@ class Accounts:
     def start_mfa_grace(self, user: User, role: str | None = None) -> None:
         """Give someone who just became subject to MFA (admin, or a required role) time to enroll."""
         cfg = self.q.config
+        self.forget_enrollment(user.id)  # every promotion passes here: drop the remembered "no"
         if user.mfa_enabled or user.mfa_grace_until is not None or not cfg.mfa_admins_required:
             return
         if user.is_admin or (role is not None and role in cfg.mfa_required_roles):
@@ -888,8 +938,29 @@ class Invitations:
             )
         return out
 
-    async def list(self, session: AsyncSession, *, active_only: bool = False) -> list[Invitation]:
+    async def list(
+        self,
+        session: AsyncSession,
+        *,
+        active_only: bool = False,
+        project: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+        invitation_id: uuid.UUID | None = None,
+    ) -> list[Invitation]:
+        """Newest first. `project` keeps only invitations made for that app (filtered in SQL,
+        SRV-035); `limit` and `offset` page the list (SRV-051); both default to everything."""
         stmt = select(Invitation).order_by(Invitation.created_at.desc(), Invitation.id)
+        if project is not None:
+            stmt = stmt.where(
+                Invitation.project == project,
+                Invitation.scope_type == "project",
+                Invitation.scope_id == project,
+            )
+        if invitation_id is not None:
+            stmt = stmt.where(Invitation.id == invitation_id)
+        if limit is not None:
+            stmt = stmt.limit(limit).offset(offset)
         if active_only:
             stmt = stmt.where(
                 Invitation.revoked_at.is_(None),
@@ -899,14 +970,22 @@ class Invitations:
         return list((await session.execute(stmt)).scalars().all())
 
     async def redemptions(
-        self, session: AsyncSession, invitation_id: uuid.UUID
+        self,
+        session: AsyncSession,
+        invitation_id: uuid.UUID,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> list[tuple[InvitationRedemption, User | None]]:
-        rows = await session.execute(
+        stmt = (
             select(InvitationRedemption, User)
             .join(User, User.id == InvitationRedemption.user_id, isouter=True)
             .where(InvitationRedemption.invitation_id == invitation_id)
-            .order_by(InvitationRedemption.redeemed_at)
+            .order_by(InvitationRedemption.redeemed_at, InvitationRedemption.id)
         )
+        if limit is not None:  # SRV-051
+            stmt = stmt.limit(limit).offset(offset)
+        rows = await session.execute(stmt)
         return [(r, u) for r, u in rows.all()]
 
     async def revoke(

@@ -142,3 +142,21 @@ async def test_on_postgres_a_write_sent_to_the_replicas_engine_fails() -> None:
         with pytest.raises(Exception, match="read-only"):
             await conn.execute(text("CREATE TEMP TABLE should_not_exist (x int)"))
     await engine.dispose()
+
+
+def test_lag_does_not_depend_on_the_two_hosts_agreeing_on_the_time() -> None:
+    """SRV-063: the writer's timestamp is only an identifier; staleness is measured locally."""
+    now = {"t": 1000.0}
+    m = ReplicaMonitor.__new__(ReplicaMonitor)
+    m.clock, m._seen = lambda: now["t"], None  # type: ignore[method-assign]
+    # the primary's clock runs 500 s ahead of this host's: a naive difference would clamp to 0
+    assert m._lag_of(1500.0) == 0.0
+    now["t"] += 2
+    assert m._lag_of(1502.0) == 0.0  # a new beat arrived: fresh
+    now["t"] += 30
+    assert m._lag_of(1502.0) == pytest.approx(30)  # the same beat for 30 s: the replica stalled
+    # a replica that is already stale when we first look is not trusted
+    m._seen = None
+    assert m._lag_of(1.0) > 900
+    now["t"] += 5
+    assert m._lag_of(1.0) > 900

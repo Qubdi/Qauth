@@ -140,3 +140,19 @@ async def test_exports_are_not_cached(c) -> None:  # type: ignore[no-untyped-def
     admin = await signed_in(c)
     r = await c.get("/auth/admin/reports/export?kind=events", headers=bearer(admin))
     assert r.headers["cache-control"] == "no-store"
+
+
+async def test_a_cut_people_export_says_so(c, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """SRV-105: past the row cap the file ends with a note instead of silently stopping."""
+    from qauth.operations import reports
+
+    await bootstrap(c)
+    await make_user(c, "b@example.com", must_change_password=False)
+    admin = await signed_in(c)
+    monkeypatch.setattr(reports, "MAX_ROWS", 1)
+    text = (await c.get("/auth/admin/reports/export?kind=people", headers=bearer(admin))).text
+    rows = list(csv.reader(io.StringIO(text)))
+    assert len(rows) == 3 and rows[-1][0].startswith("# truncated")
+    monkeypatch.setattr(reports, "MAX_ROWS", 100)
+    full = list(csv.reader(io.StringIO((await c.get("/auth/admin/reports/export?kind=people", headers=bearer(admin))).text)))
+    assert not full[-1][0].startswith("# truncated")

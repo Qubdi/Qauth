@@ -52,6 +52,22 @@ class ReplicaMonitor:
         self.state = "starting"  # starting | ok | lagging | down
         self.lag: float | None = None
         self._tasks: list[asyncio.Task[None]] = []
+        # SRV-063: (heartbeat value, this host's clock when it first reached the replica, lag it already had)
+        self._seen: tuple[float, float, float] | None = None
+
+    def _lag_of(self, at: float) -> float:
+        """How stale the replica is, without comparing the clocks of two hosts. The writer's
+        timestamp is only an identifier: lag is how long, by this host's own clock, the replica has
+        shown the same one (a healthy replica shows a new one every beat). A value seen for the
+        first time is judged by the old wall-clock difference (so a replica that is hours stale at
+        startup is not trusted); a clock skew then only delays trust until the next beat."""
+        now = self.clock()
+        if self._seen is None or self._seen[0] != at:
+            # a change we watched happen arrived just now; a first sight carries its own age
+            base = 0.0 if self._seen is not None else max(0.0, now - at)
+            self._seen = (at, now, base)
+            return base
+        return self._seen[2] + max(0.0, now - self._seen[1])
 
     # ---- which database a read goes to ----
 
@@ -102,7 +118,7 @@ class ReplicaMonitor:
         if not isinstance(at, int | float):
             self.state, self.lag = "starting", None  # no heartbeat has reached it yet
             return
-        self.lag = max(0.0, self.clock() - float(at))
+        self.lag = self._lag_of(float(at))
         state = "ok" if self.lag <= self.max_lag else "lagging"
         if state != self.state and self.state in ("ok", "lagging"):
             log.warning("the read replica is %s (%.1f s behind, limit %.0f s): reads use %s",

@@ -196,6 +196,11 @@ class Passkeys:
         if taken is not None:
             await session.commit()
             raise Conflict("security_key_exists")
+        # SRV-340: the cap is checked again here, under the user row lock taken above, because
+        # several `options` calls can be answered before any key is stored
+        if len(await self.credentials(session, user.id)) >= MAX_KEYS:
+            await session.commit()
+            raise AuthError("too_many_keys", status=409)
         name = (name or "Security key").strip()[:120] or "Security key"
         row = WebAuthnCredential(
             user_id=user.id,

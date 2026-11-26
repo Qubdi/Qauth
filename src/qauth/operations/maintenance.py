@@ -165,6 +165,7 @@ async def run_maintenance(q: Qauth, session: AsyncSession) -> dict[str, int]:
     )
     removed["app_events"] = await q.app_events.purge(session, q.config.expired_retention_days)
     removed["unverified_accounts"] = await _purge_unverified_accounts(q, session)
+    removed["erased_queued_pool_people"] = await q.oidc.erase_queued_pools(session)  # SRV-119
     removed.update(await q.key_rotation.run_due(session))
     # a retired key is never loaded again: keys retired before the secret was dropped on retire
     # (SEC-391) lose it here

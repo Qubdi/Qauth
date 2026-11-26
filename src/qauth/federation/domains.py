@@ -20,6 +20,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..audit import NO_ACTOR, NO_CONTEXT, Actor, Events
@@ -47,6 +48,9 @@ def clean_domain(value: str) -> str:
     ):
         raise AuthError("invalid_domain", status=422)
     return domain
+
+
+VERIFY_TRIES, VERIFY_WINDOW = 10, 60  # lookups per domain per window (SRV-071)
 
 
 class DomainService:
@@ -83,16 +87,21 @@ class DomainService:
         now = self.q.clock()
         for domain in domains:
             if domain not in have:
-                session.add(
-                    PoolDomain(
-                        realm_id=realm_id,
-                        domain=domain,
-                        token=secrets.token_hex(16),
-                        created_at=now,
-                    )
-                )
+                # SRV-091: a concurrent request may insert the same row; the savepoint turns that
+                # lost race into "already tracked" instead of an IntegrityError (a 500)
+                try:
+                    async with session.begin_nested():
+                        session.add(
+                            PoolDomain(
+                                realm_id=realm_id,
+                                domain=domain,
+                                token=secrets.token_hex(16),
+                                created_at=now,
+                            )
+                        )
+                except IntegrityError:
+                    pass
                 have.add(domain)
-        await session.flush()
 
     async def listed(self, session: AsyncSession, realm_id: uuid.UUID) -> dict[str, list[str]]:
         """Every domain the pool lists, and where: `sign-up` and `provider:<slug>`."""
@@ -183,6 +192,13 @@ class DomainService:
         listed = await self.listed(session, realm_id)
         if domain not in listed:
             raise AuthError("not_found", status=404)
+        # SRV-071: each call is a DNS lookup, so a domain gets a few tries a minute
+        tries = await self.q.stores.throttle.hit(
+            session, f"domain-verify:{realm_id.hex}:" + self.q.keyed.hash(domain), window=VERIFY_WINDOW, now=self.q.clock()
+        )
+        if tries > VERIFY_TRIES:
+            await session.commit()
+            raise AuthError("rate_limited", status=429, retry_after=VERIFY_WINDOW)
         await self.track(session, realm_id, [domain])
         row = (
             await session.execute(

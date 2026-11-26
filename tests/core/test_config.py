@@ -114,3 +114,24 @@ def test_non_finite_redis_floats_rejected(name, bad):
 def test_absurd_durations_rejected(name):
     with pytest.raises(ValueError, match="at most"):
         QauthConfig(secret_key="k" * 32, **{name: 10**12})
+
+
+def test_oidc_provider_needs_public_url() -> None:  # SRV-361
+    with pytest.raises(ValueError, match="public_url"):
+        QauthConfig(secret_key=SECRET, oidc_provider_enabled=True)
+    QauthConfig(secret_key=SECRET, oidc_provider_enabled=True, public_url="https://auth.example.com")
+
+
+def test_webauthn_origin_and_rp_id_are_validated() -> None:  # SRV-053
+    ok = {"secret_key": SECRET, "public_url": "https://auth.example.com"}
+    QauthConfig(**ok, webauthn_rp_id="example.com")
+    QauthConfig(secret_key=SECRET, webauthn_origin="https://a.example.com", webauthn_rp_id="example.com")
+    for bad in (
+        {"webauthn_rp_id": "other.org"},
+        {"webauthn_rp_id": "Example.com"},
+        {"webauthn_origin": "auth.example.com"},
+        {"webauthn_origin": "https://a.example.com/path"},
+        {"webauthn_origin": "https://a.example.com", "webauthn_rp_id": "b.org"},
+    ):
+        with pytest.raises(ValueError, match="webauthn"):
+            QauthConfig(**ok, **bad)

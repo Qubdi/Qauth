@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
@@ -42,6 +43,10 @@ class ResetJob:
     client_id: str | None = None  # the app the person asked from: its reset page
 
 
+log = logging.getLogger(__name__)
+_warned_relative = False
+
+
 class LinkInvalid(AuthError):
     """A verification, reset or confirmation link that is unknown, used or expired."""
 
@@ -57,6 +62,11 @@ class Recovery:
 
     def link(self, path: str, token: str, param: str = "token") -> str:
         base = (self.q.config.public_url or "").rstrip("/")
+        global _warned_relative
+        if not base and not _warned_relative:
+            # SRV-050: refusing would break apps that rewrite the link themselves; say so once
+            _warned_relative = True
+            log.warning("public_url is not set: links in emails are relative and will not open")
         return f"{base}{path}?{param}={token}"
 
     async def mail_link(

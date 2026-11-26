@@ -126,7 +126,7 @@ async def test_http_health_is_503_when_the_database_is_down(q) -> None:  # type:
 
 
 async def test_metrics_have_a_series_per_pool_and_no_personal_data(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
-    q = make_qauth(oidc_provider_enabled=True)
+    q = make_qauth(oidc_provider_enabled=True, public_url="https://id.example.com")
     async with session_factory() as s:
         client, _ = await q.oidc.create_client(
             s, name="Shop", redirect_uris=["https://shop.example.com/cb"]
@@ -142,3 +142,25 @@ async def test_metrics_have_a_series_per_pool_and_no_personal_data(make_qauth, s
     assert f'qauth_pool_signing_key_age_days{{pool="{slug}"}}' in text
     assert "qauth_app_events_oldest_pending_seconds 0" in text
     assert "ann.private" not in text and "@" not in text
+
+
+async def test_pool_series_are_kept_for_a_short_while(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    """SRV-106: scraping twice in a row does not scan the pools twice."""
+    import time
+
+    q = make_qauth(oidc_provider_enabled=True, public_url="https://id.example.com")
+    async with session_factory() as s:
+        client, _ = await q.oidc.create_client(
+            s, name="Shop", redirect_uris=["https://shop.example.com/cb"]
+        )
+        slug = (await s.get(Realm, client.realm_id)).slug
+        first = await q.ops.metrics(s)
+        assert f'qauth_pool_users{{pool="{slug}",status="active"}}' not in first
+        await q.accounts.create_user(
+            s, email="ann@example.com", password="Correct-horse-battery-9", realm_id=client.realm_id
+        )
+        assert 'status="active"} 1' not in (await q.ops.metrics(s)).split("qauth_pool_users")[1][:80]
+        stamp, series = q.ops._pool_series
+        q.ops._pool_series = (stamp - 31, series)  # time passes
+        assert f'qauth_pool_users{{pool="{slug}",status="active"}} 1' in await q.ops.metrics(s)
+        assert time.monotonic() - q.ops._pool_series[0] < 30

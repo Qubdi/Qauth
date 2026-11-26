@@ -180,7 +180,8 @@ async def test_over_real_redis_a_message_reaches_the_other_copy_and_only_after_i
 
     async def listen() -> None:
         async for message in two.subscribe():
-            got.append(message)
+            if message:  # "" only says it is subscribed
+                got.append(message)
 
     task = asyncio.create_task(listen())
     await asyncio.sleep(0.3)
@@ -194,3 +195,24 @@ async def test_over_real_redis_a_message_reaches_the_other_copy_and_only_after_i
     await asyncio.gather(task, return_exceptions=True)
     await client.aclose()
     assert got == ["abc|origins", "abc|keys"]
+
+
+async def test_listening_is_true_once_subscribed_before_any_message(make_qauth) -> None:  # type: ignore[no-untyped-def]
+    class Ready(MemoryBus):
+        async def subscribe(self) -> AsyncIterator[str]:
+            yield ""  # what RedisBus says right after subscribing
+            async for message in super().subscribe():
+                yield message
+
+    q = copy_of(make_qauth, Ready())
+    forgot: list[str] = []
+    q.invalidation.on("origins", lambda: forgot.append("x"))
+    task = asyncio.create_task(q.invalidation.listen())
+    for _ in range(50):
+        if q.invalidation.listening:
+            break
+        await asyncio.sleep(0.02)
+    was_listening = q.invalidation.listening
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert was_listening and forgot == []  # the marker is not a message

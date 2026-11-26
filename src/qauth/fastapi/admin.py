@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from ..audit import CATEGORIES, Actor, Events, audit_to_csv
+from ..audit import CATEGORIES, Actor, AuditCsv, Events
 from ..authz import APP_ADMIN_ROLE, Scope
 from ..config import RequestContext
 from ..errors import AuthError, Conflict, Forbidden, NotFound
@@ -754,6 +754,8 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         admin: ProjectUserWriter,
         session: SessionDep,
         ctx: CtxDep,
+        limit: Annotated[int, Query(ge=1, le=1000)] = 500,  # SRV-068: the page of members returned
+        offset: Annotated[int, Query(ge=0)] = 0,
     ) -> list[sc.MemberOut]:
         # The answer is the same whether or not the email belongs to an account (no way to probe
         # which addresses exist); the caller sees who is in the project in the list it gets back.
@@ -770,7 +772,10 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
                 actor=actor_of(admin),
                 ctx=ctx,
             )
-        return [sc.MemberOut(**m) for m in await q.projects.members(session, client_id)]
+        return [
+            sc.MemberOut(**m)
+            for m in await q.projects.members(session, client_id, limit=limit, offset=offset)
+        ]
 
     @router.put("/projects/{client_id}/members/{user_id}/administrator")
     async def set_project_administrator(
@@ -780,6 +785,8 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         admin: ProjectUserWriter,
         session: SessionDep,
         ctx: CtxDep,
+        limit: Annotated[int, Query(ge=1, le=1000)] = 500,
+        offset: Annotated[int, Query(ge=0)] = 0,
     ) -> list[sc.MemberOut]:
         """Make a member an administrator of the app, or take that away."""
         await member_target(session, admin, client_id, user_id)
@@ -794,7 +801,10 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             actor=actor_of(admin),
             ctx=ctx,
         )
-        return [sc.MemberOut(**m) for m in await q.projects.members(session, client_id)]
+        return [
+            sc.MemberOut(**m)
+            for m in await q.projects.members(session, client_id, limit=limit, offset=offset)
+        ]
 
     @router.delete("/projects/{client_id}/members/{user_id}", status_code=204)
     async def remove_project_member(
@@ -874,12 +884,18 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.get("/projects/{client_id}/invitations")
     async def project_invitations(
-        client_id: str, _: ProjectInviter, session: SessionDep
+        client_id: str,
+        _: ProjectInviter,
+        session: SessionDep,
+        limit: Annotated[int, Query(ge=1, le=1000)] = 1000,
+        offset: Annotated[int, Query(ge=0)] = 0,
     ) -> list[sc.InvitationOut]:
         rows = [
             i
-            for i in await q.invitations.list(session, active_only=False)
-            if _is_project_invitation(i, client_id)
+            for i in await q.invitations.list(
+                session, active_only=False, project=client_id, limit=limit, offset=offset
+            )
+            if _is_project_invitation(i, client_id)  # (also filtered in SQL; belt and braces)
         ]
         return [
             sc.InvitationOut(
@@ -976,7 +992,9 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     ) -> Response:
         mine = {
             i.id
-            for i in await q.invitations.list(session, active_only=False)
+            for i in await q.invitations.list(
+                session, project=client_id, invitation_id=invitation_id
+            )
             if _is_project_invitation(i, client_id)
         }
         if invitation_id not in mine:
@@ -1052,9 +1070,9 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         category: Annotated[str | None, Query(pattern=_CATEGORY)] = None,
     ) -> Response:
         q.stepup.require(principal)  # SEC-147
-        collected: list[AuditLog] = []
+        built = AuditCsv()  # SRV-070: rendered page by page; the rows are not all kept
         before: int | None = None
-        while len(collected) < MAX_EXPORT_ROWS:
+        while built.rows < MAX_EXPORT_ROWS:
             rows = await project_audit_rows(
                 session,
                 client_id,
@@ -1064,16 +1082,15 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
                 before_id=before,
                 limit=200,
             )
-            collected += rows
+            built.add(rows, room=MAX_EXPORT_ROWS - built.rows)
             if len(rows) < 200:
                 break
             before = rows[-1].id
-        collected = collected[:MAX_EXPORT_ROWS]
         await record_export(
-            session, principal, ctx, "audit", format="csv", rows=len(collected), project=client_id
+            session, principal, ctx, "audit", format="csv", rows=built.rows, project=client_id
         )
         return Response(
-            audit_to_csv(collected),
+            built.text(),
             media_type="text/csv",
             headers={"Content-Disposition": 'attachment; filename="activity.csv"', "Cache-Control": "no-store"},
         )
@@ -1870,8 +1887,14 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             scope_id=scope_id if scope_type else None,
             limit=1000,
         )
-        collected = list(rows)
-        while len(rows) == 1000 and len(collected) < MAX_EXPORT_ROWS:
+        # CSV is rendered page by page (SRV-070); JSON needs the rows to build its one document
+        built = AuditCsv() if format == "csv" else None
+        collected: list[AuditLog] = []
+        if built is not None:
+            built.add(rows)
+        else:
+            collected = list(rows)
+        while len(rows) == 1000 and (built.rows if built is not None else len(collected)) < MAX_EXPORT_ROWS:
             rows = await fetch_audit(
                 session,
                 realm_id=principal.realm_id,
@@ -1882,7 +1905,10 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
                 limit=1000,
                 before_id=rows[-1].id,
             )
-            collected += rows
+            if built is not None:
+                built.add(rows, room=MAX_EXPORT_ROWS - built.rows)
+            else:
+                collected += rows
         collected = collected[:MAX_EXPORT_ROWS]
         await record_export(
             session,
@@ -1890,7 +1916,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             ctx,
             "audit",
             format=format,
-            rows=len(collected),
+            rows=built.rows if built is not None else len(collected),
             scope_type=scope_type,
             scope_id=scope_id if scope_type else None,
         )
@@ -1901,8 +1927,9 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
                 media_type="application/json",
                 headers={"Content-Disposition": 'attachment; filename="audit.json"', "Cache-Control": "no-store"},
             )
+        assert built is not None
         return Response(
-            audit_to_csv(collected),
+            built.text(),
             media_type="text/csv",
             headers={"Content-Disposition": 'attachment; filename="audit.csv"', "Cache-Control": "no-store"},
         )

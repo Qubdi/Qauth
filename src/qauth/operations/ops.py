@@ -39,6 +39,7 @@ class Ops:
     def __init__(self, q: Qauth) -> None:
         self.q = q
         self._counts: tuple[float, dict[str, int]] | None = None
+        self._pool_series: tuple[float, list[tuple[str, str, Any]]] | None = None  # SRV-106
 
     async def _table_count(self, session: AsyncSession, model: Any) -> int:
         """Rows in a big table. On Postgres a large table is estimated from the planner's
@@ -201,7 +202,21 @@ class Ops:
 
     async def _pool_metrics(self, session: AsyncSession, gauge: Any) -> None:
         """Series per pool of people (QAuth's own is `qauth`) and for the apps' event queue.
-        Counts only: no name, address or id of a person is ever a label or a value."""
+        Counts only: no name, address or id of a person is ever a label or a value.
+        The per-pool part scans users, audit rows and realms, so it is kept for 30 seconds in this
+        process, like the big table counts (SRV-106); the queue gauges are always fresh."""
+        if self._pool_series is not None and time.monotonic() - self._pool_series[0] < 30:
+            for name, text_, value in self._pool_series[1]:
+                gauge(name, text_, value)
+        else:
+            series: list[tuple[str, str, Any]] = []
+            await self._per_pool_series(session, lambda *a: series.append(a))
+            self._pool_series = (time.monotonic(), series)
+            for name, text_, value in series:
+                gauge(name, text_, value)
+        await self._queue_series(session, gauge)
+
+    async def _per_pool_series(self, session: AsyncSession, gauge: Any) -> None:
         now = self.q.clock()
         hour = now - timedelta(hours=1)
         pools = {INSTANCE_REALM_ID: "qauth"} | {
@@ -242,6 +257,9 @@ class Ops:
             ).all():
                 ages[f'pool="{_label(pools.get(realm_id, realm_id))}"'] = (now - newest).days
             gauge("qauth_pool_signing_key_age_days", "Age of each pool's newest signing key", ages)
+
+    async def _queue_series(self, session: AsyncSession, gauge: Any) -> None:
+        now = self.q.clock()
         events = dict(
             (await session.execute(select(AppEvent.status, func.count()).group_by(AppEvent.status))).all()
         )
