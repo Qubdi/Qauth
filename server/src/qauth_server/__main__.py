@@ -53,6 +53,8 @@ def main() -> int:
         proxy_headers=False,
         server_header=False,
         log_level=settings.log_level,
+        # json logs: leave uvicorn's own text handlers out, so its lines reach the root JSON handler too
+        log_config=None if settings.log_format == "json" else uvicorn.config.LOGGING_CONFIG,
         access_log=False,  # request lines carry reset and SSO tokens in the query string
         timeout_graceful_shutdown=settings.shutdown_timeout,
     )
