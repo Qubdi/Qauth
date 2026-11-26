@@ -418,3 +418,23 @@ async def test_erasure_clears_the_erased_admin_from_scim_token_created_by(q, ses
         await s.commit()
         assert (await s.execute(select(ScimToken.created_by))).scalar_one() is None
         assert keeper.id
+
+
+async def test_anonymise_works_through_many_rows_in_slices(q, session_factory: Factory, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """DB-052: more matching rows than one slice are all cleaned."""
+    import uuid
+
+    from qauth import audit
+    from qauth.models import AuditLog
+
+    monkeypatch.setattr(audit, "ANONYMISE_SLICE", 2)
+    async with session_factory() as s:
+        for _ in range(5):
+            q.audit.write(s, "login.failed", outcome="failure", identifier="ann@example.com")
+        q.audit.write(s, "login.failed", outcome="failure", identifier="bob@example.com")
+        await s.commit()
+        mine = q.keyed.hashes("ann@example.com")
+        await q.audit.anonymise(s, uuid.uuid4(), "erased-x", mine)
+        await s.commit()
+        rows = (await s.execute(select(AuditLog))).scalars().all()
+        assert sum("identifier_hash" in r.details for r in rows) == 1  # only bob's is left

@@ -253,6 +253,7 @@ _SENSITIVE_VALUE = re.compile(r"eyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*|bearer\s+\S{8,}"
 _MAX_DETAILS_CHARS = 4000
 _MAX_VALUE_CHARS = 300
 _MAX_LIST_ITEMS = 20
+ANONYMISE_SLICE = 500  # audit rows rewritten per query in an erasure
 _KEEP_KEYS = ("identifier_hash", "impersonator_id")  # evidence that survives any truncation
 
 
@@ -457,11 +458,33 @@ class AuditWriter:
         browser, and drop the failed-sign-in identifier hash of their email. Needs UPDATE, and is
         safe to run twice. Does not commit."""
         wanted = [identifier_hash] if isinstance(identifier_hash, str) else identifier_hash
-        stmt = select(AuditLog).where(
-            AuditLog.details["identifier_hash"].as_string().in_(wanted)
-        )
-        for row in (await session.execute(stmt)).scalars():
-            row.details = {k: v for k, v in row.details.items() if k != "identifier_hash"}
+        # a slice of rows at a time (by id), so a person with a very long history of failed
+        # sign-ins never loads them all at once (DB-052). The caller still owns the commit.
+        last_id = 0
+        while True:
+            rows = (
+                (
+                    await session.execute(
+                        select(AuditLog)
+                        .where(
+                            AuditLog.id > last_id,
+                            AuditLog.details["identifier_hash"].as_string().in_(wanted),
+                        )
+                        .order_by(AuditLog.id)
+                        .limit(ANONYMISE_SLICE)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for row in rows:
+                row.details = {k: v for k, v in row.details.items() if k != "identifier_hash"}
+            if len(rows) < ANONYMISE_SLICE:
+                break
+            await session.flush()
+            last_id = rows[-1].id
+            for row in rows:  # written: do not keep the slice in memory
+                session.expunge(row)
         await session.execute(
             update(AuditLog)
             .where(AuditLog.actor_id == str(user_id))

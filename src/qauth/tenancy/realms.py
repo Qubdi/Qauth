@@ -122,11 +122,33 @@ class RealmService:
         ).scalar_one()
 
     async def describe(self, session: AsyncSession, realm_id: uuid.UUID) -> dict[str, object]:
-        """One pool with its apps and head count (no people)."""
-        for item in await self.list(session):
-            if item["id"] == str(realm_id):
-                return item
-        raise NotFound("realm_not_found")
+        """One pool with its apps and head count (no people). Reads only that pool (DB-041)."""
+        realm = await session.get(Realm, realm_id)
+        if realm is None:
+            raise NotFound("realm_not_found")
+        apps = (
+            (
+                await session.execute(
+                    select(OidcClient).where(OidcClient.realm_id == realm_id).order_by(OidcClient.name)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return await self._item(session, realm, list(apps), await self.user_count(session, realm_id))
+
+    async def _item(
+        self, session: AsyncSession, r: Realm, apps: list[OidcClient], users: int
+    ) -> dict[str, object]:
+        return {
+            "id": str(r.id),
+            "slug": r.slug,
+            "name": r.name,
+            "kind": r.kind,
+            "users": users,
+            "apps": [{"client_id": a.client_id, "name": a.name} for a in apps if a.realm_id == r.id],
+            "settings": await self._key_settings(session, r) if r.kind == GROUP else None,
+        }
 
     async def list(self, session: AsyncSession) -> list[dict[str, object]]:
         """Groups and standalone pools with their apps and head count (no people)."""
@@ -139,20 +161,7 @@ class RealmService:
                 )
             ).all()
         )
-        return [
-            {
-                "id": str(r.id),
-                "slug": r.slug,
-                "name": r.name,
-                "kind": r.kind,
-                "users": counts.get(r.id, 0),
-                "apps": [
-                    {"client_id": a.client_id, "name": a.name} for a in apps if a.realm_id == r.id
-                ],
-                "settings": await self._key_settings(session, r) if r.kind == GROUP else None,
-            }
-            for r in realms
-        ]
+        return [await self._item(session, r, list(apps), counts.get(r.id, 0)) for r in realms]
 
     async def _key_settings(self, session: AsyncSession, realm: Realm) -> dict[str, object]:
         """A group's key settings, for the badges on the Groups list (no people, no secrets)."""
