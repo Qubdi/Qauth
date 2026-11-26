@@ -653,10 +653,13 @@ async def test_logout_notices_are_sent_without_a_pooled_connection_held(idp) -> 
     made = []
     real = idp.q.session_factory
 
-    def watched():  # type: ignore[no-untyped-def]
-        s = real()
-        made.append(s)
-        return s
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def watched():  # type: ignore[no-untyped-def]
+        async with real() as s:
+            made.append(s)
+            yield s
 
     idp.q.session_factory = watched
     in_transaction: list[bool] = []
