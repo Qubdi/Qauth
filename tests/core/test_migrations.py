@@ -249,3 +249,35 @@ async def test_downgrade_refuses_while_pools_hold_signing_keys(raw_engine: Async
     with pytest.raises(RuntimeError, match="0006"):
         async with raw_engine.begin() as conn:
             await conn.run_sync(downgrade, "0005")
+
+
+async def test_migration_gives_up_waiting_for_a_table_lock_and_retries(
+    raw_engine: AsyncEngine, monkeypatch
+) -> None:  # type: ignore[no-untyped-def]
+    """DB-065: queued DDL times out instead of blocking the table's traffic, and succeeds when
+    the lock is released."""
+    import asyncio
+
+    import pytest
+    from sqlalchemy.exc import DBAPIError
+
+    from qauth import migrations
+
+    if raw_engine.dialect.name != "postgresql":
+        pytest.skip("lock_timeout is a Postgres setting")
+    await migrate(raw_engine)
+    async with raw_engine.begin() as conn:
+        await conn.run_sync(downgrade, "0017")
+    monkeypatch.setattr(migrations, "LOCK_TIMEOUT", "200ms")
+    monkeypatch.setattr(migrations, "LOCK_ATTEMPTS", 2)
+    holder = await raw_engine.connect()
+    await holder.exec_driver_sql("BEGIN")
+    await holder.exec_driver_sql("LOCK TABLE qauth_users IN ACCESS EXCLUSIVE MODE")
+    try:
+        with pytest.raises(DBAPIError):
+            await migrate(raw_engine)
+    finally:
+        await holder.rollback()
+        await holder.close()
+    await asyncio.sleep(0)
+    await migrate(raw_engine)
