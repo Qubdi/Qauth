@@ -199,13 +199,23 @@ class Qauth:
         return "marker" if count == budget + 1 else None
 
     async def check_password(
-        self, password: str, email: str = "", *, policy: PasswordPolicy | None = None
+        self,
+        password: str,
+        email: str = "",
+        *,
+        policy: PasswordPolicy | None = None,
+        breach_lookup: bool = True,
     ) -> None:
         """The rules (the instance's, or `policy` when a project's demands were added), then (when
         switched on) the breached-password check. Raises WeakPassword with the broken rule ids,
         `breached` among them."""
         broken = (policy or self.policy).check(password, email)
-        if not broken and self.breach_checker and await self.breach_checker.is_breached(password):
+        if (
+            not broken
+            and breach_lookup
+            and self.breach_checker
+            and await self.breach_checker.is_breached(password)
+        ):
             broken = ["breached"]
         if broken:
             raise WeakPassword(broken)
