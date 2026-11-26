@@ -201,6 +201,40 @@ async def test_deleting_an_app_takes_its_own_pool_and_people_with_it(idp) -> Non
         assert await s.get(User, keep_user.id) is not None and await s.get(Realm, shared) is not None
 
 
+async def test_deleting_an_app_pool_removes_what_hung_off_it(idp) -> None:  # type: ignore[no-untyped-def]
+    """DB-031, DB-032, DB-321: directory keys, providers, signing keys and pool settings go too,
+    and a stale directory key of a gone pool no longer authenticates."""
+    from qauth.federation.scim import ScimError
+    from qauth.models import InstanceSetting, ScimToken, SigningKey, SsoProvider
+    from qauth.tokens import hash_token
+
+    own, shared = await app_in(idp, "Own"), await group(idp)
+    await idp.get(f"/auth/jwks/{own.realm_id}")  # makes the pool's first signing key
+    async with idp.factory() as s:
+        s.add(ScimToken(realm_id=own.realm_id, name="dir", token_hash=hash_token("qs_x"), created_at=idp.q.clock()))
+        s.add(
+            SsoProvider(
+                realm_id=own.realm_id, slug="okta-own", label="Okta", issuer="https://i.example",
+                client_id="c", client_secret_enc="x", created_at=idp.q.clock(),
+            )
+        )
+        s.add(InstanceSetting(key=f"signup:{own.realm_id}", value={"mode": "closed"}))
+        s.add(InstanceSetting(key=f"signup:{shared}", value={"mode": "closed"}))
+        await s.commit()
+        assert (await s.execute(select(SigningKey).where(SigningKey.realm_id == own.realm_id))).first()
+        await idp.q.oidc.delete_client(s, own.client_id)
+        for model in (ScimToken, SsoProvider, SigningKey):
+            assert (await s.execute(select(model).where(model.realm_id == own.realm_id))).first() is None
+        assert await s.get(InstanceSetting, f"signup:{own.realm_id}") is None
+        assert await s.get(InstanceSetting, f"signup:{shared}") is not None  # another pool's stays
+    # a key left behind by an older version stops working with its pool
+    async with idp.factory() as s:
+        s.add(ScimToken(realm_id=own.realm_id, name="old", token_hash=hash_token("qs_old"), created_at=idp.q.clock()))
+        await s.commit()
+        with pytest.raises(ScimError):
+            await idp.q.scim.authenticate(s, "qs_old")
+
+
 # ---- the admin API for pools ----
 
 

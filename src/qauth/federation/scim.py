@@ -182,6 +182,8 @@ class Scim:
             row = (
                 await session.execute(select(ScimToken).where(ScimToken.token_hash == hash_token(value)))
             ).scalar_one_or_none()
+        if row is not None and row.realm_id != INSTANCE_REALM_ID and await session.get(Realm, row.realm_id) is None:
+            row = None  # the key of a pool that is gone (DB-031)
         stored = row.token_hash if row is not None else hash_token("y")
         if not (hmac.compare_digest(hash_token(value), stored) and row is not None and row.revoked_at is None):
             await q.stores.throttle.fail(

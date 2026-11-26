@@ -168,7 +168,7 @@ class Recovery:
         self, session: AsyncSession, token: str, *, ctx: RequestContext = NO_CONTEXT
     ) -> None:
         row = await self._consume(session, token, VERIFY)
-        user = await session.get(User, row.user_id)
+        user = await session.get(User, row.user_id, with_for_update=True)  # one verify at a time
         if user is None or user.status != "active":
             await session.commit()
             raise LinkInvalid()
