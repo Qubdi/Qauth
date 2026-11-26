@@ -348,6 +348,10 @@ class Sessions:
             return
         lookup = getattr(checker, "lookup", None)
         key = f"breach-recheck:{user.id.hex}"
+        # DB-061: the claim is saved and the transaction (and its pooled connection) ends before
+        # the up-to-3-second call to the breach service. What is pending on `user` (a password
+        # age flag) would be committed by this sign-in anyway.
+        await session.commit()
         try:
             found = await lookup(password) if lookup else await checker.is_breached(password)
         except Exception:  # noqa: BLE001 - a broken checker must never stop a sign-in

@@ -187,21 +187,21 @@ async def _command(q: Qauth, session: AsyncSession, args: argparse.Namespace) ->
         print("password sign-in is on again")
     elif args.command == "retire-keys":
         ring = await q.keys.ring(session)
-        old = [k for k in ring.keys if k != ring.active]
+        old = [k for k in ring.keys if k != ring.current]
         for realm_id in await q.keys.realms_with_keys(session):  # and every other pool's
             if realm_id != INSTANCE_REALM_ID:
                 other = await q.keys.ring(session, realm_id)
-                old += [k for k in other.keys if k != other.active]
+                old += [k for k in other.keys if k != other.current]
         for kid in old:
             await q.keys.retire(session, kid)
         q.audit.write(
             session,
             Events.KEY_ROTATED,
             actor=CLI_ACTOR,
-            details={"retired": old, "kid": ring.active},
+            details={"retired": old, "kid": ring.current},
         )
         await session.commit()
-        print(f"retired {len(old)} inactive key(s); the active key {ring.active} is unchanged")
+        print(f"retired {len(old)} inactive key(s); the active key {ring.current} is unchanged")
     elif args.command == "purge-audit":
         days = args.days if args.days is not None else q.config.audit_retention_days
         if days < 1:

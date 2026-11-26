@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from ..audit import realm_of as _realm_of
+from ..batching import release_connection
 from ..config import RequestContext
 from ..errors import AuthError, Conflict, InvalidToken, NotFound
 from ..invalidation import ORIGINS
@@ -1112,6 +1113,8 @@ class OidcProvider:
                 )
                 for grant, client in rows
             ]
+            # DB-063: read what is needed, give the connection back, send, then reopen to audit
+            await release_connection(session)
             # all clients at once, so one that is down costs the timeout once, not once each
             sent = await asyncio.gather(
                 *(

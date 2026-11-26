@@ -24,6 +24,7 @@ def env(tmp_path, monkeypatch):  # type: ignore[no-untyped-def]
     monkeypatch.setenv("QAUTH_DATABASE_URL", url)
     monkeypatch.setenv("QAUTH_SECRET_KEY", SECRET)
     monkeypatch.setenv("QAUTH_PRODUCT", "clitest")
+    monkeypatch.setenv("QAUTH_KEY_ACTIVATION_DELAY", "0")
     monkeypatch.delenv("QAUTH_REDIS_URL", raising=False)
     assert main(["migrate"]) == 0
     return url

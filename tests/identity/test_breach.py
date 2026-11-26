@@ -217,3 +217,24 @@ async def test_an_outage_does_not_spend_the_daily_recheck(make_qauth, session_fa
         checker.down = False  # back up: the very next sign-in checks again
         second = await q.sessions.login(s, email="ann@example.com", password=PW, ctx=home)
         assert checker.calls == 2 and second.must_change_password is True
+
+
+async def test_the_signin_recheck_holds_no_transaction_over_the_lookup(make_qauth, session_factory) -> None:  # type: ignore[no-untyped-def]
+    """DB-061: the connection goes back to the pool before the call to the breach service."""
+    from qauth import RequestContext
+
+    q = make_qauth()
+    holder = {}
+    seen: list[bool] = []
+
+    class Watching:
+        async def is_breached(self, password: str) -> bool:
+            seen.append(holder["s"].in_transaction())
+            return False
+
+    async with session_factory() as s:
+        holder["s"] = s
+        await q.accounts.create_user(s, email="ann@example.com", password=PW, must_change_password=False)
+        q.breach_checker = Watching()
+        await q.sessions.login(s, email="ann@example.com", password=PW, ctx=RequestContext(ip="198.51.100.1"))
+    assert seen == [False]

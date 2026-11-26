@@ -171,6 +171,7 @@ The server image includes Redis support: set `QAUTH_REDIS_URL` (or run `docker c
 
 | Setting | Default | Meaning |
 |---|---|---|
+| `key_activation_delay` | `65` | Seconds a new signing key is published before it starts to sign (SRV-341). Copies re-read the key table every 60 s, so with several copies a token signed by a brand-new key could reach one that does not know it yet. The key before it keeps signing meanwhile; `0` signs at once (fine for one copy). A manual rotation therefore takes effect after this delay |
 | `audit_retention_days` | `365` | Used by `qauth purge-audit` (needs `--days` of at least 1 and `--yes`) and `qauth maintenance` |
 | `expired_retention_days` | `30` | `qauth maintenance` deletes dead sessions (with their address and user agent), used or expired email tokens, expired or revoked API tokens, spent invitations, sent mail and delivered app events once they are this old |
 | `unverified_account_days` | `None` | When set, `qauth maintenance` erases (through the normal erasure) accounts that signed themselves up, never verified their address and never signed in, once they are this many days old, a hundred per run. Unset keeps them |

@@ -41,7 +41,10 @@ class KeyRing:
     """The signing keys of one pool of people (QAuth's own, or an app's or group's)."""
 
     keys: dict[str, Ed25519PrivateKey] = field(default_factory=dict)
-    active: str = ""
+    active: str = ""  # the key that signs now
+    # the newest key (the one marked active in the table). It signs once it has been published
+    # for `activation_delay` seconds (SRV-341); until then `active` is the key before it.
+    current: str = ""
     realm_id: uuid.UUID = INSTANCE_REALM_ID
 
 
@@ -54,20 +57,32 @@ class KeyStore:
     pool does not verify with another pool's keys. The issuer name is shared; a token of a pool
     also carries `rlm` (the pool), which must match the pool of the key that signed it."""
 
-    def __init__(self, box: SecretBox, issuer: str, clock: Callable[[], datetime]) -> None:
+    def __init__(
+        self,
+        box: SecretBox,
+        issuer: str,
+        clock: Callable[[], datetime],
+        activation_delay: float = 0.0,
+    ) -> None:
         self._box = box
+        # SRV-341: a new key is published at once but signs only this many seconds later, so every
+        # copy has read it into its key set before any token carries its id. 0 signs at once.
+        self._activation_delay = activation_delay
         self._issuer = issuer
         self._clock = clock
         self._rings: dict[uuid.UUID, KeyRing] = {}
         self._kid_realm: dict[str, uuid.UUID] = {}
-        self._loaded_at = 0.0
+        self._loaded: dict[uuid.UUID, float] = {}  # DB-036: when each pool was last read
         self._decrypted: dict[str, Ed25519PrivateKey] = {}  # SRV-300: kid -> key, skip re-decrypting
         self._forced_at = -UNKNOWN_KID_RELOAD - 1.0
         self.on_change: Callable[[], Awaitable[None]] | None = None  # told after a rotation or retirement
 
     def forget(self) -> None:
         """Read the key table again on the next use (another copy rotated or retired a key)."""
-        self._loaded_at = 0.0
+        self._loaded.clear()
+
+    def _stale(self, realm_id: uuid.UUID) -> bool:
+        return time.monotonic() - self._loaded.get(realm_id, -REFRESH_INTERVAL - 1) > REFRESH_INTERVAL
 
     # ---- persistence ----
 
@@ -75,25 +90,27 @@ class KeyStore:
         self, session: AsyncSession, realm_id: uuid.UUID = INSTANCE_REALM_ID
     ) -> KeyRing:
         """The key ring of one pool, created on first use and re-read every minute (so a rotation
-        made by another process is picked up)."""
-        if time.monotonic() - self._loaded_at > REFRESH_INTERVAL or realm_id not in self._rings:
+        made by another process is picked up). Only this pool's rows are read (DB-036)."""
+        if realm_id not in self._rings or self._stale(realm_id):
             await self.reload(session, ensure=realm_id)
         return self._rings[realm_id]
 
     async def reload(
-        self, session: AsyncSession, ensure: uuid.UUID = INSTANCE_REALM_ID
+        self,
+        session: AsyncSession,
+        ensure: uuid.UUID = INSTANCE_REALM_ID,
+        *,
+        everything: bool = False,
     ) -> KeyRing:
-        """Read every pool's keys. `ensure` is a pool that must have a key afterwards (one is made
-        if it has none). Returns that pool's ring."""
+        """Read the keys of the pool `ensure`, which must have a key afterwards (one is made if it
+        has none), or with `everything` of every pool (DB-036: the per-request path reads one
+        pool only). Returns the ring of `ensure`."""
         clean = not (session.new or session.dirty or session.deleted)  # before autoflush
+        stmt = select(SigningKey).where(SigningKey.retired_at.is_(None))
+        if not everything:
+            stmt = stmt.where(SigningKey.realm_id == ensure)
         rows = (
-            (
-                await session.execute(
-                    select(SigningKey)
-                    .where(SigningKey.retired_at.is_(None))
-                    .order_by(SigningKey.created_at.desc(), SigningKey.kid)
-                )
-            )
+            (await session.execute(stmt.order_by(SigningKey.created_at.desc(), SigningKey.kid)))
             .scalars()
             .all()
         )
@@ -109,7 +126,7 @@ class KeyStore:
                     await session.commit()
             except IntegrityError:  # another process made the first key at the same moment
                 pass  # the savepoint is already rolled back; the caller's work is untouched
-            return await self.reload(session, ensure)
+            return await self.reload(session, ensure, everything=everything)
         rings: dict[uuid.UUID, KeyRing] = {}
         for row in rows:
             ring = rings.setdefault(row.realm_id, KeyRing(realm_id=row.realm_id))
@@ -122,17 +139,35 @@ class KeyStore:
                     raise AuthError("bad_signing_key", status=500)
                 key = self._decrypted[row.kid] = loaded
             ring.keys[row.kid] = key
-            # newest active key signs (two processes creating the first key at once is harmless)
-            if row.active and not ring.active:
-                ring.active = row.kid
+            # newest active key is the current one (two processes creating the first key at once
+            # is harmless)
+            if row.active and not ring.current:
+                ring.current = row.kid
+        now = self._clock()
         for realm_id, ring in rings.items():
-            if not ring.active:
-                ring.active = next(r.kid for r in rows if r.realm_id == realm_id)
-        self._decrypted = {kid: k for ring in rings.values() for kid, k in ring.keys.items()}
-        self._rings = rings
-        self._kid_realm = {kid: r for r, ring in rings.items() for kid in ring.keys}
-        self._loaded_at = time.monotonic()
-        return rings[ensure]
+            realm_rows = [r for r in rows if r.realm_id == realm_id]  # newest first
+            if not ring.current:
+                ring.current = realm_rows[0].kid
+            ring.active = ring.current
+            if self._activation_delay > 0:
+                at = next(i for i, r in enumerate(realm_rows) if r.kid == ring.current)
+                if (now - realm_rows[at].created_at).total_seconds() < self._activation_delay:
+                    older = realm_rows[at + 1 :]
+                    if older:  # the key before it keeps signing until the new one is everywhere
+                        ring.active = older[0].kid
+        if everything:
+            self._rings = rings
+            self._kid_realm = {kid: r for r, ring in rings.items() for kid in ring.keys}
+            self._loaded = {r: time.monotonic() for r in rings}
+        else:
+            self._rings[ensure] = rings[ensure]
+            self._kid_realm = {k: r for k, r in self._kid_realm.items() if r != ensure}
+            self._kid_realm.update({kid: ensure for kid in rings[ensure].keys})
+            self._loaded[ensure] = time.monotonic()
+        self._decrypted = {
+            kid: k for ring in self._rings.values() for kid, k in ring.keys.items()
+        }
+        return self._rings[ensure]
 
     async def _create(self, session: AsyncSession, realm_id: uuid.UUID = INSTANCE_REALM_ID) -> str:
         key = Ed25519PrivateKey.generate()
@@ -154,7 +189,7 @@ class KeyStore:
         return kid
 
     async def realms_with_keys(self, session: AsyncSession) -> list[uuid.UUID]:
-        await self.ring(session)
+        await self.reload(session, everything=True)
         return list(self._rings)
 
     async def rotate(
@@ -199,7 +234,7 @@ class KeyStore:
 
     async def changed(self, session: AsyncSession) -> None:
         """After a committed retirement: re-read the keys and tell the other copies."""
-        await self.reload(session)
+        await self.reload(session, everything=True)
         if self.on_change is not None:
             await self.on_change()
 
@@ -245,11 +280,24 @@ class KeyStore:
         if header.get("alg") != "EdDSA":
             raise InvalidToken()
         kid = header.get("kid", "")
-        await self.ring(session)
+        if not isinstance(kid, str):
+            raise InvalidToken()
         if kid not in self._kid_realm and time.monotonic() - self._forced_at > UNKNOWN_KID_RELOAD:
             self._forced_at = time.monotonic()  # one forced read per interval, whatever is sent
-            await self.reload(session)  # may have been rotated by another process
+            # may have been rotated by another process: find which pool the key belongs to and
+            # read that pool only (DB-036)
+            found = (
+                await session.execute(
+                    select(SigningKey.realm_id).where(
+                        SigningKey.kid == kid, SigningKey.retired_at.is_(None)
+                    )
+                )
+            ).first()
+            if found is not None:
+                await self.reload(session, ensure=found[0])
         realm_id = self._kid_realm.get(kid)
+        if realm_id is not None and self._stale(realm_id):
+            await self.reload(session, ensure=realm_id)  # picks up a retirement made elsewhere
         key = self._rings[realm_id].keys.get(kid) if realm_id is not None else None
         if realm_id is None or key is None:
             raise InvalidToken()
