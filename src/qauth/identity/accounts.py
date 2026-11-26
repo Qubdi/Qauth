@@ -788,9 +788,10 @@ class Invitations:
         project: str | None = None,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
+        commit: bool = True,
     ) -> tuple[Invitation, str]:
         """Returns the invitation and its link token. The token is shown once; only its hash is
-        stored."""
+        stored. `commit=False` leaves the commit to the caller (bulk invitations, SRV-073)."""
         cfg = self.q.config
         await self.q.rbac.sync_roles(session)
         if role is not None and not self.q.registry.has_role(role):
@@ -856,7 +857,8 @@ class Invitations:
                 "bound": bool(email),
             },
         )
-        await session.commit()
+        if commit:
+            await session.commit()
         return inv, token
 
     async def create_many(
@@ -915,20 +917,23 @@ class Invitations:
                 out.append(BulkInviteResult(email, "skipped", "already_invited"))
                 continue
             try:
-                inv, token = await self.create(
-                    session,
-                    role=role,
-                    scope_type=scope_type,
-                    scope_id=scope_id,
-                    email=email,
-                    ttl_days=ttl_days,
-                    send_email=send_email,
-                    project=project,
-                    actor=actor,
-                    ctx=ctx,
-                )
+                # one savepoint per address, one commit for the batch (SRV-073): a failed row
+                # leaves the earlier ones in place
+                async with session.begin_nested():
+                    inv, token = await self.create(
+                        session,
+                        role=role,
+                        scope_type=scope_type,
+                        scope_id=scope_id,
+                        email=email,
+                        ttl_days=ttl_days,
+                        send_email=send_email,
+                        project=project,
+                        actor=actor,
+                        ctx=ctx,
+                        commit=False,
+                    )
             except AuthError as err:
-                await session.rollback()
                 out.append(BulkInviteResult(email, "failed", err.code))
                 continue
             out.append(
@@ -936,6 +941,7 @@ class Invitations:
                     email, "invited", invitation_id=inv.id, token=None if inv.emailed else token
                 )
             )
+        await session.commit()
         return out
 
     async def list(
