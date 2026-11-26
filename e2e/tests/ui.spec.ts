@@ -101,7 +101,7 @@ test("the email field offers passkeys in the browser's autofill, without a secon
   await expect.poll(() => optionsAsked).toBeGreaterThan(0); // a quiet request is waiting for a pick
   // typing a password sign-in still works while it waits
   await expect(page.getByRole("button", { name: "Sign in with a passkey" })).toBeVisible();
-  await expect(page.getByLabel("Password")).toBeVisible();
+  await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
 });
 
 test("the keyboard can do everything on the sign-in page", async ({ page }) => {
@@ -127,7 +127,7 @@ test("a hostile next address is ignored instead of breaking navigation", async (
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/login?next=%2F%09%2Fevil.example"); // "/", a tab, "/evil.example": the browser reads it as //evil.example
   await page.getByLabel("Email").fill(ADMIN);
-  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(/\/account$/);
   expect(new URL(page.url()).hostname).not.toBe("evil.example");
@@ -160,7 +160,7 @@ test("an access token that expired is renewed quietly; a session that cannot be 
 /** The step-up dialog, answered with the password only (no second step is set up yet). */
 async function confirmWithPassword(page: Page) {
   const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Password").fill(PASSWORD);
+  await dialog.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await dialog.getByRole("button", { name: "Confirm" }).click();
   await expect(dialog).toBeHidden();
 }
@@ -234,7 +234,7 @@ test("a security key can be added and used to sign in (virtual authenticator)", 
   await cdp.send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
   await page.goto("/login");
   await page.getByLabel("Email").fill(ADMIN);
-  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.getByLabel("Code").fill(nextRecovery());
   await page.getByRole("button", { name: "Verify" }).click();
@@ -245,7 +245,7 @@ test("a security key can be added and used to sign in (virtual authenticator)", 
   await page.getByRole("button", { name: "Add a security key" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible(); // adding a key needs a fresh confirmation
-  await dialog.getByLabel("Password").fill(PASSWORD);
+  await dialog.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await dialog.getByLabel(/Authenticator or recovery code/).fill(nextRecovery());
   await dialog.getByRole("button", { name: "Confirm" }).click();
   await expect(page.getByRole("cell", { name: "Test key" })).toBeVisible();
@@ -325,7 +325,7 @@ async function adminSignIn(page: Page) {
 async function confirmIfAsked(page: Page) {
   const dialog = page.getByRole("dialog");
   try { await dialog.waitFor({ state: "visible", timeout: 2500 }); } catch { return; }
-  await dialog.getByLabel("Password").fill(PASSWORD);
+  await dialog.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await dialog.getByLabel(/Authenticator or recovery code/).fill(nextRecovery());
   await dialog.getByRole("button", { name: "Confirm" }).click();
   await expect(dialog).toBeHidden();
@@ -488,7 +488,7 @@ test("registration is chosen from the screen; projects are members-only with the
   await anon.getByRole("button", { name: "Create account" }).click();
   await expect(anon).toHaveURL(/\/login\?notice=registered/);
   await anon.getByLabel("Email").fill("visitor@example.org");
-  await anon.getByLabel("Password").fill("A-long-unusual-passphrase-42!");
+  await anon.getByLabel("Password", { exact: true }).fill("A-long-unusual-passphrase-42!");
   await anon.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(anon).toHaveURL(/\/account$/);
   await visitor.close();
@@ -562,7 +562,7 @@ test("registration is chosen from the screen; projects are members-only with the
   await expect(bp).toHaveURL(/\/login\?notice=registered&client_id=/); // sent on to Shop's sign-in
   await expect(bp.getByText(/account is ready/i)).toBeVisible();
   await bp.getByLabel("Email").fill("boss@shop.example.org");
-  await bp.getByLabel("Password").fill(PASSWORD);
+  await bp.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await bp.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(bp).toHaveURL(/\/account$/);
   await bp.getByRole("button", { name: /QAuth/ }).first().click(); // the switcher
@@ -596,7 +596,7 @@ test("registration is chosen from the screen; projects are members-only with the
   await dp.getByRole("button", { name: "Create account" }).click();
   await expect(dp).toHaveURL(/\/login\?notice=registered&client_id=/);
   await dp.getByLabel("Email").fill("dana@shop.example.org");
-  await dp.getByLabel("Password").fill(PASSWORD);
+  await dp.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await dp.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(dp).toHaveURL(/\/account$/);
   await dp.getByRole("button", { name: /QAuth/ }).first().click();
