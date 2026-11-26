@@ -459,3 +459,27 @@ async def test_moving_an_app_between_pools_over_http_is_for_instance_admins(idp)
     async with idp.factory() as s:
         row = await s.scalar(select(OidcClient).where(OidcClient.client_id == shop.client_id))
         assert row is not None and row.realm_id == realm
+
+
+async def test_oidc_clients_and_instance_email_are_for_instance_admins(idp) -> None:  # type: ignore[no-untyped-def]
+    """SEC-167, SEC-330: holding settings.manage is not enough to rewrite redirect URIs or the mailer."""
+    await bootstrap(idp)
+    await signed_in(idp)
+    shop = await app_in(idp, "Shop")
+    idp.q.registry.set_role("settings", ["qauth.settings.manage"])
+    staff = await make_user(idp, "staff@example.com", must_change_password=False)
+    async with idp.factory() as s:
+        await idp.q.rbac.assign(s, staff.id, "settings")
+    desk = await signed_in(idp, "staff@example.com")
+    await idp.post("/auth/step-up", headers=bearer(desk), json={"password": PW})
+    smtp = {"host": "mail.example.com", "port": 587, "sender": "a@example.com", "security": "starttls"}
+    calls = (
+        idp.post("/auth/admin/oidc-clients", headers=bearer(desk), json={"name": "X", "redirect_uris": ["https://x.example.com/cb"]}),
+        idp.patch(f"/auth/admin/oidc-clients/{shop.client_id}", headers=bearer(desk), json={"name": "Y"}),
+        idp.delete(f"/auth/admin/oidc-clients/{shop.client_id}", headers=bearer(desk)),
+        idp.put("/auth/admin/email", headers=bearer(desk), json=smtp),
+        idp.delete("/auth/admin/email", headers=bearer(desk)),
+    )
+    for call in calls:
+        r = await call
+        assert r.status_code == 403 and r.json()["error"]["code"] == "instance_admin_required"

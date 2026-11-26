@@ -441,7 +441,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.put("/email")
     async def put_email_settings(
-        body: sc.SmtpSettingsIn, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+        body: sc.SmtpSettingsIn, admin: IdpWriter, session: SessionDep, ctx: CtxDep
     ) -> sc.SmtpSettingsOut:
         await q.email.configure(
             session,
@@ -458,13 +458,13 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.post("/email/test", status_code=204)
     async def test_email_settings(
-        body: sc.SmtpTestIn, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+        body: sc.SmtpTestIn, admin: IdpWriter, session: SessionDep, ctx: CtxDep
     ) -> Response:
         await q.email.send_test(session, body.to, actor=actor_of(admin), ctx=ctx)
         return Response(status_code=204)
 
     @router.delete("/email", status_code=204)
-    async def disable_email(admin: SettingsWriter, session: SessionDep, ctx: CtxDep) -> Response:
+    async def disable_email(admin: IdpWriter, session: SessionDep, ctx: CtxDep) -> Response:
         await q.email.disable(session, actor=actor_of(admin), ctx=ctx)
         return Response(status_code=204)
 
@@ -1209,7 +1209,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.post("/oidc-clients", status_code=201)
     async def create_oidc_client(
-        body: sc.OidcClientIn, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+        body: sc.OidcClientIn, admin: IdpWriter, session: SessionDep, ctx: CtxDep
     ) -> sc.OidcClientOut:
         client, secret = await q.oidc.create_client(
             session,
@@ -1230,7 +1230,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     async def update_oidc_client(
         client_id: str,
         body: sc.OidcClientPatchIn,
-        admin: SettingsWriter,
+        admin: IdpWriter,
         session: SessionDep,
         ctx: CtxDep,
     ) -> sc.OidcClientOut:
@@ -1250,7 +1250,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.delete("/oidc-clients/{client_id}", status_code=204)
     async def delete_oidc_client(
-        client_id: str, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+        client_id: str, admin: IdpWriter, session: SessionDep, ctx: CtxDep
     ) -> Response:
         await q.oidc.delete_client(session, client_id, actor=actor_of(admin), ctx=ctx)
         return Response(status_code=204)
