@@ -1006,7 +1006,7 @@ class SsoService:
             raise await self._fail(session, slug, "auto_create_domain_not_allowed", ctx, SsoNotInvited())
         if not verified:
             raise await self._fail(session, slug, "auto_create_email_unverified", ctx, SsoNotInvited())
-        user = q.accounts._new_user(
+        user = await q.accounts._new_user(
             email,
             None,
             str(claims.get("name") or ""),

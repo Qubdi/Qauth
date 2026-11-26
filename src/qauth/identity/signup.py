@@ -145,7 +145,7 @@ class SignupService:
             raise Forbidden("email_domain_not_allowed")
         rules = await q.realms.password_rules(session, realm_id)
         await q.check_password(password, email, policy=rules.policy)
-        user = q.accounts._new_user(email, password, display_name, is_admin=False)
+        user = await q.accounts._new_user(email, password, display_name, is_admin=False)
         user.realm_id = realm_id
         user.self_registered = True
         session.add(user)
@@ -314,7 +314,7 @@ class SignupService:
             raise Forbidden("email_domain_not_allowed")
         rules = await q.realms.password_rules(session)
         await q.check_password(password, email, policy=rules.policy)
-        user = q.accounts._new_user(email, password, display_name, is_admin=False)
+        user = await q.accounts._new_user(email, password, display_name, is_admin=False)
         user.self_registered = True
         session.add(user)
         try:

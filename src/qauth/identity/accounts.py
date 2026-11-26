@@ -7,6 +7,7 @@ is enforced by the HTTP layer and by products through `rbac.require`.
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import re
@@ -178,7 +179,7 @@ class Accounts:
                 session.add(InstanceSetting(key="bootstrapped", value=True))
         except IntegrityError:
             raise Forbidden("signup_disabled") from None
-        user = self._new_user(email, password, display_name, is_admin=True)
+        user = await self._new_user(email, password, display_name, is_admin=True)
         session.add(user)
         await session.flush()
         self.q.audit.write(
@@ -216,7 +217,7 @@ class Accounts:
         if password is not None:
             rules = await self.q.realms.password_rules(session, realm_id)
             await self.q.check_password(password, email, policy=rules.policy)
-        user = self._new_user(
+        user = await self._new_user(
             email,
             password,
             display_name,
@@ -353,7 +354,7 @@ class Accounts:
                 raise InvitationInvalid()
             realm_id = found
         inv_project = inv.project
-        user = self._new_user(
+        user = await self._new_user(
             email,
             password,
             display_name,
@@ -471,7 +472,7 @@ class Accounts:
 
     # ---- helpers ----
 
-    def _new_user(
+    async def _new_user(
         self,
         email: str,
         password: str | None,
@@ -490,7 +491,7 @@ class Accounts:
             realm_id=realm_id,
             email=email,
             display_name=display_name.replace("\x00", "").strip()[:200],
-            password_hash=None if password is None else self.q.hasher.hash(password),
+            password_hash=None if password is None else await asyncio.to_thread(self.q.hasher.hash, password),
             is_admin=is_admin,
             must_change_password=must_change_password,
             mfa_grace_until=(now + timedelta(days=cfg.mfa_grace_days)) if is_admin else None,
