@@ -205,3 +205,16 @@ async def test_a_directory_cannot_switch_on_an_account_an_administrator_disabled
         assert (await s.get(User, ann)).status == "disabled"
         await c.q.accounts.enable_user(s, ann)  # an administrator can
         assert (await s.get(User, ann)).status == "active"
+
+
+async def test_bad_paging_values_answer_in_the_scim_error_shape_and_big_counts_are_clamped(c) -> None:  # type: ignore[no-untyped-def]
+    """API-006."""
+    await bootstrap(c)
+    root = await signed_in(c)
+    h = auth(await key(c, root))
+    bad = await c.get(f"{BASE}/Users?count=abc", headers=h)
+    assert bad.status_code == 400 and bad.json()["schemas"] == ["urn:ietf:params:scim:api:messages:2.0:Error"]
+    assert bad.json()["scimType"] == "invalidValue"
+    assert bad.headers["content-type"].startswith("application/scim+json")
+    ok = await c.get(f"{BASE}/Users?count=100000&startIndex=-5", headers=h)
+    assert ok.status_code == 200 and ok.json()["startIndex"] == 1

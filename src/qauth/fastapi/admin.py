@@ -1680,8 +1680,24 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.delete("/roles/assignments", status_code=204)
     async def remove_role(
-        body: sc.RoleAssignmentIn, manager: RoleManagerStepUp, session: SessionDep, ctx: CtxDep
+        manager: RoleManagerStepUp,
+        session: SessionDep,
+        ctx: CtxDep,
+        body: sc.RoleAssignmentIn | None = None,
+        user_id: uuid.UUID | None = None,
+        role: Annotated[str | None, Query(max_length=64)] = None,
+        scope_type: Annotated[str, Query(max_length=64, pattern=sc.SCOPE_TYPE)] = "instance",
+        scope_id: Annotated[str, Query(max_length=128)] = "",
     ) -> Response:
+        """Take a role away. Give `user_id`, `role`, `scope_type` and `scope_id` as query
+        parameters (proxies may drop a DELETE body); the JSON body of earlier versions still
+        works and wins when both are sent (API-007)."""
+        if body is None:
+            if user_id is None or not role:
+                raise AuthError("invalid_request", status=422)
+            body = sc.RoleAssignmentIn(
+                user_id=user_id, role=role, scope_type=scope_type, scope_id=scope_id
+            )
         scope = Scope(body.scope_type, body.scope_id)
         if not await q.rbac.may_grant(session, manager, body.role, scope):
             raise Forbidden("cannot_grant_more_than_you_hold")  # nor take away what you lack

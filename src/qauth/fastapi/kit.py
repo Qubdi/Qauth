@@ -14,13 +14,15 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
-from urllib.parse import parse_qs, quote, unquote
+from urllib.parse import parse_qs, quote, unquote, urlencode
 
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, Query, Request, Response
 
@@ -58,8 +60,36 @@ def session_dependency(engine: AsyncEngine) -> Callable[[], AsyncIterator[AsyncS
     return get_session
 
 
-def add_error_handlers(app: FastAPI) -> None:
-    """Turn qauth errors into `{"error": {"code": ...}}` responses with the right status."""
+def add_error_handlers(app: FastAPI, prefix: str = "") -> None:
+    """Turn qauth errors into `{"error": {"code": ...}}` responses with the right status. With a
+    `prefix`, unknown routes (404), wrong methods (405) and unexpected failures (500) under it
+    answer in the same shape too; the rest of the product's app keeps its own answers (API-004)."""
+
+    def ours(request: Request) -> bool:
+        return bool(prefix) and (request.url.path + "/").startswith(prefix.rstrip("/") + "/") and (
+            "/scim/v2" not in request.url.path  # the directory protocol has its own error schema
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def handle_http_error(request: Request, exc: StarletteHTTPException) -> Response:
+        if not ours(request):
+            return await http_exception_handler(request, exc)
+        code = {404: "not_found", 405: "method_not_allowed"}.get(exc.status_code, "http_error")
+        headers = dict(exc.headers or {})
+        headers["Cache-Control"] = "no-store"
+        return JSONResponse(
+            {"error": {"code": code}}, status_code=exc.status_code, headers=headers
+        )
+
+    @app.exception_handler(Exception)
+    async def handle_unexpected(request: Request, exc: Exception) -> Response:
+        if not ours(request):
+            return PlainTextResponse("Internal Server Error", status_code=500)
+        return JSONResponse(
+            {"error": {"code": "internal_error"}},
+            status_code=500,
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.exception_handler(AuthError)
     async def handle_auth_error(request: Request, exc: AuthError) -> JSONResponse:
@@ -244,7 +274,7 @@ class AuthKit:
         return dependency
 
     def install(self, app: FastAPI) -> None:
-        add_error_handlers(app)
+        add_error_handlers(app, self.prefix)
         app.add_middleware(BodyLimit, limit=self.q.config.max_body_bytes, prefix=self.prefix)
         app.add_middleware(NoStore, prefix=self.prefix)
         app.include_router(self.router)
@@ -448,16 +478,26 @@ class AuthKit:
             )
             return await q.introspection.introspect(session, body.token, ctx, project=project)
 
+        def public_cache(response: Response) -> None:
+            """The public documents (key sets, discovery) may be cached for a minute: a copy
+            re-reads its key table every minute anyway, and a verifier that meets an unknown `kid`
+            fetches the set again (API-300)."""
+            response.headers["Cache-Control"] = "public, max-age=60"
+
         @router.get("/jwks")
-        async def get_jwks(session: SessionDep) -> dict[str, Any]:
+        async def get_jwks(session: SessionDep, response: Response) -> dict[str, Any]:
+            public_cache(response)
             return await q.keys.jwks(session)
 
         @router.get("/jwks/{realm_id}")
-        async def get_realm_jwks(realm_id: uuid.UUID, session: SessionDep) -> dict[str, Any]:
+        async def get_realm_jwks(
+            realm_id: uuid.UUID, session: SessionDep, response: Response
+        ) -> dict[str, Any]:
             """The public keys of one pool of people (an app's own, or a group's): the keys that
             sign the tokens of the people in it, and no others."""
             if realm_id != INSTANCE_REALM_ID:
                 await q.realms.get(session, realm_id)  # 404 for a pool that does not exist
+            public_cache(response)
             return await q.keys.jwks(session, realm_id)
 
         @router.post("/bootstrap", status_code=201)
@@ -745,7 +785,8 @@ class AuthKit:
             return JSONResponse(body, status_code=exc.status, headers=headers)
 
         @router.get("/oidc/.well-known/openid-configuration")
-        async def oidc_discovery() -> dict[str, Any]:
+        async def oidc_discovery(response: Response) -> dict[str, Any]:
+            public_cache(response)
             base = site("") + kit.prefix
             return q.oidc.discovery(
                 q.oidc_issuer,
@@ -760,10 +801,13 @@ class AuthKit:
             )
 
         @router.get("/oidc/realms/{realm_id}/.well-known/openid-configuration")
-        async def oidc_realm_discovery(realm_id: uuid.UUID, session: SessionDep) -> dict[str, Any]:
+        async def oidc_realm_discovery(
+            realm_id: uuid.UUID, session: SessionDep, response: Response
+        ) -> dict[str, Any]:
             """Discovery for the apps of one pool: its own issuer and key set, the same endpoints."""
             if realm_id != INSTANCE_REALM_ID:
                 await q.realms.get(session, realm_id)
+            public_cache(response)
             base = site("") + kit.prefix
             return q.oidc.discovery(
                 q.oidc.issuer_for(q.oidc_issuer, realm_id),
@@ -777,16 +821,14 @@ class AuthKit:
                 },
             )
 
-        @router.get("/oidc/authorize")
-        async def oidc_authorize(request: Request, session: SessionDep) -> Response:
-            """Where a product sends the browser. Whoever is signed in here (the refresh cookie,
-            read without using it up) is vouched for; otherwise the person signs in first and
-            comes back to this same address."""
+        async def authorize_with(
+            request: Request, session: AsyncSession, params: dict[str, str]
+        ) -> Response:
             refresh_name, _ = kit._names(request)
             cookie = request.cookies.get(refresh_name)
             who = await q.sessions.peek_refresh(session, cookie) if cookie else None
             try:
-                result = await q.oidc.authorize(session, dict(request.query_params), who)
+                result = await q.oidc.authorize(session, params, who)
             except AuthError as exc:
                 if isinstance(exc, OidcError):
                     return oidc_error(exc)
@@ -795,8 +837,9 @@ class AuthKit:
                 assert result.error is not None
                 return oidc_error(result.error)
             if result.kind in ("login", "enroll", "upgrade"):
-                here = request.url.path + ("?" + request.url.query if request.url.query else "")
-                project = quote(request.query_params.get("client_id", ""), safe="")
+                # a POSTed request comes back as the same request in the query (the form is gone)
+                here = request.url.path + ("?" + urlencode(params) if params else "")
+                project = quote(params.get("client_id", ""), safe="")
                 # the person's authenticator for that project lives inside the project
                 target = {
                     "login": f"/login?client_id={project}",
@@ -810,6 +853,24 @@ class AuthKit:
             return RedirectResponse(
                 result.url, status_code=302, headers={"Cache-Control": "no-store"}
             )
+
+        @router.get("/oidc/authorize")
+        async def oidc_authorize(request: Request, session: SessionDep) -> Response:
+            """Where a product sends the browser. Whoever is signed in here (the refresh cookie,
+            read without using it up) is vouched for; otherwise the person signs in first and
+            comes back to this same address."""
+            return await authorize_with(request, session, dict(request.query_params))
+
+        @router.post("/oidc/authorize")
+        async def oidc_authorize_post(request: Request, session: SessionDep) -> Response:
+            """The same request sent as a form (OIDC Core 3.1.2.1 requires both)."""
+            form = {
+                k: v[0]
+                for k, v in parse_qs(
+                    (await read_capped(request, q.config.max_body_bytes)).decode(errors="replace")
+                ).items()
+            }
+            return await authorize_with(request, session, form)
 
         async def oidc_form(request: Request) -> tuple[dict[str, str], tuple[str, str] | None]:
             """The form a client posts to the token or revocation endpoint, and its Basic login."""
@@ -855,17 +916,9 @@ class AuthKit:
                 return oidc_error(OidcError(kind, exc.code, status=exc.status))
             return Response(status_code=200, headers={"Cache-Control": "no-store"})
 
-        @router.api_route("/oidc/logout", methods=["GET", "POST"])
-        async def oidc_logout(request: Request, session: SessionDep, ctx: CtxDep) -> Response:
-            """RP-initiated logout: an app sends the browser here with its `id_token_hint` to sign
-            the person out. Then the browser goes back to the app's registered address."""
-            if request.method == "POST":
-                params = {
-                    k: v[0]
-                    for k, v in parse_qs((await read_capped(request, q.config.max_body_bytes)).decode(errors="replace")).items()
-                }
-            else:
-                params = dict(request.query_params)
+        async def logout_with(
+            request: Request, session: AsyncSession, ctx: RequestContext, params: dict[str, str]
+        ) -> Response:
             refresh_name, _ = kit._names(request)
             cookie = request.cookies.get(refresh_name)
             browser = await q.sessions.peek_refresh(session, cookie) if cookie else None
@@ -884,8 +937,24 @@ class AuthKit:
             kit._clear_cookies(request, reply)
             return reply
 
-        @router.api_route("/oidc/userinfo", methods=["GET", "POST"])
-        async def oidc_userinfo(request: Request, session: SessionDep) -> Response:
+        @router.get("/oidc/logout")
+        async def oidc_logout(request: Request, session: SessionDep, ctx: CtxDep) -> Response:
+            """RP-initiated logout: an app sends the browser here with its `id_token_hint` to sign
+            the person out. Then the browser goes back to the app's registered address."""
+            return await logout_with(request, session, ctx, dict(request.query_params))
+
+        @router.post("/oidc/logout")
+        async def oidc_logout_post(request: Request, session: SessionDep, ctx: CtxDep) -> Response:
+            """The same, sent as a form."""
+            params = {
+                k: v[0]
+                for k, v in parse_qs(
+                    (await read_capped(request, q.config.max_body_bytes)).decode(errors="replace")
+                ).items()
+            }
+            return await logout_with(request, session, ctx, params)
+
+        async def userinfo_with(request: Request, session: AsyncSession) -> Response:
             header = request.headers.get("authorization", "")
             try:
                 info = await q.oidc.userinfo(
@@ -898,6 +967,14 @@ class AuthKit:
                     headers={"WWW-Authenticate": 'Bearer error="invalid_token"'},
                 )
             return JSONResponse(info, headers={"Cache-Control": "no-store"})
+
+        @router.get("/oidc/userinfo")
+        async def oidc_userinfo(request: Request, session: SessionDep) -> Response:
+            return await userinfo_with(request, session)
+
+        @router.post("/oidc/userinfo")
+        async def oidc_userinfo_post(request: Request, session: SessionDep) -> Response:
+            return await userinfo_with(request, session)
 
         # --- email flows (404 `not_available` unless email is set up) ---
 
@@ -1050,6 +1127,7 @@ class AuthKit:
             response.headers["Cache-Control"] = "no-store"  # everything about the person: never kept by a cache
             return sc.UserExportOut(**data)
 
+        @router.post("/me/delete", status_code=204)
         @router.delete("/me", status_code=204)
         async def delete_me(
             body: sc.DeleteAccountIn,
@@ -1058,7 +1136,8 @@ class AuthKit:
             session: SessionDep,
             ctx: CtxDep,
         ) -> Response:
-            """Erase my own account (password, and an MFA code if enabled)."""
+            """Erase my own account (password, and an MFA code if enabled). `POST /me/delete` is
+            the same call for clients and proxies that drop the body of a DELETE (API-012)."""
             q.stepup.require(principal)  # a fresh step-up, on top of the password
             await q.privacy.delete_self(
                 session, principal, password=body.password, mfa_code=body.mfa_code, ctx=ctx
