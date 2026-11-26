@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -28,6 +30,8 @@ from ..stores.db import DbEphemeralStore, DbThrottleStore
 
 if TYPE_CHECKING:
     from ..app import Qauth
+
+log = logging.getLogger(__name__)
 
 
 async def _purge_known_addresses(session: AsyncSession, cutoff: datetime) -> int:
@@ -102,78 +106,115 @@ async def _purge_unverified_accounts(q: Qauth, session: AsyncSession) -> int:
 
 async def run_maintenance(q: Qauth, session: AsyncSession) -> dict[str, int]:
     """Remove what has outlived its purpose. Never touches accounts. Safe to run often, and from
-    several instances at once."""
+    several instances at once. Each step runs on its own (SRV-099): one that fails is logged and
+    reported as `failed:<step>` = 1, and the steps after it, key rotation included, still run."""
     cfg, now = q.config, q.clock()
-    removed = {
-        "audit_rows": await q.audit_retention.purge(session),
-        "expired_marks": await DbEphemeralStore().purge(session, now),
-    }
-    removed["expired_refresh_tokens"] = await delete_batched(
-        session, RefreshToken, RefreshToken.id, RefreshToken.expires_at <= now
+    removed: dict[str, int] = {}
+    old = now - timedelta(days=cfg.expired_retention_days)
+
+    async def step(name: str, work: Callable[[], Awaitable[int | dict[str, int]]]) -> None:
+        try:
+            result = await work()
+            await session.commit()
+        except Exception:
+            log.exception("maintenance step %s failed", name)
+            await session.rollback()
+            removed[f"failed:{name}"] = 1
+            return
+        if isinstance(result, dict):
+            removed.update(result)
+        else:
+            removed[name] = result
+
+    await step("audit_rows", lambda: q.audit_retention.purge(session))
+    await step("expired_marks", lambda: DbEphemeralStore().purge(session, now))
+    await step(
+        "expired_refresh_tokens",
+        lambda: delete_batched(session, RefreshToken, RefreshToken.id, RefreshToken.expires_at <= now),
     )
     # the longest window in use is the hourly password-reset counter
     idle = max(cfg.login_window, cfg.lockout_seconds, 3600) * 2
-    removed["idle_throttle_counters"] = await DbThrottleStore().purge(session, now, idle)
+    await step("idle_throttle_counters", lambda: DbThrottleStore().purge(session, now, idle))
     # KnownAddress has a two-column key, so it is deleted by the one the batch helper can use
-    removed["stale_known_addresses"] = await _purge_known_addresses(
-        session, now - timedelta(days=cfg.known_address_days)
+    await step(
+        "stale_known_addresses",
+        lambda: _purge_known_addresses(session, now - timedelta(days=cfg.known_address_days)),
     )
-    removed["stale_known_devices"] = await _purge_known_signals(
-        session, now - timedelta(days=cfg.known_address_days)
+    await step(
+        "stale_known_devices",
+        lambda: _purge_known_signals(session, now - timedelta(days=cfg.known_address_days)),
     )
-    removed["sent_messages"] = await q.email.purge(session, q.config.expired_retention_days)
-    removed["expired_oidc_refresh_tokens"] = await delete_batched(
-        session, OidcRefreshToken, OidcRefreshToken.id, OidcRefreshToken.expires_at <= now
+    await step("sent_messages", lambda: q.email.purge(session, q.config.expired_retention_days))
+    await step(
+        "expired_oidc_refresh_tokens",
+        lambda: delete_batched(
+            session, OidcRefreshToken, OidcRefreshToken.id, OidcRefreshToken.expires_at <= now
+        ),
     )
     # what has been dead for a while: sessions (their refresh tokens and grants go with them),
     # email tokens, API tokens and invitations (their redemptions go with them)
-    old = now - timedelta(days=cfg.expired_retention_days)
-    removed["dead_sessions"] = await delete_batched(
-        session,
-        AuthSession,
-        AuthSession.id,
-        or_(
-            AuthSession.revoked_at < old,
-            AuthSession.expires_at < old,
-            AuthSession.last_seen_at < old - timedelta(seconds=cfg.idle_timeout),
+    await step(
+        "dead_sessions",
+        lambda: delete_batched(
+            session,
+            AuthSession,
+            AuthSession.id,
+            or_(
+                AuthSession.revoked_at < old,
+                AuthSession.expires_at < old,
+                AuthSession.last_seen_at < old - timedelta(seconds=cfg.idle_timeout),
+            ),
         ),
     )
-    removed["spent_email_tokens"] = await delete_batched(
-        session,
-        EmailToken,
-        EmailToken.id,
-        or_(EmailToken.expires_at < old, EmailToken.used_at < old),
-    )
-    removed["dead_api_tokens"] = await delete_batched(
-        session,
-        ApiToken,
-        ApiToken.id,
-        or_(ApiToken.expires_at < old, ApiToken.revoked_at < old),
-    )
-    removed["old_invitations"] = await delete_batched(
-        session,
-        Invitation,
-        Invitation.id,
-        or_(
-            Invitation.expires_at < old,
-            Invitation.revoked_at < old,
-            and_(Invitation.uses >= Invitation.max_uses, Invitation.created_at < old),
+    await step(
+        "spent_email_tokens",
+        lambda: delete_batched(
+            session,
+            EmailToken,
+            EmailToken.id,
+            or_(EmailToken.expires_at < old, EmailToken.used_at < old),
         ),
     )
-    removed["revoked_scim_tokens"] = await delete_batched(
-        session, ScimToken, ScimToken.id, ScimToken.revoked_at < old
+    await step(
+        "dead_api_tokens",
+        lambda: delete_batched(
+            session,
+            ApiToken,
+            ApiToken.id,
+            or_(ApiToken.expires_at < old, ApiToken.revoked_at < old),
+        ),
     )
-    removed["app_events"] = await q.app_events.purge(session, q.config.expired_retention_days)
-    removed["unverified_accounts"] = await _purge_unverified_accounts(q, session)
-    removed["erased_queued_pool_people"] = await q.oidc.erase_queued_pools(session)  # SRV-119
-    removed.update(await q.key_rotation.run_due(session))
-    # a retired key is never loaded again: keys retired before the secret was dropped on retire
-    # (SEC-391) lose it here
-    blanked = await session.execute(
-        update(SigningKey)
-        .where(SigningKey.retired_at.is_not(None), SigningKey.private_enc != "")
-        .values(private_enc="")
+    await step(
+        "old_invitations",
+        lambda: delete_batched(
+            session,
+            Invitation,
+            Invitation.id,
+            or_(
+                Invitation.expires_at < old,
+                Invitation.revoked_at < old,
+                and_(Invitation.uses >= Invitation.max_uses, Invitation.created_at < old),
+            ),
+        ),
     )
-    removed["retired_key_secrets"] = int(blanked.rowcount or 0)  # type: ignore[attr-defined]
-    await session.commit()
+    await step(
+        "revoked_scim_tokens",
+        lambda: delete_batched(session, ScimToken, ScimToken.id, ScimToken.revoked_at < old),
+    )
+    await step("app_events", lambda: q.app_events.purge(session, q.config.expired_retention_days))
+    await step("unverified_accounts", lambda: _purge_unverified_accounts(q, session))
+    await step("erased_queued_pool_people", lambda: q.oidc.erase_queued_pools(session))  # SRV-119
+    await step("key_rotation", lambda: q.key_rotation.run_due(session))
+
+    async def blank_retired() -> int:
+        # a retired key is never loaded again: keys retired before the secret was dropped on
+        # retire (SEC-391) lose it here
+        blanked = await session.execute(
+            update(SigningKey)
+            .where(SigningKey.retired_at.is_not(None), SigningKey.private_enc != "")
+            .values(private_enc="")
+        )
+        return int(blanked.rowcount or 0)  # type: ignore[attr-defined]
+
+    await step("retired_key_secrets", blank_retired)
     return removed

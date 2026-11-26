@@ -85,3 +85,25 @@ async def test_maintenance_removes_what_has_been_dead_for_a_while(  # type: igno
         assert await count(ApiToken) == 1
         assert await count(Invitation) == 1
         assert await count(ScimToken) == 1
+
+
+async def test_a_failing_step_does_not_block_the_steps_after_it(  # type: ignore[no-untyped-def]
+    make_qauth, session_factory: Factory, monkeypatch
+) -> None:
+    """SRV-099: the first failing step is reported, and key rotation still runs."""
+    q = make_qauth()
+    ran: list[str] = []
+
+    async def boom(session):  # type: ignore[no-untyped-def]
+        raise RuntimeError("purge failed")
+
+    async def due(session):  # type: ignore[no-untyped-def]
+        ran.append("rotation")
+        return {}
+
+    monkeypatch.setattr(q.audit_retention, "purge", boom)
+    monkeypatch.setattr(q.key_rotation, "run_due", due)
+    async with session_factory() as s:
+        removed = await run_maintenance(q, s)
+    assert removed["failed:audit_rows"] == 1 and "audit_rows" not in removed
+    assert ran == ["rotation"] and "dead_sessions" in removed
