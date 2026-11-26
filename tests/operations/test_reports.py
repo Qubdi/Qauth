@@ -149,6 +149,7 @@ async def test_a_cut_people_export_says_so(c, monkeypatch) -> None:  # type: ign
     await bootstrap(c)
     await make_user(c, "b@example.com", must_change_password=False)
     admin = await signed_in(c)
+    await c.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
     monkeypatch.setattr(reports, "MAX_ROWS", 1)
     text = (await c.get("/auth/admin/reports/export?kind=people", headers=bearer(admin))).text
     rows = list(csv.reader(io.StringIO(text)))
