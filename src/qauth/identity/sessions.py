@@ -11,7 +11,6 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select, update
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from webauthn.helpers import bytes_to_base64url
 
@@ -25,6 +24,7 @@ from ..principal import Principal
 from ..security.assurance import level_for
 from ..stores.base import CachedSession
 from ..tokens import hash_token, new_opaque_token
+from ..upsert import touch
 from .accounts import canonical_email
 from .impersonation import forbid_impersonated
 
@@ -190,6 +190,7 @@ class Sessions:
                 " Someone is signing in to your account from a new "
                 f"{' and '.join(r.removeprefix('new ') for r in risk.reasons() if r != 'new address')}."
                 "\n\nIf this was not you, do not give anyone this code.",
+                realm_id=user.realm_id,
             )
             q.audit.write(
                 session,
@@ -438,15 +439,7 @@ class Sessions:
 
     async def _remember(self, session: AsyncSession, user: User, ip_hash: str) -> None:
         now = self.q.clock()
-        row = await session.get(KnownAddress, (user.id, ip_hash))
-        if row is not None:
-            row.last_success = now
-            return
-        try:
-            async with session.begin_nested():
-                session.add(KnownAddress(user_id=user.id, ip_hash=ip_hash, last_success=now))
-        except IntegrityError:
-            pass  # another request remembered it first
+        await touch(session, KnownAddress, {"user_id": user.id, "ip_hash": ip_hash}, last_success=now)
 
     async def _mfa_ticket(
         self, session: AsyncSession, user: User, claims: dict[str, Any] | None = None

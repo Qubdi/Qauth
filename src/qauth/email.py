@@ -13,6 +13,7 @@ import ipaddress
 import smtplib
 import socket
 import ssl
+import uuid
 from dataclasses import dataclass
 from datetime import timedelta
 from email.message import EmailMessage
@@ -313,10 +314,19 @@ class EmailService:
     # ---- outbox ----
 
     def queue(
-        self, session: AsyncSession, to: str, subject: str, body: str, *, project: str | None = None
+        self,
+        session: AsyncSession,
+        to: str,
+        subject: str,
+        body: str,
+        *,
+        project: str | None = None,
+        realm_id: uuid.UUID | None = None,
     ) -> None:
         """Add a message to the outbox in the caller's transaction (no commit, no sending).
-        `project` (a client_id) makes it follow that project's email choice when it is sent."""
+        `project` (a client_id) makes it follow that project's email choice when it is sent.
+        `realm_id` is the pool of the person it is for (erasing someone removes only their pool's
+        mail to that address)."""
         now = self.q.clock()
         session.add(
             OutboxMessage(
@@ -324,6 +334,7 @@ class EmailService:
                 subject=subject[:300],
                 body=body[:20000],
                 project=project,
+                realm_id=realm_id,
                 next_attempt_at=now,
                 created_at=now,
             )

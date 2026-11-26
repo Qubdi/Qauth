@@ -320,6 +320,36 @@ async def test_erasure_clears_the_address_from_the_outbox_invitations_and_redemp
         assert (await s.execute(select(InvitationRedemption))).first() is None
 
 
+async def test_erasure_leaves_the_same_address_in_another_pool_alone(  # type: ignore[no-untyped-def]
+    q, session_factory: Factory
+) -> None:
+    """SEC-150: mail and invitations are removed only for the erased person's own pool."""
+    import uuid
+
+    from qauth.models import Invitation, OutboxMessage
+
+    other_pool = uuid.uuid4()
+    async with session_factory() as s:
+        user, _, _ = await lived_in(q, s)
+        q.email.queue(s, user.email, "mine", "x", realm_id=user.realm_id)
+        q.email.queue(s, user.email, "theirs", "x", realm_id=other_pool)
+        s.add(
+            Invitation(
+                token_hash="h" * 64,
+                email=user.email,
+                realm_id=other_pool,
+                expires_at=q.clock(),
+                created_at=q.clock(),
+            )
+        )
+        await s.commit()
+        await q.privacy.delete_user(s, user.id)
+        left = [m.subject for m in (await s.execute(select(OutboxMessage))).scalars()]
+        assert left == ["theirs"]
+        inv = (await s.execute(select(Invitation).where(Invitation.token_hash == "h" * 64))).scalar_one()
+        assert inv.email == user.email and inv.revoked_at is None
+
+
 async def test_self_erasure_row_brings_back_no_identity(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
         user = await q.accounts.create_user(
@@ -388,3 +418,23 @@ async def test_erasure_clears_the_erased_admin_from_scim_token_created_by(q, ses
         await s.commit()
         assert (await s.execute(select(ScimToken.created_by))).scalar_one() is None
         assert keeper.id
+
+
+async def test_anonymise_works_through_many_rows_in_slices(q, session_factory: Factory, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """DB-052: more matching rows than one slice are all cleaned."""
+    import uuid
+
+    from qauth import audit
+    from qauth.models import AuditLog
+
+    monkeypatch.setattr(audit, "ANONYMISE_SLICE", 2)
+    async with session_factory() as s:
+        for _ in range(5):
+            q.audit.write(s, "login.failed", outcome="failure", identifier="ann@example.com")
+        q.audit.write(s, "login.failed", outcome="failure", identifier="bob@example.com")
+        await s.commit()
+        mine = q.keyed.hashes("ann@example.com")
+        await q.audit.anonymise(s, uuid.uuid4(), "erased-x", mine)
+        await s.commit()
+        rows = (await s.execute(select(AuditLog))).scalars().all()
+        assert sum("identifier_hash" in r.details for r in rows) == 1  # only bob's is left

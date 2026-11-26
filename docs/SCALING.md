@@ -64,6 +64,10 @@ If you can stop every copy for a moment, the shorter steps in [CONFIGURATION.md]
 
 Each copy keeps up to `QAUTH_DB_POOL_SIZE + QAUTH_DB_MAX_OVERFLOW` (5 + 10) connections. **copies x that, plus the migration job and your own tools, must stay under Postgres `max_connections`.** Three copies need 45; the Compose example sets `max_connections=100`. Lower the two settings, not the number of copies, when the database is the smaller side.
 
+**Connection poolers.** Behind PgBouncer (or any pooler) in *transaction* mode, set `QAUTH_DB_STATEMENT_CACHE_SIZE=0`: asyncpg's prepared statements live on one server connection, which a transaction-mode pooler hands to someone else. Session mode needs nothing. Keep the pooler's pool at or above the copies' `QAUTH_DB_POOL_SIZE + QAUTH_DB_MAX_OVERFLOW` and run migrations (`qauth migrate`) straight against Postgres, not through the pooler, because they take a session-level advisory lock.
+
+**Seeing slow queries.** The Compose files start Postgres with `pg_stat_statements` preloaded and `log_min_duration_statement=1000` (statements over one second reach the log). Run `CREATE EXTENSION pg_stat_statements;` once in the database, then read `pg_stat_statements` ordered by `total_exec_time`. On a managed Postgres, enable the same two settings in its parameter group.
+
 Postgres and Redis are single points of failure for the instance: use managed, highly available services for both, and your provider's failover for the database.
 
 ## A read replica for the heavy reads

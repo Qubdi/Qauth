@@ -88,6 +88,7 @@ class Recovery:
                 user.email,
                 subject,
                 f"{text}\n\nIf this was not you, contact your administrator and change your password.",
+                realm_id=user.realm_id,
             )
 
     async def _new_token(
@@ -158,6 +159,7 @@ class Recovery:
             "Open this link to verify your email address:\n\n"
             + await self.mail_link(session, "verify", token, "/verify-email", user=user),
             project=project,
+            realm_id=user.realm_id,
         )
         await session.commit()
         return True
@@ -166,7 +168,7 @@ class Recovery:
         self, session: AsyncSession, token: str, *, ctx: RequestContext = NO_CONTEXT
     ) -> None:
         row = await self._consume(session, token, VERIFY)
-        user = await session.get(User, row.user_id)
+        user = await session.get(User, row.user_id, with_for_update=True)  # one verify at a time
         if user is None or user.status != "active":
             await session.commit()
             raise LinkInvalid()
@@ -284,6 +286,7 @@ class Recovery:
                 f"Open this link to choose a new password (it works once and expires in "
                 f"{cfg.reset_token_minutes} minutes):\n\n{link}\n\n"
                 "If you did not ask for this, ignore this message.",
+                realm_id=user.realm_id,
             )
         q.audit.write(
             session,
@@ -344,12 +347,13 @@ class Recovery:
         before the owner arrived are removed)."""
         q = self.q
         row = await self._consume(session, token, RESET)
+        breached = await q.lookup_breach(new_password)  # before the user row is locked (DB-061)
         user = await session.get(User, row.user_id, with_for_update=True)
         if user is None or user.status != "active":
             await session.commit()
             raise LinkInvalid()
         try:
-            await q.credentials.apply_password(session, user, new_password)
+            await q.credentials.apply_password(session, user, new_password, breached=breached)
         except AuthError:
             await session.rollback()  # the link stays usable after a weak or reused password
             raise
@@ -452,6 +456,7 @@ class Recovery:
                 "Someone tried to use your email address",
                 "Someone asked to move another QAuth account to this address. Nothing changed; "
                 "you can ignore this message.",
+                realm_id=taken.realm_id,
             )
             q.audit.write(
                 session,
@@ -474,6 +479,7 @@ class Recovery:
             "Confirm your new email address",
             "Open this link to confirm this address for your account:\n\n"
             + await self.mail_link(session, "email_change", token, "/confirm-email-change", user=user),
+            realm_id=user.realm_id,
         )
         self.alert(
             session,
@@ -518,5 +524,6 @@ class Recovery:
             old,
             "Your email address was changed",
             f"The email address of your account was changed to {row.new_email}.",
+            realm_id=user.realm_id,
         )
         await session.commit()

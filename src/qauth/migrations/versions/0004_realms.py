@@ -93,8 +93,15 @@ def downgrade() -> None:
     with op.batch_alter_table("qauth_oidc_clients") as batch:
         batch.drop_constraint("fk_qauth_oidc_clients_realm_id", "foreignkey")
         batch.drop_column("realm_id")
+    # Postgres named the original constraint itself (qauth_users_email_key): bring that name back,
+    # or upgrading again would fail on the drop (DB-047). SQLite names it through the convention.
+    original = (
+        "qauth_users_email_key"
+        if op.get_bind().dialect.name == "postgresql"
+        else "uq_qauth_users_email"
+    )
     with op.batch_alter_table("qauth_users") as batch:
         batch.drop_constraint("uq_qauth_users_realm_email", "unique")
-        batch.create_unique_constraint("uq_qauth_users_email", ["email"])
+        batch.create_unique_constraint(original, ["email"])
         batch.drop_column("realm_id")
     op.drop_table("qauth_realms")

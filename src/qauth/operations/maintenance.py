@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import and_, delete, or_, select, tuple_
+from sqlalchemy import and_, delete, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..batching import BATCH, delete_batched
@@ -20,6 +20,7 @@ from ..models import (
     OidcRefreshToken,
     RefreshToken,
     ScimToken,
+    SigningKey,
 )
 from ..stores.db import DbEphemeralStore, DbThrottleStore
 
@@ -132,5 +133,13 @@ async def run_maintenance(q: Qauth, session: AsyncSession) -> dict[str, int]:
     )
     removed["app_events"] = await q.app_events.purge(session, q.config.expired_retention_days)
     removed.update(await q.key_rotation.run_due(session))
+    # a retired key is never loaded again: keys retired before the secret was dropped on retire
+    # (SEC-391) lose it here
+    blanked = await session.execute(
+        update(SigningKey)
+        .where(SigningKey.retired_at.is_not(None), SigningKey.private_enc != "")
+        .values(private_enc="")
+    )
+    removed["retired_key_secrets"] = int(blanked.rowcount or 0)  # type: ignore[attr-defined]
     await session.commit()
     return removed

@@ -270,14 +270,22 @@ class Privacy:
         )
         # the address sits in other tables too: queued and sent mail, invitations made out to it,
         # and the record of which invitations this person redeemed
-        await session.execute(delete(OutboxMessage).where(OutboxMessage.to_address == user.email))
+        # only this person's own pool: the same address in another pool is another person (SEC-150).
+        # Rows made before the pool was recorded (None) are removed as before, to be safe.
+        outbox_pool = or_(OutboxMessage.realm_id == user.realm_id, OutboxMessage.realm_id.is_(None))
+        invite_pool = or_(Invitation.realm_id == user.realm_id, Invitation.realm_id.is_(None))
+        await session.execute(
+            delete(OutboxMessage).where(OutboxMessage.to_address == user.email, outbox_pool)
+        )
         await session.execute(
             update(Invitation)
-            .where(Invitation.email == user.email, Invitation.revoked_at.is_(None))
+            .where(Invitation.email == user.email, invite_pool, Invitation.revoked_at.is_(None))
             .values(revoked_at=q.clock())
         )
         await session.execute(
-            update(Invitation).where(Invitation.email == user.email).values(email=pseudonym)
+            update(Invitation)
+            .where(Invitation.email == user.email, invite_pool)
+            .values(email=pseudonym)
         )
         await session.execute(
             delete(InvitationRedemption).where(InvitationRedemption.user_id == user_id)

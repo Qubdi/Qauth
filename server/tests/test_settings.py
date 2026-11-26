@@ -16,7 +16,12 @@ def test_database_pool_settings_apply_to_postgres_only() -> None:
     s = load(QAUTH_DB_POOL_SIZE="3", QAUTH_DB_MAX_OVERFLOW="0", QAUTH_DB_CONNECT_TIMEOUT="4")
     options = engine_options(s)
     assert options["pool_size"] == 3 and options["max_overflow"] == 0
-    assert options["connect_args"] == {"timeout": 4} and options["pool_recycle"] == 1800
+    assert options["connect_args"] == {"timeout": 4, "statement_cache_size": 100}
+    assert options["pool_recycle"] == 1800
+    pooled = engine_options(load(QAUTH_DB_STATEMENT_CACHE_SIZE="0"))  # PgBouncer, transaction mode
+    assert pooled["connect_args"]["statement_cache_size"] == 0
+    with pytest.raises(SettingsError, match="QAUTH_DB_STATEMENT_CACHE_SIZE"):
+        load(QAUTH_DB_STATEMENT_CACHE_SIZE="-1")
     s.database_url = "sqlite+aiosqlite:///x.db"
     assert engine_options(s) == {"pool_pre_ping": True}
     with pytest.raises(SettingsError, match="QAUTH_DB_POOL_SIZE"):

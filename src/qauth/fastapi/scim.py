@@ -22,6 +22,15 @@ def _json(status: int, body: dict[str, Any] | None = None, headers: dict[str, st
     return JSONResponse(body, status_code=status, media_type=MEDIA, headers=headers)
 
 
+def _page_number(raw: str | None, default: int) -> int:
+    if raw is None or raw == "":
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        raise ScimError(400, "startIndex and count must be whole numbers.", "invalidValue") from None
+
+
 def build_scim_router(kit: Any) -> APIRouter:
     q, router = kit.q, APIRouter(prefix="/scim/v2", tags=["scim"])
     SessionDep, CtxDep = kit.SessionDep, kit.CtxDep
@@ -125,11 +134,18 @@ def build_scim_router(kit: Any) -> APIRouter:
         request: Request,
         session: SessionDep,
         ctx: CtxDep,
-        filter: Annotated[str | None, Query(max_length=300)] = None,
-        startIndex: Annotated[int, Query(ge=0, le=10_000_000)] = 1,
-        count: Annotated[int, Query(ge=0, le=100)] = 50,
+        filter: Annotated[str | None, Query()] = None,
+        startIndex: Annotated[str | None, Query()] = None,
+        count: Annotated[str | None, Query()] = None,
     ) -> Response:
+        # validated here, not in the signature, so a bad value answers in the SCIM error shape
+        # (RFC 7644 3.4.2.4: a value below 1 / 0 is taken as 1 / 0, a count above the maximum is
+        # clamped) (API-006)
         token = await directory(request, session, ctx)
+        if filter is not None and len(filter) > 300:
+            raise ScimError(400, "The filter is too long.", "invalidFilter")
+        startIndex, count = _page_number(startIndex, 1), _page_number(count, 50)
+        startIndex, count = min(max(startIndex, 1), 10_000_000), min(max(count, 0), MAX_PAGE)
         rows, total = await scim.list_users(
             session, token.realm_id, filter=filter, start=startIndex, count=count
         )

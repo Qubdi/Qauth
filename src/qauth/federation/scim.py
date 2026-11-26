@@ -182,6 +182,8 @@ class Scim:
             row = (
                 await session.execute(select(ScimToken).where(ScimToken.token_hash == hash_token(value)))
             ).scalar_one_or_none()
+        if row is not None and row.realm_id != INSTANCE_REALM_ID and await session.get(Realm, row.realm_id) is None:
+            row = None  # the key of a pool that is gone (DB-031)
         stored = row.token_hash if row is not None else hash_token("y")
         if not (hmac.compare_digest(hash_token(value), stored) and row is not None and row.revoked_at is None):
             await q.stores.throttle.fail(
@@ -297,7 +299,9 @@ class Scim:
         except Conflict:
             raise ScimError(409, "A person with this userName already exists.", "uniqueness") from None
         if "active" in body and not _truthy(body["active"]):
-            await self.q.accounts.disable_user(session, user.id, actor=self._actor(token), ctx=ctx)
+            await self.q.accounts.disable_user(
+                session, user.id, actor=self._actor(token), ctx=ctx, by_directory=True
+            )
             user = await self.q.accounts.get(session, user.id)
         return user
 
@@ -319,9 +323,14 @@ class Scim:
             await accounts.update_profile(session, user.id, display_name=name, actor=actor, ctx=ctx)
         if active is not None and active != (user.status == "active"):
             if active:
-                await accounts.enable_user(session, user.id, actor=actor, ctx=ctx)
+                # an account an administrator disabled stays disabled: the directory only undoes
+                # what the directory did (SEC-173). The answer shows the account as it is.
+                if user.disabled_by_directory:
+                    await accounts.enable_user(session, user.id, actor=actor, ctx=ctx)
             else:
-                await accounts.disable_user(session, user.id, actor=actor, ctx=ctx)
+                await accounts.disable_user(
+                    session, user.id, actor=actor, ctx=ctx, by_directory=True
+                )
         return await accounts.get(session, user.id)
 
     async def replace_user(

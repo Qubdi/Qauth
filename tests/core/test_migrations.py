@@ -175,3 +175,133 @@ async def test_migration_0010_turns_app_administrators_into_the_flag_and_drops_o
     assert "roles" not in (json.loads(scopes) if isinstance(scopes, str) else scopes)
     async with raw_engine.begin() as conn:
         await conn.run_sync(downgrade, "0009")
+
+
+async def test_0018_downgrades_and_upgrades_again(raw_engine: AsyncEngine) -> None:
+    """The additive indexes and columns of 0018 come off and go back on cleanly."""
+    from sqlalchemy import inspect as sa_inspect
+
+    await migrate(raw_engine)
+    async with raw_engine.begin() as conn:
+        await conn.run_sync(downgrade, "0017")
+    async with raw_engine.connect() as conn:
+        cols = await conn.run_sync(lambda c: {x["name"] for x in sa_inspect(c).get_columns("qauth_users")})
+        assert "disabled_by_directory" not in cols
+    await migrate(raw_engine)
+    async with raw_engine.connect() as conn:
+        idx = await conn.run_sync(
+            lambda c: {x["name"] for x in sa_inspect(c).get_indexes("qauth_invitations")}
+        )
+    assert {"ix_qauth_invitations_email", "ix_qauth_invitations_project"} <= idx
+
+
+async def test_downgrade_through_0004_then_upgrade_again(raw_engine: AsyncEngine) -> None:
+    """DB-047: the original email constraint name comes back, so re-upgrading works on Postgres."""
+    await migrate(raw_engine)
+    async with raw_engine.begin() as conn:
+        await conn.run_sync(downgrade, "0003")
+    await migrate(raw_engine)
+    async with raw_engine.connect() as conn:
+        assert EXPECTED <= await conn.run_sync(_tables)
+
+
+async def _pool_with_data(raw_engine: AsyncEngine, *, provider: bool, key: bool) -> None:
+    import uuid
+    from datetime import UTC, datetime
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from qauth.models import Realm, SigningKey, SsoProvider
+
+    await migrate(raw_engine)
+    realm = uuid.uuid4()
+    now = datetime.now(UTC)
+    async with async_sessionmaker(raw_engine, expire_on_commit=False)() as s:
+        s.add(Realm(id=realm, slug="shop", name="Shop", kind="standalone", created_at=now))
+        await s.flush()
+        if provider:
+            s.add(
+                SsoProvider(
+                    realm_id=realm, slug="idp", label="IdP", issuer="https://i.example",
+                    client_id="c", client_secret_enc="x", created_at=now,
+                )
+            )
+        if key:
+            s.add(SigningKey(kid="poolkey", realm_id=realm, private_enc="x", active=True, created_at=now))
+        await s.commit()
+
+
+async def test_downgrade_refuses_to_delete_pool_providers(raw_engine: AsyncEngine) -> None:
+    """DB-050."""
+    import pytest
+
+    await _pool_with_data(raw_engine, provider=True, key=False)
+    with pytest.raises(RuntimeError, match="0007"):
+        async with raw_engine.begin() as conn:
+            await conn.run_sync(downgrade, "0006")
+
+
+async def test_downgrade_refuses_while_pools_hold_signing_keys(raw_engine: AsyncEngine) -> None:
+    """DB-049."""
+    import pytest
+
+    await _pool_with_data(raw_engine, provider=False, key=True)
+    with pytest.raises(RuntimeError, match="0006"):
+        async with raw_engine.begin() as conn:
+            await conn.run_sync(downgrade, "0005")
+
+
+async def test_migration_gives_up_waiting_for_a_table_lock_and_retries(
+    raw_engine: AsyncEngine, monkeypatch
+) -> None:  # type: ignore[no-untyped-def]
+    """DB-065: queued DDL times out instead of blocking the table's traffic, and succeeds when
+    the lock is released."""
+    import asyncio
+
+    import pytest
+    from sqlalchemy.exc import DBAPIError
+
+    from qauth import migrations
+
+    if raw_engine.dialect.name != "postgresql":
+        pytest.skip("lock_timeout is a Postgres setting")
+    await migrate(raw_engine)
+    async with raw_engine.begin() as conn:
+        await conn.run_sync(downgrade, "0017")
+    monkeypatch.setattr(migrations, "LOCK_TIMEOUT", "200ms")
+    monkeypatch.setattr(migrations, "LOCK_ATTEMPTS", 2)
+    holder = await raw_engine.connect()
+    await holder.exec_driver_sql("BEGIN")
+    await holder.exec_driver_sql("LOCK TABLE qauth_users IN ACCESS EXCLUSIVE MODE")
+    try:
+        with pytest.raises(DBAPIError):
+            await migrate(raw_engine)
+    finally:
+        await holder.rollback()
+        await holder.close()
+    await asyncio.sleep(0)
+    await migrate(raw_engine)
+
+
+async def test_0019_check_constraints_refuse_bad_new_rows_on_postgres(raw_engine: AsyncEngine) -> None:
+    """DB-069: state columns and counters reject values the application never writes."""
+    import pytest
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+
+    if raw_engine.dialect.name != "postgresql":
+        pytest.skip("CHECK constraints are added on Postgres only")
+    await migrate(raw_engine)
+    with pytest.raises(IntegrityError):
+        async with raw_engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO qauth_throttle_counters (key, count, window_start) "
+                    "VALUES ('k', -1, now())"
+                )
+            )
+    async with raw_engine.begin() as conn:
+        await conn.run_sync(downgrade, "0018")
+        await conn.execute(
+            text("INSERT INTO qauth_throttle_counters (key, count, window_start) VALUES ('k', -1, now())")
+        )

@@ -40,13 +40,13 @@ from ..errors import AuthError, Conflict, InvalidToken, NotFound
 from ..invalidation import ORIGINS
 from ..models import (
     INSTANCE_REALM_ID,
+    AppEvent,
     AuthSession,
     InstanceSetting,
     Invitation,
     OidcClient,
     OidcGrant,
     OidcRefreshToken,
-    PoolDomain,
     ProjectMember,
     ProjectMfa,
     Realm,
@@ -292,6 +292,25 @@ class OidcProvider:
         )
         await session.execute(delete(ProjectMember).where(ProjectMember.client_id == client_id))
         await session.execute(delete(ProjectMfa).where(ProjectMfa.client_id == client_id))
+        await session.execute(delete(AppEvent).where(AppEvent.client_id == client_id))
+        realm_id = client.realm_id
+        # An app's own pool goes with it, people included (they could not be used anywhere else).
+        # A group stays: its other apps and its people are still there. The people are erased
+        # first, each in its own commit and while the app still exists, so a failure leaves a
+        # app that can be deleted again instead of people nobody can reach (DB-032).
+        realm = await session.get(Realm, realm_id)
+        standalone = realm is not None and realm.kind == "standalone"
+        if standalone:
+            await session.commit()
+            ids = list(
+                (await session.execute(select(User.id).where(User.realm_id == realm_id))).scalars()
+            )
+            for user_id in ids:
+                await self.q.privacy.delete_user(session, user_id, actor=actor, ctx=ctx)
+            client = await self._client(session, client_id, lock=True)
+            if client is None:  # deleted by someone else meanwhile
+                return
+            await session.execute(delete(AppEvent).where(AppEvent.client_id == client_id))
         await session.delete(client)
         await session.execute(
             delete(InstanceSetting).where(InstanceSetting.key == f"email:{client_id}")
@@ -305,21 +324,12 @@ class OidcProvider:
             target_id=client_id,
             details={"action": "deleted"},
         )
-        realm_id = client.realm_id
+        if standalone and realm is not None:
+            await self.q.realms.erase_pool_rows(session, realm_id)
+            await session.flush()
+            await session.delete(realm)
         await session.commit()
         await self.q.invalidation.announce(ORIGINS)
-        # An app's own pool goes with it, people included (they could not be used anywhere else).
-        # A group stays: its other apps and its people are still there.
-        realm = await session.get(Realm, realm_id)
-        if realm is not None and realm.kind == "standalone":
-            ids = list(
-                (await session.execute(select(User.id).where(User.realm_id == realm_id))).scalars()
-            )
-            for user_id in ids:
-                await self.q.privacy.delete_user(session, user_id, actor=actor, ctx=ctx)
-            await session.execute(delete(PoolDomain).where(PoolDomain.realm_id == realm_id))
-            await session.delete(realm)
-            await session.commit()
 
     # ---- discovery ----
 
