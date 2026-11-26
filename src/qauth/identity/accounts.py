@@ -197,6 +197,7 @@ class Accounts:
         realm_id: uuid.UUID = INSTANCE_REALM_ID,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
+        disabled: bool = False,
     ) -> User:
         """Create an account directly, in the instance pool or in `realm_id`. With a password it is a temporary one by default, so the
         person must choose their own at first sign-in. Without a password only SSO can sign in."""
@@ -212,6 +213,8 @@ class Accounts:
             must_change_password=must_change_password and password is not None,
             realm_id=realm_id,
         )
+        if disabled:  # SRV-089: born disabled, in the one transaction (SCIM "active": false)
+            user.status = "disabled"
         session.add(user)
         try:
             await session.flush()
@@ -228,7 +231,19 @@ class Accounts:
             details={"is_admin": is_admin},
         )
         await self.q.app_events.enqueue(session, user, "user.created", **_profile(user))
+        if disabled:
+            self.q.audit.write(
+                session,
+                Events.DISABLED,
+                actor=actor,
+                ctx=ctx,
+                target_type="user",
+                target_id=str(user.id),
+            )
+            await self.q.app_events.enqueue(session, user, "user.disabled")
         await session.commit()
+        if disabled:
+            await self.q.events.emit(events.USER_DISABLED, user_id=user.id)
         if send_verification and password is not None:
             await self.q.recovery.send_verification(session, user)
         return user
