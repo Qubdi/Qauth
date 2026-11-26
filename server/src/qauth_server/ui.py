@@ -8,6 +8,8 @@ JSON API on the same origin.
 
 import asyncio
 import html
+import posixpath
+import re
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -40,6 +42,28 @@ TYPES = {
 }
 
 
+_STATIC_IMPORT = re.compile(r'^import\s[^;]*?from\s+"(\./[^"]+|\.\./[^"]+)"', re.MULTILINE)
+
+
+def _preload(entry: str = "js/main.js") -> list[str]:
+    """Every module the entry point imports statically, found by reading the files, so the browser
+    fetches them in parallel instead of one import level at a time. Lazy `import()` is left out."""
+    found: list[str] = []
+    todo = [entry]
+    while todo:
+        name = todo.pop()
+        if name in found:
+            continue
+        found.append(name)
+        try:
+            source = (ASSETS / name).read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for ref in _STATIC_IMPORT.findall(source):
+            todo.append(posixpath.normpath(posixpath.join(posixpath.dirname(name), ref)))
+    return [n for n in found if n != entry]
+
+
 class QrIn(BaseModel):
     uri: str = Field(max_length=1000)
 
@@ -48,6 +72,7 @@ def _shell(settings: Any, custom_css: bool) -> str:
     name = html.escape(settings.ui_name)
     prefix = html.escape(settings.prefix, quote=True)
     css = '<link rel="stylesheet" href="/_ui/custom.css">' if custom_css else ""
+    preload = "".join(f'<link rel="modulepreload" href="/_ui/{n}">\n' for n in _preload())
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -61,7 +86,7 @@ def _shell(settings: Any, custom_css: bool) -> str:
 <link rel="icon" type="image/svg+xml" href="/_ui/logo.svg">
 <link rel="stylesheet" href="/_ui/app.css">
 {css}
-<script type="module" src="/_ui/js/main.js"></script>
+{preload}<script type="module" src="/_ui/js/main.js"></script>
 </head>
 <body>
 <noscript><p class="noscript">This page needs JavaScript to sign you in.</p></noscript>
