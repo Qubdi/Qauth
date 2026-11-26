@@ -731,19 +731,35 @@ class ProjectService:
                 )
             ).scalars()
         )
+        # DB-042: one query for the groups' policy rows and one for the instance default, then the
+        # same rules as `members_only` and `mfa_required` are applied in memory per app
+        policies: dict[uuid.UUID, dict[str, Any] | None] = {}
+        if groups:
+            keys = {f"{POOL_POLICY}{g}": g for g in groups}
+            found = (
+                await session.execute(select(InstanceSetting).where(InstanceSetting.key.in_(list(keys))))
+            ).scalars()
+            policies = {keys[row.key]: row.value for row in found}
+        default_mfa = (await self.defaults(session))["mfa"]
         out = []
         for c in clients:
-            if await self.members_only(session, c) and c.client_id not in member_of and not include_all:
+            in_group = c.realm_id in groups
+            policy = self.normalized(policies.get(c.realm_id) if in_group else c.policy)
+            extras = self.extras_of(c) if in_group else {"mfa": False, "members_only": False}
+            members_only = policy["access"] == "members" or extras["members_only"]
+            if members_only and c.client_id not in member_of and not include_all:
                 continue
+            choice = policy["mfa"]
+            required = (default_mfa == "required") if choice == "inherit" else choice == "required"
             out.append(
                 {
                     "client_id": c.client_id,
                     "name": c.name,
                     "member": c.client_id in member_of,
                     "administrator": c.client_id in mine and mine[c.client_id].is_admin,
-                    "in_group": c.realm_id in groups,
+                    "in_group": in_group,
                     "same_pool": c.realm_id == realm_id,  # false: QAuth's administrator, setting it up
-                    "two_step_required": await self.mfa_required(session, c),
+                    "two_step_required": required or extras["mfa"],
                     "two_step": bool(mfa.get(c.client_id)),
                 }
             )
