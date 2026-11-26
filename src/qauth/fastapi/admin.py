@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from ..audit import CATEGORIES, Actor, Events, audit_to_csv
+from ..audit import CATEGORIES, Actor, AuditCsv, Events
 from ..authz import APP_ADMIN_ROLE, Scope
 from ..config import RequestContext
 from ..errors import AuthError, Conflict, Forbidden, NotFound
@@ -1045,9 +1045,9 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         outcome: Annotated[str | None, Query(pattern="^(success|failure)$")] = None,
         category: Annotated[str | None, Query(pattern=_CATEGORY)] = None,
     ) -> Response:
-        collected: list[AuditLog] = []
+        built = AuditCsv()  # SRV-070: rendered page by page; the rows are not all kept
         before: int | None = None
-        while len(collected) < MAX_EXPORT_ROWS:
+        while built.rows < MAX_EXPORT_ROWS:
             rows = await project_audit_rows(
                 session,
                 client_id,
@@ -1057,16 +1057,15 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
                 before_id=before,
                 limit=200,
             )
-            collected += rows
+            built.add(rows, room=MAX_EXPORT_ROWS - built.rows)
             if len(rows) < 200:
                 break
             before = rows[-1].id
-        collected = collected[:MAX_EXPORT_ROWS]
         await record_export(
-            session, principal, ctx, "audit", format="csv", rows=len(collected), project=client_id
+            session, principal, ctx, "audit", format="csv", rows=built.rows, project=client_id
         )
         return Response(
-            audit_to_csv(collected),
+            built.text(),
             media_type="text/csv",
             headers={"Content-Disposition": 'attachment; filename="activity.csv"', "Cache-Control": "no-store"},
         )
@@ -1845,8 +1844,14 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             scope_id=scope_id if scope_type else None,
             limit=1000,
         )
-        collected = list(rows)
-        while len(rows) == 1000 and len(collected) < MAX_EXPORT_ROWS:
+        # CSV is rendered page by page (SRV-070); JSON needs the rows to build its one document
+        built = AuditCsv() if format == "csv" else None
+        collected: list[AuditLog] = []
+        if built is not None:
+            built.add(rows)
+        else:
+            collected = list(rows)
+        while len(rows) == 1000 and (built.rows if built is not None else len(collected)) < MAX_EXPORT_ROWS:
             rows = await fetch_audit(
                 session,
                 realm_id=principal.realm_id,
@@ -1857,7 +1862,10 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
                 limit=1000,
                 before_id=rows[-1].id,
             )
-            collected += rows
+            if built is not None:
+                built.add(rows, room=MAX_EXPORT_ROWS - built.rows)
+            else:
+                collected += rows
         collected = collected[:MAX_EXPORT_ROWS]
         await record_export(
             session,
@@ -1865,7 +1873,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             ctx,
             "audit",
             format=format,
-            rows=len(collected),
+            rows=built.rows if built is not None else len(collected),
             scope_type=scope_type,
             scope_id=scope_id if scope_type else None,
         )
@@ -1876,8 +1884,9 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
                 media_type="application/json",
                 headers={"Content-Disposition": 'attachment; filename="audit.json"', "Cache-Control": "no-store"},
             )
+        assert built is not None
         return Response(
-            audit_to_csv(collected),
+            built.text(),
             media_type="text/csv",
             headers={"Content-Disposition": 'attachment; filename="audit.csv"', "Cache-Control": "no-store"},
         )
