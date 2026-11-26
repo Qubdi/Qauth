@@ -48,6 +48,9 @@ SERVER_ONLY = {
     "SHUTDOWN_TIMEOUT",
     "MAX_CONCURRENCY",
 }
+# variables docker compose and run.sh read from the same .env (REPO-033); the container gets them through
+# env_file but the server has nothing to do with them, so they are not "unknown settings"
+COMPOSE_ONLY = {"IMAGE", "VERSION", "MEM_LIMIT", "CPUS"}
 SKIP = {"clock"}
 LOG_LEVELS = {"critical", "error", "warning", "info", "debug"}
 TRUE, FALSE = {"1", "true", "yes", "on"}, {"0", "false", "no", "off"}
@@ -164,7 +167,7 @@ class Settings:
                 values[field.name] = _coerce(field.name.upper(), raw, hints[field.name])
         known = {
             f.name.upper() for f in dataclasses.fields(QauthConfig) if f.name not in SKIP
-        } | SERVER_ONLY
+        } | SERVER_ONLY | COMPOSE_ONLY
         for key in env:
             if key.startswith("QAUTH_"):
                 name = key[6:].removesuffix("_FILE")

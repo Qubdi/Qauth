@@ -185,3 +185,7 @@ def test_json_log_format_leaves_uvicorn_logs_to_the_root_handler(monkeypatch) ->
 def test_the_placeholder_secrets_of_env_example_are_refused() -> None:  # SEC-110
     with pytest.raises(SettingsError, match="placeholder"):
         load(QAUTH_SECRET_KEY="CHANGE_ME_dummy-secret-key-at-least-48-random-characters")
+
+
+def test_compose_only_variables_from_the_shared_env_file_are_not_unknown_settings() -> None:  # REPO-033
+    load(QAUTH_VERSION="0.2.0", QAUTH_IMAGE="ghcr.io/me/qauth-server")
