@@ -149,3 +149,20 @@ def test_log_format_json_is_accepted_and_formats_one_object_per_line() -> None:
     record = logging.LogRecord("qauth.test", logging.WARNING, __file__, 1, "hello %s", ("you",), None)
     line = json.loads(_JsonFormatter().format(record))
     assert line["message"] == "hello you" and line["level"] == "warning" and line["logger"] == "qauth.test"
+
+
+def test_json_log_format_leaves_uvicorn_logs_to_the_root_handler(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import uvicorn
+    from qauth_server import __main__ as entry
+
+    seen: dict[str, object] = {}
+    monkeypatch.setattr(entry, "create_app", lambda s: object())
+    monkeypatch.setattr(entry.Server, "run", lambda self: None)
+    real = uvicorn.Config
+    monkeypatch.setattr(uvicorn, "Config", lambda *a, **k: seen.update(k) or real(*a, **k))
+    built_for = {fmt: load(QAUTH_LOG_FORMAT=fmt) for fmt in ("json", "text")}
+    for fmt, expect_none in (("json", True), ("text", False)):
+        built = built_for[fmt]
+        monkeypatch.setattr(entry.Settings, "from_env", classmethod(lambda cls, b=built: b))
+        assert entry.main() == 0
+        assert (seen["log_config"] is None) is expect_none
