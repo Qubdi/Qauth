@@ -14,7 +14,15 @@ from ..audit import CATEGORIES, Actor, AuditCsv, Events
 from ..authz import APP_ADMIN_ROLE, Scope
 from ..config import RequestContext
 from ..errors import AuthError, Conflict, Forbidden, NotFound
-from ..models import INSTANCE_REALM_ID, AuditLog, Invitation, ProjectMember, User
+from ..models import (
+    INSTANCE_REALM_ID,
+    AuditLog,
+    Invitation,
+    OidcClient,
+    ProjectMember,
+    Realm,
+    User,
+)
 from ..principal import Principal
 from . import schemas as sc
 
@@ -389,7 +397,9 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     def project_scope(request: Request) -> Scope:
         return Scope("project", request.path_params["client_id"])
 
-    def in_project(permission: str, step_up: bool = False, pool: bool = False) -> Any:
+    def in_project(
+        permission: str, step_up: bool = False, pool: bool = False, group_wide: bool = False
+    ) -> Any:
         """`pool=True` is for what touches the app's people (who they are, invitations, activity):
         only someone from the app's own pool may do it. Instance administrators may set an app
         up but never read its people."""
@@ -401,6 +411,27 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
                 raise NotFound("not_found")
             if pool and principal.realm_id != realm:
                 raise Forbidden("pool_private")
+            if group_wide:
+                # SEC-171: what applies to every app of a group (its providers, directory keys,
+                # policy, retention) is for someone who administers every one of those apps, not
+                # for the administrator of one of them
+                found = await session.get(Realm, realm)
+                if found is not None and found.kind == "group":
+                    others = (
+                        await session.execute(
+                            select(OidcClient.client_id).where(
+                                OidcClient.realm_id == realm,
+                                OidcClient.client_id.not_in(
+                                    select(ProjectMember.client_id).where(
+                                        ProjectMember.user_id == principal.user_id,
+                                        ProjectMember.is_admin.is_(True),
+                                    )
+                                ),
+                            ).limit(1)
+                        )
+                    ).first()
+                    if others is not None:
+                        raise Forbidden("group_admin_required")
 
         async def reader(
             request: Request,
@@ -432,8 +463,10 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     ProjectAuditor = Annotated[Principal, in_project("qauth.audit.read", pool=True)]
     # an identity provider decides who may sign in as whom, so only the pool's own administrators
     # set one up: QAuth's administrators could otherwise sign in as anyone in an app's pool
-    ProjectSsoReader = Annotated[Principal, in_project("qauth.settings.manage", pool=True)]
-    ProjectSsoWriter = Annotated[Principal, in_project("qauth.settings.manage", True, pool=True)]
+    ProjectSsoReader = Annotated[Principal, in_project("qauth.settings.manage", pool=True, group_wide=True)]
+    ProjectSsoWriter = Annotated[
+        Principal, in_project("qauth.settings.manage", True, pool=True, group_wide=True)
+    ]
 
     @router.get("/email")
     async def get_email_settings(_: SettingsReader, session: SessionDep) -> sc.SmtpSettingsOut:

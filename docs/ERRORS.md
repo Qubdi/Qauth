@@ -28,6 +28,7 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `mfa_enrollment_required` | MFA is mandatory and its grace period is over. Only enrollment endpoints work until it is set up |
 | `must_change_password` | A temporary password must be replaced first (`/auth/change-password`) |
 | `step_up_required` | Re-enter the password (and code) with `/auth/step-up`, then retry. Needed for role and role-definition changes and for invitations that carry a role or make administrators |
+| `group_admin_required` | 403 | What applies to every app of a group (its sign-in providers, directory keys, password sign-in switch, retention) is changed by someone who administers all of the group's apps |
 | `step_up_not_available_for_tokens` | API tokens can never step up |
 | `session_required` | An account endpoint was called with an API token |
 | `tokens_cannot_create_tokens` | Create tokens with a signed-in session |

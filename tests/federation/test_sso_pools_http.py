@@ -107,3 +107,23 @@ async def test_the_sign_in_page_and_endpoint_for_an_sso_only_app(idp) -> None:  
     assert refused.status_code == 409 and refused.json()["error"]["code"] == "sso_not_verified"
     page = (await idp.get("/auth/config", params={"client_id": shop.client_id})).json()
     assert page["password_login"] is True and page["password_break_glass"] is False
+
+
+async def test_group_wide_settings_need_the_administrator_of_every_app_in_the_group(idp) -> None:  # type: ignore[no-untyped-def]
+    """SEC-171: the administrator of one app of a group cannot change what applies to its siblings."""
+    from http_helpers import make_user, signed_in
+
+    await bootstrap(idp)
+    realm = await group(idp)
+    one, two = await app_in(idp, "One", realm), await app_in(idp, "Two", realm)
+    dana = await make_user(idp, "dana@example.com", realm_id=realm, must_change_password=False)
+    async with idp.factory() as s:
+        await idp.q.projects.add_member(s, one.client_id, dana.id, administrator=True)
+    token = await signed_in(idp, "dana@example.com", one.client_id)
+    await idp.post("/auth/step-up", headers=bearer(token), json={"password": "Correct-horse-battery-9"})
+    base = f"/auth/admin/projects/{one.client_id}/sso-providers"
+    refused = await idp.get(base, headers=bearer(token))
+    assert refused.status_code == 403 and refused.json()["error"]["code"] == "group_admin_required"
+    async with idp.factory() as s:
+        await idp.q.projects.add_member(s, two.client_id, dana.id, administrator=True)
+    assert (await idp.get(base, headers=bearer(token))).status_code == 200
