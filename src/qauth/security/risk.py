@@ -31,13 +31,13 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete, func, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from ..config import RequestContext
 from ..errors import AuthError
 from ..models import INSTANCE_REALM_ID, InstanceSetting, KnownSignal, User
+from ..upsert import touch
 
 if TYPE_CHECKING:
     from ..app import Qauth
@@ -166,15 +166,9 @@ class RiskService:
         wanted = [("device", device)] + ([("country", ctx.country)] if ctx.country else [])
         for kind, value in wanted:
             h = self._hash(kind, value)
-            row = await session.get(KnownSignal, (user.id, kind, h))
-            if row is not None:
-                row.last_success = now
-                continue
-            try:
-                async with session.begin_nested():
-                    session.add(KnownSignal(user_id=user.id, kind=kind, value_hash=h, last_success=now))
-            except IntegrityError:
-                pass  # another request remembered it first
+            await touch(
+                session, KnownSignal, {"user_id": user.id, "kind": kind, "value_hash": h}, last_success=now
+            )
         await session.flush()
         count = (
             await session.execute(
