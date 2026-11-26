@@ -477,6 +477,7 @@ def test_T9_the_maintenance_command_cleans_throttle_state(tmp_path, monkeypatch,
 async def test_T10_force_signout_and_admin_reset_also_revoke_api_tokens(web) -> None:  # type: ignore[no-untyped-def]
     await bootstrap(web)
     admin = await signed_in(web)
+    await web.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
     user = await make_user(web, "dev@example.com", must_change_password=False)
     plain = await signed_in(web, "dev@example.com")
     await web.post("/auth/step-up", headers=bearer(plain), json={"password": PW})

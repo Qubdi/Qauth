@@ -148,6 +148,26 @@ async def test_break_glass_starts_a_pool_and_resets_a_password_and_is_audited(id
     assert {"realm.first_admin_invited", "realm.password_reset"} <= events
 
 
+async def test_break_glass_refuses_a_pool_that_already_has_an_administrator(idp) -> None:  # type: ignore[no-untyped-def]
+    """SEC-142: no second first-admin, and no password reset for anyone but a pool administrator."""
+    await bootstrap(idp)
+    shop = await app_in(idp, "Shop")
+    root = await signed_in(idp)
+    await idp.post("/auth/step-up", headers=bearer(root), json={"password": PW})
+    base = f"/auth/admin/projects/{shop.client_id}"
+    bob = await person(idp, "bob@shop.example.com", shop.realm_id)
+    first = await idp.post(f"{base}/first-admin", headers=bearer(root), json={"email": "boss@shop.example.com"})
+    assert first.status_code == 201
+    r = await idp.post("/auth/register", json={"token": first.json()["token"], "email": "boss@shop.example.com", "password": PW})
+    assert r.status_code == 201
+    again = await idp.post(f"{base}/first-admin", headers=bearer(root), json={"email": "two@shop.example.com"})
+    assert again.status_code == 409 and again.json()["error"]["code"] == "pool_has_administrator"
+    other = await idp.post(f"{base}/reset-password", headers=bearer(root), json={"email": bob.email})
+    assert other.status_code == 409
+    boss = await idp.post(f"{base}/reset-password", headers=bearer(root), json={"email": "boss@shop.example.com"})
+    assert boss.status_code == 200
+
+
 async def test_an_app_moves_only_while_its_pool_is_empty(idp) -> None:  # type: ignore[no-untyped-def]
     shop = await app_in(idp, "Shop")
     realm = await group(idp)
