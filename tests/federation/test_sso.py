@@ -648,6 +648,20 @@ async def test_backchannel_logout_by_subject_ends_every_sso_session_but_not_pass
         await qs.sessions.authenticate(s, password_session.access_token)  # not an SSO session
 
 
+async def test_backchannel_logout_by_subject_also_ends_a_session_without_a_provider_session_id(
+    qs, idp, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
+    """SRV-081."""
+    async with session_factory() as s:
+        first, second = await sso_users(qs, s, idp)
+        row = (await s.execute(select(AuthSession).where(AuthSession.idp_sid == "sid-a"))).scalar_one()
+        row.idp_sid = None  # the provider sent no sid at sign-in
+        await s.commit()
+        assert await qs.sso.backchannel_logout(s, "corp", idp.logout_token(sub="u1")) == 2
+        with pytest.raises(InvalidToken):
+            await qs.sessions.authenticate(s, first.tokens.access_token)
+
+
 async def test_backchannel_logout_rejects_anything_unproven(
     qs, idp, session_factory: Factory
 ) -> None:  # type: ignore[no-untyped-def]

@@ -1225,7 +1225,9 @@ class SsoService:
             if user_id is not None:
                 stmt = stmt.where(AuthSession.user_id == user_id)
         elif user_id is not None:
-            stmt = stmt.where(AuthSession.user_id == user_id, AuthSession.idp_sid.is_not(None))
+            # SRV-081: a logout for a person ends all their sessions from this provider, with or
+            # without a provider session id (the provider need not send one at sign-in)
+            stmt = stmt.where(AuthSession.user_id == user_id)
         else:
             await session.commit()
             return 0
