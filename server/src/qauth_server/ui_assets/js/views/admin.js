@@ -2,7 +2,7 @@
 import { h, mount, field, message, fmt, avatar, stat, eventName, icon, actionsHead, copyButton, downloadBlob } from "../dom.js";
 import { api, ApiError } from "../api.js";
 import { explain } from "../strings.js";
-import { action, navigate, state, withStepUp } from "../shell.js";
+import { action, confirmDialog, navigate, state, withStepUp } from "../shell.js";
 import { userDetail } from "./admin_user.js";
 import { rolesView } from "./admin_roles.js";
 import { settingsView, settingsTitle } from "./admin_settings.js";
@@ -93,7 +93,7 @@ async function invitations(body, box) {
     if (!rows.length) { mount(list, h("p", { class: "empty" }, "No invitations yet. Create one above and send the link.")); return; }
     mount(list, h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "For"), h("th", {}, "Role"), h("th", { class: "hide-sm" }, "Uses"), h("th", {}, "Expires"), actionsHead())),
       h("tbody", {}, rows.map((i) => h("tr", {}, h("td", {}, i.email || "anyone with the link"), h("td", {}, i.role || "–", i.make_admin ? " (admin)" : ""), h("td", { class: "hide-sm" }, `${i.uses}/${i.max_uses}`), h("td", {}, i.revoked ? "revoked" : fmt(i.expires_at)),
-        h("td", {}, i.revoked ? null : h("button", { type: "button", class: "danger", onclick: action(box, async () => { await api(`/invitations/${i.id}`, { method: "DELETE" }); await load(); }) }, "Revoke"))))))));
+        h("td", {}, i.revoked ? null : h("button", { type: "button", class: "danger", onclick: action(box, async () => { if (!(await confirmDialog("Revoke this invitation?", "The link stops working.", "Revoke"))) return; await api(`/invitations/${i.id}`, { method: "DELETE" }); await load(); }) }, "Revoke"))))))));
   }
   mount(body, out, h("form", { class: "card", onsubmit: action(out, async () => {
     const r = await api("/invitations", { method: "POST", body: { email: v("inv-email") || null, role: v("inv-role") || null, max_uses: Number(v("inv-uses")) || 1, ttl_days: Number(v("inv-days")) || 7, project: v("inv-app") || null, send_email: !!document.getElementById("inv-mail")?.checked } });

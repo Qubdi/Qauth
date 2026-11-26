@@ -695,6 +695,7 @@ test("roles, a person's page, administrator rights, support sign-in and deleting
   await page.getByRole("button", { name: "Give role" }).click();
   await expect(page.getByRole("row", { name: /auditor/ })).toContainText("everywhere");
   await page.getByRole("row", { name: /auditor/ }).getByRole("button", { name: "Remove" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click(); // asks first
   await expect(page.getByText("No roles.")).toBeVisible();
 
   // administrator rights need a fresh confirmation
