@@ -20,6 +20,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..audit import NO_ACTOR, NO_CONTEXT, Actor, Events
@@ -83,16 +84,21 @@ class DomainService:
         now = self.q.clock()
         for domain in domains:
             if domain not in have:
-                session.add(
-                    PoolDomain(
-                        realm_id=realm_id,
-                        domain=domain,
-                        token=secrets.token_hex(16),
-                        created_at=now,
-                    )
-                )
+                # SRV-091: a concurrent request may insert the same row; the savepoint turns that
+                # lost race into "already tracked" instead of an IntegrityError (a 500)
+                try:
+                    async with session.begin_nested():
+                        session.add(
+                            PoolDomain(
+                                realm_id=realm_id,
+                                domain=domain,
+                                token=secrets.token_hex(16),
+                                created_at=now,
+                            )
+                        )
+                except IntegrityError:
+                    pass
                 have.add(domain)
-        await session.flush()
 
     async def listed(self, session: AsyncSession, realm_id: uuid.UUID) -> dict[str, list[str]]:
         """Every domain the pool lists, and where: `sign-up` and `provider:<slug>`."""
