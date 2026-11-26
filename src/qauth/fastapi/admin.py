@@ -730,6 +730,8 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         admin: ProjectUserWriter,
         session: SessionDep,
         ctx: CtxDep,
+        limit: Annotated[int, Query(ge=1, le=1000)] = 500,  # SRV-068: the page of members returned
+        offset: Annotated[int, Query(ge=0)] = 0,
     ) -> list[sc.MemberOut]:
         # The answer is the same whether or not the email belongs to an account (no way to probe
         # which addresses exist); the caller sees who is in the project in the list it gets back.
@@ -746,7 +748,10 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
                 actor=actor_of(admin),
                 ctx=ctx,
             )
-        return [sc.MemberOut(**m) for m in await q.projects.members(session, client_id)]
+        return [
+            sc.MemberOut(**m)
+            for m in await q.projects.members(session, client_id, limit=limit, offset=offset)
+        ]
 
     @router.put("/projects/{client_id}/members/{user_id}/administrator")
     async def set_project_administrator(
@@ -756,6 +761,8 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         admin: ProjectUserWriter,
         session: SessionDep,
         ctx: CtxDep,
+        limit: Annotated[int, Query(ge=1, le=1000)] = 500,
+        offset: Annotated[int, Query(ge=0)] = 0,
     ) -> list[sc.MemberOut]:
         """Make a member an administrator of the app, or take that away."""
         await member_target(session, admin, client_id, user_id)
@@ -770,7 +777,10 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             actor=actor_of(admin),
             ctx=ctx,
         )
-        return [sc.MemberOut(**m) for m in await q.projects.members(session, client_id)]
+        return [
+            sc.MemberOut(**m)
+            for m in await q.projects.members(session, client_id, limit=limit, offset=offset)
+        ]
 
     @router.delete("/projects/{client_id}/members/{user_id}", status_code=204)
     async def remove_project_member(
