@@ -577,10 +577,11 @@ test("registration is chosen from the screen; projects are members-only with the
   await bp.goto("/admin"); // but not QAuth
   await expect(bp.getByText(/only administrators/i)).toBeVisible();
 
-  // the same address in another pool is another person: Ann of QAuth cannot sign in to Shop
+  // the same address in another pool is another person: an enabled account of QAuth (the administrator,
+  // TEST-300: Ann was disabled earlier, which alone would refuse her) cannot sign in to Shop
   const stranger = await browser.newContext();
   const sp = await stranger.newPage();
-  await signInAt(sp, "ann@example.com", shopId);
+  await signInAt(sp, ADMIN, shopId);
   await expect(sp.getByRole("alert")).toBeVisible();
   await expect(sp).toHaveURL(/\/login/);
   await stranger.close();
@@ -716,9 +717,14 @@ test("roles, a person's page, administrator rights, support sign-in and deleting
   await expect(page).toHaveURL(/\/account$/);
   await expect(page.getByText(/You are signed in as eve@example.com for support/).first()).toBeVisible();
   await page.getByRole("link", { name: "Security", exact: true }).click(); // in-app: an impersonated session cannot survive a reload
-  await page.getByLabel("Current password").fill("x");
+  // TEST-301: the right current password is typed, so only the impersonation can be the reason it is refused
+  await page.getByLabel("Current password").fill(PASSWORD);
   await page.getByLabel("New password", { exact: true }).fill("Another-long-passphrase-3!");
+  const refused = page.waitForResponse((r) => r.url().endsWith("/auth/change-password"));
   await page.getByRole("button", { name: "Change password" }).click();
+  const answer = await refused;
+  expect(answer.status()).toBe(403);
+  expect((await answer.json()).error.code).toBe("not_while_impersonating");
   await expect(page.getByRole("alert")).toBeVisible(); // changing her password is blocked while impersonating
   await page.getByRole("button", { name: "Stop and go back to your own account" }).click();
   await expect(page).toHaveURL(/\/admin$/);
