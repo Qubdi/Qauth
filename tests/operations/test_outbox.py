@@ -111,3 +111,30 @@ async def test_a_message_left_sending_by_a_crash_is_queued_again(  # type: ignor
         assert len(mailer.sent) == 1
 
 
+
+
+async def test_mail_for_a_pool_follows_the_apps_email_choice(  # type: ignore[no-untyped-def]
+    make_qauth, session_factory: Factory
+) -> None:
+    """SRV-041: a reset or alert for a person of an app's pool is not sent by the instance mailer
+    when the app turned email off."""
+    import uuid
+
+    mailer = MemoryMailer()
+    q = make_qauth(mailer=mailer)
+    pool = uuid.uuid4()
+
+    async def any_client(session, realm_id):  # type: ignore[no-untyped-def]
+        return "shop" if realm_id == pool else None
+
+    async def mode(session, project):  # type: ignore[no-untyped-def]
+        return "off" if project == "shop" else "inherit"
+
+    q.realms.any_client = any_client  # type: ignore[method-assign]
+    q.projects.email_mode = mode  # type: ignore[method-assign]
+    async with session_factory() as s:
+        q.email.queue(s, "pool@example.com", "Reset", "x", realm_id=pool)  # no project named
+        q.email.queue(s, "own@example.com", "Hello", "x")
+        await s.commit()
+        assert await q.email.process(s) == (1, 1)
+    assert [m.subject for m in mailer.sent] == ["Hello"]

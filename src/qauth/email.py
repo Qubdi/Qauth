@@ -26,7 +26,7 @@ from .audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from .batching import delete_batched
 from .config import RequestContext
 from .errors import AuthError, Conflict
-from .models import InstanceSetting, OutboxMessage
+from .models import INSTANCE_REALM_ID, InstanceSetting, OutboxMessage
 
 if TYPE_CHECKING:
     from .app import Qauth
@@ -410,13 +410,18 @@ class EmailService:
             ).scalar_one_or_none()
             if row is None:
                 break
-            if row.project and await self.q.projects.email_mode(session, row.project) == "off":
+            # SRV-041: mail with no app named (reset, alerts) for a person of an app's or group's pool
+            # follows that pool's email choice, not the instance mailer
+            project = row.project
+            if project is None and row.realm_id is not None and row.realm_id != INSTANCE_REALM_ID:
+                project = await self.q.realms.any_client(session, row.realm_id)
+            if project and await self.q.projects.email_mode(session, project) == "off":
                 row.status, row.last_error = "failed", "email is off for this project"
                 row.body = ""
                 failed += 1
                 await session.commit()
                 continue
-            mailer = await mailer_for(row.project)
+            mailer = await mailer_for(project)
             if mailer is None:
                 # nothing can send it yet: look again later, so it does not sit at the head of
                 # the queue and starve the messages behind it
