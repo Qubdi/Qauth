@@ -74,7 +74,7 @@ def _read_password(from_stdin: bool, confirm: bool = True) -> str:
 
 
 async def _run(args: argparse.Namespace) -> int:
-    engine = create_async_engine(_env("QAUTH_DATABASE_URL"))
+    engine = create_async_engine(_env("QAUTH_DATABASE_URL"), hide_parameters=True)
     try:
         if args.command == "migrate":
             await migrate(engine)

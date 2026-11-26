@@ -97,6 +97,7 @@ async def test_a_person_who_is_deleted_is_still_announced(qs, session_factory: F
         await qs.privacy.delete_user(s, ann.id)
         assert await qs.app_events.deliver(s) == (1, 0)
         gone = await read(qs, s, shop, qs.receiver.got[0][2])
+        gone["events"][DELETED].pop("seq")  # the order marker says nothing about the person
         assert gone["events"][DELETED] == {
             "subject": {"format": "iss_sub", "iss": gone["iss"], "sub": str(ann.id)}
         }  # the id the app knows, and nothing else about the person
@@ -108,6 +109,7 @@ async def test_only_apps_that_ask_hear_and_qauths_own_people_are_not_announced(
     async with session_factory() as s:
         realm = (await qs.realms.create_group(s, "Suite")).id
         listening = await an_app(qs, s, "Listens", realm)
+        await qs.projects.update(s, listening.client_id, access="everyone")  # PRIV-010: a group's members-only app waits for membership
         await an_app(qs, s, "Silent", realm, uri=None)
         await qs.accounts.create_user(s, email="own@example.com", password=PW)  # QAuth's own pool
         await qs.accounts.create_user(s, email="ann@example.com", password=PW, realm_id=realm)

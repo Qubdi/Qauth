@@ -63,7 +63,7 @@ async def test_security_headers_are_on_every_response(client) -> None:  # type: 
     ):
         h = response.headers
         assert (
-            h["content-security-policy"] == CSP
+            h["content-security-policy"].startswith(CSP)
             and "frame-ancestors 'none'" in CSP
             and "script-src 'self'" in CSP
         )
@@ -96,7 +96,7 @@ async def test_security_headers_are_also_on_a_crash_and_a_csrf_refusal(tmp_path)
         refused = await c.post("/auth/refresh")
     assert crashed.status_code == 500
     for r in (crashed, refused):
-        assert r.headers["content-security-policy"] == CSP
+        assert r.headers["content-security-policy"].startswith(CSP)
         assert r.headers["x-frame-options"] == "DENY" and r.headers["x-content-type-options"]
 
 
@@ -228,3 +228,14 @@ async def test_sqlite_connections_enforce_foreign_keys(tmp_path) -> None:  # typ
     async with engine.connect() as conn:
         assert (await conn.execute(text("PRAGMA foreign_keys"))).scalar_one() == 1
     await engine.dispose()
+
+
+async def test_csp_reports_are_taken_and_named_in_the_headers(client) -> None:  # type: ignore[no-untyped-def]
+    """SEC-252."""
+    r = await client.get("/auth/health")
+    assert 'csp="/auth/csp-report"' in r.headers["reporting-endpoints"]
+    assert "report-to csp" in r.headers["content-security-policy"]
+    body = {"csp-report": {"effective-directive": "script-src", "blocked-uri": "https://evil.example/x.js?t=1"}}
+    posted = await client.post("/auth/csp-report", json=body)
+    assert posted.status_code == 204
+    assert (await client.post("/auth/csp-report", content=b"junk")).status_code == 204

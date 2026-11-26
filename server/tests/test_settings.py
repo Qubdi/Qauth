@@ -23,7 +23,7 @@ def test_database_pool_settings_apply_to_postgres_only() -> None:
     with pytest.raises(SettingsError, match="QAUTH_DB_STATEMENT_CACHE_SIZE"):
         load(QAUTH_DB_STATEMENT_CACHE_SIZE="-1")
     s.database_url = "sqlite+aiosqlite:///x.db"
-    assert engine_options(s) == {"pool_pre_ping": True}
+    assert engine_options(s) == {"pool_pre_ping": True, "hide_parameters": True}
     with pytest.raises(SettingsError, match="QAUTH_DB_POOL_SIZE"):
         load(QAUTH_DB_POOL_SIZE="0")
 

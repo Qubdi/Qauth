@@ -65,6 +65,7 @@ async def test_reports_download_as_spreadsheets_without_formula_injection(c) -> 
     await bootstrap(c)
     await make_user(c, "evil@example.com", display_name="=HYPERLINK(1)", must_change_password=False)
     admin = await signed_in(c)
+    await c.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
     for kind in ("sign_ins", "people", "apps", "events"):
         r = await c.get(f"/auth/admin/reports/export?kind={kind}&days=30", headers=bearer(admin))
         assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv"), kind
@@ -106,6 +107,8 @@ async def test_the_people_export_needs_user_management_and_every_export_is_recor
     async with c.factory() as s:
         await c.q.rbac.assign(s, aud.id, "auditor")
     auditor = await signed_in(c, "aud@example.com")
+    await c.post("/auth/step-up", headers=bearer(auditor), json={"password": PW})
+    await c.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
     # reading the audit log does not reach the list of people and the administrator flag
     assert (
         await c.get("/auth/admin/reports/export?kind=people", headers=bearer(auditor))

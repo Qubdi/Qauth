@@ -590,6 +590,17 @@ class ProjectService:
                     "administrator": member.is_admin,
                 },
             )
+        if added and await self._in_group(session, client) and await self.members_only(session, client):
+            # PRIV-010: an app only its members may open was not told about this person when they
+            # were created; now that they belong, it is
+            await self.q.app_events.enqueue(
+                session,
+                person,
+                "user.created",
+                only_client=client_id,
+                email=person.email,
+                **({"name": person.display_name} if person.display_name else {}),
+            )
         if commit:
             await session.commit()
         return added
