@@ -255,7 +255,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.post("/users/{user_id}/disable", status_code=204)
     async def disable_user(
-        user_id: uuid.UUID, manager: Manager, session: SessionDep, ctx: CtxDep
+        user_id: uuid.UUID, manager: ManagerStepUp, session: SessionDep, ctx: CtxDep
     ) -> Response:
         user = await credential_target(session, manager, user_id)
         await q.accounts.disable_user(session, user.id, actor=actor_of(manager), ctx=ctx)
@@ -272,7 +272,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     @router.post("/users/{user_id}/force-signout", status_code=204)
     async def force_signout(
         user_id: uuid.UUID,
-        manager: Manager,
+        manager: ManagerStepUp,
         session: SessionDep,
         ctx: CtxDep,
         include_api_tokens: bool = True,
@@ -487,6 +487,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     ) -> Response:
         if kind == "people":  # the list of everyone with emails and who is an administrator
             await q.rbac.require(session, principal, "qauth.user.manage")
+        q.stepup.require(principal)  # SEC-147: a bulk export needs a fresh step-up, like a user export
         body = await q.reports.export(session, kind, days)
         await record_export(session, principal, ctx, f"report:{kind}", days=days)
         return Response(
@@ -645,12 +646,30 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     # They cannot list or read those people. They can start a pool (invite its first administrator)
     # and reset a password the person has lost. Both need a fresh step-up and are audited.
 
+    async def pool_administrators(session: Any, realm: uuid.UUID) -> set[uuid.UUID]:
+        """The active people of this pool who administer one of its apps."""
+        found = await session.execute(
+            select(ProjectMember.user_id)
+            .join(User, User.id == ProjectMember.user_id)
+            .where(
+                User.realm_id == realm,
+                User.status == "active",
+                ProjectMember.is_admin.is_(True),
+            )
+        )
+        return set(found.scalars())
+
     @router.post("/projects/{client_id}/first-admin", status_code=201)
     async def invite_first_admin(
         client_id: str, body: sc.FirstAdminIn, admin: IdpWriter, session: SessionDep, ctx: CtxDep
     ) -> sc.ProjectInvitationOut:
-        if await q.realms.of_client(session, client_id) is None:
+        realm = await q.realms.of_client(session, client_id)
+        if realm is None:
             raise NotFound("not_found")
+        # SEC-142: a break-glass for a pool nobody runs. Once it has an active administrator, the
+        # pool's own administrators add the next one (members/administrator).
+        if await pool_administrators(session, realm):
+            raise Conflict("pool_has_administrator")
         inv, token = await q.invitations.create(
             session,
             project_admin=True,
@@ -695,6 +714,11 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         user = await q.accounts.get_by_email(session, body.email, realm)
         if user is None:
             raise NotFound("user_not_found")
+        # SEC-142: the break-glass is for a pool's administrator who is locked out (or a pool with
+        # none). In a pool that has administrators, anyone else's lost password is theirs to reset.
+        admins = await pool_administrators(session, realm)
+        if admins and user.id not in admins:
+            raise Conflict("pool_has_administrator")
         password = await q.credentials.admin_reset_password(
             session, user.id, actor=actor_of(admin), ctx=ctx
         )
@@ -1027,6 +1051,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         outcome: Annotated[str | None, Query(pattern="^(success|failure)$")] = None,
         category: Annotated[str | None, Query(pattern=_CATEGORY)] = None,
     ) -> Response:
+        q.stepup.require(principal)  # SEC-147
         collected: list[AuditLog] = []
         before: int | None = None
         while len(collected) < MAX_EXPORT_ROWS:
@@ -1818,6 +1843,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         scope_type: Annotated[Text | None, Query(max_length=64)] = None,
         scope_id: Annotated[Text | None, Query(max_length=128)] = None,
     ) -> Response:
+        q.stepup.require(principal)  # SEC-147
         rows = await fetch_audit(
             session,
             realm_id=principal.realm_id,
