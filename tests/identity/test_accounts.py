@@ -246,6 +246,26 @@ async def test_registration_creates_user_role_and_redemption(  # type: ignore[no
     assert seen and seen[0]["action"] == "assigned" and seen[0]["role"] == "member"
 
 
+async def test_invitation_for_a_taken_address_answers_like_a_new_one_when_mail_works(  # type: ignore[no-untyped-def]
+    make_qauth, session_factory: Factory
+) -> None:
+    """SEC-126: no email_taken from an invitation when mail works; the owner is told, nothing is consumed."""
+    from qauth.email import MemoryMailer
+    from qauth.models import OutboxMessage
+
+    q = make_qauth(mailer=MemoryMailer())
+    async with session_factory() as s:
+        await q.accounts.create_user(s, email="taken@example.com", password=PW)
+        inv, token = await q.invitations.create(s)
+        inv_id = inv.id
+        stand_in = await register(q, s, token, email="taken@example.com")
+        assert stand_in.email == "taken@example.com"
+        assert (await s.get(Invitation, inv_id)).uses == 0
+        assert await count(s, User) == 1
+        subjects = (await s.execute(select(OutboxMessage.subject))).scalars().all()
+        assert any("tried to register" in x for x in subjects)
+
+
 async def test_one_use_invitation_cannot_be_reused(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
         _, token = await q.invitations.create(s)

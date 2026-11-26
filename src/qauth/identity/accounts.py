@@ -318,6 +318,7 @@ class Accounts:
                 await session.commit()
                 raise InvitationInvalid()
             realm_id = found
+        inv_project = inv.project
         user = self._new_user(
             email,
             password,
@@ -333,6 +334,25 @@ class Accounts:
             await session.flush()
         except IntegrityError:
             await session.rollback()  # nothing consumed
+            # SEC-126: when mail works, answer like sign-up does (as if it had worked, and tell
+            # the owner), so an open invitation cannot be used to look up who has an account.
+            # A single-sign-on redemption keeps the plain conflict: the provider vouched for the address.
+            if identity is None and await self.q.email.enabled(session, project=inv_project):
+                owner = await self.get_by_email(session, email, realm_id)
+                if owner is not None:
+                    self.q.email.queue(
+                        session,
+                        owner.email,
+                        "Someone tried to register your email address",
+                        "Someone used an invitation to create a QAuth account with this address, "
+                        "which already has one. Nothing changed. If it was you, sign in or use "
+                        "'Forgot your password'; otherwise you can ignore this message.",
+                        project=inv_project,
+                    )
+                    await session.commit()
+                user.email_verified = False
+                user.mfa_enabled = False
+                return user
             raise Conflict("email_taken") from None
         if identity is not None:
             session.add(

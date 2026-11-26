@@ -126,9 +126,11 @@ class ApiTokens:
         q, cfg = self.q, self.q.config
         now = q.clock()
         key = "apitoken:" + q.keyed.hash(ctx.ip_key)
-        if await q.stores.throttle.check(session, key, now) is not None:
-            hmac.compare_digest(hash_token(value), hash_token("x"))  # keep timing similar
-            raise InvalidToken()
+        # SEC-124: the lock throttles failures only. A token that checks out still works from a
+        # locked address (one bad guess on a shared address, an office or a proxy, must not
+        # reject the valid tokens of everyone behind it); a wrong one is refused as ever and keeps
+        # the lock going. Checking costs one indexed lookup and no password hash.
+        locked = await q.stores.throttle.check(session, key, now) is not None
         parsed = self._parse(value)
         row = None
         if parsed is not None:
@@ -148,15 +150,16 @@ class ApiTokens:
             and user.status == "active"
         )
         if not usable or row is None or user is None:
-            await q.stores.throttle.fail(
-                session,
-                key,
-                limit=cfg.login_attempts,
-                window=cfg.login_window,
-                lockout=cfg.lockout_seconds,
-                now=now,
-            )
-            await session.commit()
+            if not locked:
+                await q.stores.throttle.fail(
+                    session,
+                    key,
+                    limit=cfg.login_attempts,
+                    window=cfg.login_window,
+                    lockout=cfg.lockout_seconds,
+                    now=now,
+                )
+                await session.commit()
             raise InvalidToken()
         if await q.stores.ephemeral.claim(
             session, f"tokentouch:{row.id.hex}", ttl=cfg.last_seen_interval, now=now
