@@ -123,14 +123,14 @@ export function projectAuthenticator(p, { next = "", redraw }) {
     if (!p.two_step) {
       body.push(h("p", { class: "hint" }, "Scan a QR code that belongs to this app only. Codes for other apps will not work here."),
         h("p", {}, h("button", { type: "button", onclick: action(msg, async () => {
-          const { secret, uri } = await api(`/projects/${cid}/mfa/enroll`, { method: "POST" });
+          const { secret, uri } = await withStepUp(() => api(`/projects/${cid}/mfa/enroll`, { method: "POST" }));
           const svg = await (await api("/_ui/qr", { method: "POST", body: { uri }, raw: true })).text();
           mount(setup, h("div", { class: "subform" },
             h("p", {}, `Scan this with your authenticator app. It will appear as “${p.name}”. Or type the secret.`),
             h("div", { class: "qr" }, h("img", { alt: `QR code for ${p.name}`, src: "data:image/svg+xml;utf8," + encodeURIComponent(svg) })),
             h("p", { class: "secret mono" }, secret),
             h("form", { onsubmit: action(msg, async () => {
-              const r = await api(`/projects/${cid}/mfa/confirm`, { method: "POST", body: { code: document.getElementById(`pc-${cid}`).value.trim() } });
+              const r = await withStepUp(() => api(`/projects/${cid}/mfa/confirm`, { method: "POST", body: { code: document.getElementById(`pc-${cid}`).value.trim() } }));
               mount(setup, recoveryCodes(r.recovery_codes), goOn());
               mount(msg, message("ok", `Two-step verification is on for ${p.name}.`));
             }) }, field(`pc-${cid}`, "Code from the app", { autocomplete: "one-time-code", inputmode: "numeric", required: true }),

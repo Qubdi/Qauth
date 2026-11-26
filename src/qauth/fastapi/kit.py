@@ -1307,6 +1307,8 @@ class AuthKit:
             client_id: str, principal: UserSession, session: SessionDep
         ) -> sc.EnrollOut:
             """A new authenticator for one project: its own secret, so its own QR code."""
+            forbid_impersonated(principal)
+            q.stepup.require(principal)  # SEC-114: a stolen session must not plant an authenticator
             secret, uri = await q.project_mfa.begin(session, principal, client_id)
             return sc.EnrollOut(secret=secret, uri=uri)
 
@@ -1318,6 +1320,8 @@ class AuthKit:
             session: SessionDep,
             ctx: CtxDep,
         ) -> sc.RecoveryCodesOut:
+            forbid_impersonated(principal)
+            q.stepup.require(principal)  # SEC-114
             codes = await q.project_mfa.confirm(session, principal, client_id, body.code, ctx=ctx)
             return sc.RecoveryCodesOut(recovery_codes=codes)
 

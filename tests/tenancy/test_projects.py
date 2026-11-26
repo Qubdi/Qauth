@@ -155,6 +155,7 @@ async def token_for(idp):  # type: ignore[no-untyped-def]
 
 
 async def enroll_project(idp, access, client_id):  # type: ignore[no-untyped-def]
+    await idp.post("/auth/step-up", headers=bearer(access), json={"password": PW})  # SEC-114
     r = await idp.post(f"/auth/projects/{client_id}/mfa/enroll", headers=bearer(access))
     assert r.status_code == 200, r.text
     secret = r.json()["secret"]

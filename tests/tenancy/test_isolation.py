@@ -139,6 +139,7 @@ async def test_an_invitation_to_a_project_adds_them_to_it_only(idp) -> None:  # 
 
 
 async def enroll(idp, tok, client_id):  # type: ignore[no-untyped-def]
+    await idp.post("/auth/step-up", headers=bearer(tok), json={"password": PW})  # SEC-114
     r = await idp.post(f"/auth/projects/{client_id}/mfa/enroll", headers=bearer(tok))
     assert r.status_code == 200, r.text
     body = r.json()
@@ -188,6 +189,7 @@ async def test_someone_outside_a_project_cannot_even_start_its_authenticator(idp
     shop, _ = await project(idp, "Shop")
     await sign_in_here(idp)
     tok = await access(idp)
+    await idp.post("/auth/step-up", headers=bearer(tok), json={"password": PW})  # SEC-114: asked before membership
     for method, path in (
         ("get", f"/auth/projects/{shop.client_id}/mfa"),
         ("post", f"/auth/projects/{shop.client_id}/mfa/enroll"),
