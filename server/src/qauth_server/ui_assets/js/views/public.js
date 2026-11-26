@@ -23,7 +23,7 @@ async function signedIn(result, next) {
 export async function loginView({ query }) {
   // an app sent the person here: they sign in among that app's people, not QAuth's own
   const clientId = query.get("client_id") || undefined;
-  await loadConfig(clientId);
+  await loadConfig(clientId, { reuse: true });
   if (state.me && !clientId) return navigate("/account", { replace: true });
   const box = h("div", {});
   const body = h("div", {});
@@ -161,7 +161,7 @@ function setupView(box, body) {
 export async function registerView({ query }) {
   // an app's own people can be let in to sign up too: the page then knows which app it is for
   const app = query.get("client_id") || "";
-  await loadConfig(app || undefined);
+  await loadConfig(app || undefined, { reuse: true });
   const invite = query.get("invite") || "";
   if (invite) stripToken(); // the token is in memory now; keep it out of the address bar and history
   const box = h("div", {});
@@ -184,7 +184,7 @@ export async function registerView({ query }) {
 
 export async function forgotView({ query }) {
   const clientId = query.get("client_id") || undefined;
-  await loadConfig(clientId);
+  await loadConfig(clientId, { reuse: true });
   const box = h("div", {});
   if (state.config.password_reset === false) return { title: "Forgot password", narrow: true, nodes: [h("p", {}, "Email is not set up here. Ask an administrator to reset your password.")] };
   const form = h("form", { onsubmit: action(box, async () => {
