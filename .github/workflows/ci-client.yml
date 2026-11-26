@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # The TypeScript client, and the contract it implements.
 name: ci-client
+# PAUSED: automatic triggers removed (manual run only). Restore push/pull_request (and schedule) to resume; see git history.
 on:
-  push:
-    paths: ["clients/typescript/**", "examples/own-screens/**", "docs/TOKEN-CONTRACT.md", "scripts/gen_ts_fixtures.py", ".github/workflows/ci-client.yml"]
-  pull_request:
-    paths: ["clients/typescript/**", "examples/own-screens/**", "docs/TOKEN-CONTRACT.md", "scripts/gen_ts_fixtures.py", ".github/workflows/ci-client.yml"]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:

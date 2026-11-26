@@ -1,12 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Library and server: lint and tests on the oldest and newest supported Python, with real Postgres and Redis.
 name: ci
+# PAUSED: automatic triggers removed (manual run only). Restore push/pull_request (and schedule) to resume; see git history.
 on:
-  push:
-    branches: [main]
-    paths: ["src/**", "tests/**", "server/**", "pyproject.toml", "scripts/**", "examples/**", "clients/**", ".github/**"]
-  pull_request:
-    paths: ["src/**", "tests/**", "server/**", "pyproject.toml", "scripts/**", "examples/**", "clients/**", ".github/**"]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:

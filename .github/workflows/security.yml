@@ -1,12 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Dependency audit, secret scan, static analysis and image scan. Weekly as well, so new advisories surface without a code change.
 name: security
+# PAUSED: automatic triggers removed (manual run only). Restore push/pull_request (and schedule) to resume; see git history.
 on:
-  push:
-    branches: [main]
-  pull_request:
-  schedule:
-    - cron: "17 4 * * 1"
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:

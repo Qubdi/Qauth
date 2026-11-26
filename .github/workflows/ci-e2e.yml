@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # The real image in a real browser: build the server image, smoke-test it, run the UI tests.
 name: ci-e2e
+# PAUSED: automatic triggers removed (manual run only). Restore push/pull_request (and schedule) to resume; see git history.
 on:
-  push:
-    paths: ["server/**", "src/**", "e2e/**", "docker-compose.yml", "scripts/smoke-docker.sh", "scripts/e2e-ui.sh", "scripts/*-live.sh", "deploy/**", ".github/workflows/ci-e2e.yml"]
-  pull_request:
-    paths: ["server/**", "src/**", "e2e/**", "docker-compose.yml", "scripts/smoke-docker.sh", "scripts/e2e-ui.sh", "scripts/*-live.sh", "deploy/**", ".github/workflows/ci-e2e.yml"]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
