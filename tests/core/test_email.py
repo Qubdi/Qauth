@@ -26,6 +26,12 @@ def mailer() -> MemoryMailer:
 
 
 @pytest.fixture
+def q(make_qauth):  # type: ignore[no-untyped-def]
+    """SRV-050: the email test needs a public_url, or its links would be relative."""
+    return make_qauth(public_url="https://app.example.com")
+
+
+@pytest.fixture
 def qm(make_qauth, mailer):  # type: ignore[no-untyped-def]
     """A Qauth with email switched on (a test mailer stands in for SMTP)."""
     return make_qauth(mailer=mailer, public_url="https://app.example.com")
@@ -910,3 +916,16 @@ async def test_changing_the_password_kills_an_earlier_reset_link(qm, session_fac
         await qm.credentials.change_password(s, principal, current_password=PW, new_password=NEW)
         with pytest.raises(LinkInvalid):
             await qm.recovery.reset_password(s, link, "Yet-another-long-passphrase-4!")
+
+
+async def test_email_cannot_be_turned_on_without_a_public_url(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    """SRV-050: with no public_url every link in a mail is relative, so the test send refuses."""
+    q = make_qauth()
+    async with session_factory() as s:
+        await q.email.configure(
+            s, host="127.0.0.1", port=1, sender="noreply@example.com", security="none"
+        )
+        with pytest.raises(AuthError) as err:
+            await q.email.send_test(s, "admin@example.com")
+        assert err.value.code == "public_url_required" and err.value.status == 409
+        assert not await q.email.enabled(s)

@@ -309,6 +309,9 @@ class EmailService:
         """Send a real message with the saved settings. Only a success turns email on."""
         from .identity.accounts import normalize_email
 
+        if not self.q.config.public_url:
+            # SRV-050: with no public_url every link in a mail is relative and opens nothing
+            raise AuthError("public_url_required", status=409)
         to = normalize_email(to)
         data = await self.settings(session, key)
         mailer = self._mailer(data, own=key != SETTING)

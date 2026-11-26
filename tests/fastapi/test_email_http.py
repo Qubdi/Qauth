@@ -22,6 +22,12 @@ async def web(make_qauth, session_factory: Factory):  # type: ignore[no-untyped-
 
 
 @pytest.fixture
+def q(make_qauth):  # type: ignore[no-untyped-def]
+    """SRV-050: the email test needs a public_url, or its links would be relative."""
+    return make_qauth(public_url="https://app.example.com")
+
+
+@pytest.fixture
 async def plain(q, session_factory: Factory):  # type: ignore[no-untyped-def]
     app, _ = build(q, session_factory)
     async with httpx.AsyncClient(
