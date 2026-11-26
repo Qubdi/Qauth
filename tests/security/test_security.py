@@ -65,6 +65,7 @@ PUBLIC = {
     ("POST", "/auth/introspect"),
     ("GET", "/auth/oidc/.well-known/openid-configuration"),
     ("GET", "/auth/oidc/authorize"),
+    ("POST", "/auth/oidc/authorize"),
     ("POST", "/auth/oidc/token"),
     ("POST", "/auth/oidc/revoke"),
     ("GET", "/auth/oidc/logout"),

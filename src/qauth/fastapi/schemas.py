@@ -20,6 +20,9 @@ def _reject_nul(value: object) -> None:
             _reject_nul(item)
 
 
+# A scope type is a short lower-case word chosen by the product (`instance`, `project`,
+# `workspace`, ...): letters, digits and `_ . -`, starting with a letter (API-013)
+SCOPE_TYPE = r"^[a-z][a-z0-9_.-]*$"
 MAX_ITEM_CHARS = 2048  # one string inside a list; nothing legitimate is longer
 MAX_DICT_CHARS = 32768  # a free-form object (a WebAuthn credential) in total
 
@@ -211,7 +214,7 @@ class StepUpOut(BaseModel):
 
 class InvitationIn(Body):
     role: str | None = Field(default=None, max_length=64)
-    scope_type: str = Field(default="instance", max_length=64)
+    scope_type: str = Field(default="instance", max_length=64, pattern=SCOPE_TYPE)
     scope_id: str = Field(default="", max_length=128)
     make_admin: bool = False
     email: str | None = Field(default=None, max_length=320)
@@ -227,7 +230,7 @@ class BulkInvitationIn(Body):
     emails: list[str] = Field(default_factory=list, max_length=500)
     csv: str | None = Field(default=None, max_length=200_000)
     role: str | None = Field(default=None, max_length=64)  # QAuth's own people only
-    scope_type: str = Field(default="instance", max_length=64)
+    scope_type: str = Field(default="instance", max_length=64, pattern=SCOPE_TYPE)
     scope_id: str = Field(default="", max_length=128)
     ttl_days: int | None = Field(default=None, ge=1, le=365)
     send_email: bool = False
@@ -305,7 +308,7 @@ class InvitationOut(BaseModel):
 class ApiTokenIn(Body):
     name: str = Field(max_length=120)
     scopes: list[str] = Field(min_length=1, max_length=100)
-    bound_scope_type: str | None = Field(default=None, max_length=64)
+    bound_scope_type: str | None = Field(default=None, max_length=64, pattern=SCOPE_TYPE)
     bound_scope_id: str | None = Field(default=None, max_length=128)
     expires_in_days: int | None = Field(default=365, ge=1, le=3650)
 
@@ -397,7 +400,7 @@ class HistoryPage(BaseModel):
 class RoleAssignmentIn(Body):
     user_id: uuid.UUID
     role: str = Field(max_length=64)
-    scope_type: str = Field(default="instance", max_length=64)
+    scope_type: str = Field(default="instance", max_length=64, pattern=SCOPE_TYPE)
     scope_id: str = Field(default="", max_length=128)
 
 
