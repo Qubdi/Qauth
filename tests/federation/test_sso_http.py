@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from fake_idp import FakeIdp
 from http_helpers import PW, Factory, bearer, bootstrap, build, make_user, signed_in
-from qauth.models import AuditLog
+from qauth.models import AuditLog, AuthIdentity
 
 SITE = "https://app.example.com"
 
@@ -240,6 +240,15 @@ async def test_password_login_switch_over_http(web) -> None:  # type: ignore[no-
     )
     assert refused.status_code == 409 and refused.json()["error"]["code"] == "no_sso_provider"
     await add_provider(web)
+    unproven = await web.put(
+        "/auth/admin/password-login", headers=bearer(admin), json={"enabled": False}
+    )  # SRV-069: a provider exists, but this administrator never signed in through it
+    assert unproven.status_code == 409 and unproven.json()["error"]["code"] == "sso_not_verified"
+    async with web.factory() as s:
+        provider = (await web.q.sso.list_providers(s))[0]
+        root = await web.q.accounts.get_by_email(s, "root@example.com")
+        s.add(AuthIdentity(user_id=root.id, provider_id=provider.id, subject="root-sub", created_at=web.q.clock()))
+        await s.commit()
     assert (
         await web.put("/auth/admin/password-login", headers=bearer(admin), json={"enabled": False})
     ).status_code == 204

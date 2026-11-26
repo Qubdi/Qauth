@@ -1686,7 +1686,9 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     ) -> Response:
         """Switch password sign-in off (SSO only) or on. `qauth enable-password-login` reverses
         it from the command line if the identity provider ever breaks."""
-        await q.sso.set_password_login(session, body.enabled, actor=actor_of(admin), ctx=ctx)
+        await q.sso.set_password_login(
+            session, body.enabled, actor_user_id=admin.user_id, actor=actor_of(admin), ctx=ctx
+        )
         return Response(status_code=204)
 
     # --- role assignments ---

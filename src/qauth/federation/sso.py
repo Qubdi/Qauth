@@ -190,7 +190,9 @@ class SsoService:
             providers = await self.list_providers(session, realm_id)
             if not any(p.enabled for p in providers):
                 raise Conflict("no_sso_provider")
-            if realm_id != INSTANCE_REALM_ID:
+            if realm_id != INSTANCE_REALM_ID or actor_user_id is not None:
+                # SRV-069: a person acting through the API proves the provider works for them,
+                # for QAuth's own sign-in too; the command line and library calls name nobody
                 linked = (
                     await session.execute(
                         select(AuthIdentity.id)
