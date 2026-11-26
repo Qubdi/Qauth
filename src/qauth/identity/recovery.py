@@ -347,12 +347,13 @@ class Recovery:
         before the owner arrived are removed)."""
         q = self.q
         row = await self._consume(session, token, RESET)
+        breached = await q.lookup_breach(new_password)  # before the user row is locked (DB-061)
         user = await session.get(User, row.user_id, with_for_update=True)
         if user is None or user.status != "active":
             await session.commit()
             raise LinkInvalid()
         try:
-            await q.credentials.apply_password(session, user, new_password)
+            await q.credentials.apply_password(session, user, new_password, breached=breached)
         except AuthError:
             await session.rollback()  # the link stays usable after a weak or reused password
             raise

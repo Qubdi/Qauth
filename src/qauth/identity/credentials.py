@@ -35,13 +35,15 @@ class Credentials:
         new_password: str,
         *,
         temporary: bool = False,
+        breached: bool | None = None,
     ) -> None:
         """Set a new password: rules, history, timestamp. No commit. Used by every path that
-        sets a password (change, reset, admin reset) so they all obey the same policy."""
+        sets a password (change, reset, admin reset) so they all obey the same policy. `breached`
+        is the breach service's answer when the caller fetched it before taking a row lock."""
         q = self.q
         rules = await q.realms.password_rules(session, user.realm_id)  # this person's pool
         history = rules.history
-        await q.check_password(new_password, user.email, policy=rules.policy)
+        await q.check_password(new_password, user.email, policy=rules.policy, breached=breached)
         if user.password_hash and await asyncio.to_thread(q.hasher.verify, user.password_hash, new_password):
             raise AuthError("password_unchanged", status=422)
         if history > 0:
@@ -150,6 +152,7 @@ class Credentials:
         q, cfg = self.q, self.q.config
         now = q.clock()
         key = f"pwchange:{principal.user_id.hex}"
+        breached = await q.lookup_breach(new_password)  # before the row lock: no lock over the call
         user = await session.get(User, principal.user_id, with_for_update={"key_share": True})
         if user is None:
             raise NotFound("user_not_found")
@@ -178,7 +181,7 @@ class Credentials:
             await session.commit()
             raise InvalidCredentials()
         await q.mfa.require_code(session, user, mfa_code, ctx, principal)  # no-op without MFA
-        await self.apply_password(session, user, new_password)
+        await self.apply_password(session, user, new_password, breached=breached)
         await q.stores.throttle.reset(session, key)
         revoked = await q.sessions.revoke_user_sessions(
             session,
