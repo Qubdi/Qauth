@@ -11,7 +11,12 @@ const brand = document.querySelector('meta[name="qauth-name"]')?.content || "QAu
 
 export function route(pattern, handler) { state.routes.push({ pattern, handler }); }
 
-export async function loadConfig(clientId) {
+// `reuse`: the screen that opens the page asks again for what main.js has just fetched; one answer
+// serves it once (a later visit asks the server again, so changes elsewhere show up).
+let spare = null;
+export async function loadConfig(clientId, { reuse = false } = {}) {
+  if (reuse && spare !== null && spare === (clientId || "") && state.config) { spare = null; return state.config; }
+  spare = clientId || "";
   try { state.config = await api(clientId ? `/config?client_id=${encodeURIComponent(clientId)}` : "/config", { auth: false }); } catch { state.config = { sso_providers: [] }; }
   if (Number.isInteger(state.config.password_min_length)) policy.minLength = state.config.password_min_length;
   policy.rules = state.config.password_rules || null;
