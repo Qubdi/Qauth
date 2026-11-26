@@ -115,7 +115,7 @@ class SecretRotation:
                     (
                         await session.execute(
                             select(model)
-                            .where(getattr(model, column).is_not(None))
+                            .where(getattr(model, column).is_not(None), getattr(model, column) != "")  # "": a retired key's dropped secret
                             .order_by(*pks)
                             .limit(PAGE)
                             .offset(offset)

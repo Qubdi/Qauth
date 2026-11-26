@@ -35,7 +35,10 @@ def engine_options(settings: Settings, *, read_only: bool = False) -> dict[str, 
     transaction read-only, so a write sent there by mistake fails instead of changing anything."""
     options: dict[str, Any] = {"pool_pre_ping": True}
     if settings.database_url.startswith("postgresql"):
-        connect_args: dict[str, Any] = {"timeout": settings.db_connect_timeout}  # asyncpg, seconds
+        connect_args: dict[str, Any] = {
+            "timeout": settings.db_connect_timeout,  # asyncpg, seconds
+            "statement_cache_size": settings.db_statement_cache_size,
+        }
         if read_only:
             connect_args["server_settings"] = {"default_transaction_read_only": "on"}
         options.update(

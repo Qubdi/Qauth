@@ -40,6 +40,14 @@ services:
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]  # what the image entrypoint needs to prepare its data directory and drop to postgres
     security_opt: ["no-new-privileges:true"]
+    # slow-query visibility (DB-071): statements over a second are logged, and pg_stat_statements is
+    # loaded (run `CREATE EXTENSION pg_stat_statements;` once in the database to query it)
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - log_min_duration_statement=1000
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-qauth}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}

@@ -52,6 +52,8 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 
 ## Not found (404)
 
+An unknown route under the API prefix answers `404 {"error": {"code": "not_found"}}`, and a known route with the wrong method `405 {"error": {"code": "method_not_allowed"}}` with an `Allow` header. Other framework refusals under the prefix (for example a bad `Content-Type` handled by the framework) use `http_error` with their own status. The SCIM endpoints keep the SCIM error schema, and a product's own routes keep the framework's answers.
+
 `user_not_found`, `session_not_found`, `invitation_not_found`, `token_not_found`, `role_not_found`, `realm_not_found`, `provider_not_found`, `security_key_not_found`, `client_not_found`, `not_available` (email flows when email is not set up). Someone else's session or token looks the same as one that does not exist. Adding an app member by email never answers `user_not_found`: the answer is the same for an unknown address.
 
 ## Conflict (409)
@@ -114,8 +116,21 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 
 ## Server (500)
 
+An unexpected failure under the API prefix answers `500 {"error": {"code": "internal_error"}}` and nothing about the cause; the details are in the server log.
+
 `secret_unreadable` (the `secret_key` does not match what encrypted the stored value), `bad_signing_key` and `public_url_required`. These mean a configuration problem, not a client mistake.
 
 ## OpenID Connect endpoints (provider mode)
 
 `/auth/oidc/token` and `/auth/oidc/authorize` answer in the shape RFC 6749 requires rather than the shape above: `{"error": "invalid_grant", "error_description": "..."}`. Codes: `invalid_client` (401, with `WWW-Authenticate: Basic`), `invalid_grant` (a bad, expired, reused or mismatched code, a wrong PKCE verifier, a redirect mismatch, an ended session), `invalid_request`, `invalid_scope`, `unsupported_grant_type`, `unsupported_response_type`, `login_required`. Problems with the client or its redirect address are never redirected: they are shown to the person. `/auth/oidc/userinfo` answers `401 {"error": "invalid_token"}`.
+
+## Conventions and versioning
+
+- **Version.** Every answer under the API prefix carries `X-Qauth-Api: 1`. The number rises only for a breaking change to the HTTP contract (a removed route or field, a changed meaning). Additions (new routes, optional parameters, new response fields, new error codes) do not change it, so clients must ignore fields and codes they do not know. A route that is going away is announced in the changelog for at least one release before it is removed, and answers with a `Deprecation: true` header during that time.
+- **Caching.** Answers are `Cache-Control: no-store` except the public documents: the key sets (`/auth/jwks`, `/auth/jwks/{realm}`) and the OIDC discovery documents are `public, max-age=60`. A verifier that meets an unknown `kid` should fetch the key set again, as usual.
+- **Removing a role.** `DELETE /auth/admin/roles/assignments?user_id=...&role=...&scope_type=...&scope_id=...` (query parameters, which proxies do not strip). The JSON body used before still works.
+- **Erasing your account.** `POST /auth/me/delete` with `{"password": ..., "mfa_code": ...}` is the same call as `DELETE /auth/me`, for clients and proxies that drop a DELETE body.
+- **Scope types** (`scope_type`, `bound_scope_type`) are lower-case words: letters, digits, `_`, `.`, `-`, starting with a letter. The type itself is the product's to choose.
+- **OIDC.** `/auth/oidc/authorize` accepts a form `POST` as well as `GET` (OIDC Core 3.1.2.1); `/auth/oidc/logout` and `/auth/oidc/userinfo` accept both too.
+- **SCIM paging.** `startIndex` below 1 is taken as 1, `count` below 0 as 0 and above 100 is clamped to 100; a value that is not a whole number answers `400` with SCIM `invalidValue`.
+- **Route reference.** `docs/openapi.json` is the committed OpenAPI description of every `/auth` route (the server itself does not serve `/openapi.json`). A test fails when it is out of date.

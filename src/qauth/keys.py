@@ -164,8 +164,11 @@ class KeyStore:
         realm_id = self._kid_realm.get(kid)
         if realm_id is not None and kid == self._rings[realm_id].active:
             raise AuthError("cannot_retire_active_key", status=409)
+        # a retired key never signs or verifies again: its secret is dropped with it (SEC-391)
         result = await session.execute(
-            update(SigningKey).where(SigningKey.kid == kid).values(retired_at=self._clock())
+            update(SigningKey)
+            .where(SigningKey.kid == kid)
+            .values(retired_at=self._clock(), private_enc="")
         )
         if not result.rowcount:  # type: ignore[attr-defined]
             await session.rollback()

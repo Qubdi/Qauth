@@ -20,11 +20,14 @@ from ..errors import AuthError, Conflict, NotFound
 from ..identity.passwords import PasswordPolicy
 from ..models import (
     INSTANCE_REALM_ID,
+    AuthIdentity,
     InstanceSetting,
     OidcClient,
     PoolDomain,
     Realm,
     ScimToken,
+    SigningKey,
+    SsoProvider,
     User,
 )
 
@@ -34,6 +37,8 @@ if TYPE_CHECKING:
 GROUP = "group"
 STANDALONE = "standalone"
 INSTANCE_RULES_KEY = "password_rules"
+# InstanceSetting key prefixes that hold one pool's choices, then the pool's id (they go with it)
+POOL_SETTING_PREFIXES = ("pool_policy:", "key_rotation:", "signup:", "risk:", "audit_retention:")
 
 MIN_LENGTH_RANGE = (8, 200)
 MAX_AGE_RANGE = (1, 3650)
@@ -117,11 +122,33 @@ class RealmService:
         ).scalar_one()
 
     async def describe(self, session: AsyncSession, realm_id: uuid.UUID) -> dict[str, object]:
-        """One pool with its apps and head count (no people)."""
-        for item in await self.list(session):
-            if item["id"] == str(realm_id):
-                return item
-        raise NotFound("realm_not_found")
+        """One pool with its apps and head count (no people). Reads only that pool (DB-041)."""
+        realm = await session.get(Realm, realm_id)
+        if realm is None:
+            raise NotFound("realm_not_found")
+        apps = (
+            (
+                await session.execute(
+                    select(OidcClient).where(OidcClient.realm_id == realm_id).order_by(OidcClient.name)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return await self._item(session, realm, list(apps), await self.user_count(session, realm_id))
+
+    async def _item(
+        self, session: AsyncSession, r: Realm, apps: list[OidcClient], users: int
+    ) -> dict[str, object]:
+        return {
+            "id": str(r.id),
+            "slug": r.slug,
+            "name": r.name,
+            "kind": r.kind,
+            "users": users,
+            "apps": [{"client_id": a.client_id, "name": a.name} for a in apps if a.realm_id == r.id],
+            "settings": await self._key_settings(session, r) if r.kind == GROUP else None,
+        }
 
     async def list(self, session: AsyncSession) -> list[dict[str, object]]:
         """Groups and standalone pools with their apps and head count (no people)."""
@@ -134,20 +161,7 @@ class RealmService:
                 )
             ).all()
         )
-        return [
-            {
-                "id": str(r.id),
-                "slug": r.slug,
-                "name": r.name,
-                "kind": r.kind,
-                "users": counts.get(r.id, 0),
-                "apps": [
-                    {"client_id": a.client_id, "name": a.name} for a in apps if a.realm_id == r.id
-                ],
-                "settings": await self._key_settings(session, r) if r.kind == GROUP else None,
-            }
-            for r in realms
-        ]
+        return [await self._item(session, r, list(apps), counts.get(r.id, 0)) for r in realms]
 
     async def _key_settings(self, session: AsyncSession, realm: Realm) -> dict[str, object]:
         """A group's key settings, for the badges on the Groups list (no people, no secrets)."""
@@ -358,6 +372,23 @@ class RealmService:
 
     # ---- moving and deleting ----
 
+    async def erase_pool_rows(self, session: AsyncSession, realm_id: uuid.UUID) -> None:
+        """Remove what hangs off a pool that is going away: its sign-in providers (and the
+        identities linked through them), directory keys, verified domains, signing keys and its
+        own settings. The people are erased first by the caller. Does not commit (DB-031, DB-321)."""
+        providers = select(SsoProvider.id).where(SsoProvider.realm_id == realm_id)
+        await session.execute(delete(AuthIdentity).where(AuthIdentity.provider_id.in_(providers)))
+        await session.execute(delete(SsoProvider).where(SsoProvider.realm_id == realm_id))
+        await session.execute(delete(ScimToken).where(ScimToken.realm_id == realm_id))
+        await session.execute(delete(PoolDomain).where(PoolDomain.realm_id == realm_id))
+        await session.execute(delete(SigningKey).where(SigningKey.realm_id == realm_id))
+        await session.execute(
+            delete(InstanceSetting).where(
+                InstanceSetting.key.in_([f"{p}{realm_id}" for p in POOL_SETTING_PREFIXES])
+            )
+        )
+        self.q.keys.forget()
+
     async def move_client(
         self,
         session: AsyncSession,
@@ -387,7 +418,7 @@ class RealmService:
         client.realm_id = target.id
         await session.flush()
         if old.kind == STANDALONE:  # its own pool is empty and no app uses it any more
-            await session.execute(delete(ScimToken).where(ScimToken.realm_id == old.id))
+            await self.erase_pool_rows(session, old.id)
             await session.delete(old)
         self.q.audit.write(
             session, Events.REALM_CHANGED, actor=actor, ctx=ctx, target_type="oidc_client",
@@ -413,8 +444,7 @@ class RealmService:
         ).scalar_one()
         if used:
             raise Conflict("realm_has_apps")
-        await session.execute(delete(PoolDomain).where(PoolDomain.realm_id == realm.id))
-        await session.execute(delete(ScimToken).where(ScimToken.realm_id == realm.id))
+        await self.erase_pool_rows(session, realm.id)
         await session.delete(realm)
         self.q.audit.write(
             session, Events.REALM_CHANGED, actor=actor, ctx=ctx, target_type="realm",

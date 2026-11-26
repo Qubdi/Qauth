@@ -64,6 +64,11 @@ class BodyLimit:
         await self.app(scope, counted, send)
 
 
+# The version of the HTTP API's contract, sent as `X-Qauth-Api` on every answer under the prefix.
+# It rises only for a breaking change (see docs/ERRORS.md, "Versioning").
+API_VERSION = "1"
+
+
 class NoStore:
     """Pure ASGI middleware: every answer under `prefix` that does not say how it may be cached
     gets `Cache-Control: no-store`, also one a route built itself (the router-level dependency
@@ -82,7 +87,8 @@ class NoStore:
                 headers = list(message.get("headers", []))
                 if not any(k.lower() == b"cache-control" for k, _ in headers):
                     headers.append((b"cache-control", b"no-store"))
-                    message = {**message, "headers": headers}
+                headers.append((b"x-qauth-api", API_VERSION.encode()))  # API-009
+                message = {**message, "headers": headers}
             await send(message)
 
         await self.app(scope, receive, guarded)

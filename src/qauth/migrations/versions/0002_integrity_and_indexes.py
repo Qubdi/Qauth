@@ -6,7 +6,9 @@ Revises: 0001
 
 Rows that would break a new foreign key (a project link whose project is gone, a redemption
 whose person is gone) are removed first. On Postgres the keys are added NOT VALID and then
-validated, so the table lock stays short. SQLite cannot add constraints to an existing table;
+validated; both steps run in the one migration transaction, so the lock is held until it ends
+(a commit between them would break the transaction a product's own migration owns, DB-048).
+The deletes are not undone by a downgrade (DB-051). SQLite cannot add constraints to an existing table;
 it rebuilds the tables through Alembic batch mode.
 """
 
