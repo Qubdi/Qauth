@@ -447,3 +447,23 @@ async def test_export_lists_keys_by_name_only_and_deleting_the_account_removes_t
         assert key.id not in str(export) and "public_key" not in str(export)
         await qk.privacy.delete_user(s, user.id)
         assert (await s.execute(select(WebAuthnCredential))).scalars().all() == []
+
+
+async def test_options_for_an_unknown_app_mint_no_signing_key(qk, session_factory) -> None:  # type: ignore[no-untyped-def]
+    """SEC-300: an anonymous caller naming a made-up app must not create a key per call."""
+    import uuid
+
+    from sqlalchemy import func, select
+
+    from qauth.models import SigningKey
+
+    async with session_factory() as s:
+        await qk.keys.ring(s)
+        before = (await s.execute(select(func.count()).select_from(SigningKey))).scalar_one()
+        for _ in range(3):
+            realm = await qk.realms.for_sign_in(s, "no-such-app")
+            options, state = await qk.passkeys.login_options(s, realm)
+            assert state and options
+        after = (await s.execute(select(func.count()).select_from(SigningKey))).scalar_one()
+    assert after == before
+    assert uuid.UUID(str(realm))

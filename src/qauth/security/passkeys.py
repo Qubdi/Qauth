@@ -43,7 +43,7 @@ from ..audit import realm_of as _realm_of
 from ..config import RequestContext
 from ..errors import AuthError, Conflict, InvalidCredentials, InvalidToken, NotFound
 from ..identity.impersonation import forbid_impersonated
-from ..models import INSTANCE_REALM_ID, RecoveryCode, User, WebAuthnCredential
+from ..models import INSTANCE_REALM_ID, Realm, RecoveryCode, User, WebAuthnCredential
 from ..principal import Principal
 
 if TYPE_CHECKING:
@@ -352,7 +352,11 @@ class Passkeys:
         options = generate_authentication_options(
             rp_id=rp_id, user_verification=UserVerificationRequirement.REQUIRED
         )
-        ring = await self.q.keys.ring(session, realm_id)
+        # SEC-300: an unknown app names a pool that does not exist; asking for its key ring would
+        # make a signing key per call, so its state is signed by the instance's ring (it still
+        # carries the made-up pool and fails at sign-in like any other wrong answer)
+        known = realm_id == INSTANCE_REALM_ID or await session.get(Realm, realm_id) is not None
+        ring = await self.q.keys.ring(session, realm_id if known else INSTANCE_REALM_ID)
         state = self.q.keys.issue(
             ring,
             sub="passkey-login",
