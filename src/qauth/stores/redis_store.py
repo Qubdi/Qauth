@@ -260,9 +260,6 @@ class FallbackThrottleStore:
 
     async def check(self, session: AsyncSession, key: str, now: datetime) -> datetime | None:
         found: list[datetime] = []
-        remembered = self._remembered(key, now)
-        if remembered is not None:
-            found.append(remembered)
         redis_down = self._breaker.open
         if not redis_down:
             try:
@@ -276,6 +273,11 @@ class FallbackThrottleStore:
                 redis_down = True
         if redis_down:
             self._used_fallback()
+            # SRV-342: what this process remembers only stands in for Redis while Redis is away;
+            # when Redis answers, its answer wins, so a reset made by another copy takes effect here
+            remembered = self._remembered(key, now)
+            if remembered is not None:
+                found.append(remembered)
         if (redis_down or time.monotonic() < self._fallback_until) and (
             self._primary is not self._fallback
         ):
