@@ -57,7 +57,12 @@ export async function loginView({ query }) {
       try {
         const { options, state: st } = await api("/passkey/options", { method: "POST", auth: false, body: { client_id: clientId } });
         const credential = await webauthn.get(options);
-        return await signedIn(await api("/passkey/login", { method: "POST", auth: false, body: { state: st, credential, client_id: clientId } }), next);
+        try {
+          return await signedIn(await api("/passkey/login", { method: "POST", auth: false, body: { state: st, credential, client_id: clientId } }), next);
+        } catch (err) {
+          if (err?.status === 401) webauthn.signalUnknown(credential.id); // the key is not registered here
+          throw err;
+        }
       } catch (err) { startAutofill(); throw err; } // cancelled or failed: offer the passkeys in autofill again
     }) }, "Sign in with a passkey"));
   }

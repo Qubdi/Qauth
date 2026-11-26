@@ -46,3 +46,12 @@ export async function get(options, { conditional = false, signal } = {}) {
     response: { clientDataJSON: toB64(r.clientDataJSON), authenticatorData: toB64(r.authenticatorData), signature: toB64(r.signature), userHandle: r.userHandle ? toB64(r.userHandle) : null },
   };
 }
+/** CLI-079: tell the password manager that a passkey it offered is not known here (removed or never ours),
+ *  so it stops offering it. Where the browser has no Signal API this does nothing. */
+export async function signalUnknown(credentialId) {
+  try {
+    if (window.PublicKeyCredential?.signalUnknownCredential) {
+      await PublicKeyCredential.signalUnknownCredential({ rpId: location.hostname, credentialId });
+    }
+  } catch { /* a hint only */ }
+}
