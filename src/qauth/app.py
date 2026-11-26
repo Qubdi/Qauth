@@ -114,7 +114,7 @@ class Qauth:
         )
         self.events = events or EventBus()
         self.registry = registry or PermissionRegistry()
-        self.hasher = hasher or PasswordHasher()
+        self.hasher = hasher or PasswordHasher(max_concurrency=config.password_hash_concurrency)
         self.policy = PasswordPolicy(
             min_length=config.password_min_length,
             require_capital=config.password_require_capital,

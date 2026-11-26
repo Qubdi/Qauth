@@ -10,6 +10,7 @@ rule IDs; `uppercase`, `number` and `symbol` use the same IDs as QBase. The comm
 from __future__ import annotations
 
 import secrets
+import threading
 import unicodedata
 from dataclasses import dataclass, field, replace
 from importlib import resources
@@ -17,7 +18,7 @@ from importlib import resources
 from argon2 import PasswordHasher as _Argon2
 from argon2.exceptions import InvalidHashError, VerificationError
 
-from ..errors import WeakPassword
+from ..errors import AuthError, WeakPassword
 
 MAX_PASSWORD_LENGTH = 1024  # longer inputs are refused before hashing, so they cannot cost CPU
 
@@ -138,6 +139,19 @@ class PasswordPolicy:
             raise WeakPassword(broken)
 
 
+class _Slot:
+    """Releases the hasher's slot when the `with` block ends."""
+
+    def __init__(self, gate: threading.BoundedSemaphore) -> None:
+        self._gate = gate
+
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(self, *exc: object) -> None:
+        self._gate.release()
+
+
 class PasswordHasher:
     """argon2id with the library's recommended parameters. Pass lower costs only in tests."""
 
@@ -147,7 +161,14 @@ class PasswordHasher:
         time_cost: int | None = None,
         memory_cost: int | None = None,
         parallelism: int | None = None,
+        max_concurrency: int = 4,
+        wait_seconds: float = 5.0,
     ) -> None:
+        # SRV-076: each argon2 run holds tens of MiB and a core; more than `max_concurrency` at once
+        # only queues. A run that cannot start within `wait_seconds` is refused with a 503 instead of
+        # piling up threads and memory under a burst of sign-in attempts.
+        self._gate = threading.BoundedSemaphore(max(1, max_concurrency))
+        self._wait = wait_seconds
         params = {
             k: v
             for k, v in (
@@ -160,22 +181,29 @@ class PasswordHasher:
         self._hasher = _Argon2(**params)
         self._dummy: str | None = None
 
+    def _slot(self) -> _Slot:
+        if not self._gate.acquire(timeout=self._wait):
+            raise AuthError("server_busy", status=503, retry_after=2)
+        return _Slot(self._gate)
+
     def hash(self, password: str) -> str:
         if len(password) > MAX_PASSWORD_LENGTH:
             raise WeakPassword([RULE_TOO_LONG])
-        return self._hasher.hash(normalize_password(password))
+        with self._slot():
+            return self._hasher.hash(normalize_password(password))
 
     def verify(self, hashed: str, password: str) -> bool:
         if len(password) > MAX_PASSWORD_LENGTH:
             return False
         normalized = normalize_password(password)
         # hashes made before normalisation were over the raw text: still accept those
-        for candidate in (normalized, password) if normalized != password else (password,):
-            try:
-                if self._hasher.verify(hashed, candidate):
-                    return True
-            except (VerificationError, InvalidHashError):
-                continue
+        with self._slot():
+            for candidate in (normalized, password) if normalized != password else (password,):
+                try:
+                    if self._hasher.verify(hashed, candidate):
+                        return True
+                except (VerificationError, InvalidHashError):
+                    continue
         return False
 
     def needs_rehash(self, hashed: str) -> bool:

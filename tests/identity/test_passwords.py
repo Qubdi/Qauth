@@ -151,3 +151,20 @@ def test_the_shipped_common_password_list_is_used() -> None:
     for weak in ("Password2024!", "iloveyou2024", "QWERTYUIOP123", "1q2w3e4r5t6y", "ｐａｓｓｗｏｒｄ１２３４"):
         assert "too_common" in policy.check(weak), weak
     assert "too_common" not in policy.check("Correct-horse-battery-staple-7")
+
+
+def test_hashing_is_bounded_and_refuses_when_no_slot_frees_up() -> None:
+    """SRV-076: with every slot taken, a hash waits briefly and then gives a 503, not a pile-up."""
+    import pytest
+
+    from qauth.errors import AuthError
+    from qauth.identity.passwords import PasswordHasher
+
+    hasher = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1, max_concurrency=1, wait_seconds=0.05)
+    stored = hasher.hash("Correct-horse-battery-9")
+    held = hasher._slot()  # the one slot is busy
+    with pytest.raises(AuthError) as busy:
+        hasher.verify(stored, "Correct-horse-battery-9")
+    assert busy.value.code == "server_busy" and busy.value.status == 503
+    held.__exit__()
+    assert hasher.verify(stored, "Correct-horse-battery-9")

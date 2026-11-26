@@ -89,6 +89,7 @@ _DAYS_FIELDS = ("known_address_days", "mfa_grace_days", "password_max_age_days",
 _NOT_NEGATIVE = (
     "sink_commit_lag_seconds",
     "key_activation_delay",
+    "password_hash_concurrency",
     "public_config_cache_seconds",
     "refresh_grace",
     "refresh_grace_max_replays",
@@ -226,6 +227,9 @@ class QauthConfig:
     # every copy has it in its key set before a token carries its id (copies re-read keys every
     # 60 s). 0 signs with a new key at once; a single copy does not need the wait.
     key_activation_delay: int = 65
+    # SRV-076: password hashes (argon2) running at once in this process; the rest wait up to 5 s,
+    # then the request gets a 503. Each needs tens of MiB, so keep it near the number of cores.
+    password_hash_concurrency: int = 4
     # SRV-072: the sign-in page's public settings (`GET /auth/config`) are kept this many seconds per
     # app, so anonymous page loads do not each run about eight queries. A settings change shows
     # within this time on each copy; 0 turns the cache off.

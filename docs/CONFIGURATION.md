@@ -173,6 +173,7 @@ The server image includes Redis support: set `QAUTH_REDIS_URL` (or run `docker c
 | Setting | Default | Meaning |
 |---|---|---|
 | `public_config_cache_seconds` | `5` | `GET /auth/config` (the sign-in page's public settings) is kept this many seconds per app (SRV-072), so anonymous page loads do not each run about eight queries. A settings change shows within this time on each copy; `0` turns the cache off |
+| `password_hash_concurrency` | `4` | Password hashes (argon2) that run at once in one process (SRV-076). Each needs tens of MiB and a core; a request that cannot start its hash within 5 seconds gets a 503 `server_busy` with `Retry-After`. Keep it near the number of cores |
 | `key_activation_delay` | `65` | Seconds a new signing key is published before it starts to sign (SRV-341). Copies re-read the key table every 60 s, so with several copies a token signed by a brand-new key could reach one that does not know it yet. The key before it keeps signing meanwhile; `0` signs at once (fine for one copy). A manual rotation therefore takes effect after this delay |
 | `audit_retention_days` | `365` | Used by `qauth purge-audit` (needs `--days` of at least 1 and `--yes`) and `qauth maintenance` |
 | `expired_retention_days` | `30` | `qauth maintenance` deletes dead sessions (with their address and user agent), used or expired email tokens, expired or revoked API tokens, spent invitations, sent mail and delivered app events once they are this old |
