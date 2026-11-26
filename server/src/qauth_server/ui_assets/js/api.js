@@ -26,15 +26,23 @@ function csrf() {
   return match ? decodeURIComponent(match.split("=")[1]) : "";
 }
 
+// CLI-300: only a 401 means the session is gone. A 5xx, 429 or a network failure leaves the state as it
+// is (the person stays in the view and can try again) and is flagged here.
+let refreshUnavailable = false;
+
 export async function refresh() {
   refreshing ??= (async () => {
+    refreshUnavailable = false;
     try {
       const r = await fetch(`${prefix}/refresh`, { method: "POST", credentials: "same-origin", headers: { "X-CSRF-Token": csrf() } });
-      if (!r.ok) { access = null; return false; }
+      if (!r.ok) {
+        if (r.status === 401) access = null; else refreshUnavailable = true;
+        return false;
+      }
       access = (await r.json()).access_token;
       if (impersonating) { impersonating = false; setTimeout(onImpersonationEnded, 0); }
       return true;
-    } catch { access = null; return false; } finally { setTimeout(() => { refreshing = null; }, 0); }
+    } catch { refreshUnavailable = true; return false; } finally { setTimeout(() => { refreshing = null; }, 0); }
   })();
   return refreshing;
 }
@@ -61,7 +69,7 @@ export async function api(path, { method = "GET", body, auth = true, raw = false
     const code = (await r.clone().json().catch(() => ({})))?.error?.code;
     if (code === "invalid_token" || code === "token_expired") {
       if (await refresh()) r = await send(path, method, body, auth, headers);
-      else onSessionLost();
+      else if (!refreshUnavailable) onSessionLost();
     }
   }
   if (raw && r.ok) return r;
