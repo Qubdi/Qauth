@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from webauthn.helpers import bytes_to_base64url
 
@@ -25,7 +26,6 @@ from ..principal import Principal
 from ..security.assurance import level_for
 from ..stores.base import CachedSession
 from ..tokens import hash_token, new_opaque_token
-from ..upsert import touch
 from .accounts import canonical_email
 from .impersonation import forbid_impersonated
 
