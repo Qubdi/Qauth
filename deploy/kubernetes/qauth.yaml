@@ -20,6 +20,7 @@ spec:
         - { maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: { matchLabels: { app: qauth } } }
       containers:
         - name: qauth
+          # Pin the digest of the release you deploy (docker buildx imagetools inspect <image> shows it): image: ghcr.io/qubdi/qauth-server:0.1.0@sha256:<digest>
           image: ghcr.io/qubdi/qauth-server:0.1.0
           ports: [{ containerPort: 8080 }]
           envFrom: [{ configMapRef: { name: qauth } }, { secretRef: { name: qauth } }]

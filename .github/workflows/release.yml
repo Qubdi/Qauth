@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Releases are made by pushing a tag:  server-v0.1.0 (the Docker image)  client-v0.1.0 (the npm package). The Python code is not published.
 # Run it by hand (workflow_dispatch) with dry_run=true to build everything without publishing. Only a tag ref can publish.
+# A tag only publishes if its commit is on main. The server job runs in the "ghcr" environment (add required reviewers).
 # Before the first client release: register this workflow as a trusted publisher for the package on npmjs.com and create the "npm" environment.
 name: release
 on:
@@ -25,10 +26,16 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/server-v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    environment: ghcr  # protected environment: add required reviewers in repo settings
     permissions: { contents: read, packages: write }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { fetch-depth: 0, persist-credentials: false }  # all server tags, to tell whether this is the highest stable one
+      - name: A release tag must sit on main
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD || { echo "::error::tag $GITHUB_REF_NAME is not on main"; exit 1; }
       - name: The tag must match the version in the code
         if: startsWith(github.ref, 'refs/tags/')
         run: python3 scripts/check_versions.py "${GITHUB_REF_NAME}"
@@ -65,7 +72,12 @@ jobs:
     defaults: { run: { working-directory: clients/typescript } }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with: { persist-credentials: false }
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: A release tag must sit on main
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD || { echo "::error::tag $GITHUB_REF_NAME is not on main"; exit 1; }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: "22", registry-url: "https://registry.npmjs.org" }
       - name: The tag must match the version in the code

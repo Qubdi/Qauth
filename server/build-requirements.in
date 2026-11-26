@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Build tooling of the server image (stage 1 of server/Dockerfile); compiled with hashes into build-requirements.txt.
+build
+hatchling

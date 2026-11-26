@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Build, run and push the QAuth image (qubdi/qauth-server) from this checkout.
+# Build, run and push the QAuth image (ghcr.io/qubdi/qauth-server) from this checkout.
 #
 #   bash run.sh                  a menu: pick a command, it asks for the version
 #
@@ -11,15 +11,15 @@
 #                                   checkout and start it (needs only Docker). --redis adds Redis
 #   bash run.sh setup               only make .env (copies .env.example, replaces its three dummy
 #                                   secrets with random ones; never changes a value you set)
-#   bash run.sh build   [version]   build qubdi/qauth-server:<version> from this checkout
+#   bash run.sh build   [version]   build ghcr.io/qubdi/qauth-server:<version> from this checkout
 #   bash run.sh rebuild [version] [--redis]
 #                                   build from scratch (no cache, fresh base images), then start it
 #   bash run.sh up      [version] [--redis]
 #                                   start QAuth: the local image of that version if there is one,
-#                                   otherwise it is pulled from Docker Hub
+#                                   otherwise it is pulled from ghcr.io
 #   bash run.sh down                stop; the data stays in the qauth-db volume
 #   bash run.sh down -v             stop AND delete all data (asks first)
-#   bash run.sh push    <version>   push qubdi/qauth-server:<version> to Docker Hub (asks first), and
+#   bash run.sh push    <version>   push ghcr.io/qubdi/qauth-server:<version> to ghcr.io (asks first), and
 #                                   move latest to it, replacing the previous latest; a
 #                                   prerelease such as 0.2.0-rc1 never moves latest
 #                                   --all-platforms: build for amd64 and arm64 and push that
@@ -36,7 +36,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-IMAGE="${QAUTH_IMAGE:-qubdi/qauth-server}"
+IMAGE="${QAUTH_IMAGE:-ghcr.io/qubdi/qauth-server}"
 export QAUTH_IMAGE="$IMAGE"
 BASE=(docker compose -f docker-compose.yml)
 # a narrower `ps`: service, image, state and ports
@@ -190,7 +190,7 @@ setup_env() {
 
 # Points latest at the version just pushed: the registry copies that image to the
 # new tag, nothing is rebuilt. The image latest named before ($2, a digest, or
-# nothing) stays on Docker Hub under its own version tag.
+# nothing) stays on ghcr.io under its own version tag.
 promote_latest() {
     step "Move latest"
     report docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE:$1" || return 1
@@ -214,6 +214,12 @@ push() {
         err "Give the version to push, e.g. 0.2.0 (a stable version also moves latest; latest and local are not versions of their own)."
         return 1
     fi
+    # an image pushed from a dirty or unpushed tree cannot be rebuilt from any commit: releases come from the tag workflow
+    if [[ -n "$(git status --porcelain 2>/dev/null)" ]]; then
+        err "The working tree has uncommitted changes. Commit or stash them: a pushed image must match a commit."
+        return 1
+    fi
+    warn "Releases are normally made by pushing a server-v<version> tag (the release workflow); this pushes from your machine."
     # a prerelease never moves latest
     if $latest && [[ "$version" == *-* ]]; then
         warn "$version is a prerelease: latest is not moved."
@@ -229,11 +235,11 @@ push() {
     if $all_platforms; then
         step "Build for amd64 + arm64 and push"
         set_version "$version"
-        confirm "Build $what for amd64 and arm64 and push to Docker Hub?" || return 1
+        confirm "Build $what for amd64 and arm64 and push to ghcr.io?" || return 1
         report docker buildx build --platform linux/amd64,linux/arm64 \
             -f server/Dockerfile -t "$IMAGE:$version" --push . || return 1
     else
-        step "Push to Docker Hub"
+        step "Push to ghcr.io"
         set_version "$version"
         if ! docker image inspect "$IMAGE:$version" >/dev/null 2>&1; then
             err "There is no local $IMAGE:$version. Build it first: bash run.sh build $version"
@@ -244,7 +250,7 @@ push() {
         if $latest; then
             warn "latest would then be for this platform only too: other platforms could no longer pull it."
         fi
-        confirm "Push $what to Docker Hub?" || return 1
+        confirm "Push $what to ghcr.io?" || return 1
         report "${BASE[@]}" push qauth || return 1
     fi
     if $latest; then
@@ -300,7 +306,7 @@ run() {
             # --no-build: use the local image of that version, or pull it; never build by surprise
             "${BASE[@]}" up -d --no-build --wait --wait-timeout 300 &&
                 report "${BASE[@]}" ps --format "$PS_FORMAT" ||
-                { err "Failed. No image $IMAGE:${QAUTH_VERSION}? Build it (bash run.sh build ${QAUTH_VERSION}) or give a version that exists on Docker Hub."; return 1; }
+                { err "Failed. No image $IMAGE:${QAUTH_VERSION}? Build it (bash run.sh build ${QAUTH_VERSION}) or give a version that exists on ghcr.io."; return 1; }
             echo "  Open ${BOLD}http://localhost:$(env_value HOST_PORT | grep . || echo 8080)${RESET}"
             ;;
         down)
@@ -391,7 +397,7 @@ menu() {
         item 4 down     "stop (data is kept)"
         item 5 "down -v" "stop and DELETE all data" "$RED"
         item a admin    "create an administrator (needs it running)"
-        echo "  ${DIM}Docker Hub${RESET}"
+        echo "  ${DIM}ghcr.io${RESET}"
         item 6 push     "push the image you built, and move latest"
         item 7 "push all" "build amd64 + arm64, push, and move latest"
         echo "  ${DIM}Check${RESET}"
