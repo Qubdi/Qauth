@@ -5075,7 +5075,14 @@
      "required": true
     },
     "responses": {
-     "204": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WebhookOut"
+        }
+       }
+      },
       "description": "Successful Response"
      },
      "422": {
@@ -5294,7 +5301,14 @@
      "required": true
     },
     "responses": {
-     "204": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SmtpSettingsOut"
+        }
+       }
+      },
       "description": "Successful Response"
      },
      "422": {
@@ -5450,7 +5464,14 @@
      "required": true
     },
     "responses": {
-     "204": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KeysOut"
+        }
+       }
+      },
       "description": "Successful Response"
      },
      "422": {
@@ -6904,7 +6925,14 @@
      "required": true
     },
     "responses": {
-     "204": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KeysOut"
+        }
+       }
+      },
       "description": "Successful Response"
      },
      "422": {
@@ -7476,7 +7504,14 @@
      "required": true
     },
     "responses": {
-     "204": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PoolPasswordLoginOut"
+        }
+       }
+      },
       "description": "Successful Response"
      },
      "422": {

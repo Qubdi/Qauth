@@ -55,7 +55,7 @@ async def test_a_pool_admin_rotates_and_schedules_their_own_keys(idp) -> None:  
     ).status_code == 422
     assert (
         await idp.put(f"{base}/schedule", headers=bearer(boss), json={"rotate_every_days": 90})
-    ).status_code == 204
+    ).status_code == 200
     assert (await idp.post(f"{base}/rotate", headers=bearer(boss))).status_code == 204
     now = (await idp.get(base, headers=bearer(boss))).json()
     assert now["rotate_every_days"] == 90 and now["next_rotation"]

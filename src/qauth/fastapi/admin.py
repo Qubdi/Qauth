@@ -439,10 +439,10 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     async def get_email_settings(_: SettingsReader, session: SessionDep) -> sc.SmtpSettingsOut:
         return sc.SmtpSettingsOut(**await q.email.public_settings(session))
 
-    @router.put("/email", status_code=204)
+    @router.put("/email")
     async def put_email_settings(
         body: sc.SmtpSettingsIn, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
-    ) -> Response:
+    ) -> sc.SmtpSettingsOut:
         await q.email.configure(
             session,
             host=body.host,
@@ -454,7 +454,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             actor=actor_of(admin),
             ctx=ctx,
         )
-        return Response(status_code=204)
+        return sc.SmtpSettingsOut(**await q.email.public_settings(session))  # API-011: PUT answers the saved state
 
     @router.post("/email/test", status_code=204)
     async def test_email_settings(
@@ -1102,14 +1102,14 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     async def get_keys(_: SettingsReader, session: SessionDep) -> sc.KeysOut:
         return sc.KeysOut(**await q.key_rotation.status(session, INSTANCE_REALM_ID))
 
-    @router.put("/keys/schedule", status_code=204)
+    @router.put("/keys/schedule")
     async def put_keys_schedule(
         body: sc.KeyScheduleIn, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
-    ) -> Response:
+    ) -> sc.KeysOut:
         await q.key_rotation.set_schedule(
             session, INSTANCE_REALM_ID, body.rotate_every_days, actor=actor_of(admin), ctx=ctx
         )
-        return Response(status_code=204)
+        return sc.KeysOut(**await q.key_rotation.status(session, INSTANCE_REALM_ID))
 
     @router.post("/keys/rotate", status_code=204)
     async def rotate_keys(admin: SettingsWriter, session: SessionDep, ctx: CtxDep) -> Response:
@@ -1125,21 +1125,21 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             raise NotFound("not_found")
         return sc.KeysOut(**await q.key_rotation.status(session, realm))
 
-    @router.put("/projects/{client_id}/keys/schedule", status_code=204)
+    @router.put("/projects/{client_id}/keys/schedule")
     async def put_project_keys_schedule(
         client_id: str,
         body: sc.KeyScheduleIn,
         admin: ProjectSettingsWriter,
         session: SessionDep,
         ctx: CtxDep,
-    ) -> Response:
+    ) -> sc.KeysOut:
         realm = await q.realms.of_client(session, client_id)
         if realm is None:
             raise NotFound("not_found")
         await q.key_rotation.set_schedule(
             session, realm, body.rotate_every_days, actor=actor_of(admin), ctx=ctx
         )
-        return Response(status_code=204)
+        return sc.KeysOut(**await q.key_rotation.status(session, realm))
 
     @router.post("/projects/{client_id}/keys/rotate", status_code=204)
     async def rotate_project_keys(
@@ -1157,10 +1157,10 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     async def get_audit_webhook(_: SettingsReader, session: SessionDep) -> sc.WebhookOut:
         return sc.WebhookOut(**await q.sinks.webhook_settings(session))
 
-    @router.put("/audit-webhook", status_code=204)
+    @router.put("/audit-webhook")
     async def put_audit_webhook(
         body: sc.WebhookIn, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
-    ) -> Response:
+    ) -> sc.WebhookOut:
         await q.sinks.configure_webhook(
             session,
             url=body.url,
@@ -1170,7 +1170,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             actor=actor_of(admin),
             ctx=ctx,
         )
-        return Response(status_code=204)
+        return sc.WebhookOut(**await q.sinks.webhook_settings(session))
 
     @router.post("/audit-webhook/test", status_code=204)
     async def test_audit_webhook(
@@ -1659,14 +1659,14 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             providers=sum(1 for p in await q.sso.list_providers(session, realm) if p.enabled),
         )
 
-    @router.put("/projects/{client_id}/password-login", status_code=204)
+    @router.put("/projects/{client_id}/password-login")
     async def put_project_password_login(
         client_id: str,
         body: sc.PasswordLoginIn,
         admin: ProjectSsoWriter,
         session: SessionDep,
         ctx: CtxDep,
-    ) -> Response:
+    ) -> sc.PoolPasswordLoginOut:
         """Require single sign-on for this app's or group's people (`enabled: false`), or allow
         passwords again. Refused until a provider of this pool works and you have signed in
         through one yourself. The pool's administrators can always still use a password."""
@@ -1678,7 +1678,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             actor=actor_of(admin),
             ctx=ctx,
         )
-        return Response(status_code=204)
+        return await get_project_password_login(client_id, admin, session)
 
     @router.put("/password-login", status_code=204)
     async def put_password_login(

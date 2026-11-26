@@ -234,7 +234,7 @@ async def test_webhook_settings_over_http(q, session_factory: Factory) -> None: 
         await c.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
         assert (
             await c.put("/auth/admin/audit-webhook", headers=bearer(admin), json=body)
-        ).status_code == 204
+        ).status_code == 200
         shown = (await c.get("/auth/admin/audit-webhook", headers=bearer(admin))).json()
         assert shown == {"url": "https://8.8.8.8/audit", "enabled": True, "secret_set": True}
         assert "s3cret" not in str(shown)
@@ -247,7 +247,7 @@ async def test_webhook_settings_over_http(q, session_factory: Factory) -> None: 
         nosecret = await c.put(
             "/auth/admin/audit-webhook", headers=bearer(admin), json={"url": "https://8.8.4.4/x"}
         )
-        assert nosecret.status_code == 204  # keeps the saved secret
+        assert nosecret.status_code == 200  # keeps the saved secret
         assert (
             await c.delete("/auth/admin/audit-webhook", headers=bearer(admin))
         ).status_code == 204

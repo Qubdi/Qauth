@@ -169,7 +169,7 @@ async def test_admin_email_settings_need_permission_and_step_up_and_hide_the_pas
     ).status_code == 200
     assert (
         await plain.put("/auth/admin/email", headers=bearer(admin), json=body)
-    ).status_code == 204
+    ).status_code == 200
     shown = (await plain.get("/auth/admin/email", headers=bearer(admin))).json()
     assert (
         shown["host"] == "127.0.0.1" and shown["password_set"] is True and shown["enabled"] is False
