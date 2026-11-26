@@ -358,6 +358,13 @@ class RealmService:
 
     # ---- moving and deleting ----
 
+    @staticmethod
+    async def _lock_realm(session: AsyncSession, realm_id: uuid.UUID) -> None:
+        """SRV-093: lock the pool's row before counting its people. A sign-up inserts a user that
+        references the row, which waits for this lock, so nobody can join between the count and
+        the move or delete (on Postgres; SQLite has one writer anyway)."""
+        await session.execute(select(Realm.id).where(Realm.id == realm_id).with_for_update())
+
     async def move_client(
         self,
         session: AsyncSession,
@@ -374,6 +381,7 @@ class RealmService:
             raise NotFound("not_found")
         if realm_id == client.realm_id:
             return client
+        await self._lock_realm(session, client.realm_id)
         if await self.user_count(session, client.realm_id):
             raise Conflict("realm_has_users")
         old = await self.get(session, client.realm_id)
@@ -404,6 +412,7 @@ class RealmService:
         realm = await self.get(session, realm_id)
         if realm.kind != GROUP:
             raise AuthError("invalid_realm", status=422)
+        await self._lock_realm(session, realm.id)
         if await self.user_count(session, realm.id):
             raise Conflict("realm_has_users")
         used = (
