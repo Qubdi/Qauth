@@ -1,33 +1,54 @@
 # SPDX-License-Identifier: Apache-2.0
-# PAUSED: open-pull-requests-limit: 0 on every entry disables version-update PRs.
-# To resume, remove those lines (or set a positive limit, default is 5).
+# Weekly version-update PRs, capped at 3 open per entry and grouped so one PR carries the minor and patch bumps.
+# server/requirements.txt and the build/security lock files are hash locks: a dependabot bump of requirements.in
+# is followed by the pip-compile command in server/Dockerfile (CI's "lock" job fails until it is run).
 version: 2
 updates:
   - package-ecosystem: pip
     directory: "/"
     schedule: { interval: weekly }
-    open-pull-requests-limit: 0
+    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch: { update-types: [minor, patch] }
   - package-ecosystem: pip
     directory: "/server"
     schedule: { interval: weekly }
-    open-pull-requests-limit: 0
+    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch: { update-types: [minor, patch] }
+  - package-ecosystem: pip
+    directory: "/.github/security"
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch: { update-types: [minor, patch] }
   - package-ecosystem: npm
     directory: "/clients/typescript"
     schedule: { interval: weekly }
-    open-pull-requests-limit: 0
+    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch: { update-types: [minor, patch] }
   - package-ecosystem: npm
     directory: "/e2e"
     schedule: { interval: weekly }
-    open-pull-requests-limit: 0
+    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch: { update-types: [minor, patch] }
   - package-ecosystem: github-actions
     directory: "/"
     schedule: { interval: weekly }
-    open-pull-requests-limit: 0
+    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch: { update-types: [minor, patch] }
   - package-ecosystem: docker
     directory: "/server"
     schedule: { interval: weekly }
-    open-pull-requests-limit: 0
+    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch: { update-types: [minor, patch] }
   - package-ecosystem: docker
     directory: "/scripts"
     schedule: { interval: weekly }
-    open-pull-requests-limit: 0
+    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch: { update-types: [minor, patch] }
