@@ -363,3 +363,14 @@ async def test_wrong_client_secrets_from_one_address_are_locked_out(idp) -> None
         assert (await token(idp, client, "wrong-secret", code)).status_code == 401
     # now even the right secret is refused from this address, for a while
     assert (await token(idp, client, secret, code)).status_code == 401
+
+
+async def test_an_oidc_refresh_token_expires_by_its_own_ttl_before_the_idle_window(idp) -> None:  # type: ignore[no-untyped-def]
+    """TEST-302: only the token's lifetime is tested here: the session itself is far from idle."""
+    idp.q.config.oidc_refresh_ttl = 2 * 86400
+    idp.q.config.idle_timeout = 30 * 86400
+    client, secret, _user = await signed_in_app(idp)
+    first = await first_tokens(idp, client, secret)
+    idp.q.clock = lambda c=idp.q.clock: c() + timedelta(days=3)  # past the token's TTL, inside the idle window
+    r = await refresh(idp, client, secret, first["refresh_token"])
+    assert r.status_code == 400 and r.json()["error"] == "invalid_grant"
