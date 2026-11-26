@@ -168,6 +168,11 @@ class Settings:
         database_url = _read(env, "DATABASE_URL")
         if not database_url:
             raise SettingsError("QAUTH_DATABASE_URL (or QAUTH_DATABASE_URL_FILE) is required")
+        for name in ("secret_key", "setup_token", "introspection_secret"):
+            if "CHANGE_ME" in str(values.get(name) or ""):  # SEC-110: the value .env.example ships
+                raise SettingsError(
+                    f"QAUTH_{name.upper()}: still the placeholder from .env.example; set your own secret"
+                )
         try:
             config = QauthConfig(**values)  # type: ignore[arg-type]
         except ValueError as exc:

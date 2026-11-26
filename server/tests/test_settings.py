@@ -178,3 +178,8 @@ def test_json_log_format_leaves_uvicorn_logs_to_the_root_handler(monkeypatch) ->
         monkeypatch.setattr(entry.Settings, "from_env", classmethod(lambda cls, b=built: b))
         assert entry.main() == 0
         assert (seen["log_config"] is None) is expect_none
+
+
+def test_the_placeholder_secrets_of_env_example_are_refused() -> None:  # SEC-110
+    with pytest.raises(SettingsError, match="placeholder"):
+        load(QAUTH_SECRET_KEY="CHANGE_ME_dummy-secret-key-at-least-48-random-characters")
