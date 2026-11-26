@@ -850,12 +850,18 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
 
     @router.get("/projects/{client_id}/invitations")
     async def project_invitations(
-        client_id: str, _: ProjectInviter, session: SessionDep
+        client_id: str,
+        _: ProjectInviter,
+        session: SessionDep,
+        limit: Annotated[int, Query(ge=1, le=1000)] = 1000,
+        offset: Annotated[int, Query(ge=0)] = 0,
     ) -> list[sc.InvitationOut]:
         rows = [
             i
-            for i in await q.invitations.list(session, active_only=False)
-            if _is_project_invitation(i, client_id)
+            for i in await q.invitations.list(
+                session, active_only=False, project=client_id, limit=limit, offset=offset
+            )
+            if _is_project_invitation(i, client_id)  # (also filtered in SQL; belt and braces)
         ]
         return [
             sc.InvitationOut(
@@ -952,7 +958,9 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     ) -> Response:
         mine = {
             i.id
-            for i in await q.invitations.list(session, active_only=False)
+            for i in await q.invitations.list(
+                session, project=client_id, invitation_id=invitation_id
+            )
             if _is_project_invitation(i, client_id)
         }
         if invitation_id not in mine:
