@@ -21,7 +21,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -101,7 +101,11 @@ def create_app(
     @app.delete("/w/{wid}/notes/{nid}", status_code=204)
     async def delete_note(wid: str, nid: str, principal: Deleter, fresh: FreshLogin) -> None:
         # Deleting needs the permission AND a recent step-up (password and MFA re-entered).
-        notes.pop(nid, None)
+        # only a note of this workspace: the permission was checked for `wid`, not for every one
+        note = notes.get(nid)
+        if note is None or note["workspace"] != wid:
+            raise HTTPException(status_code=404)
+        notes.pop(nid)
 
     app.state.qauth = q  # handy for tests and admin scripts
     return app

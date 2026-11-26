@@ -22,7 +22,31 @@ env:
   # Publishing needs a tag ref (a tag push, or a manual run started from a tag with dry_run=false); any branch run is a dry run.
   DRY_RUN: ${{ github.ref_type == 'tag' && (github.event_name == 'push' || inputs.dry_run == false) && 'false' || 'true' }}
 jobs:
+  gate:
+    # OPS-022: a tag publishes only if the checks of its commit (ci, ci-e2e, ci-client, security) are green
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions: { contents: read, checks: read }
+    steps:
+      - name: Wait for the checks of this commit
+        if: env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 1 80); do
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" \
+              --jq '.check_runs[] | select(.name != "gate" and .name != "server" and .name != "client") | "\(.status) \(.conclusion // "-") \(.name)"')
+            if [ -n "$runs" ] && ! grep -q '^\(queued\|in_progress\|waiting\|pending\) ' <<<"$runs"; then
+              if grep -qv '^completed \(success\|skipped\|neutral\) ' <<<"$runs"; then
+                echo "::error::checks of $GITHUB_SHA are not all green:"; grep -v '^completed \(success\|skipped\|neutral\) ' <<<"$runs"; exit 1
+              fi
+              echo "all checks green"; exit 0
+            fi
+            sleep 30
+          done
+          echo "::error::checks of $GITHUB_SHA did not finish in time"; exit 1
   server:
+    needs: gate
     if: startsWith(github.ref, 'refs/tags/server-v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -64,6 +88,7 @@ jobs:
           sbom: true
           tags: ${{ steps.meta.outputs.tags }}
   client:
+    needs: gate
     if: startsWith(github.ref, 'refs/tags/client-v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -91,5 +116,5 @@ jobs:
       - name: Publish (npm trusted publishing over OIDC; no stored token)
         if: env.DRY_RUN != 'true' && startsWith(github.ref, 'refs/tags/client-v')
         run: |
-          npm install -g npm@^11.5.1  # trusted publishing needs npm 11.5.1 or newer
+          npm install -g npm@11.6.2  # exact version (OPS-021); trusted publishing needs 11.5.1 or newer
           npm publish --provenance --access public

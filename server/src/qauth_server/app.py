@@ -151,6 +151,10 @@ class _HideLogoutHint(logging.Filter):
 def configure_logging(settings: Settings) -> None:
     logging.basicConfig(level=settings.log_level.upper())
     logging.getLogger("uvicorn.access").addFilter(_HideLogoutHint())
+    # SEC-411: httpx logs every outbound URL at INFO; webhook paths can carry a secret and the
+    # breach check sends a hash prefix in its path
+    for noisy in ("httpx", "httpcore"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
     if settings.log_format == "json":
         for handler in logging.getLogger().handlers:
             handler.setFormatter(_JsonFormatter())
