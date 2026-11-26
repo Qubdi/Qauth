@@ -136,7 +136,7 @@ class Settings:
     # balancer stops sending it requests, and then stops accepting; unset: 5 when replicated, else 0
     shutdown_delay: int | None = None
     # SRV-077: most requests in flight per process; beyond it the server answers 503 at once instead
-    # of queueing them behind the database pool. None (the default) keeps the old behaviour: no limit.
+    # of queueing them behind the database pool. None (the default) means four times the database pool (size plus overflow).
     max_concurrency: int | None = None
     shutdown_timeout: int = 25  # seconds the requests in flight get to finish once it stops accepting
     # a read replica of the database for the heavy read-only admin queries (reports, the activity log, /metrics):

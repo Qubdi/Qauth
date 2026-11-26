@@ -45,6 +45,9 @@ def main() -> int:
         print(f"qauth-server: {exc}", file=sys.stderr)
         return 2
     app = create_app(settings)
+    # SRV-077: unset, a process takes about four requests per database connection it may open;
+    # the rest get an immediate 503 instead of waiting out the pool timeout
+    limit = settings.max_concurrency or 4 * (settings.db_pool_size + settings.db_max_overflow)
     # qauth reads X-Forwarded-For itself, and only from QAUTH_TRUSTED_PROXIES
     config = uvicorn.Config(
         app,
@@ -57,7 +60,7 @@ def main() -> int:
         log_config=None if settings.log_format == "json" else uvicorn.config.LOGGING_CONFIG,
         access_log=False,  # request lines carry reset and SSO tokens in the query string
         timeout_graceful_shutdown=settings.shutdown_timeout,
-        limit_concurrency=settings.max_concurrency,  # SRV-077: None = unlimited, as before
+        limit_concurrency=limit,  # SRV-077
     )
     Server(config, app, settings.shutdown_delay or 0).run()
     return 0
