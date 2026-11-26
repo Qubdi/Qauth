@@ -12,7 +12,7 @@ import csv
 import io
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -207,7 +207,7 @@ class AuditCsv:
         self._writer.writerow(_CSV_COLUMNS)
         self.rows = 0
 
-    def add(self, rows: list[AuditLog], *, room: int | None = None) -> None:
+    def add(self, rows: Sequence[AuditLog], *, room: int | None = None) -> None:
         """Append rows (at most `room` of them)."""
         for r in rows if room is None else rows[:room]:
             self._writer.writerow(
