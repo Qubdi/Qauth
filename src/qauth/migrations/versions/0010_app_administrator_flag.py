@@ -33,10 +33,22 @@ INSTANCE_REALM = uuid.UUID(int=1)  # keep in step with qauth.models.INSTANCE_REA
 BUILTIN_ADMIN_ROLES = {"owner", "admin"}
 
 
+# SEC-195: a role becomes "administrator of the app" only if it could already manage the app's
+# settings, roles or people (or everything); a role with just `qauth.audit.read` or the like is not
+# promoted. Back up first: this migration drops the other app roles.
+ADMIN_PERMISSIONS = {
+    "*",
+    "qauth.*",
+    "qauth.settings.manage",
+    "qauth.role.manage",
+    "qauth.user.manage",
+}
+
+
 def _administers(perms: object) -> bool:
     if isinstance(perms, str):
         perms = json.loads(perms)
-    return any(p == "*" or str(p).startswith("qauth.") for p in (perms or []))
+    return any(str(p) in ADMIN_PERMISSIONS for p in (perms or []))
 
 
 def upgrade() -> None:
