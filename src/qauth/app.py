@@ -198,14 +198,30 @@ class Qauth:
             return "record"
         return "marker" if count == budget + 1 else None
 
+    async def lookup_breach(self, password: str) -> bool | None:
+        """Ask the breached-password service now (None: the check is off). Callers that are about
+        to lock a row do this first and pass the answer on, so no lock is held during the network
+        call (DB-061)."""
+        if self.breach_checker is None:
+            return None
+        return await self.breach_checker.is_breached(password)
+
     async def check_password(
-        self, password: str, email: str = "", *, policy: PasswordPolicy | None = None
+        self,
+        password: str,
+        email: str = "",
+        *,
+        policy: PasswordPolicy | None = None,
+        breached: bool | None = None,
     ) -> None:
         """The rules (the instance's, or `policy` when a project's demands were added), then (when
         switched on) the breached-password check. Raises WeakPassword with the broken rule ids,
-        `breached` among them."""
+        `breached` among them. `breached` is an answer already fetched with `lookup_breach`."""
         broken = (policy or self.policy).check(password, email)
-        if not broken and self.breach_checker and await self.breach_checker.is_breached(password):
-            broken = ["breached"]
+        if not broken and self.breach_checker:
+            if breached is None:
+                breached = await self.breach_checker.is_breached(password)
+            if breached:
+                broken = ["breached"]
         if broken:
             raise WeakPassword(broken)

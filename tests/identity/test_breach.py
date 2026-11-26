@@ -174,3 +174,29 @@ async def test_a_password_that_is_listed_now_must_be_changed_at_sign_in(make_qau
         clock.advance(hours=25)
         ann = await q.sessions.login(s, email="ann@example.com", password=PW, ctx=home)
         assert ann.must_change_password is False
+
+
+async def test_a_password_change_asks_the_service_once_before_locking_the_row(session_factory: Factory, clock) -> None:  # type: ignore[no-untyped-def]
+    """DB-061: the lookup happens up front (no row lock held over the network call), once."""
+    calls: list[str] = []
+
+    class Counting:
+        async def is_breached(self, password: str) -> bool:
+            calls.append(password)
+            return False
+
+    q = Qauth(
+        QauthConfig(secret_key="k" * 32, clock=clock, allow_open_bootstrap=True),
+        hasher=PasswordHasher(time_cost=1, memory_cost=8, parallelism=1),
+        breach_checker=Counting(),
+    )
+    async with session_factory() as s:
+        await q.accounts.create_user(s, email="c@example.com", password=PW, must_change_password=False)
+        login = await q.sessions.login(s, email="c@example.com", password=PW)
+        principal = await q.sessions.authenticate(s, login.tokens.access_token)
+        calls.clear()
+        await q.credentials.change_password(
+            s, principal, current_password=PW, new_password="A-fresh-long-passphrase-5!"
+        )
+        assert calls == ["A-fresh-long-passphrase-5!"]
+        assert await q.lookup_breach("x") is False
