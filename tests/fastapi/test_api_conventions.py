@@ -120,3 +120,27 @@ async def test_an_account_is_erased_with_post_as_well_as_delete(web) -> None:  #
         from sqlalchemy import select
 
         assert (await s.execute(select(User).where(User.email == "plain@example.com"))).first() is None
+
+
+async def test_the_committed_openapi_spec_matches_the_routes(web) -> None:  # type: ignore[no-untyped-def]
+    """API-001: docs/openapi.json is the route reference. After a route change, regenerate it with
+    `docker run ... -e QAUTH_UPDATE_OPENAPI=1 ... pytest tests/fastapi/test_api_conventions.py` (scripts/test.sh does not forward the variable)."""
+    import json
+    import os
+    from pathlib import Path
+
+    spec = web.app_.openapi() if hasattr(web, "app_") else None
+    if spec is None:
+        spec = web._transport.app.openapi()
+    paths = {p: v for p, v in spec["paths"].items() if p.startswith("/auth") and p != "/auth/boom"}
+    mine = {
+        "openapi": spec["openapi"],
+        "info": {"title": "QAuth HTTP API", "version": "1"},
+        "paths": paths,
+        "components": spec.get("components", {}),
+    }
+    target = Path(__file__).resolve().parents[2] / "docs" / "openapi.json"
+    text = json.dumps(mine, indent=1, sort_keys=True) + "\n"
+    if os.environ.get("QAUTH_UPDATE_OPENAPI"):
+        target.write_text(text)
+    assert target.read_text() == text, "docs/openapi.json is out of date (see this test's docstring)"

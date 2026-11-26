@@ -133,3 +133,4 @@ An unexpected failure under the API prefix answers `500 {"error": {"code": "inte
 - **Scope types** (`scope_type`, `bound_scope_type`) are lower-case words: letters, digits, `_`, `.`, `-`, starting with a letter. The type itself is the product's to choose.
 - **OIDC.** `/auth/oidc/authorize` accepts a form `POST` as well as `GET` (OIDC Core 3.1.2.1); `/auth/oidc/logout` and `/auth/oidc/userinfo` accept both too.
 - **SCIM paging.** `startIndex` below 1 is taken as 1, `count` below 0 as 0 and above 100 is clamped to 100; a value that is not a whole number answers `400` with SCIM `invalidValue`.
+- **Route reference.** `docs/openapi.json` is the committed OpenAPI description of every `/auth` route (the server itself does not serve `/openapi.json`). A test fails when it is out of date.
