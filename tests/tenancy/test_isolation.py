@@ -232,6 +232,10 @@ async def test_administrators_manage_members_over_http(idp) -> None:  # type: ig
     assert mine["ann@example.com"]["two_step"] is False
     listed = {m["email"] for m in (await idp.get(base, headers=bearer(admin))).json()}
     assert listed == {"ann@example.com", "dana@example.com"}
+    paged = await idp.post(
+        base + "?limit=1", headers=bearer(admin), json={"email": "ann@example.com", "administrator": True}
+    )
+    assert paged.status_code == 201 and len(paged.json()) == 1  # SRV-068: the page can be chosen
     unknown = await idp.post(base, headers=bearer(admin), json={"email": "no@example.com"})
     assert unknown.status_code == 201  # the same answer as for an address that has an account
     assert {m["email"] for m in unknown.json()} == listed  # and nothing was added
