@@ -115,7 +115,7 @@ async function refresh() {
 
 On plain-http development servers the cookie names have no `__Host-` prefix (`cookie_secure=False`).
 
-Non-browser clients (CLIs, mobile) can create `AuthKit(..., refresh_in_body=True)` and keep the refresh token themselves, or simply use API tokens.
+Non-browser clients (CLIs, mobile) can create `AuthKit(..., refresh_in_body=True)` and keep the refresh token themselves (send your app's `client_id` with the sign-in request, or no token is returned in the body), or simply use API tokens.
 
 ### Useful endpoints
 

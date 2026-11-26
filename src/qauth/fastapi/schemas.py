@@ -139,6 +139,7 @@ class MfaVerifyIn(Body):
     code: str | None = Field(default=None, max_length=64)
     webauthn: dict[str, Any] | None = None  # the browser's signed assertion, instead of a code
     device_id: str | None = Field(default=None, max_length=64)  # as at /login
+    client_id: str | None = Field(default=None, max_length=64)  # as at /login
 
 
 class RefreshIn(Body):

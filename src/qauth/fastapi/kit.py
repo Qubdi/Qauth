@@ -353,8 +353,20 @@ class AuthKit:
         cookie, header = request.cookies.get(csrf_name, ""), request.headers.get(CSRF_HEADER, "")
         return bool(cookie) and hmac.compare_digest(cookie.encode(), header.encode())
 
+    async def _body_token_allowed(self, session: AsyncSession, client_id: str | None) -> bool:
+        """SEC-430: with `refresh_in_body` the refresh token goes in the JSON only to a request that
+        names a registered app; the first-party pages (no `client_id`) get the cookie alone, so a
+        script on them cannot read it."""
+        if not self._body or not client_id:
+            return False
+        return await self.q.oidc._client(session, client_id) is not None
+
     def _login_out(
-        self, result: LoginResult, request: Request, response: Response
+        self,
+        result: LoginResult,
+        request: Request,
+        response: Response,
+        in_body: bool = False,
     ) -> sc.LoginOut | sc.MfaRequiredOut:
         if result.status == "mfa_required":
             assert result.mfa_ticket is not None
@@ -372,7 +384,7 @@ class AuthKit:
             expires_in=result.tokens.expires_in,
             must_change_password=result.must_change_password,
             mfa_enrollment_required=result.mfa_enrollment_required,
-            refresh_token=result.tokens.refresh_token if self._body else None,
+            refresh_token=result.tokens.refresh_token if in_body else None,
             device_id=result.device_id,
         )
 
@@ -583,7 +595,9 @@ class AuthKit:
                 ctx=dataclasses.replace(ctx, device=device_of(request, body.device_id) or ctx.device),
                 realm_id=await q.realms.for_sign_in(session, body.client_id),
             )
-            return kit._login_out(result, request, response)
+            return kit._login_out(
+                result, request, response, await kit._body_token_allowed(session, body.client_id)
+            )
 
         @router.post("/passkey/options")
         async def passkey_options(body: sc.PasskeyOptionsIn, session: SessionDep) -> sc.WebAuthnStateOut:
@@ -610,7 +624,9 @@ class AuthKit:
                 ctx=ctx,
                 realm_id=await q.realms.for_sign_in(session, body.client_id),
             )
-            return kit._login_out(result, request, response)
+            return kit._login_out(
+                result, request, response, await kit._body_token_allowed(session, body.client_id)
+            )
 
         @router.post("/mfa/verify")
         async def verify_mfa(
@@ -627,7 +643,9 @@ class AuthKit:
                 webauthn=body.webauthn,
                 ctx=dataclasses.replace(ctx, device=device_of(request, body.device_id) or ctx.device),
             )
-            return kit._login_out(result, request, response)
+            return kit._login_out(
+                result, request, response, await kit._body_token_allowed(session, body.client_id)
+            )
 
         @router.post("/refresh")
         async def refresh(
@@ -635,6 +653,7 @@ class AuthKit:
         ) -> Response:
             refresh_name, _ = kit._names(request)
             token = body.refresh_token if (kit._body and body and body.refresh_token) else None
+            from_body = token is not None  # a token sent in the body is rotated into the body
             if token is None:
                 token = request.cookies.get(refresh_name)
                 if token and not kit._csrf_ok(request):
@@ -654,7 +673,7 @@ class AuthKit:
             out = sc.LoginOut(
                 access_token=pair.access_token,
                 expires_in=pair.expires_in,
-                refresh_token=pair.refresh_token if kit._body else None,
+                refresh_token=pair.refresh_token if from_body else None,
             )
             reply = JSONResponse(out.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
             kit._set_cookies(request, reply, pair.refresh_token)

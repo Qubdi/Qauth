@@ -24,7 +24,7 @@ from http_helpers import (
     signed_in,
 )
 from qauth import Scope
-from qauth.models import AuditLog
+from qauth.models import INSTANCE_REALM_ID, AuditLog
 
 
 @pytest.fixture
@@ -186,13 +186,21 @@ async def test_refresh_without_a_cookie_is_unauthorized(web) -> None:  # type: i
     assert (await web.post("/auth/refresh")).status_code == 401
 
 
-async def test_refresh_token_in_body_for_non_browser_clients(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_refresh_token_in_body_for_non_browser_clients(q, session_factory: Factory, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(q.oidc, "enabled", lambda: True)  # only to register an app here
     app, _ = build(q, session_factory, refresh_in_body=True)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as c:
         await bootstrap(c)
-        body = (await login(c)).json()
+        # SEC-430: without an app the first-party answer carries the cookie only
+        assert (await login(c)).json()["refresh_token"] is None
+        async with session_factory() as s:
+            app_client, _ = await q.oidc.create_client(s, name="Cli", redirect_uris=["https://cli.example.test/cb"])
+            app_client.realm_id = INSTANCE_REALM_ID  # sign in among the instance's own people
+            await s.commit()
+        body = (await login(c, client_id=app_client.client_id)).json()
+        assert body["refresh_token"]
         c.cookies.clear()
         r = await c.post("/auth/refresh", json={"refresh_token": body["refresh_token"]})
         assert r.status_code == 200 and r.json()["refresh_token"] != body["refresh_token"]

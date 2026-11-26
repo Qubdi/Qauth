@@ -187,7 +187,7 @@ AuthKit(q, get_session, prefix="/auth", cookie_secure=True, refresh_in_body=Fals
 |---|---|---|
 | `prefix` | `"/auth"` | Where the router is mounted |
 | `cookie_secure` | `True` | Refresh cookie is `Secure` and `__Host-` prefixed. Set `False` only for plain-http development. It is never guessed from the request, because behind a TLS-terminating proxy the app sees `http` |
-| `refresh_in_body` | `False` | Return and accept the refresh token in JSON, for non-browser clients. Browsers should keep the cookie |
+| `refresh_in_body` | `False` | Return and accept the refresh token in JSON, for non-browser clients. The token goes in the answer only when the sign-in request names a registered app (`client_id`); the first-party pages get the cookie alone. Browsers should keep the cookie |
 
 ## Environment variables (CLI)
 

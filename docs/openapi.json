@@ -2135,6 +2135,18 @@
    },
    "MfaVerifyIn": {
     "properties": {
+     "client_id": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Client Id"
+     },
      "code": {
       "anyOf": [
        {
