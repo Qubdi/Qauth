@@ -145,3 +145,25 @@ async def test_with_email_set_up_a_taken_address_gets_the_usual_answer(c) -> Non
             .all()
         )
     assert any("tried to register" in m.subject for m in notices)
+
+
+async def test_repeat_sign_ups_for_a_taken_address_mail_the_owner_only_a_few_times(c) -> None:  # type: ignore[no-untyped-def]
+    """SEC-302: the answer stays the same, the owner's inbox does not fill."""
+    from qauth.email import MemoryMailer
+    from qauth.models import OutboxMessage
+
+    await bootstrap(c)
+    admin = await signed_in(c)
+    await admin_sets(c, admin, mode="open")
+    c.q.mailer = MemoryMailer()
+    await c.post("/auth/register", json=join("dup@example.com"))
+    for _ in range(8):
+        r = await c.post("/auth/register", json=join("dup@example.com"))
+        assert r.status_code == 201
+    async with c.factory() as s:
+        notices = (
+            (await s.execute(select(OutboxMessage).where(OutboxMessage.to_address == "dup@example.com")))
+            .scalars()
+            .all()
+        )
+    assert 1 <= len([m for m in notices if "tried to register" in m.subject]) <= 3

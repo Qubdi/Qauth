@@ -45,6 +45,7 @@ log = logging.getLogger(__name__)
 MODES = ("invite_only", "open", "closed")
 POOL_MODES = ("invite_only", "open")  # a group or app: nobody is shut out of invitations
 KEY = "signup"
+NOTICES_PER_ADDRESS = 3  # "someone tried to register you" mails an hour to one owner (SEC-302)
 POOL_KEY = "signup:"  # InstanceSetting key prefix: the sign-up choice of one pool
 
 
@@ -268,16 +269,14 @@ class SignupService:
         and the owner of the address is told. The returned user is not stored."""
         owner = await self.q.accounts.get_by_email(session, attempt.email, realm_id)
         if owner is not None:
-            self.q.email.queue(
-                session,
-                owner.email,
-                "Someone tried to register your email address",
-                "Someone asked to create a QAuth account with this address, which already has "
-                "one. Nothing changed. If it was you, sign in or use 'Forgot your password'; "
-                "otherwise you can ignore this message.",
-                project=project,
-                realm_id=realm_id,
+            # SEC-302: only a few notices an hour to one owner, whoever asks, so a stranger cannot
+            # fill their inbox (the caller still gets the same answer)
+            who = owner.email if realm_id == INSTANCE_REALM_ID else f"{realm_id}:{owner.email}"
+            noticed = await self.q.stores.throttle.hit(
+                session, "signup-notice:" + self.q.keyed.hash(who), window=3600, now=self.q.clock()
             )
+            if noticed <= NOTICES_PER_ADDRESS:
+                self._notify_owner(session, owner, realm_id, project)
             self.q.audit.write(
                 session,
                 Events.REGISTERED,
@@ -291,6 +290,20 @@ class SignupService:
         attempt.email_verified = False
         attempt.mfa_enabled = False
         return attempt
+
+    def _notify_owner(
+        self, session: AsyncSession, owner: User, realm_id: uuid.UUID, project: str | None
+    ) -> None:
+        self.q.email.queue(
+            session,
+            owner.email,
+            "Someone tried to register your email address",
+            "Someone asked to create a QAuth account with this address, which already has "
+            "one. Nothing changed. If it was you, sign in or use 'Forgot your password'; "
+            "otherwise you can ignore this message.",
+            project=project,
+            realm_id=realm_id,
+        )
 
     async def register(
         self,
