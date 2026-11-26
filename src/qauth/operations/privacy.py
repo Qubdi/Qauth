@@ -25,6 +25,7 @@ from ..models import (
     AuthIdentity,
     AuthSession,
     EmailToken,
+    InstanceSetting,
     Invitation,
     InvitationRedemption,
     KnownAddress,
@@ -44,6 +45,7 @@ from ..models import (
 from ..principal import Principal
 
 log = logging.getLogger(__name__)
+PENDING_PREFIX = "anonymise-pending:"
 
 if TYPE_CHECKING:
     from ..app import Qauth
@@ -248,6 +250,46 @@ class Privacy:
             session, user.id, actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)), ctx=ctx
         )
 
+    async def _anonymise_pending(
+        self, session: AsyncSession, pseudonym: str, user_id: str, hashes: list[str]
+    ) -> bool:
+        """Rewrite the audit rows of an erased person under the maintenance role and clear the
+        marker. False when it failed (the marker stays)."""
+        q = self.q
+        assert q.audit.maintenance_factory is not None
+        try:
+            async with q.audit.maintenance_factory() as maintenance:
+                await q.audit.anonymise(
+                    maintenance, uuid.UUID(user_id), pseudonym, hashes, commit_slices=True
+                )
+                await maintenance.commit()
+        except Exception as exc:  # noqa: BLE001
+            # PRIV-302: the class only. A traceback's message can carry the SQL parameters
+            # (the erased person's id) that this erasure is removing.
+            log.error("audit anonymising of %s failed (%s)", pseudonym, type(exc).__name__)
+            await session.rollback()
+            return False
+        await session.execute(delete(InstanceSetting).where(InstanceSetting.key == PENDING_PREFIX + pseudonym))
+        await session.commit()
+        return True
+
+    async def retry_pending_anonymisation(self, session: AsyncSession) -> int:
+        """PRIV-016: erasures whose audit rewrite failed are finished here (a maintenance step)."""
+        if self.q.audit.maintenance_factory is None:
+            return 0
+        rows = (
+            await session.execute(
+                select(InstanceSetting).where(InstanceSetting.key.like(PENDING_PREFIX + "%")).limit(20)
+            )
+        ).scalars().all()
+        done = 0
+        for row in list(rows):
+            pseudonym = row.key.removeprefix(PENDING_PREFIX)
+            value = dict(row.value)
+            if await self._anonymise_pending(session, pseudonym, str(value["user_id"]), list(value["hashes"])):
+                done += 1
+        return done
+
     async def delete_user(
         self,
         session: AsyncSession,
@@ -368,6 +410,9 @@ class Privacy:
         await session.execute(
             delete(InvitationRedemption).where(InvitationRedemption.user_id == user_id)
         )
+        # PRIV-001: events still queued (or kept) about this person must not carry their address
+        # and name to an app after the erasure; the event's own identity (the sub) is enough
+        await session.execute(update(AppEvent).where(AppEvent.user_id == user_id).values(data={}))
         await q.app_events.enqueue(session, user, "user.deleted")  # before the person is gone
         in_instance_pool = user.realm_id == INSTANCE_REALM_ID
         await session.delete(user)
@@ -384,18 +429,19 @@ class Privacy:
             target_id=pseudonym,
             details={"sessions_ended": len(live)},
         )
-        await session.commit()
         if separate:
-            # the audit rows are rewritten under the maintenance role once the account is gone; if
-            # that fails the account stays erased and the error is logged for the operator
-            try:
-                async with q.audit.maintenance_factory() as maintenance:
-                    await q.audit.anonymise(maintenance, user_id, pseudonym, mine, commit_slices=True)
-                    await maintenance.commit()
-            except Exception as exc:  # noqa: BLE001
-                # PRIV-302: the class only. A traceback's message can carry the SQL parameters
-                # (the erased person's id) that this erasure is removing.
-                log.error("audit anonymising failed after erasing %s (%s)", pseudonym, type(exc).__name__)
+            # PRIV-016: written with the erasure, so a failure below is retried by maintenance
+            session.add(
+                InstanceSetting(
+                    key=PENDING_PREFIX + pseudonym,
+                    value={"user_id": str(user_id), "hashes": mine},
+                )
+            )
+        await session.commit()
+        # the audit rows are rewritten under the maintenance role once the account is gone; if that
+        # fails the account stays erased, the error is logged and maintenance tries again
+        if separate and not await self._anonymise_pending(session, pseudonym, str(user_id), mine):
+            log.error("audit rewrite after erasing %s failed; maintenance retries", pseudonym)
         if in_instance_pool:  # sinks only ever see QAuth's own pool
             await q.sinks.announce_erasure(session, user_id, pseudonym)
         await q.sessions.notify_revoked(live, user_id, "user_deleted")

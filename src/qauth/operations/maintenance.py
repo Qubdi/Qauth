@@ -203,6 +203,7 @@ async def run_maintenance(q: Qauth, session: AsyncSession) -> dict[str, int]:
     )
     await step("app_events", lambda: q.app_events.purge(session, q.config.expired_retention_days))
     await step("unverified_accounts", lambda: _purge_unverified_accounts(q, session))
+    await step("pending_anonymisations", lambda: q.privacy.retry_pending_anonymisation(session))  # PRIV-016
     await step("erased_queued_pool_people", lambda: q.oidc.erase_queued_pools(session))  # SRV-119
     await step("key_rotation", lambda: q.key_rotation.run_due(session))
 

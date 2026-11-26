@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import String, and_, cast, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .batching import delete_batched
@@ -271,6 +271,13 @@ _SENSITIVE_VALUE = re.compile(r"eyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*|bearer\s+\S{8,}"
 _MAX_DETAILS_CHARS = 4000
 _MAX_VALUE_CHARS = 300
 _MAX_LIST_ITEMS = 20
+# events that write a person's id into `details` (see `anonymise`, PRIV-300)
+DETAIL_ID_EVENTS = (
+    Events.PROJECT_MEMBER,
+    Events.PROJECT_MFA,
+    Events.API_TOKEN_REVOKED,
+    Events.REALM_PASSWORD_RESET,
+)
 ANONYMISE_SLICE = 500  # audit rows rewritten per query in an erasure
 _KEEP_KEYS = ("identifier_hash", "impersonator_id")  # evidence that survives any truncation
 
@@ -529,3 +536,33 @@ class AuditWriter:
                     await session.commit()
                 if len(ids) < ANONYMISE_SLICE:
                     break
+        # PRIV-300: a few events keep the person's id inside `details` (the member of an app, the
+        # owner of a token, whose password was reset); they are found by event, then by the text
+        last_id = 0
+        while True:
+            rows = (
+                (
+                    await session.execute(
+                        select(AuditLog)
+                        .where(
+                            AuditLog.id > last_id,
+                            AuditLog.event.in_(DETAIL_ID_EVENTS),
+                            cast(AuditLog.details, String).contains(uid),
+                        )
+                        .order_by(AuditLog.id)
+                        .limit(ANONYMISE_SLICE)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for row in rows:
+                row.details = {k: (pseudonym if v == uid else v) for k, v in row.details.items()}
+            if len(rows) < ANONYMISE_SLICE:
+                break
+            await session.flush()
+            if commit_slices:
+                await session.commit()
+            last_id = rows[-1].id
+            for row in rows:
+                session.expunge(row)

@@ -465,3 +465,49 @@ async def test_anonymise_can_commit_each_slice_and_finds_rows_by_the_indexed_col
         assert not any(r.identifier_hash or "identifier_hash" in r.details for r in rows)
         assert all(r.actor_id != str(victim) and r.target_id != str(victim) for r in rows)
         assert sum(r.actor_id == "erased-y" for r in rows) == 5
+
+
+async def test_a_failed_audit_rewrite_is_retried_by_maintenance(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    """PRIV-016: the account is gone; the audit rewrite fails once, then maintenance finishes it."""
+    from qauth.operations.maintenance import run_maintenance
+
+    broken = {"on": True}
+
+    def maintenance():  # type: ignore[no-untyped-def]
+        if broken["on"]:
+            raise RuntimeError("maintenance role is down")
+        return session_factory()
+
+    q.audit.maintenance_factory = maintenance
+    async with session_factory() as s:
+        ann, _, _ = await lived_in(q, s)
+        ann_id = str(ann.id)
+        await q.privacy.delete_user(s, ann.id)
+        rows = (await s.execute(select(AuditLog))).scalars().all()
+        assert ann_id in str([(r.actor_id, r.target_id) for r in rows])  # not yet rewritten
+        broken["on"] = False
+        removed = await run_maintenance(q, s)
+        assert removed["pending_anonymisations"] == 1
+        s.expire_all()  # the rewrite was done in another session
+        rows = (await s.execute(select(AuditLog))).scalars().all()
+        left = [(r.event, r.actor_id, r.target_id, r.details) for r in rows if ann_id in str((r.actor_id, r.actor_email, r.target_id, r.details))]
+        assert not left, left
+        assert (await run_maintenance(q, s))["pending_anonymisations"] == 0
+
+
+async def test_erasure_scrubs_the_id_in_audit_details_and_queued_app_events(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    """PRIV-300, PRIV-001."""
+    from qauth.audit import Actor, Events
+    from qauth.models import AppEvent
+
+    async with session_factory() as s:
+        ann, _, _ = await lived_in(q, s)
+        q.audit.write(s, Events.API_TOKEN_REVOKED, actor=Actor("system", "x"), details={"owner": str(ann.id)})
+        s.add(AppEvent(client_id="c_x", realm_id=ann.realm_id, event="user.created", user_id=ann.id,
+                       data={"email": "ann@example.com", "name": "Ann"}, next_attempt_at=q.clock(), created_at=q.clock()))
+        await s.commit()
+        await q.privacy.delete_user(s, ann.id)
+        rows = (await s.execute(select(AuditLog))).scalars().all()
+        assert str(ann.id) not in str([r.details for r in rows])
+        created = (await s.execute(select(AppEvent).where(AppEvent.event == "user.created"))).scalars().one()
+        assert created.data == {}
