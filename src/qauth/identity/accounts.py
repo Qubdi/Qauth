@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+import time
 import unicodedata
 import uuid
 from dataclasses import dataclass
@@ -104,6 +105,15 @@ def _profile(user: User) -> dict[str, str]:
 class Accounts:
     def __init__(self, q: Qauth) -> None:
         self.q = q
+        # SRV-046: "does not owe MFA enrollment" answers, kept briefly per person in this process
+        self._not_owing: dict[uuid.UUID, tuple[float, tuple[bool, bool, object]]] = {}
+
+    def forget_enrollment(self, user_id: uuid.UUID | None = None) -> None:
+        """Drop the remembered answers (after a role or administrator change), one person or all."""
+        if user_id is None:
+            self._not_owing.clear()
+        else:
+            self._not_owing.pop(user_id, None)
 
     # ---- bootstrap ----
 
@@ -476,6 +486,21 @@ class Accounts:
             return False  # still inside the grace period
         if user.is_admin:
             return True
+        # Only "no" is remembered (30 seconds, and only while the person's own flags are the same):
+        # a "yes" is always recomputed, so a newly required person is never let through for long.
+        state = (user.is_admin, user.mfa_enabled, grace)
+        seen = self._not_owing.get(user.id)
+        if seen is not None and seen[1] == state and time.monotonic() - seen[0] < 30:
+            return False
+        if not await self._owes_enrollment(session, user):
+            if len(self._not_owing) >= 10_000:
+                self._not_owing.clear()
+            self._not_owing[user.id] = (time.monotonic(), state)
+            return False
+        return True
+
+    async def _owes_enrollment(self, session: AsyncSession, user: User) -> bool:
+        cfg = self.q.config
         held = (
             await session.execute(
                 select(RoleAssignment.id)
@@ -502,6 +527,7 @@ class Accounts:
     def start_mfa_grace(self, user: User, role: str | None = None) -> None:
         """Give someone who just became subject to MFA (admin, or a required role) time to enroll."""
         cfg = self.q.config
+        self.forget_enrollment(user.id)  # every promotion passes here: drop the remembered "no"
         if user.mfa_enabled or user.mfa_grace_until is not None or not cfg.mfa_admins_required:
             return
         if user.is_admin or (role is not None and role in cfg.mfa_required_roles):
