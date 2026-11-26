@@ -38,6 +38,7 @@ Server-only settings:
 | `QAUTH_DB_POOL_SIZE`, `QAUTH_DB_MAX_OVERFLOW` | `5`, `10` | Postgres connections kept, and extra ones allowed under load. Total per replica = both added; keep replicas x total under the database's `max_connections` |
 | `QAUTH_DB_POOL_RECYCLE`, `QAUTH_DB_POOL_TIMEOUT` | `1800`, `30` | Seconds before a connection is replaced; seconds to wait for a free one before failing |
 | `QAUTH_DB_CONNECT_TIMEOUT` | `10` | Seconds to open a new database connection |
+| `QAUTH_DB_STATEMENT_CACHE_SIZE` | `100` | asyncpg prepared-statement cache per connection. Set `0` behind PgBouncer in transaction pooling mode, which cannot keep prepared statements |
 | `QAUTH_BACKGROUND` | `true` | Send queued email, deliver audit events and tidy up inside the server. Safe with several replicas |
 | `QAUTH_REPLICATED` | `false` | This instance runs as several copies ([SCALING.md](SCALING.md)). Makes `QAUTH_REDIS_URL` and Postgres mandatory (the server refuses to start without them), and the copies take turns at background jobs |
 | `QAUTH_SHUTDOWN_DELAY` | `5` when replicated, else `0` | Seconds a stopping copy answers `GET /auth/ready` with 503 before it stops accepting requests, so the load balancer drops it first |
