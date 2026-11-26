@@ -1267,11 +1267,17 @@ class AuthKit:
 
         @router.get("/invitations")
         async def list_invitations(
-            principal: Inviter, session: SessionDep, active_only: bool = False
+            principal: Inviter,
+            session: SessionDep,
+            active_only: bool = False,
+            limit: Annotated[int, Query(ge=1, le=1000)] = 1000,
+            offset: Annotated[int, Query(ge=0)] = 0,
         ) -> list[sc.InvitationOut]:
             return [
                 invitation_out(i)
-                for i in await q.invitations.list(session, active_only=active_only)
+                for i in await q.invitations.list(
+                    session, active_only=active_only, limit=limit, offset=offset
+                )
             ]
 
         @router.post("/invitations", status_code=201)

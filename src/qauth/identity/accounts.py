@@ -880,8 +880,29 @@ class Invitations:
             )
         return out
 
-    async def list(self, session: AsyncSession, *, active_only: bool = False) -> list[Invitation]:
+    async def list(
+        self,
+        session: AsyncSession,
+        *,
+        active_only: bool = False,
+        project: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+        invitation_id: uuid.UUID | None = None,
+    ) -> list[Invitation]:
+        """Newest first. `project` keeps only invitations made for that app (filtered in SQL,
+        SRV-035); `limit` and `offset` page the list (SRV-051); both default to everything."""
         stmt = select(Invitation).order_by(Invitation.created_at.desc(), Invitation.id)
+        if project is not None:
+            stmt = stmt.where(
+                Invitation.project == project,
+                Invitation.scope_type == "project",
+                Invitation.scope_id == project,
+            )
+        if invitation_id is not None:
+            stmt = stmt.where(Invitation.id == invitation_id)
+        if limit is not None:
+            stmt = stmt.limit(limit).offset(offset)
         if active_only:
             stmt = stmt.where(
                 Invitation.revoked_at.is_(None),
@@ -891,14 +912,22 @@ class Invitations:
         return list((await session.execute(stmt)).scalars().all())
 
     async def redemptions(
-        self, session: AsyncSession, invitation_id: uuid.UUID
+        self,
+        session: AsyncSession,
+        invitation_id: uuid.UUID,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> list[tuple[InvitationRedemption, User | None]]:
-        rows = await session.execute(
+        stmt = (
             select(InvitationRedemption, User)
             .join(User, User.id == InvitationRedemption.user_id, isouter=True)
             .where(InvitationRedemption.invitation_id == invitation_id)
-            .order_by(InvitationRedemption.redeemed_at)
+            .order_by(InvitationRedemption.redeemed_at, InvitationRedemption.id)
         )
+        if limit is not None:  # SRV-051
+            stmt = stmt.limit(limit).offset(offset)
+        rows = await session.execute(stmt)
         return [(r, u) for r, u in rows.all()]
 
     async def revoke(
