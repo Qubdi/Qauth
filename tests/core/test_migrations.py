@@ -281,3 +281,27 @@ async def test_migration_gives_up_waiting_for_a_table_lock_and_retries(
         await holder.close()
     await asyncio.sleep(0)
     await migrate(raw_engine)
+
+
+async def test_0019_check_constraints_refuse_bad_new_rows_on_postgres(raw_engine: AsyncEngine) -> None:
+    """DB-069: state columns and counters reject values the application never writes."""
+    import pytest
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+
+    if raw_engine.dialect.name != "postgresql":
+        pytest.skip("CHECK constraints are added on Postgres only")
+    await migrate(raw_engine)
+    with pytest.raises(IntegrityError):
+        async with raw_engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO qauth_throttle_counters (key, count, window_start) "
+                    "VALUES ('k', -1, now())"
+                )
+            )
+    async with raw_engine.begin() as conn:
+        await conn.run_sync(downgrade, "0018")
+        await conn.execute(
+            text("INSERT INTO qauth_throttle_counters (key, count, window_start) VALUES ('k', -1, now())")
+        )
