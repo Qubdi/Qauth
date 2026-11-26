@@ -139,7 +139,9 @@ class SecretRotation:
 
         settings = (await session.execute(select(InstanceSetting))).scalars().all()
         for row in settings:
-            for key, value in list((row.value or {}).items()):
+            if not isinstance(row.value, dict):  # SEC-390: some settings are a bare true/false
+                continue
+            for key, value in list(row.value.items()):
                 if key.endswith("_enc") and isinstance(value, str) and value:
 
                     def apply(fresh: str, r: InstanceSetting = row, k: str = key) -> None:

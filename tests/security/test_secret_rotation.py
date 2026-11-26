@@ -241,3 +241,16 @@ def test_the_command_checks_then_rotates_and_rolls_back(env, monkeypatch, capsys
     monkeypatch.setenv("QAUTH_SECRET_KEY_PREVIOUS", B)
     assert main(["rotate-secret", "--yes"]) == 0
     with_db(env, A, readable_under)
+
+
+async def test_a_bootstrapped_instance_with_a_bare_true_setting_rotates(session_factory) -> None:  # type: ignore[no-untyped-def]
+    """SEC-390: the `bootstrapped` setting is a bare true, not a dict; it used to crash the run."""
+    old = make(A)
+    async with session_factory() as s:
+        await seed(old, s)
+        s.add(InstanceSetting(key="bootstrapped", value=True))
+        await s.commit()
+    new = make(B, A)
+    async with session_factory() as s:
+        report = await new.secret_rotation.run(s)
+    assert sum(report.rotated.values()) == 5 and not report.unreadable
