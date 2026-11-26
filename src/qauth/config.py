@@ -67,7 +67,7 @@ _POSITIVE = (
 _MAX_SECONDS = 10 * 365 * 24 * 3600
 _MAX_DAYS = 3650
 _SECONDS_FIELDS = ("access_ttl", "refresh_ttl", "idle_timeout", "login_window", "lockout_seconds", "session_max_age", "refresh_grace")
-_DAYS_FIELDS = ("known_address_days", "mfa_grace_days", "password_max_age_days", "api_token_max_days")
+_DAYS_FIELDS = ("known_address_days", "mfa_grace_days", "password_max_age_days", "api_token_max_days", "unverified_account_days")
 _NOT_NEGATIVE = (
     "sink_commit_lag_seconds",
     "refresh_grace",
@@ -201,6 +201,9 @@ class QauthConfig:
     # how long a dead session, used or expired email token, API token or invitation is kept
     # before housekeeping deletes it (kept briefly so support can still see what happened)
     expired_retention_days: int = 30
+    # PRIV-301: housekeeping erases an account that signed itself up, never verified its address and
+    # never signed in, once it is this old. None (the default) keeps them, as before.
+    unverified_account_days: int | None = None
     allow_private_webhooks: bool = False  # let the audit webhook reach private network addresses
     clock: Callable[[], datetime] = field(default=utcnow, repr=False)
 
@@ -257,7 +260,7 @@ class QauthConfig:
             value = getattr(self, name)
             if value is not None and value > _MAX_DAYS:
                 raise ValueError(f"{name} must be at most {_MAX_DAYS} days (ten years)")
-        for name in ("session_max_age", "max_sessions", "password_max_age_days", "api_token_max_days"):
+        for name in ("session_max_age", "max_sessions", "password_max_age_days", "api_token_max_days", "unverified_account_days"):
             value = getattr(self, name)
             if value is not None and value < 1:
                 raise ValueError(f"{name} must be at least 1 (or unset)")

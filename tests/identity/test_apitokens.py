@@ -200,8 +200,9 @@ async def test_repeated_failures_lock_that_address_only(
         for _ in range(3):
             with pytest.raises(InvalidToken):
                 await qa.api_tokens.authenticate(s, "q_abcdefgh_guess", ctx=HOME)
-        with pytest.raises(InvalidToken):  # this address is locked, even for a valid token
-            await qa.api_tokens.authenticate(s, good, ctx=HOME)
+        with pytest.raises(InvalidToken):  # still locked: a wrong token is refused
+            await qa.api_tokens.authenticate(s, "q_abcdefgh_guess", ctx=HOME)
+        await qa.api_tokens.authenticate(s, good, ctx=HOME)  # SEC-124: a valid token still works
         await qa.api_tokens.authenticate(
             s, good, ctx=RequestContext(ip="192.0.2.77")
         )  # others fine

@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import math
 import uuid
+import weakref
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -62,6 +63,7 @@ def _user_actor(user: User) -> Actor:
 class Sessions:
     def __init__(self, q: Qauth) -> None:
         self.q = q
+        self._locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
 
     # ---- login ----
 
@@ -74,8 +76,33 @@ class Sessions:
         ctx: RequestContext = NO_CONTEXT,
         realm_id: uuid.UUID = INSTANCE_REALM_ID,
     ) -> LoginResult:
-        """Check the password, among the people of one pool (the instance's unless `realm_id`). Wrong password, unknown email, disabled, password-less and locked
-        accounts all raise the same InvalidCredentials, and each costs one password hash."""
+        """Check the password, among the people of one pool (the instance's unless `realm_id`). Wrong password, unknown email, disabled and password-less
+        accounts all raise the same InvalidCredentials, and each costs one password hash (a locked or rate-limited one costs none)."""
+        # SEC-093: attempts on one account are handled one after another inside this process, so
+        # a parallel burst cannot all pass the lock check before the first failure is counted. (Copies of the
+        # server running side by side still race; the per-address rate limit bounds that.)
+        email_norm = canonical_email(email)
+        key = email_norm if realm_id == INSTANCE_REALM_ID else f"{realm_id}:{email_norm}"
+        async with self._account_lock(key):
+            return await self._login(
+                session, email=email, password=password, ctx=ctx, realm_id=realm_id
+            )
+
+    def _account_lock(self, key: str) -> asyncio.Lock:
+        lock = self._locks.get(key)
+        if lock is None:
+            lock = self._locks[key] = asyncio.Lock()
+        return lock
+
+    async def _login(
+        self,
+        session: AsyncSession,
+        *,
+        email: str,
+        password: str,
+        ctx: RequestContext,
+        realm_id: uuid.UUID,
+    ) -> LoginResult:
         q, cfg = self.q, self.q.config
         now = q.clock()
         email_norm = canonical_email(email)
@@ -103,7 +130,7 @@ class Sessions:
             if (
                 acct_lock is not None
                 and user is not None
-                and await self._is_known(session, user, ip_hash)
+                and await self._is_known(session, user, ctx)
             ):
                 acct_lock = None  # the owner's usual address is not locked out by strangers
             return max((lock for lock in (pair_lock, acct_lock) if lock is not None), default=None)
@@ -113,19 +140,30 @@ class Sessions:
             retry_at = max(retry_at, locked) if retry_at else locked
 
         stored = user.password_hash if user is not None else None
-        valid = await asyncio.to_thread(q.hasher.verify_or_dummy, stored, password)  # always exactly one verification
+        if retry_at is not None:
+            # SEC-301: already rate-limited or locked, so nothing is verified (a flood of attempts
+            # on a locked account must not cost one argon2 hash each). Whether a lock exists is
+            # already told by Retry-After, and it is the same for known and unknown addresses.
+            valid = False
+        else:
+            valid = await asyncio.to_thread(q.hasher.verify_or_dummy, stored, password)  # one verification
         if retry_at is None:
             # parallel guesses all pass the check above before any of them has failed, so look
             # again now that the (slow) verification is done
             locked = await lock_until()
             retry_at = locked
         if not await q.sso.password_allowed(session, realm_id, user):
+            # SEC-111: counted, and answered with the lock's Retry-After, exactly like any other
+            # address, so a lockout cannot tell a pool administrator (who may still use a password
+            # in an SSO-only pool) from anybody else
             return await self._fail(
-                session, email_norm, user, ctx, "password_login_disabled", None, realm_id=realm_id
+                session, email_norm, user, ctx, "password_login_disabled", retry_at,
+                count=retry_at is None, keys=(k_pair, k_acct), realm_id=realm_id,
             )
         if retry_at is not None:
             return await self._fail(
-                session, email_norm, user, ctx, "locked", retry_at, realm_id=realm_id
+                session, email_norm, user, ctx, "locked", retry_at, realm_id=realm_id,
+                budgeted=True,
             )
         if user is None:
             # counted like any wrong password (on keyed hashes), so a lockout, and the Retry-After
@@ -166,7 +204,7 @@ class Sessions:
                 user.must_change_password = True
         if stored is not None:
             await self._recheck_breach(session, user, password, ctx)
-        new_address = not await self._is_known(session, user, ip_hash) and await self._has_history(
+        new_address = not await self._is_known(session, user, ctx) and await self._has_history(
             session, user
         )
         risk = await q.risk.assess(session, user, ctx, address_new=new_address)
@@ -281,7 +319,7 @@ class Sessions:
         ):
             await session.commit()
             raise AuthError("email_not_verified", status=403)
-        new_address = not await self._is_known(session, user, ip_hash) and await self._has_history(
+        new_address = not await self._is_known(session, user, ctx) and await self._has_history(
             session, user
         )
         self._risk_alert(
@@ -360,7 +398,7 @@ class Sessions:
             email_norm if user.realm_id == INSTANCE_REALM_ID else f"{user.realm_id}:{email_norm}"
         )
         await q.stores.throttle.reset(session, f"login:ae:{acct}:{ip_hash}")
-        await self._remember(session, user, ip_hash)
+        await self._remember(session, user, ctx)
         return await q.risk.remember(session, user, ctx)  # the device id to give the browser
 
     async def _fail(
@@ -375,9 +413,15 @@ class Sessions:
         count: bool = False,
         keys: tuple[str, str] = ("", ""),
         realm_id: uuid.UUID = INSTANCE_REALM_ID,
+        budgeted: bool = False,
     ) -> Any:
         q, cfg = self.q, self.q.config
         now = q.clock()
+        if budgeted and await q.unauthenticated_failure(session, "login-locked", ctx) is None:
+            # SEC-301: attempts on a locked key write audit rows only within a per-address budget
+            await session.commit()
+            wait = None if retry_at is None else max(1, math.ceil((retry_at - now).total_seconds()))
+            raise InvalidCredentials(retry_after=wait)
         if count:
             fail_a = await q.stores.throttle.fail(
                 session,
@@ -423,11 +467,21 @@ class Sessions:
         wait = None if retry_at is None else max(1, math.ceil((retry_at - now).total_seconds()))
         raise InvalidCredentials(retry_after=wait)
 
-    async def _is_known(self, session: AsyncSession, user: User, ip_hash: str) -> bool:
-        row = await session.get(KnownAddress, (user.id, ip_hash))
-        if row is None:
-            return False
-        return row.last_success > self.q.clock() - timedelta(days=self.q.config.known_address_days)
+    async def _known_rows(
+        self, session: AsyncSession, user: User, ctx: RequestContext
+    ) -> list[KnownAddress]:
+        # looked up under every live key (SEC-128): while secret_key_previous is set, rows written
+        # under the old key still count, so rotating the secret does not turn every usual address
+        # into a "new address"
+        hashes = self.q.keyed.hashes(ctx.ip_key)
+        rows = await session.execute(
+            select(KnownAddress).where(KnownAddress.user_id == user.id, KnownAddress.ip_hash.in_(hashes))
+        )
+        return list(rows.scalars())
+
+    async def _is_known(self, session: AsyncSession, user: User, ctx: RequestContext) -> bool:
+        cutoff = self.q.clock() - timedelta(days=self.q.config.known_address_days)
+        return any(row.last_success > cutoff for row in await self._known_rows(session, user, ctx))
 
     async def _has_history(self, session: AsyncSession, user: User) -> bool:
         """True if this person has signed in from at least one address before (so a new address
@@ -437,9 +491,19 @@ class Sessions:
         )
         return rows.first() is not None
 
-    async def _remember(self, session: AsyncSession, user: User, ip_hash: str) -> None:
+    async def _remember(self, session: AsyncSession, user: User, ctx: RequestContext) -> None:
         now = self.q.clock()
-        await touch(session, KnownAddress, {"user_id": user.id, "ip_hash": ip_hash}, last_success=now)
+        rows = await self._known_rows(session, user, ctx)
+        if rows:
+            for row in rows:
+                row.last_success = now
+            return
+        ip_hash = self.q.keyed.hash(ctx.ip_key)
+        try:
+            async with session.begin_nested():
+                session.add(KnownAddress(user_id=user.id, ip_hash=ip_hash, last_success=now))
+        except IntegrityError:
+            pass  # another request remembered it first
 
     async def _mfa_ticket(
         self, session: AsyncSession, user: User, claims: dict[str, Any] | None = None

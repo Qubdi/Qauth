@@ -23,8 +23,12 @@ BASE_HEADERS = {
 
 
 class SecurityHeadersMiddleware:
-    def __init__(self, app: ASGIApp, hsts: bool = True) -> None:
-        self.app, self.hsts = app, hsts
+    """`report_path` (SEC-252) names the endpoint that receives violation reports: the policy then
+    gains `report-uri` and `report-to`, and `Reporting-Endpoints` names the group, so a broken page
+    or an injection attempt shows up in the server log instead of staying in one browser."""
+
+    def __init__(self, app: ASGIApp, hsts: bool = True, report_path: str | None = None) -> None:
+        self.app, self.hsts, self.report_path = app, hsts, report_path
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -35,7 +39,13 @@ class SecurityHeadersMiddleware:
             if message["type"] == "http.response.start":
                 headers = list(message.get("headers", []))
                 present = {k.lower() for k, _ in headers}
-                for key, value in BASE_HEADERS.items():
+                base = dict(BASE_HEADERS)
+                if self.report_path:
+                    base["content-security-policy"] = (
+                        f"{CSP}; report-uri {self.report_path}; report-to csp"
+                    )
+                    base["reporting-endpoints"] = f'csp="{self.report_path}"'
+                for key, value in base.items():
                     if key.encode() not in present:
                         headers.append((key.encode(), value.encode()))
                 if self.hsts and b"strict-transport-security" not in present:

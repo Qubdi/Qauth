@@ -48,6 +48,7 @@ ENCRYPTED: tuple[tuple[str, Any, str], ...] = (
 NOT_CARRIED = (
     "unused recovery codes (keyed hashes): accepted under the previous key while secret_key_previous is set",
     "failed-sign-in identifiers in the audit log (keyed hashes): looked up under both keys while secret_key_previous is set",
+    "known sign-in addresses (keyed hashes): looked up under both keys while secret_key_previous is set, then written under the current key only",
     "lockout and rate-limit counters (keyed): they start again",
 )
 

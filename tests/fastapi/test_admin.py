@@ -178,6 +178,7 @@ async def test_disable_enable_and_force_signout(web) -> None:  # type: ignore[no
     await bootstrap(web)
     user, plain = await _plain(web)
     admin = await signed_in(web)
+    await step_up(web, admin)  # SEC-146
     out = await web.post(f"/auth/admin/users/{user.id}/force-signout", headers=bearer(admin))
     assert out.status_code == 204
     assert (await web.get("/auth/me", headers=bearer(plain))).status_code == 401
@@ -193,9 +194,27 @@ async def test_disable_enable_and_force_signout(web) -> None:  # type: ignore[no
     assert (await login(web, "plain@example.com")).status_code == 200
 
 
+async def test_disable_force_signout_and_bulk_exports_need_a_fresh_step_up(web) -> None:  # type: ignore[no-untyped-def]
+    """SEC-146 and SEC-147."""
+    await bootstrap(web)
+    user, _ = await _plain(web)
+    admin = await signed_in(web)
+    for method, path in (
+        ("post", f"/auth/admin/users/{user.id}/disable"),
+        ("post", f"/auth/admin/users/{user.id}/force-signout"),
+        ("get", "/auth/admin/audit/export"),
+        ("get", "/auth/admin/reports/export?kind=events"),
+    ):
+        r = await getattr(web, method)(path, headers=bearer(admin))
+        assert r.status_code == 403, path
+    await step_up(web, admin)
+    assert (await web.get("/auth/admin/audit/export", headers=bearer(admin))).status_code == 200
+
+
 async def test_admins_cannot_modify_themselves_through_these_endpoints(web) -> None:  # type: ignore[no-untyped-def]
     me = await bootstrap(web)
     admin = await signed_in(web)
+    await step_up(web, admin)
     for path in ("disable", "force-signout"):
         r = await web.post(f"/auth/admin/users/{me['id']}/{path}", headers=bearer(admin))
         assert r.status_code == 409 and r.json()["error"]["code"] == "cannot_modify_self"
@@ -205,6 +224,7 @@ async def test_only_instance_admins_may_manage_instance_admins(web) -> None:  # 
     me = await bootstrap(web)
     web.q.registry.set_role("userdesk", ["qauth.user.manage"])
     _, desk = await staff(web, "desk@example.com", "userdesk")
+    await step_up(web, desk)
     for action in ("disable", "force-signout"):
         r = await web.post(f"/auth/admin/users/{me['id']}/{action}", headers=bearer(desk))
         assert r.status_code == 403 and r.json()["error"]["code"] == "cannot_manage_admin"
@@ -438,6 +458,7 @@ async def test_audit_export_csv_and_json(web) -> None:  # type: ignore[no-untype
             details={"note": "+cmd|' /C calc'!A0"},
         )
         await s.commit()
+    await step_up(web, admin)  # SEC-147
     csv_response = await web.get("/auth/admin/audit/export?format=csv", headers=bearer(admin))
     assert csv_response.status_code == 200 and csv_response.headers["content-type"].startswith(
         "text/csv"

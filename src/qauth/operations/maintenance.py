@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import and_, delete, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..audit import Actor
 from ..batching import BATCH, delete_batched
 from ..models import (
     ApiToken,
@@ -21,6 +22,7 @@ from ..models import (
     RefreshToken,
     ScimToken,
     SigningKey,
+    User,
 )
 from ..stores.db import DbEphemeralStore, DbThrottleStore
 
@@ -66,6 +68,36 @@ async def _purge_known_signals(session: AsyncSession, cutoff: datetime) -> int:
         total += removed
         if removed < BATCH:
             return total
+
+
+UNVERIFIED_BATCH = 100
+
+
+async def _purge_unverified_accounts(q: Qauth, session: AsyncSession) -> int:
+    """PRIV-301: with `unverified_account_days` set, erase accounts that registered themselves,
+    never verified their address and never signed in, once they are that old. Through the normal
+    erasure (audit anonymised, mail and invitations for the address removed). A hundred per run."""
+    days = q.config.unverified_account_days
+    if days is None:
+        return 0
+    ids = list(
+        (
+            await session.execute(
+                select(User.id)
+                .where(
+                    User.self_registered.is_(True),
+                    User.email_verified.is_(False),
+                    User.last_login_at.is_(None),
+                    User.is_admin.is_(False),
+                    User.created_at < q.clock() - timedelta(days=days),
+                )
+                .limit(UNVERIFIED_BATCH)
+            )
+        ).scalars()
+    )
+    for user_id in ids:
+        await q.privacy.delete_user(session, user_id, actor=Actor("system", "maintenance", ""))
+    return len(ids)
 
 
 async def run_maintenance(q: Qauth, session: AsyncSession) -> dict[str, int]:
@@ -132,6 +164,7 @@ async def run_maintenance(q: Qauth, session: AsyncSession) -> dict[str, int]:
         session, ScimToken, ScimToken.id, ScimToken.revoked_at < old
     )
     removed["app_events"] = await q.app_events.purge(session, q.config.expired_retention_days)
+    removed["unverified_accounts"] = await _purge_unverified_accounts(q, session)
     removed.update(await q.key_rotation.run_due(session))
     # a retired key is never loaded again: keys retired before the secret was dropped on retire
     # (SEC-391) lose it here

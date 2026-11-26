@@ -37,6 +37,7 @@ from ..identity.impersonation import forbid_impersonated
 from ..identity.sessions import LoginResult
 from ..models import INSTANCE_REALM_ID, Invitation
 from ..principal import Principal
+from ..tenancy.rbac import matches
 from ..tokens import hash_token
 from . import schemas as sc
 from .net import BodyLimit, NoStore, device_of, parse_networks, read_capped, request_context
@@ -342,6 +343,12 @@ class AuthKit:
             response.delete_cookie(name, path="/", secure=self._is_secure(), samesite="lax")
 
     def _csrf_ok(self, request: Request) -> bool:
+        # SEC-254: a browser says where a request comes from (Sec-Fetch-Site). A cookie request
+        # that a browser marks cross-site or same-site (another subdomain) is refused whatever its
+        # header says; no header (an older browser, a script) leaves the double-submit check alone.
+        site = request.headers.get("sec-fetch-site")
+        if site is not None and site.strip().lower() not in ("same-origin", "none"):
+            return False
         _, csrf_name = self._names(request)
         cookie, header = request.cookies.get(csrf_name, ""), request.headers.get(CSRF_HEADER, "")
         return bool(cookie) and hmac.compare_digest(cookie.encode(), header.encode())
@@ -999,8 +1006,9 @@ class AuthKit:
                 try:
                     async with q.session_factory() as later:
                         await q.recovery.forgot_password_send(later, job)
-                except Exception:
-                    log.exception("forgot-password work failed")
+                except Exception as exc:  # noqa: BLE001
+                    # PRIV-302: the class only; a traceback can carry the SQL parameters (the address)
+                    log.error("forgot-password work failed (%s)", type(exc).__name__)
 
             background.add_task(finish)
             return sc.StatusOut()  # the same answer, in the same time, whether or not it exists
@@ -1023,6 +1031,21 @@ class AuthKit:
         async def me(principal: Authenticated, session: SessionDep) -> sc.MeOut:
             user = await q.accounts.get(session, principal.user_id)
             assignments = await q.rbac.list_assignments(session, user_id=user.id)
+            if principal.kind == "token" and not matches(
+                principal.scopes or frozenset(), "qauth.profile.read"
+            ):
+                # SEC-335: a narrow API token learns who it belongs to only by id: no address,
+                # name, flags or roles of its owner. `*`, `qauth.*` and `qauth.profile.read` see all.
+                return sc.MeOut(
+                    kind=principal.kind,
+                    user=sc.UserOut(
+                        id=user.id, email="", display_name="", is_admin=False,
+                        mfa_enabled=False, must_change_password=False,
+                    ),
+                    restricted=principal.restricted,
+                    roles=[],
+                    step_up_fresh=False,
+                )
             return sc.MeOut(
                 kind=principal.kind,
                 user=_user_out(user),

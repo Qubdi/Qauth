@@ -18,7 +18,9 @@ from ..config import RequestContext
 from ..errors import InvalidCredentials, NotFound
 from ..identity.impersonation import forbid_impersonated
 from ..models import (
+    INSTANCE_REALM_ID,
     ApiToken,
+    AppEvent,
     AuditLog,
     AuthIdentity,
     AuthSession,
@@ -27,6 +29,7 @@ from ..models import (
     InvitationRedemption,
     KnownAddress,
     KnownSignal,
+    OidcGrant,
     OutboxMessage,
     PasswordHistory,
     ProjectMember,
@@ -143,6 +146,48 @@ class Privacy:
             "invitations_created": [
                 {"id": str(i.id), "role": i.role, "created_at": i.created_at.isoformat()}
                 for i in await rows(Invitation, Invitation.created_by == user_id)
+            ],
+            # PRIV-018: queued mail (subject and state, not the body: it can hold a sign-in or
+            # reset link), pending address changes, what was sent to apps, and the apps signed in to
+            "queued_mail": [
+                {"subject": m.subject, "status": m.status, "created_at": m.created_at.isoformat()}
+                for m in await rows(OutboxMessage, OutboxMessage.to_address == user.email)
+            ],
+            "email_change_requests": [
+                {
+                    "purpose": t.purpose,
+                    "new_email": t.new_email,
+                    "created_at": t.created_at.isoformat(),
+                    "used": t.used_at is not None,
+                }
+                for t in await rows(EmailToken, EmailToken.user_id == user_id)
+            ],
+            "app_events": [
+                {
+                    "client_id": e.client_id,
+                    "event": e.event,
+                    "status": e.status,
+                    "created_at": e.created_at.isoformat(),
+                    "data": e.data,
+                }
+                for e in await rows(AppEvent, AppEvent.user_id == user_id)
+            ],
+            "app_grants": [
+                {"client_id": g.client_id, "session_id": str(g.session_id), "created_at": g.created_at.isoformat()}
+                for g in await rows(
+                    OidcGrant,
+                    OidcGrant.session_id.in_(select(AuthSession.id).where(AuthSession.user_id == user_id)),
+                )
+            ],
+            "invitations_addressed": [
+                {
+                    "id": str(i.id),
+                    "role": i.role,
+                    "project": i.project,
+                    "created_at": i.created_at.isoformat(),
+                    "revoked": i.revoked_at is not None,
+                }
+                for i in await rows(Invitation, Invitation.email == user.email)
             ],
             "audit_events": [
                 {
@@ -261,7 +306,40 @@ class Privacy:
         )
         # the audit rows are anonymised below (failed sign-ins keep a keyed hash of the address
         # typed, which is dropped for this person too)
-        mine = q.keyed.hashes(user.email)  # under the previous secret key too, while it is rotated
+        # PRIV-020: every address this person has had, not just the current one: those of earlier
+        # address changes (the audit rows they acted in), single sign-on identities and changes
+        # still waiting. Each is hashed under the previous secret key too, while it is rotated.
+        addresses = {user.email}
+        addresses.update(
+            a
+            for a in (
+                await session.execute(
+                    select(AuthIdentity.email).where(AuthIdentity.user_id == user_id)
+                )
+            ).scalars()
+            if a
+        )
+        addresses.update(
+            a
+            for a in (
+                await session.execute(
+                    select(EmailToken.new_email).where(EmailToken.user_id == user_id)
+                )
+            ).scalars()
+            if a
+        )
+        addresses.update(
+            a
+            for a in (
+                await session.execute(
+                    select(AuditLog.actor_email)
+                    .where(AuditLog.actor_id == str(user_id), AuditLog.actor_email != "")
+                    .distinct()
+                )
+            ).scalars()
+            if a
+        )
+        mine = [h for a in sorted(addresses) for h in q.keyed.hashes(a)]
         separate = q.audit.maintenance_factory is not None
         if not separate:
             await q.audit.anonymise(session, user_id, pseudonym, mine)
@@ -275,7 +353,7 @@ class Privacy:
         outbox_pool = or_(OutboxMessage.realm_id == user.realm_id, OutboxMessage.realm_id.is_(None))
         invite_pool = or_(Invitation.realm_id == user.realm_id, Invitation.realm_id.is_(None))
         await session.execute(
-            delete(OutboxMessage).where(OutboxMessage.to_address == user.email, outbox_pool)
+            delete(OutboxMessage).where(OutboxMessage.to_address.in_(addresses), outbox_pool)
         )
         await session.execute(
             update(Invitation)
@@ -291,6 +369,7 @@ class Privacy:
             delete(InvitationRedemption).where(InvitationRedemption.user_id == user_id)
         )
         await q.app_events.enqueue(session, user, "user.deleted")  # before the person is gone
+        in_instance_pool = user.realm_id == INSTANCE_REALM_ID
         await session.delete(user)
         if actor.id == str(user_id):
             # self-erasure: the row about it must not bring back the id, address or IP just removed
@@ -313,7 +392,11 @@ class Privacy:
                 async with q.audit.maintenance_factory() as maintenance:
                     await q.audit.anonymise(maintenance, user_id, pseudonym, mine)
                     await maintenance.commit()
-            except Exception:
-                log.exception("audit anonymising failed after erasing %s", pseudonym)
+            except Exception as exc:  # noqa: BLE001
+                # PRIV-302: the class only. A traceback's message can carry the SQL parameters
+                # (the erased person's id) that this erasure is removing.
+                log.error("audit anonymising failed after erasing %s (%s)", pseudonym, type(exc).__name__)
+        if in_instance_pool:  # sinks only ever see QAuth's own pool
+            await q.sinks.announce_erasure(session, user_id, pseudonym)
         await q.sessions.notify_revoked(live, user_id, "user_deleted")
         await q.events.emit(events.USER_DELETED, user_id=user_id)
