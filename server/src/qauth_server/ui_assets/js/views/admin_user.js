@@ -57,7 +57,7 @@ export async function userDetail(body, box, id) {
       h("p", { class: "hint" }, "For helping someone. They are told by email, it ends after 30 minutes, and changing their password or security settings is blocked."),
       h("form", { onsubmit: action(out, async () => {
         const r = await withStepUp(() => api(`/admin/users/${id}/impersonate`, { method: "POST", body: { reason: v("why") } }));
-        setToken(r.access_token); await loadMe(); navigate("/account");
+        setToken(r.access_token, { impersonated: true }); await loadMe(); navigate("/account");
       }) }, field("why", "Reason (kept in the security log)", { required: true, minlength: "8", placeholder: "Support ticket 1234" }),
       h("p", {}, h("button", { type: "submit" }, "Sign in as this person")))),
 
