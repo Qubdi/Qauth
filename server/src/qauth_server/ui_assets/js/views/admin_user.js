@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { h, mount, field, message, fmt, actionsHead } from "../dom.js";
 import { api, setToken } from "../api.js";
-import { action, loadMe, navigate, state, withStepUp } from "../shell.js";
+import { action, confirmDialog, loadMe, navigate, state, withStepUp } from "../shell.js";
 
 const v = (id) => document.getElementById(id).value;
 
@@ -36,7 +36,7 @@ export async function userDetail(body, box, id) {
     h("div", { class: "card" }, h("h2", {}, "Roles"),
       assignments.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Role"), h("th", {}, "Where"), actionsHead())),
         h("tbody", {}, assignments.map((a) => h("tr", {}, h("td", {}, a.role), h("td", {}, a.scope_type === "instance" ? "everywhere" : `${a.scope_type} ${a.scope_id}`),
-          h("td", {}, h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api("/admin/roles/assignments", { method: "DELETE", body: a })); await reload(); }) }, "Remove"))))))) : h("p", {}, "No roles."),
+          h("td", {}, h("button", { type: "button", class: "danger", onclick: action(out, async () => { if (!(await confirmDialog(`Remove the role “${a.role}”?`, "They lose what it allows at once.", "Remove"))) return; await withStepUp(() => api("/admin/roles/assignments", { method: "DELETE", body: a })); await reload(); }) }, "Remove"))))))) : h("p", {}, "No roles."),
       h("form", { onsubmit: action(out, async () => {
         await withStepUp(() => api("/admin/roles/assignments", { method: "POST", body: { user_id: id, role: v("ar-role"), scope_type: v("ar-type"), scope_id: v("ar-scope") } }));
         await reload();

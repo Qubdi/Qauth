@@ -252,7 +252,7 @@ async function tokens(body, box) {
     h("h2", {}, "Your API tokens"),
     list.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Scopes"), h("th", { class: "hide-sm" }, "Expires"), actionsHead())),
       h("tbody", {}, list.map((t) => h("tr", {}, h("td", {}, t.name, " ", h("span", { class: "mono" }, `${t.prefix}…`)), h("td", { class: "mono" }, t.scopes.join(", ")), h("td", { class: "hide-sm" }, fmt(t.expires_at)),
-        h("td", {}, h("button", { type: "button", class: "danger", onclick: action(box, async () => { await api(`/api-tokens/${t.id}`, { method: "DELETE" }); await tokens(body, box); }) }, "Revoke"))))))) : h("p", {}, "None yet."),
+        h("td", {}, h("button", { type: "button", class: "danger", onclick: action(box, async () => { if (!(await confirmDialog(`Revoke the token “${t.name}”?`, "Anything using it stops working at once.", "Revoke"))) return; await api(`/api-tokens/${t.id}`, { method: "DELETE" }); await tokens(body, box); }) }, "Revoke"))))))) : h("p", {}, "None yet."),
     h("h2", {}, "Create a token"),
     h("form", { onsubmit: action(out, async () => {
       const scopes = v("scopes").split(",").map((s) => s.trim()).filter(Boolean);

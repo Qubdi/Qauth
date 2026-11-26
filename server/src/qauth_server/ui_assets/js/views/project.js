@@ -123,7 +123,7 @@ async function invitations(body, box, p) {
     mount(list, h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["For", "Administrator", "Uses", "Expires"].map((t) => h("th", {}, t)), actionsHead())),
       h("tbody", {}, rows.map((i) => h("tr", {}, h("td", {}, i.email || "anyone with the link"), h("td", {}, i.administrator ? "yes" : "–"), h("td", {}, `${i.uses}/${i.max_uses}`),
         h("td", {}, i.revoked ? "revoked" : fmt(i.expires_at)),
-        h("td", {}, i.revoked ? null : h("button", { type: "button", class: "danger", onclick: action(box, async () => { await withStepUp(() => api(`/admin/projects/${cid}/invitations/${i.id}`, { method: "DELETE" })); await load(); }) }, "Revoke"))))))));
+        h("td", {}, i.revoked ? null : h("button", { type: "button", class: "danger", onclick: action(box, async () => { if (!(await confirmDialog("Revoke this invitation?", "The link stops working.", "Revoke"))) return; await withStepUp(() => api(`/admin/projects/${cid}/invitations/${i.id}`, { method: "DELETE" })); await load(); }) }, "Revoke"))))))));
   }
   mount(body, out, h("form", { class: "card", onsubmit: action(out, async () => {
     const r = await withStepUp(() => api(`/admin/projects/${cid}/invitations`, { method: "POST", body: { email: v("pi-email") || null, administrator: !!document.getElementById("pi-admin")?.checked, max_uses: Number(v("pi-uses")) || 1, ttl_days: Number(v("pi-days")) || 7, send_email: !!document.getElementById("pi-mail")?.checked } }));
