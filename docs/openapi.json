@@ -10481,7 +10481,7 @@
   },
   "/auth/config": {
    "get": {
-    "description": "Public settings for the sign-in page. With `client_id` (an app that sent the person\nhere) the single sign-on buttons and email are the ones that app has chosen.",
+    "description": "Public settings for the sign-in page. With `client_id` (an app that sent the person\nhere) the single sign-on buttons and email are the ones that app has chosen. Kept for\n`public_config_cache_seconds` per app (SRV-072).",
     "operationId": "get_config_auth_config_get",
     "parameters": [
      {

@@ -605,3 +605,19 @@ def test_rate_limit_key_masks_ipv6_to_a_64() -> None:
     assert a != RequestContext(ip="2001:db8:1:3::1").ip_key
     assert RequestContext(ip="203.0.113.9").ip_key == "203.0.113.9"
     assert RequestContext(ip="").ip_key == "unknown"
+
+
+async def test_public_config_is_kept_for_a_few_seconds(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    """SRV-072: a second page load inside the window runs no queries."""
+    from sqlalchemy import event
+
+    q = make_qauth(public_config_cache_seconds=30)
+    app, _ = build(q, session_factory)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        first = await c.get("/auth/config")
+        seen: list[str] = []
+        async with session_factory() as s:
+            engine = s.get_bind()  # type: ignore[assignment]
+        event.listen(engine, "before_cursor_execute", lambda *a: seen.append(a[2]))
+        second = await c.get("/auth/config")
+        assert second.json() == first.json() and seen == []

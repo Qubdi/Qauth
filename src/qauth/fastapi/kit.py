@@ -10,6 +10,7 @@ import dataclasses
 import hmac
 import logging
 import secrets
+import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
@@ -148,6 +149,7 @@ class AuthKit:
         self.prefix = prefix
         self._secure = cookie_secure
         self._body = refresh_in_body
+        self._config_cache: dict[str, tuple[float, sc.ConfigOut]] = {}
         self._trusted = parse_networks(q.config.trusted_proxies)
 
         self.get_session = get_session
@@ -432,12 +434,7 @@ class AuthKit:
 
         # --- public ---
 
-        @router.get("/config")
-        async def get_config(
-            session: SessionDep, client_id: Annotated[str | None, Query(max_length=64)] = None
-        ) -> sc.ConfigOut:
-            """Public settings for the sign-in page. With `client_id` (an app that sent the person
-            here) the single sign-on buttons and email are the ones that app has chosen."""
+        async def build_config(session: AsyncSession, client_id: str | None) -> sc.ConfigOut:
             cfg = q.config
             providers = await q.sso.public_providers(session)
             project_name = None
@@ -482,6 +479,26 @@ class AuthKit:
                 sso=[p["slug"] for p in providers],
                 sso_providers=providers,
             )
+
+        @router.get("/config")
+        async def get_config(
+            session: SessionDep, client_id: Annotated[str | None, Query(max_length=64)] = None
+        ) -> sc.ConfigOut:
+            """Public settings for the sign-in page. With `client_id` (an app that sent the person
+            here) the single sign-on buttons and email are the ones that app has chosen. Kept for
+            `public_config_cache_seconds` per app (SRV-072)."""
+            ttl = q.config.public_config_cache_seconds
+            key = client_id or ""
+            now = time.monotonic()
+            hit = kit._config_cache.get(key)
+            if ttl > 0 and hit is not None and now - hit[0] < ttl:
+                return hit[1]
+            out = await build_config(session, client_id)
+            if ttl > 0:
+                if len(kit._config_cache) >= 256:  # client_id comes from anonymous callers
+                    kit._config_cache.clear()
+                kit._config_cache[key] = (now, out)
+            return out
 
         @router.get("/health")
         async def health(session: SessionDep, response: Response) -> sc.StatusOut:

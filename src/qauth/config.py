@@ -89,6 +89,7 @@ _DAYS_FIELDS = ("known_address_days", "mfa_grace_days", "password_max_age_days",
 _NOT_NEGATIVE = (
     "sink_commit_lag_seconds",
     "key_activation_delay",
+    "public_config_cache_seconds",
     "refresh_grace",
     "refresh_grace_max_replays",
     "last_seen_interval",
@@ -225,6 +226,10 @@ class QauthConfig:
     # every copy has it in its key set before a token carries its id (copies re-read keys every
     # 60 s). 0 signs with a new key at once; a single copy does not need the wait.
     key_activation_delay: int = 65
+    # SRV-072: the sign-in page's public settings (`GET /auth/config`) are kept this many seconds per
+    # app, so anonymous page loads do not each run about eight queries. A settings change shows
+    # within this time on each copy; 0 turns the cache off.
+    public_config_cache_seconds: int = 5
     audit_retention_days: int = 365
     # how long a dead session, used or expired email token, API token or invitation is kept
     # before housekeeping deletes it (kept briefly so support can still see what happened)
