@@ -922,7 +922,7 @@ class SsoService:
                 # SEC-054: an administrator is never linked by email alone (a provider added by
                 # anyone with settings rights could claim any admin's address); link it first from
                 # the account's own page while signed in, or with an invitation
-                if existing.is_admin:
+                if existing.is_admin or await self._is_pool_admin(session, existing):  # app admins too
                     raise await self._fail(session, slug, "admin_needs_linked_identity", ctx)
                 if existing.status != "active":  # fail before the link is saved, not after
                     raise await self._fail(session, slug, "user_disabled", ctx)

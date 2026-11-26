@@ -11,7 +11,7 @@ from http_helpers import PW, Factory
 from qauth import RequestContext
 from qauth.errors import NotFound
 from qauth.federation.sso import SsoNotInvited
-from qauth.models import INSTANCE_REALM_ID, AuditLog, User
+from qauth.models import INSTANCE_REALM_ID, AuditLog, AuthIdentity, User
 
 HOME = RequestContext(ip="198.51.100.1", user_agent="UA")
 
@@ -189,10 +189,13 @@ async def sso_only_pool(qs, idp, s):  # type: ignore[no-untyped-def]
     with pytest.raises(Conflict) as none:  # no provider yet
         await qs.sso.set_password_login(s, False, realm_id=pool, actor_user_id=boss.id)
     assert none.value.code == "no_sso_provider"
-    await add(qs, s, "suite-login", pool)
+    provider = await add(qs, s, "suite-login", pool)
     with pytest.raises(Conflict) as unproven:  # a provider, but the administrator never used it
         await qs.sso.set_password_login(s, False, realm_id=pool, actor_user_id=boss.id)
     assert unproven.value.code == "sso_not_verified"
+    # SEC-054: an app administrator is never linked by email alone: the identity is linked first
+    s.add(AuthIdentity(user_id=boss.id, provider_id=provider.id, subject="boss", created_at=qs.clock()))
+    await s.commit()
     await sign_in(qs, s, idp, "suite-login", email="boss@example.com", sub="boss")
     await qs.sso.set_password_login(s, False, realm_id=pool, actor_user_id=boss.id)
     return pool, app, boss, ann
@@ -266,3 +269,18 @@ async def test_a_pools_provider_with_no_domains_accepts_nobody(qs, idp, session_
         )
         with pytest.raises(SsoFailed):
             await sign_in(qs, s, idp, "open-door", email="ann@example.com")
+
+
+async def test_an_app_administrator_is_not_linked_by_email_alone(qs, idp, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    """SEC-054."""
+    from qauth.federation.sso import SsoFailed
+
+    async with session_factory() as s:
+        pool, app = await pool_with_app(qs, s)
+        boss = await qs.accounts.create_user(
+            s, email="boss@example.com", password=PW, realm_id=pool, must_change_password=False
+        )
+        await qs.projects.add_member(s, app.client_id, boss.id, administrator=True)
+        await add(qs, s, "suite-login", pool)
+        with pytest.raises(SsoFailed):
+            await sign_in(qs, s, idp, "suite-login", email="boss@example.com", sub="boss")
