@@ -44,6 +44,9 @@ async def test_people_join_a_group_with_a_company_address_once_it_is_verified(id
     realm = await group(idp)
     one, two = await app_in(idp, "One", realm), await app_in(idp, "Two", realm)
     root, boss = await pool_boss(idp, one)
+    async with idp.factory() as s:  # SEC-171: group-wide settings need the administrator of every app
+        who = await idp.q.accounts.get_by_email(s, "boss@shop.example.com", realm)
+        await idp.q.projects.add_member(s, two.client_id, who.id, administrator=True)
     base = f"/auth/admin/projects/{one.client_id}/signup"
 
     # by default nobody joins without an invitation, and QAuth's own administrators cannot change it

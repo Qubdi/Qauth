@@ -623,3 +623,15 @@ async def test_revocation_cache_is_told_and_can_deny_fast(  # type: ignore[no-un
         assert cache.revoked == [pair.session_id]
         with pytest.raises(InvalidToken):
             await q.sessions.authenticate(s, pair.access_token)
+
+
+async def test_peek_refresh_ignores_a_token_that_was_already_rotated(q, session_factory: Factory, clock) -> None:  # type: ignore[no-untyped-def]
+    """SEC-360: the old cookie signs nobody in once the grace window has passed."""
+    async with session_factory() as s:
+        await seed(q, s)
+        first = (await login(q, s)).tokens
+        second = await q.sessions.refresh(s, first.refresh_token)
+        assert await q.sessions.peek_refresh(s, first.refresh_token) is not None  # inside the grace window
+        clock.advance(seconds=q.config.refresh_grace + 5)
+        assert await q.sessions.peek_refresh(s, first.refresh_token) is None
+        assert await q.sessions.peek_refresh(s, second.refresh_token) is not None  # the current one lives

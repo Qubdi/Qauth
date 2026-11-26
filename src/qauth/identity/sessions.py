@@ -919,6 +919,12 @@ class Sessions:
         ).scalar_one_or_none()
         if rt is None or rt.expires_at <= self.q.clock():
             return None
+        # SEC-360: a token that was already rotated and is past the grace window is a copy; it signs
+        # nobody in (the browser's current cookie is the successor)
+        if rt.used_at is not None and self.q.clock() - rt.used_at > timedelta(
+            seconds=self.q.config.refresh_grace
+        ):
+            return None
         sess = await session.get(AuthSession, rt.session_id)
         user = await session.get(User, sess.user_id) if sess else None
         if sess is None or user is None or sess.revoked_at is not None:
