@@ -361,6 +361,7 @@ class AuditWriter:
             user_agent=ctx.user_agent[:400],
             request_id=ctx.request_id[:64],
             details=clean,
+            identifier_hash=clean.get("identifier_hash"),
         )
         session.add(row)
         return row
@@ -471,23 +472,23 @@ class AuditWriter:
         user_id: uuid.UUID,
         pseudonym: str,
         identifier_hash: str | list[str],
+        *,
+        commit_slices: bool = False,
     ) -> None:
         """Account erasure: swap a person's id for the pseudonym, blank their address and
         browser, and drop the failed-sign-in identifier hash of their email. Needs UPDATE, and is
-        safe to run twice. Does not commit."""
+        safe to run twice. The rows are found by indexed columns and rewritten a slice of
+        `ANONYMISE_SLICE` at a time (DB-030, DB-052). Does not commit, unless `commit_slices`
+        (for a session that does nothing else: each slice is then its own short transaction,
+        so a person with a very long history holds no long lock)."""
         wanted = [identifier_hash] if isinstance(identifier_hash, str) else identifier_hash
-        # a slice of rows at a time (by id), so a person with a very long history of failed
-        # sign-ins never loads them all at once (DB-052). The caller still owns the commit.
         last_id = 0
-        while True:
+        while wanted:
             rows = (
                 (
                     await session.execute(
                         select(AuditLog)
-                        .where(
-                            AuditLog.id > last_id,
-                            AuditLog.details["identifier_hash"].as_string().in_(wanted),
-                        )
+                        .where(AuditLog.id > last_id, AuditLog.identifier_hash.in_(wanted))
                         .order_by(AuditLog.id)
                         .limit(ANONYMISE_SLICE)
                     )
@@ -497,17 +498,34 @@ class AuditWriter:
             )
             for row in rows:
                 row.details = {k: v for k, v in row.details.items() if k != "identifier_hash"}
+                row.identifier_hash = None
             if len(rows) < ANONYMISE_SLICE:
                 break
             await session.flush()
+            if commit_slices:
+                await session.commit()
             last_id = rows[-1].id
             for row in rows:  # written: do not keep the slice in memory
                 session.expunge(row)
-        await session.execute(
-            update(AuditLog)
-            .where(AuditLog.actor_id == str(user_id))
-            .values(actor_id=pseudonym, actor_email="", ip="", user_agent="")
-        )
-        await session.execute(
-            update(AuditLog).where(AuditLog.target_id == str(user_id)).values(target_id=pseudonym)
-        )
+        uid = str(user_id)
+        for column, values in (
+            (AuditLog.actor_id, {"actor_id": pseudonym, "actor_email": "", "ip": "", "user_agent": ""}),
+            (AuditLog.target_id, {"target_id": pseudonym}),
+        ):
+            while True:  # the matched rows stop matching once rewritten, so this ends
+                ids = (
+                    (
+                        await session.execute(
+                            select(AuditLog.id).where(column == uid).limit(ANONYMISE_SLICE)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                if not ids:
+                    break
+                await session.execute(update(AuditLog).where(AuditLog.id.in_(ids)).values(**values))
+                if commit_slices:
+                    await session.commit()
+                if len(ids) < ANONYMISE_SLICE:
+                    break

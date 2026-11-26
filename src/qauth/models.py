@@ -337,9 +337,18 @@ class AuditLog(Base):
     details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     # the pool the event is about: QAuth's administrators read only rows of QAuth's own pool
     realm_id: Mapped[uuid.UUID] = mapped_column(Uuid, default=INSTANCE_REALM_ID)
+    # keyed hash of the identifier of a failed sign-in (a copy of details["identifier_hash"]), in
+    # a column so an erasure finds the rows by index instead of scanning the table (DB-030)
+    identifier_hash: Mapped[str | None] = mapped_column(String(128), default=None)
 
     __table_args__ = (
         Index("ix_qauth_audit_realm", "realm_id", "id"),
+        Index(
+            "ix_qauth_audit_identifier",
+            "identifier_hash",
+            postgresql_where=text("identifier_hash IS NOT NULL"),
+            sqlite_where=text("identifier_hash IS NOT NULL"),
+        ),
         Index("ix_qauth_audit_event_time", "event", "occurred_at"),
         Index("ix_qauth_audit_actor", "actor_id", "id"),
         Index("ix_qauth_audit_target", "target_id", "id"),
@@ -550,8 +559,8 @@ class OidcClient(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
     client_id: Mapped[str] = mapped_column(String(64), unique=True)
     realm_id: Mapped[uuid.UUID] = mapped_column(
-        Uuid, ForeignKey("qauth_realms.id"), index=True
-    )  # the pool this app's people live in
+        Uuid, ForeignKey("qauth_realms.id", ondelete="RESTRICT"), index=True
+    )  # the pool this app's people live in; a pool that still has apps cannot be deleted (DB-026)
     name: Mapped[str] = mapped_column(String(120))
     secret_hash: Mapped[str | None] = mapped_column(
         String(64), default=None

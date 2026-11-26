@@ -305,3 +305,36 @@ async def test_0019_check_constraints_refuse_bad_new_rows_on_postgres(raw_engine
         await conn.execute(
             text("INSERT INTO qauth_throttle_counters (key, count, window_start) VALUES ('k', -1, now())")
         )
+
+
+async def test_migration_0020_fills_the_audit_identifier_column_and_is_reversible(
+    raw_engine: AsyncEngine,
+) -> None:
+    import json
+    from datetime import UTC, datetime
+
+    from sqlalchemy import text
+
+    now = datetime.now(UTC)
+    async with raw_engine.begin() as conn:
+        await conn.run_sync(upgrade, "0019")
+        for i, details in enumerate(({"identifier_hash": "abc"}, {"x": 1}), start=1):
+            await conn.execute(
+                text(
+                    "INSERT INTO qauth_audit_log (id, occurred_at, event, outcome, product, scope_type,"
+                    " scope_id, actor_type, actor_id, actor_email, target_type, target_id, ip,"
+                    " user_agent, request_id, details, realm_id) VALUES (:i, :n, 'e', 'failure', '',"
+                    " '', '', '', '', '', '', '', '', '', '', :d, :r)"
+                ),
+                {"i": i, "n": now, "d": json.dumps(details), "r": "0" * 31 + "1"
+                 if raw_engine.dialect.name == "sqlite" else __import__("uuid").UUID(int=1)},
+            )
+    await migrate(raw_engine)
+    async with raw_engine.connect() as conn:
+        rows = (await conn.execute(text("SELECT id, identifier_hash FROM qauth_audit_log ORDER BY id"))).all()
+    assert [tuple(r) for r in rows] == [(1, "abc"), (2, None)]
+    async with raw_engine.begin() as conn:
+        await conn.run_sync(downgrade, "0019")
+    async with raw_engine.connect() as conn:
+        cols = {c["name"] for c in await conn.run_sync(lambda c: inspect(c).get_columns("qauth_audit_log"))}
+    assert "identifier_hash" not in cols

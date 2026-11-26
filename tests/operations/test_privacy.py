@@ -438,3 +438,30 @@ async def test_anonymise_works_through_many_rows_in_slices(q, session_factory: F
         await s.commit()
         rows = (await s.execute(select(AuditLog))).scalars().all()
         assert sum("identifier_hash" in r.details for r in rows) == 1  # only bob's is left
+
+
+async def test_anonymise_can_commit_each_slice_and_finds_rows_by_the_indexed_column(  # type: ignore[no-untyped-def]
+    q, session_factory: Factory, monkeypatch
+) -> None:
+    """DB-030, DB-052."""
+    import uuid
+
+    from qauth import audit
+    from qauth.audit import Actor
+    from qauth.models import AuditLog
+
+    monkeypatch.setattr(audit, "ANONYMISE_SLICE", 2)
+    victim = uuid.uuid4()
+    async with session_factory() as s:
+        for _ in range(5):
+            row = q.audit.write(s, "login.failed", outcome="failure", identifier="ann@example.com")
+            assert row.identifier_hash == row.details["identifier_hash"]  # the column is kept in step
+        for _ in range(5):
+            q.audit.write(s, "doc.edit", actor=Actor("user", str(victim), "v@example.com"), target_id=str(victim))
+        await s.commit()
+        await q.audit.anonymise(s, victim, "erased-y", q.keyed.hashes("ann@example.com"), commit_slices=True)
+        await s.rollback()  # nothing is left pending: every slice was committed already
+        rows = (await s.execute(select(AuditLog))).scalars().all()
+        assert not any(r.identifier_hash or "identifier_hash" in r.details for r in rows)
+        assert all(r.actor_id != str(victim) and r.target_id != str(victim) for r in rows)
+        assert sum(r.actor_id == "erased-y" for r in rows) == 5
