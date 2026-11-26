@@ -185,11 +185,15 @@ class KeyStore:
         typ: str,
         ttl: int,
         claims: dict[str, Any] | None = None,
+        issuer: str | None = None,
     ) -> str:
+        """Sign a token. `iss` is the instance's issuer unless `issuer` names another (an OpenID
+        Connect token of a pool says its pool's issuer, SEC-230). It is set here, after `claims`,
+        so a claim can never replace it."""
         now = int(self._clock().timestamp())
         body = {
             **(claims or {}),
-            "iss": self._issuer,
+            "iss": issuer or self._issuer,
             "sub": sub,
             "typ": typ,
             **({"rlm": str(ring.realm_id)} if ring.realm_id != INSTANCE_REALM_ID else {}),
@@ -201,7 +205,9 @@ class KeyStore:
             body, ring.keys[ring.active], algorithm="EdDSA", headers={"kid": ring.active}
         )
 
-    async def verify(self, session: AsyncSession, token: str, *, typ: str) -> dict[str, Any]:
+    async def verify(
+        self, session: AsyncSession, token: str, *, typ: str, issuer_base: str | None = None
+    ) -> dict[str, Any]:
         """Check signature, issuer, type and expiry. Raises InvalidToken (`invalid_token` or
         `token_expired`)."""
         try:
@@ -219,20 +225,34 @@ class KeyStore:
         key = self._rings[realm_id].keys.get(kid) if realm_id is not None else None
         if realm_id is None or key is None:
             raise InvalidToken()
-        claims = self._decode(token, key.public_key(), typ)
+        claims = self._decode(token, key.public_key(), typ, issuer_base, realm_id)
         # a key signs only for its own pool: the pool in the token must be the key's pool
         claimed = claims.get("rlm")
         if claimed != (None if realm_id == INSTANCE_REALM_ID else str(realm_id)):
             raise InvalidToken()
         return claims
 
-    def _decode(self, token: str, public: Ed25519PublicKey, typ: str) -> dict[str, Any]:
+    def _decode(
+        self,
+        token: str,
+        public: Ed25519PublicKey,
+        typ: str,
+        issuer_base: str | None = None,
+        realm_id: uuid.UUID | None = None,
+    ) -> dict[str, Any]:
+        # `iss` is the instance's issuer, or (when the caller passes `issuer_base`, the OpenID
+        # Connect issuer root) the issuer of the pool that signed the token
+        issuers = [self._issuer]
+        if issuer_base is not None and realm_id is not None:
+            issuers.append(
+                issuer_base if realm_id == INSTANCE_REALM_ID else f"{issuer_base}/realms/{realm_id}"
+            )
         try:
             claims: dict[str, Any] = jwt.decode(
                 token,
                 public,
                 algorithms=["EdDSA"],
-                issuer=self._issuer,
+                issuer=issuers,
                 options={
                     "require": ["exp", "iat", "sub", "iss", "typ"],
                     "verify_exp": False,

@@ -49,6 +49,7 @@ class Events:
     USER_DELETED = "user.deleted"
     PASSKEY_ADDED = "mfa.security_key_added"
     PASSKEY_REMOVED = "mfa.security_key_removed"
+    PASSKEY_CLONE_SUSPECTED = "mfa.security_key_clone_suspected"
     OIDC_CLIENT = "oidc.client_changed"
     OIDC_TOKEN = "oidc.token_issued"
     OIDC_FAILED = "oidc.token_failed"

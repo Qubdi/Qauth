@@ -13,6 +13,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import socket
 import time
 import uuid
@@ -34,6 +35,7 @@ from ..models import INSTANCE_REALM_ID, AuditLog, InstanceSetting, SinkState
 if TYPE_CHECKING:
     from ..app import Qauth
 
+log = logging.getLogger(__name__)
 WEBHOOK_SETTING = "audit_webhook"
 WEBHOOK_SINK = "webhook"
 
@@ -100,6 +102,33 @@ async def ensure_public_host(host: str, *, allow_private: bool = False) -> list[
     if not addresses or not all(a.is_global for a in addresses):
         raise bad
     return resolved
+
+
+MAX_REPLY_BYTES = 65536  # how much of an answer from a receiver is ever read
+
+
+async def post_capped(
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    timeout: float,
+    max_bytes: int = MAX_REPLY_BYTES,
+    **kwargs: Any,
+) -> int:
+    """POST and return the status, reading at most `max_bytes` of the answer and giving up when
+    `timeout` seconds have passed in all (SEC-176: a receiver that trickles a huge body, or never
+    finishes, must not hold a worker or fill memory). The answer's body is discarded."""
+
+    async def run() -> int:
+        async with client.stream("POST", url, timeout=timeout, **kwargs) as response:
+            read = 0
+            async for chunk in response.aiter_bytes():
+                read += len(chunk)
+                if read > max_bytes:
+                    break  # enough: the status is what matters
+            return response.status_code
+
+    return await asyncio.wait_for(run(), timeout=timeout)
 
 
 def pin_address(url: str, addresses: list[str]) -> tuple[str, dict[str, str], dict[str, Any]]:
@@ -270,9 +299,13 @@ class AuditSinks:
         url: str,
         secret: str | None = None,
         enabled: bool = True,
+        replay_history: bool = False,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> None:
+        """Save the webhook. PRIV-017: a webhook that has never delivered starts at the end of the
+        log, so a new receiver (a URL typed in, a mistake) does not get the whole retained history,
+        with its addresses and IPs. `replay_history=True` asks for that history on purpose."""
         allow_private = self.q.config.allow_private_webhooks
         validate_webhook_url(url, allow_private=allow_private)
         await ensure_public_host(urlsplit(url).hostname or "", allow_private=allow_private)
@@ -286,6 +319,13 @@ class AuditSinks:
             session.add(InstanceSetting(key=WEBHOOK_SETTING, value=value))
         else:
             row.value = value
+        if not replay_history and await session.get(SinkState, WEBHOOK_SINK) is None:
+            end = (await session.execute(select(func.max(AuditLog.id)))).scalar() or 0
+            try:
+                async with session.begin_nested():
+                    session.add(SinkState(name=WEBHOOK_SINK, last_id=end, updated_at=self.q.clock()))
+            except IntegrityError:
+                pass  # another request made it first
         self.q.audit.write(
             session,
             Events.SINK_SETTINGS,
@@ -295,6 +335,7 @@ class AuditSinks:
                 "sink": WEBHOOK_SINK,
                 "host": urlsplit(url).hostname,  # the full URL may carry a token
                 "enabled": enabled,
+                "replay_history": replay_history,
             },
         )
         await session.commit()
@@ -439,6 +480,33 @@ class AuditSinks:
             state.updated_at = self.q.clock()
             await session.commit()
         return results
+
+    async def announce_erasure(
+        self, session: AsyncSession, user_id: uuid.UUID, pseudonym: str
+    ) -> int:
+        """PRIV-002: tell every sink that a person was erased, so a receiver that already holds
+        their audit rows can remove or anonymise them. One event, `privacy.erasure`, with the raw
+        id (`target_id`; the receiver's rows carry it as `actor_id` or `target_id`) and the
+        `pseudonym` the log now uses. The raw id is sent once and stored nowhere here. Best effort:
+        a sink that is down misses it (logged, by class name only), and the erasure stands.
+        Returns how many sinks took it."""
+        event = {
+            "id": 0,
+            "event": "privacy.erasure",
+            "occurred_at": self.q.clock().isoformat(),
+            "outcome": "success",
+            "target_type": "user",
+            "target_id": str(user_id),
+            "details": {"pseudonym": pseudonym, "action": "anonymise"},
+        }
+        taken = 0
+        for sink in await self._configured(session):
+            try:
+                await sink.send([event])
+                taken += 1
+            except Exception as exc:  # noqa: BLE001  (an erasure must not fail on a sink)
+                log.warning("erasure notice not delivered to %s (%s)", sink.name, failure_text(exc))
+        return taken
 
     async def lag(self, session: AsyncSession) -> dict[str, int]:
         """How many events each sink still has to receive (for monitoring)."""

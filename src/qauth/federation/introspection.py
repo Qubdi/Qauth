@@ -89,6 +89,15 @@ class Introspection:
             session, principal.user_id, project
         ):
             return {"active": False}  # not their person: no answer that tells them apart
+        if project is not None and (
+            principal.is_admin
+            or principal.impersonator_id is not None
+            or (principal.kind == "token" and principal.bound_scope != ("project", project))
+        ):
+            # SEC-334: an app is told about its own people's sessions and about API tokens made
+            # for it (bound to the project), not about administrator or support sessions, or an
+            # unbound API token with its scopes, even when the owner is a member
+            return {"active": False}
         user = await self.q.accounts.get(session, principal.user_id)
         answer: dict[str, Any] = {
             "active": True,

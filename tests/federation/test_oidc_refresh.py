@@ -145,20 +145,71 @@ async def test_a_refresh_token_ends_with_the_sign_in_it_came_from(idp) -> None: 
     assert r.status_code == 400 and r.json()["error"] == "invalid_grant"
 
 
-async def test_a_refresh_token_keeps_the_sign_in_alive_and_expires(idp) -> None:  # type: ignore[no-untyped-def]
+async def test_a_refresh_token_does_not_keep_the_sign_in_alive_and_expires(idp) -> None:  # type: ignore[no-untyped-def]
+    """SEC-232: an app refreshing for an abandoned browser does not slide the sign-in's idle window."""
     client, secret, _user = await signed_in_app(idp)
     first = await first_tokens(idp, client, secret)
-    # an app that keeps refreshing is activity: the sign-in does not go idle
     step = idp.q.config.idle_timeout // 2
     token_now = first["refresh_token"]
-    for _ in range(3):
-        idp.q.clock = lambda c=idp.q.clock, d=step: c() + timedelta(seconds=d)
-        r = await refresh(idp, client, secret, token_now)
-        assert r.status_code == 200, r.text
-        token_now = r.json()["refresh_token"]
-    # unused for longer than its lifetime
-    idp.q.clock = lambda c=idp.q.clock: c() + timedelta(seconds=idp.q.config.oidc_refresh_ttl + 1)
-    assert (await refresh(idp, client, secret, token_now)).status_code == 400
+    idp.q.clock = lambda c=idp.q.clock, d=step: c() + timedelta(seconds=d)
+    r = await refresh(idp, client, secret, token_now)
+    assert r.status_code == 200, r.text  # still inside the idle window
+    async with idp.factory() as s:
+        before = (await s.execute(select(AuthSession.last_seen_at))).scalar_one()
+    idp.q.clock = lambda c=idp.q.clock, d=step * 2: c() + timedelta(seconds=d)
+    r = await refresh(idp, client, secret, r.json()["refresh_token"])
+    assert r.status_code == 400  # the person was never back: the window ended
+    async with idp.factory() as s:
+        assert (await s.execute(select(AuthSession.last_seen_at))).scalar_one() == before
+
+
+async def test_the_apps_access_token_names_the_pools_issuer(idp) -> None:  # type: ignore[no-untyped-def]
+    """SEC-230."""
+    import jwt
+
+    from flows import issuer_for
+
+    client, secret, _ = await signed_in_app(idp)
+    first = await first_tokens(idp, client, secret)
+    claims = jwt.decode(first["access_token"], options={"verify_signature": False})
+    assert claims["iss"] == issuer_for(client.realm_id) and claims["iss"] != ISSUER
+    assert (await idp.get("/auth/oidc/userinfo", headers=bearer(first["access_token"]))).status_code == 200
+
+
+async def test_logout_hint_must_come_from_this_issuer(idp) -> None:  # type: ignore[no-untyped-def]
+    """SEC-168: a hint with another issuer (even signed by the pool's key) is refused."""
+    import jwt
+
+    client, secret, _ = await signed_in_app(idp)
+    first = await first_tokens(idp, client, secret)
+    claims = jwt.decode(first["id_token"], options={"verify_signature": False, "verify_aud": False})
+    async with idp.factory() as s:
+        ring = await idp.q.keys.ring(s, client.realm_id)
+    forged = idp.q.oidc._sign(ring, {**claims, "iss": "https://elsewhere.example.com"})
+    r = await logout(idp, id_token_hint=forged)
+    assert r.status_code == 400
+    assert (await logout(idp, id_token_hint=first["id_token"])).status_code == 302
+
+
+async def test_max_age_and_prompt_login_ask_for_a_recent_sign_in(idp) -> None:  # type: ignore[no-untyped-def]
+    """SEC-175."""
+    from flows import authorize_params, location
+
+    client, _secret, _ = await signed_in_app(idp)
+
+    async def authorize(**kw):  # type: ignore[no-untyped-def]
+        r = await idp.get("/auth/oidc/authorize", params=authorize_params(client.client_id, **kw))
+        assert r.status_code == 302
+        return location(r)[1]
+
+    assert "code" in await authorize(prompt="login")  # signed in a moment ago: recent enough
+    idp.q.clock = lambda c=idp.q.clock: c() + timedelta(seconds=600)
+    assert "code" in await authorize()  # no demand
+    assert "code" in await authorize(max_age="3600")
+    assert "code" not in await authorize(max_age="120")  # sent to sign in again
+    assert "code" not in await authorize(prompt="login")
+    assert (await authorize(prompt="login none"))["error"] == "login_required"
+    assert (await authorize(max_age="soon"))["error"] == "invalid_request"
 
 
 async def test_the_apps_rules_are_checked_again_when_it_refreshes(idp) -> None:  # type: ignore[no-untyped-def]

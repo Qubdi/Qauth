@@ -52,7 +52,7 @@ from ..models import (
     Realm,
     User,
 )
-from ..operations.sinks import ensure_public_host, pin_address
+from ..operations.sinks import ensure_public_host, pin_address, post_capped
 from ..security.assurance import acr_for, amr_for
 from ..tenancy.app_events import check_uri
 from ..tokens import hash_token, new_opaque_token
@@ -66,6 +66,7 @@ RETIRED_SCOPES = ("roles",)  # an app keeps its own roles; asking for the scope 
 BACKCHANNEL_EVENT = "http://schemas.openid.net/event/backchannel-logout"
 _VERIFIER = re.compile(r"[A-Za-z0-9\-._~]{43,128}")
 ID_HINT_MAX_AGE = 86400  # an ID token is a good id_token_hint for a day
+FRESH_SIGN_IN_SECONDS = 60  # a sign-in this young satisfies max_age and prompt=login (see authorize)
 
 
 class OidcError(AuthError):
@@ -304,6 +305,7 @@ class OidcProvider:
             target_type="oidc_client",
             target_id=client_id,
             details={"action": "deleted"},
+            realm_id=client.realm_id,  # SEC-331: the pool's own log shows it
         )
         realm_id = client.realm_id
         await session.commit()
@@ -423,6 +425,23 @@ class OidcProvider:
             if params.get("prompt") == "none":
                 return back("login_required")
             return AuthorizeResult("login")
+        # SEC-175: `max_age` and `prompt=login` ask for a sign-in that is recent. The sign-in's age
+        # is its creation (the `auth_time` claim). A sign-in younger than FRESH_SIGN_IN_SECONDS
+        # always counts as recent, so the person who has just signed in again is not sent round in
+        # a circle (the browser comes straight back to this request).
+        prompts = (params.get("prompt") or "").split()
+        wanted_age: int | None = 0 if "login" in prompts else None
+        if params.get("max_age"):
+            if not re.fullmatch(r"[0-9]{1,9}", params["max_age"]):
+                return back("invalid_request", "max_age must be a number of seconds")
+            given = int(params["max_age"])
+            wanted_age = given if wanted_age is None else min(wanted_age, given)
+        if wanted_age is not None:
+            age = self.q.clock().timestamp() - sess.created_at.timestamp()
+            if age > max(wanted_age, FRESH_SIGN_IN_SECONDS):
+                if "none" in prompts:
+                    return back("login_required")
+                return AuthorizeResult("login")
         # The project's own choices (two-step verification, which single sign-on providers it takes)
         problem = await self.q.projects.check_sign_in(
             session, client, user, sess.auth_method, sess.proofs
@@ -653,9 +672,9 @@ class OidcProvider:
             claims={
                 "aud": client.client_id,
                 "scope": " ".join(scope),
-                "iss": issuer,
                 "sid": str(sess.id),  # lets userinfo notice a revoked session
             },
+            issuer=issuer,  # the pool's own issuer, as in its ID tokens (SEC-230)
         )
         out: dict[str, Any] = {
             "access_token": access_token,
@@ -772,7 +791,9 @@ class OidcProvider:
             row.replays += 1  # a retry after a lost answer: hand out a successor again
         else:
             row.used_at = now
-        sess.last_seen_at = now  # using a refresh token is activity: the sign-in stays alive
+        # SEC-232: using an app's refresh token is not the person being there, so it does not
+        # slide the sign-in's idle window (last_seen_at). The app's refresh stops when the
+        # sign-in's own idle or absolute limit passes (checked above), like the browser's.
         await session.execute(
             delete(OidcRefreshToken).where(
                 OidcRefreshToken.session_id == sess.id,
@@ -844,7 +865,7 @@ class OidcProvider:
                 await session.commit()
             return
         try:
-            claims = await self.q.keys.verify(session, token, typ="oidc_access")
+            claims = await self.q.keys.verify(session, token, typ="oidc_access", issuer_base=self.q.oidc_issuer)
         except InvalidToken:
             return  # not a token of ours: nothing to do, and nothing is said about it
         if claims.get("aud") == client.client_id:
@@ -892,6 +913,8 @@ class OidcProvider:
             raise OidcError("invalid_request", "id_token_hint is not valid") from None
         if "typ" in claims:  # an access or logout token of ours is not an ID token
             raise OidcError("invalid_request", "id_token_hint is not an ID token")
+        if claims.get("iss") != self.issuer_for(self.q.oidc_issuer, client.realm_id):
+            raise OidcError("invalid_request", "id_token_hint is not an ID token of this issuer")  # SEC-168
         issued = claims.get("iat")
         if not isinstance(issued, int) or self.q.clock().timestamp() - issued > ID_HINT_MAX_AGE:
             raise OidcError("invalid_request", "id_token_hint is too old")
@@ -937,7 +960,7 @@ class OidcProvider:
 
     async def userinfo(self, session: AsyncSession, access_token: str) -> dict[str, Any]:
         self._require_enabled()
-        claims = await self.q.keys.verify(session, access_token, typ="oidc_access")
+        claims = await self.q.keys.verify(session, access_token, typ="oidc_access", issuer_base=self.q.oidc_issuer)
         user = await session.get(User, uuid.UUID(claims["sub"]))
         if user is None or user.status != "active":
             raise InvalidToken()
@@ -1060,16 +1083,17 @@ class OidcProvider:
                 else httpx.AsyncClient(timeout=5.0, follow_redirects=False)
             )
             try:
-                response = await client.post(
+                status = await post_capped(
+                    client,
                     target,
                     data={"logout_token": token},
                     headers=headers,
-                    timeout=5.0,
+                    timeout=5.0,  # in all, and at most 64 KiB of the answer is read (SEC-176)
                     follow_redirects=False,
                     extensions=extensions,
                 )
             finally:
                 await client.aclose()
-            return 200 <= response.status_code < 300
+            return 200 <= status < 300
         except Exception:  # noqa: BLE001  (a client that is down must never block a logout)
             return False

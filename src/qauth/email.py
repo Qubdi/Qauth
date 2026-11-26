@@ -13,6 +13,7 @@ import ipaddress
 import smtplib
 import socket
 import ssl
+import uuid
 from dataclasses import dataclass
 from datetime import timedelta
 from email.message import EmailMessage
@@ -175,6 +176,20 @@ class EmailService:
         data = await self.settings(session, await self.q.projects.email_key(session, client_id))
         return bool(data and data.get("enabled"))
 
+    async def _settings_realm(self, session: AsyncSession, key: str) -> uuid.UUID | None:
+        """The pool a settings key belongs to (SEC-331), so the audit row lands in that pool's log:
+        a group's key names it, an app's own key names the app. None for the instance's own."""
+        if key == SETTING:
+            return None
+        prefix = "email:pool:"
+        if key.startswith(prefix):
+            try:
+                return uuid.UUID(key[len(prefix):])
+            except ValueError:
+                return None
+        client = await self.q.oidc._client(session, key.removeprefix("email:"))
+        return client.realm_id if client is not None else None
+
     async def configure(
         self,
         session: AsyncSession,
@@ -239,6 +254,7 @@ class EmailService:
             actor=actor,
             ctx=ctx,
             details={"host": host, "port": port, "security": security, "enabled": False},
+            realm_id=await self._settings_realm(session, key),
         )
         await session.commit()
 
@@ -260,7 +276,8 @@ class EmailService:
         if row is not None and row.value.get("enabled"):
             row.value = {**row.value, "enabled": False}
             self.q.audit.write(
-                session, Events.EMAIL_SETTINGS, actor=actor, ctx=ctx, details={"enabled": False}
+                session, Events.EMAIL_SETTINGS, actor=actor, ctx=ctx, details={"enabled": False},
+                realm_id=await self._settings_realm(session, key),
             )
         await session.commit()
 
@@ -306,7 +323,8 @@ class EmailService:
         if row is not None:
             row.value = {**row.value, "enabled": True, "tested_at": self.q.clock().isoformat()}
         self.q.audit.write(
-            session, Events.EMAIL_SETTINGS, actor=actor, ctx=ctx, details={"enabled": True}
+            session, Events.EMAIL_SETTINGS, actor=actor, ctx=ctx, details={"enabled": True},
+            realm_id=await self._settings_realm(session, key),
         )
         await session.commit()
 

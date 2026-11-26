@@ -482,6 +482,7 @@ class WebhookIn(Body):
     url: str = Field(max_length=1000)
     secret: str | None = Field(default=None, max_length=512)  # omit to keep the saved one
     enabled: bool = True
+    replay_history: bool = False  # a new webhook gets the retained log from the start, on request
 
 
 class SigningKeyOut(BaseModel):
@@ -878,6 +879,12 @@ class UserExportOut(BaseModel):
     project_authenticators: list[ExportAuthenticator]
     invitations_redeemed: list[ExportRedeemed]
     invitations_created: list[ExportInvitation]
+    # more of what is held about the person (PRIV-018); the lists are free-form, so they can grow
+    queued_mail: list[dict[str, Any]] = Field(default_factory=list)
+    email_change_requests: list[dict[str, Any]] = Field(default_factory=list)
+    app_events: list[dict[str, Any]] = Field(default_factory=list)
+    app_grants: list[dict[str, Any]] = Field(default_factory=list)
+    invitations_addressed: list[dict[str, Any]] = Field(default_factory=list)
     audit_events: list[ExportAuditEvent]
 
 
