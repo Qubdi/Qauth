@@ -6,6 +6,8 @@ Settings come from the environment:
   QAUTH_SECRET_KEY     the same secret the application uses
   QAUTH_REDIS_URL      optional
   QAUTH_PRODUCT        name recorded in audit rows (default "cli")
+  QAUTH_<FIELD>        any other QauthConfig setting, as the server reads it (QAUTH_ISSUER,
+                       QAUTH_AUDIT_RETENTION_DAYS, QAUTH_PUBLIC_URL, ...)
 
 Passwords are read from standard input or a prompt, never from an argument, so they do not end up
 in shell history or the process list.
@@ -15,9 +17,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import dataclasses
 import getpass
 import os
 import sys
+import types
+import typing
 from collections.abc import Sequence
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -73,6 +78,51 @@ def _read_password(from_stdin: bool, confirm: bool = True) -> str:
     return password
 
 
+def _coerce(name: str, raw: str, annotation: object) -> object:
+    """A string from the environment as the type of the config field (the server reads the same)."""
+    origin = typing.get_origin(annotation)
+    args = [a for a in typing.get_args(annotation) if a is not type(None)]
+    if origin in (typing.Union, types.UnionType):
+        return None if raw.strip().lower() in {"", "none", "null"} else _coerce(name, raw, args[0])
+    if annotation is bool:
+        value = raw.strip().lower()
+        if value in {"1", "true", "yes", "on"}:
+            return True
+        if value in {"0", "false", "no", "off"}:
+            return False
+        raise SystemExit(f"error: QAUTH_{name}: expected true or false, got {raw!r}")
+    try:
+        if annotation is int:
+            return int(raw)
+        if annotation is float:
+            return float(raw)
+    except ValueError:
+        raise SystemExit(f"error: QAUTH_{name}: expected a number, got {raw!r}") from None
+    if origin in (tuple, frozenset):
+        items = [part.strip() for part in raw.split(",") if part.strip()]
+        return tuple(items) if origin is tuple else frozenset(items)
+    return raw
+
+
+def _config_from_env() -> QauthConfig:
+    """OPS-006: every `QAUTH_<FIELD>` the server accepts (issuer, retention, webhook and
+    password settings...) applies to the command line too, so a maintenance run behaves like the
+    server. `QAUTH_PRODUCT` defaults to "cli"."""
+    hints = typing.get_type_hints(QauthConfig)
+    values: dict[str, object] = {"product": "cli"}
+    for field in dataclasses.fields(QauthConfig):
+        if field.name == "clock":
+            continue
+        raw = _opt(f"QAUTH_{field.name.upper()}")
+        if raw is not None:
+            values[field.name] = _coerce(field.name.upper(), raw, hints[field.name])
+    values["secret_key"] = _env("QAUTH_SECRET_KEY")
+    try:
+        return QauthConfig(**values)  # type: ignore[arg-type]
+    except ValueError as exc:
+        raise SystemExit(f"error: {exc}") from exc
+
+
 async def _run(args: argparse.Namespace) -> int:
     engine = create_async_engine(_env("QAUTH_DATABASE_URL"), hide_parameters=True)
     try:
@@ -80,14 +130,7 @@ async def _run(args: argparse.Namespace) -> int:
             await migrate(engine)
             print("schema is up to date")
             return 0
-        q = Qauth(
-            QauthConfig(
-                secret_key=_env("QAUTH_SECRET_KEY"),
-                secret_key_previous=_opt("QAUTH_SECRET_KEY_PREVIOUS"),
-                product=os.environ.get("QAUTH_PRODUCT", "cli"),
-                redis_url=_opt("QAUTH_REDIS_URL"),
-            )
-        )
+        q = Qauth(_config_from_env())
         factory = async_sessionmaker(engine, expire_on_commit=False)
         async with factory() as session:
             return await _command(q, session, args)

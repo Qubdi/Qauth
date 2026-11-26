@@ -239,3 +239,16 @@ def test_delivery_commands_run_and_report_on_an_empty_database(env, capsys) -> N
     assert "delivered 0 event(s) to 0 sink(s)" in capsys.readouterr().out
     assert main(["recheck-domains"]) == 0
     assert "0 email domain(s) stopped being verified" in capsys.readouterr().out
+
+
+def test_the_command_line_reads_every_setting_the_server_does(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """OPS-006: retention, issuer and the like are not dropped by the CLI."""
+    from qauth.cli import _config_from_env
+
+    monkeypatch.setenv("QAUTH_SECRET_KEY", "k" * 32)
+    monkeypatch.setenv("QAUTH_AUDIT_RETENTION_DAYS", "90")
+    monkeypatch.setenv("QAUTH_PUBLIC_URL", "https://id.example.com")
+    monkeypatch.setenv("QAUTH_TRUSTED_PROXIES", "10.0.0.0/8")
+    config = _config_from_env()
+    assert config.audit_retention_days == 90 and config.public_url == "https://id.example.com"
+    assert config.product == "cli" and config.trusted_proxies
