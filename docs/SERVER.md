@@ -36,6 +36,7 @@ Server-only settings:
 | `QAUTH_AUTO_MIGRATE` | `false` | Create or upgrade the tables when the server starts. Off by default so that replicas do not race; run `qauth migrate` at deploy, or set `true` for a single instance (the first start of a new install needs one or the other) |
 | `QAUTH_MAINTENANCE_DATABASE_URL` (or `_FILE`) | unset | A second database role that may UPDATE and DELETE rows in `qauth_audit_log`. When set, account erasure and the retention purge run on it, so `QAUTH_DATABASE_URL` can be a role with INSERT and SELECT only on that table (see below) |
 | `QAUTH_DB_POOL_SIZE`, `QAUTH_DB_MAX_OVERFLOW` | `5`, `10` | Postgres connections kept, and extra ones allowed under load. Total per replica = both added; keep replicas x total under the database's `max_connections` |
+| `QAUTH_DB_STATEMENT_TIMEOUT`, `QAUTH_DB_IDLE_IN_TRANSACTION_TIMEOUT` | `60`, `60` | Seconds. Postgres cancels a statement that runs longer, and ends a session left idle inside a transaction for longer; `0` turns a limit off. Migrations are exempt |
 | `QAUTH_DB_POOL_RECYCLE`, `QAUTH_DB_POOL_TIMEOUT` | `1800`, `30` | Seconds before a connection is replaced; seconds to wait for a free one before failing |
 | `QAUTH_DB_CONNECT_TIMEOUT` | `10` | Seconds to open a new database connection |
 | `QAUTH_DB_STATEMENT_CACHE_SIZE` | `100` | asyncpg prepared-statement cache per connection. Set `0` behind PgBouncer in transaction pooling mode, which cannot keep prepared statements |

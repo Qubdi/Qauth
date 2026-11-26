@@ -45,8 +45,10 @@ def test_the_replica_settings_are_checked() -> None:
 
 def test_the_replicas_connections_are_read_only_and_the_primarys_are_not() -> None:
     settings = Settings.from_env({"QAUTH_SECRET_KEY": "k" * 40, "QAUTH_DATABASE_URL": PG})
-    assert engine_options(settings, read_only=True)["connect_args"]["server_settings"] == {"default_transaction_read_only": "on"}
-    assert "server_settings" not in engine_options(settings)["connect_args"]
+    assert engine_options(settings, read_only=True)["connect_args"]["server_settings"]["default_transaction_read_only"] == "on"
+    assert "default_transaction_read_only" not in engine_options(settings)["connect_args"]["server_settings"]
+    # DB-027: every Postgres engine carries the statement and idle-in-transaction limits
+    assert engine_options(settings)["connect_args"]["server_settings"]["statement_timeout"] == "60000"
 
 
 async def test_reports_come_from_the_replica_only_while_it_is_fresh(tmp_path) -> None:  # type: ignore[no-untyped-def]

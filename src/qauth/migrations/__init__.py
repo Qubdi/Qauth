@@ -49,6 +49,9 @@ def upgrade(
         # after the advisory lock, so waiting for another replica's migration is not cut short
         if lock_timeout:  # only for callers that own the transaction (`migrate`)
             connection.execute(text(f"SET LOCAL lock_timeout = '{lock_timeout}'"))
+            # DB-027: a migration (index builds, backfills) may outlast the server's per-statement limit
+            connection.execute(text("SET LOCAL statement_timeout = 0"))
+            connection.execute(text("SET LOCAL idle_in_transaction_session_timeout = 0"))
     command.upgrade(_config(connection), revision)
 
 

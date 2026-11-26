@@ -27,6 +27,8 @@ SERVER_ONLY = {
     "DB_MAX_OVERFLOW",
     "DB_POOL_RECYCLE",
     "DB_POOL_TIMEOUT",
+    "DB_STATEMENT_TIMEOUT",
+    "DB_IDLE_IN_TRANSACTION_TIMEOUT",
     "DB_CONNECT_TIMEOUT",
     "DB_STATEMENT_CACHE_SIZE",
     "BACKGROUND",
@@ -114,6 +116,11 @@ class Settings:
     db_max_overflow: int = 10
     db_pool_recycle: int = 1800  # seconds; connections older than this are replaced
     db_pool_timeout: int = 30  # seconds to wait for a free connection
+    # DB-027: Postgres cancels a statement that runs longer than this, and ends a session left idle
+    # inside a transaction for longer than the second value (a stuck request holds no locks for
+    # ever). Seconds; 0 turns the limit off. Migrations are exempt.
+    db_statement_timeout: int = 60
+    db_idle_in_transaction_timeout: int = 60
     db_connect_timeout: int = 10  # seconds to open a new connection
     # asyncpg's prepared-statement cache per connection; 0 is required behind PgBouncer in
     # transaction mode (DB-072). 100 is asyncpg's own default.
@@ -199,6 +206,8 @@ class Settings:
             ("db_max_overflow", int),
             ("db_pool_recycle", int),
             ("db_pool_timeout", int),
+            ("db_statement_timeout", int),
+            ("db_idle_in_transaction_timeout", int),
             ("db_connect_timeout", int),
             ("db_statement_cache_size", int),
             ("background", bool),
@@ -240,6 +249,9 @@ class Settings:
         for name in ("db_pool_size", "db_pool_timeout", "db_pool_recycle", "db_connect_timeout"):
             if int(extra.get(name, 1)) < 1:  # type: ignore[call-overload]
                 raise SettingsError(f"QAUTH_{name.upper()}: must be at least 1")
+        for name in ("db_statement_timeout", "db_idle_in_transaction_timeout"):
+            if int(extra.get(name, 0)) < 0:  # type: ignore[call-overload]
+                raise SettingsError(f"QAUTH_{name.upper()}: must be 0 or more")
         if int(extra.get("db_statement_cache_size", 0)) < 0:  # type: ignore[call-overload]
             raise SettingsError("QAUTH_DB_STATEMENT_CACHE_SIZE: must be 0 or more")
         prefix = str(extra.get("prefix", "/auth"))

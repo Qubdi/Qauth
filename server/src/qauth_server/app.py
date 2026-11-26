@@ -44,8 +44,13 @@ def engine_options(settings: Settings, *, read_only: bool = False) -> dict[str, 
             "timeout": settings.db_connect_timeout,  # asyncpg, seconds
             "statement_cache_size": settings.db_statement_cache_size,
         }
+        server_settings: dict[str, str] = {
+            "statement_timeout": str(settings.db_statement_timeout * 1000),  # DB-027, milliseconds
+            "idle_in_transaction_session_timeout": str(settings.db_idle_in_transaction_timeout * 1000),
+        }
         if read_only:
-            connect_args["server_settings"] = {"default_transaction_read_only": "on"}
+            server_settings["default_transaction_read_only"] = "on"
+        connect_args["server_settings"] = server_settings
         options.update(
             pool_size=settings.db_pool_size,
             max_overflow=settings.db_max_overflow,
