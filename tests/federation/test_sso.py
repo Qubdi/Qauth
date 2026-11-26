@@ -653,7 +653,7 @@ async def test_backchannel_logout_by_subject_also_ends_a_session_without_a_provi
 ) -> None:  # type: ignore[no-untyped-def]
     """SRV-081."""
     async with session_factory() as s:
-        first, second = await sso_users(qs, s, idp)
+        first, _second = await sso_users(qs, s, idp)
         row = (await s.execute(select(AuthSession).where(AuthSession.idp_sid == "sid-a"))).scalar_one()
         row.idp_sid = None  # the provider sent no sid at sign-in
         await s.commit()
