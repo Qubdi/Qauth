@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from flows import ISSUER_HOST, project_admin, register
 from http_helpers import PW, Factory, bearer, bootstrap, build, make_user, signed_in
-from qauth.models import AuditLog, User
+from qauth.models import INSTANCE_REALM_ID, AuditLog, User
 
 BASE = "/auth/scim/v2"
 USER = "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -135,6 +135,17 @@ async def test_a_key_reaches_only_its_own_pool_and_can_be_revoked(c) -> None:  #
     assert "root@example.com" not in {u["userName"] for u in listed.json()["Resources"]}
     theirs = (await c.get(f"{BASE}/Users", headers=auth(instance_key), params={"filter": 'userName eq "staff@example.com"'})).json()["Resources"][0]
     assert (await c.get(f"{BASE}/Users/{theirs['id']}", headers=auth(pool_key))).status_code == 404  # not this pool's
+    # TEST-303: the write verbs are just as blind to another pool's person
+    other = f"{BASE}/Users/{theirs['id']}"
+    for call in (
+        c.patch(other, headers=auth(pool_key), json={"Operations": [{"op": "replace", "path": "active", "value": False}]}),
+        c.put(other, headers=auth(pool_key), json={"userName": "staff@example.com", "active": False}),
+        c.delete(other, headers=auth(pool_key)),
+    ):
+        assert (await call).status_code == 404
+    async with c.factory() as s:
+        still = (await s.execute(select(User.status).where(User.email == "staff@example.com", User.realm_id == INSTANCE_REALM_ID))).scalar_one()
+    assert still == "active"
     # revoked keys stop working at once
     key_id = made.json()["id"]
     assert (await c.delete(f"{path}/{key_id}", headers=bearer(admin))).status_code == 204
