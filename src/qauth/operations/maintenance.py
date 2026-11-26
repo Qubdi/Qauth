@@ -131,6 +131,7 @@ async def run_maintenance(q: Qauth, session: AsyncSession) -> dict[str, int]:
         session, ScimToken, ScimToken.id, ScimToken.revoked_at < old
     )
     removed["app_events"] = await q.app_events.purge(session, q.config.expired_retention_days)
+    removed["erased_queued_pool_people"] = await q.oidc.erase_queued_pools(session)  # SRV-119
     removed.update(await q.key_rotation.run_due(session))
     await session.commit()
     return removed
