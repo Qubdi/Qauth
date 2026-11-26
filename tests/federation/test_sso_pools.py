@@ -32,6 +32,11 @@ def idp(qs, clock) -> FakeIdp:  # type: ignore[no-untyped-def]
 
 
 async def add(q, s, slug, realm_id):  # type: ignore[no-untyped-def]
+    # SEC-170: a pool's provider accepts only listed domains whose ownership was proved
+    from qauth.models import PoolDomain
+
+    s.add(PoolDomain(realm_id=realm_id, domain="example.com", token="t", verified_at=q.clock(), created_at=q.clock()))
+    await s.flush()
     return await q.sso.create_provider(
         s,
         slug=slug,
@@ -39,6 +44,7 @@ async def add(q, s, slug, realm_id):  # type: ignore[no-untyped-def]
         issuer=FakeIdp.issuer,
         client_id="qauth-client",
         client_secret="idp-client-secret",
+        allowed_domains=["example.com"],
         realm_id=realm_id,
     )
 
@@ -243,3 +249,20 @@ async def test_an_sso_only_pool_keeps_its_last_provider_and_takes_no_password_si
         # but they can join through the provider
         result = await sign_in(qs, s, idp, "suite-login", email="new@example.com", invite=token)
         assert result.kind == "login"
+
+
+async def test_a_pools_provider_with_no_domains_accepts_nobody(qs, idp, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    """SEC-170: an empty domain list used to mean "every address" for an app's or group's provider."""
+    from qauth.federation.sso import SsoFailed
+
+    async with session_factory() as s:
+        pool, _ = await pool_with_app(qs, s)
+        await qs.accounts.create_user(
+            s, email="ann@example.com", password=PW, realm_id=pool, must_change_password=False
+        )
+        await qs.sso.create_provider(
+            s, slug="open-door", label="Open", issuer=FakeIdp.issuer, client_id="qauth-client",
+            client_secret="idp-client-secret", realm_id=pool,
+        )
+        with pytest.raises(SsoFailed):
+            await sign_in(qs, s, idp, "open-door", email="ann@example.com")

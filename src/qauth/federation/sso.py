@@ -878,7 +878,9 @@ class SsoService:
             session, provider.realm_id, list(provider.allowed_domains or [])
         )
         if allowed is None:
-            return True
+            # SEC-170: an app's or group's provider with no domains listed accepts nobody; only
+            # QAuth's own providers (set up by its administrators) may leave the list empty
+            return provider.realm_id == INSTANCE_REALM_ID
         return bool(email) and email.rsplit("@", 1)[-1] in allowed
 
     async def _resolve_user(
