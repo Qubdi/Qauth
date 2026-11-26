@@ -481,3 +481,29 @@ async def test_a_project_introspects_only_its_own_people_and_gets_no_roles(idp) 
     assert (await ask(basic(other.client_id, secret))).status_code == 401
     assert (await ask(basic(other.client_id, other_secret))).json() == {"active": False}
     assert (await ask({"Authorization": "Bearer " + secret})).status_code == 404  # no global secret
+
+
+async def test_a_project_is_not_told_about_unbound_api_tokens_of_its_people(idp) -> None:  # type: ignore[no-untyped-def]
+    """SEC-334: only tokens issued to the project (bound to it) answer, never an owner's own API token."""
+    import base64
+
+    from qauth import Scope
+
+    client, secret = await register(idp)
+    user = await sign_in_here(idp)
+    access = await token_for(idp)
+    async with idp.factory() as s:
+        await idp.q.projects.add_member(s, client.client_id, user.id)
+        principal = await idp.q.authenticate(s, access)
+        _, loose = await idp.q.api_tokens.create(s, principal, name="loose", scopes=["*"])
+        _, bound = await idp.q.api_tokens.create(
+            s, principal, name="bound", scopes=["*"], bound_scope=Scope("project", client.client_id)
+        )
+    auth = {"Authorization": "Basic " + base64.b64encode(f"{client.client_id}:{secret}".encode()).decode()}
+
+    async def ask(value):  # type: ignore[no-untyped-def]
+        return (await idp.post("/auth/introspect", headers=auth, json={"token": value})).json()
+
+    assert (await ask(access))["active"] is True  # the person's own session still answers
+    assert await ask(loose) == {"active": False}
+    assert (await ask(bound))["active"] is True

@@ -18,7 +18,7 @@ def test_database_pool_settings_apply_to_postgres_only() -> None:
     assert options["pool_size"] == 3 and options["max_overflow"] == 0
     assert options["connect_args"] == {"timeout": 4} and options["pool_recycle"] == 1800
     s.database_url = "sqlite+aiosqlite:///x.db"
-    assert engine_options(s) == {"pool_pre_ping": True}
+    assert engine_options(s) == {"pool_pre_ping": True, "hide_parameters": True}
     with pytest.raises(SettingsError, match="QAUTH_DB_POOL_SIZE"):
         load(QAUTH_DB_POOL_SIZE="0")
 

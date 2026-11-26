@@ -211,6 +211,11 @@ async def test_login_refuses_every_bad_assertion(make_qauth, session_factory: Fa
         assert (
             await s.execute(select(WebAuthnCredential.sign_count))
         ).scalar_one() == before  # unchanged
+        # SEC-362: only the counter that did not go up is recorded as a possible clone
+        clones = (
+            await s.execute(select(AuditLog).where(AuditLog.event == "mfa.security_key_clone_suspected"))
+        ).scalars().all()
+        assert len(clones) == 1 and clones[0].outcome == "failure"
         good = key.get(options)
         assert (
             await qk.mfa.complete_login(s, ticket=fresh.mfa_ticket, webauthn=good, ctx=HOME)

@@ -1148,6 +1148,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
             url=body.url,
             secret=body.secret,
             enabled=body.enabled,
+            replay_history=body.replay_history,
             actor=actor_of(admin),
             ctx=ctx,
         )

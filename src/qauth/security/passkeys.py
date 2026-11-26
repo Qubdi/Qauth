@@ -302,8 +302,36 @@ class Passkeys:
                 require_user_verification=False,
             )
         except Exception as exc:
+            await self._note_clone(session, user, row, exc)
             raise InvalidCredentials() from exc
         row.sign_count, row.last_used_at = verified.new_sign_count, self.q.clock()
+
+    async def _note_clone(
+        self, session: AsyncSession, user: User, row: WebAuthnCredential, exc: Exception
+    ) -> None:
+        """SEC-362: an assertion whose counter did not go up means a second copy of the key may
+        exist. The answer to the caller stays the one generic failure, but the owner is told and the
+        audit log says so (and the key is kept: a counter can also slip on a device that resets it)."""
+        if "sign count" not in str(exc).lower():
+            return
+        self.q.audit.write(
+            session,
+            Events.PASSKEY_CLONE_SUSPECTED,
+            outcome="failure",
+            actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)),
+            target_type="user",
+            target_id=str(user.id),
+            details={"credential": row.name},
+        )
+        self.q.recovery.alert(
+            session,
+            user,
+            "A security key may have been copied",
+            f"A sign-in with your security key '{row.name}' was refused because its use counter went "
+            "backwards, which can mean a copy of the key exists. Remove the key and add it again "
+            "if you did not expect this.",
+        )
+        await session.commit()  # the caller is about to refuse: keep the record
 
     # ---- signing in with a passkey ----
 
@@ -378,6 +406,7 @@ class Passkeys:
         except InvalidCredentials:
             raise
         except Exception as exc:
+            await self._note_clone(session, user, row, exc)
             raise InvalidCredentials() from exc
         row.sign_count, row.last_used_at = verified.new_sign_count, self.q.clock()
         return user

@@ -27,7 +27,7 @@ from sqlalchemy.orm import aliased
 from ..batching import delete_batched
 from ..errors import AuthError
 from ..models import INSTANCE_REALM_ID, AppEvent, OidcClient, User
-from ..operations.sinks import ensure_public_host, pin_address, validate_webhook_url
+from ..operations.sinks import ensure_public_host, pin_address, post_capped, validate_webhook_url
 
 if TYPE_CHECKING:
     from ..app import Qauth
@@ -43,6 +43,7 @@ EVENT_URIS = {
 BACKOFF = (60, 300, 1800, 7200, 43200, 86400, 86400)  # seconds after each failed attempt
 MAX_ATTEMPTS = len(BACKOFF) + 1
 SEND_TIMEOUT = 10.0
+TOKEN_TTL = 600  # seconds an event token is good for, counted from the delivery attempt
 PERMANENT = frozenset({400, 401, 403, 404, 405, 410, 413, 422})  # the app refused it: do not retry
 
 
@@ -64,25 +65,45 @@ class AppEvents:
         self.q = q
 
     async def enqueue(
-        self, session: AsyncSession, user: User, event: str, **data: Any
+        self,
+        session: AsyncSession,
+        user: User,
+        event: str,
+        *,
+        only_client: str | None = None,
+        **data: Any,
     ) -> int:
         """Queue `event` about `user` for every app of the user's pool that wants them. Adds rows to
-        the caller's transaction (no commit). Returns how many apps will be told."""
+        the caller's transaction (no commit). Returns how many apps will be told.
+
+        PRIV-010: `user.created` carries the person's address and name. An app that shares its pool
+        with others (a group) and that only its members may open hears about a new person once they
+        are one of its members (adding a member queues it, see ProjectService.add_member), not about
+        every person of the group. An app with a pool of its own is told about all of its people, as
+        before. `only_client` limits the event to one app."""
         if event not in EVENT_URIS or user.realm_id == INSTANCE_REALM_ID:
             return 0  # QAuth's own people have no apps to tell
-        clients = (
-            (
-                await session.execute(
-                    select(OidcClient.client_id).where(
-                        OidcClient.realm_id == user.realm_id,
-                        OidcClient.enabled.is_(True),
-                        OidcClient.lifecycle_uri.is_not(None),
-                    )
+        found = (
+            await session.execute(
+                select(OidcClient).where(
+                    OidcClient.realm_id == user.realm_id,
+                    OidcClient.enabled.is_(True),
+                    OidcClient.lifecycle_uri.is_not(None),
                 )
             )
-            .scalars()
-            .all()
-        )
+        ).scalars()
+        clients = []
+        for client in found:
+            if only_client is not None and client.client_id != only_client:
+                continue
+            if (
+                event == "user.created"
+                and await self.q.projects._in_group(session, client)
+                and await self.q.projects.members_only(session, client)
+                and not await self.q.projects.is_member(session, user.id, client.client_id)
+            ):
+                continue
+            clients.append(client.client_id)
         now = self.q.clock()
         for client_id in clients:
             session.add(
@@ -99,6 +120,11 @@ class AppEvents:
         return len(clients)
 
     def _token(self, ring: Any, row: AppEvent) -> str:
+        """`iat` is when the change happened; `exp` is a short time after *this delivery* (a retry
+        gets a fresh token), so a captured token cannot be replayed at the app later (SEC-177).
+        `seq` orders the events about one person: it grows with the time of the change (in
+        microseconds), so an app can drop an event older than one it has applied. `jti` is unique,
+        for an app that wants to drop duplicates."""
         issuer = self.q.oidc.issuer_for(self.q.oidc_issuer, row.realm_id)
         subject = {"format": "iss_sub", "iss": issuer, "sub": str(row.user_id)}
         return self.q.oidc._sign(
@@ -107,8 +133,15 @@ class AppEvents:
                 "iss": issuer,
                 "aud": row.client_id,
                 "iat": int(row.created_at.timestamp()),
+                "exp": int(self.q.clock().timestamp()) + TOKEN_TTL,
                 "jti": row.id.hex,
-                "events": {EVENT_URIS[row.event]: {"subject": subject, **row.data}},
+                "events": {
+                    EVENT_URIS[row.event]: {
+                        "subject": subject,
+                        "seq": int(row.created_at.timestamp() * 1_000_000),
+                        **row.data,
+                    }
+                },
             },
         )
 
@@ -194,7 +227,8 @@ class AppEvents:
                 else httpx.AsyncClient(timeout=SEND_TIMEOUT, follow_redirects=False)
             )
             try:
-                response = await client.post(
+                status = await post_capped(
+                    client,
                     target,
                     content=token,
                     headers={
@@ -202,7 +236,7 @@ class AppEvents:
                         "Content-Type": "application/secevent+jwt",
                         "Accept": "application/json",
                     },
-                    timeout=SEND_TIMEOUT,
+                    timeout=SEND_TIMEOUT,  # in all, and at most 64 KiB of the answer is read (SEC-176)
                     follow_redirects=False,
                     extensions=extensions,
                 )
@@ -212,9 +246,9 @@ class AppEvents:
             return "address not allowed", True
         except Exception as exc:  # noqa: BLE001  (an app that is down is retried, never fatal)
             return f"{type(exc).__name__}", False
-        if 200 <= response.status_code < 300:
+        if 200 <= status < 300:
             return None, False
-        return f"HTTP {response.status_code}", response.status_code in PERMANENT
+        return f"HTTP {status}", status in PERMANENT
 
     async def stats(self, session: AsyncSession, client_id: str) -> dict[str, int]:
         from sqlalchemy import func
