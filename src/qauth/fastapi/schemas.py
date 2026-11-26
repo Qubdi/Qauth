@@ -40,6 +40,9 @@ def _size(value: object, depth: int = 0) -> int:
     return 8
 
 
+# API-008: the largest page any list endpoint returns; each endpoint keeps its own default
+PAGE_MAX = 1000
+
 class Body(BaseModel):
     """Base for request bodies. A NUL character is valid JSON but breaks databases (Postgres
     refuses it, SQLite's LIKE stops at it), so no field may contain one."""

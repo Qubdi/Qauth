@@ -739,7 +739,7 @@ class Accounts:
                     select(User)
                     .where(*where)
                     .order_by(User.created_at.desc(), User.id)
-                    .limit(max(1, min(limit, 200)))
+                    .limit(max(1, min(limit, 1000)))
                     .offset(max(0, offset))
                 )
             )

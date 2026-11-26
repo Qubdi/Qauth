@@ -193,7 +193,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         session: SessionDep,
         search: Annotated[Text | None, Query(max_length=100)] = None,
         status: Annotated[str | None, Query(pattern="^(active|disabled)$")] = None,
-        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        limit: Annotated[int, Query(ge=1, le=sc.PAGE_MAX)] = 50,
         offset: Annotated[int, Query(ge=0)] = 0,
     ) -> sc.AdminUserPage:
         rows, total = await q.accounts.list_users(
@@ -742,7 +742,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         client_id: str,
         _: ProjectUserReader,
         session: SessionDep,
-        limit: Annotated[int, Query(ge=1, le=1000)] = 500,
+        limit: Annotated[int, Query(ge=1, le=sc.PAGE_MAX)] = 500,
         offset: Annotated[int, Query(ge=0)] = 0,
     ) -> list[sc.MemberOut]:
         found = await q.projects.members(session, client_id, limit=limit, offset=offset)
@@ -755,7 +755,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         admin: ProjectUserWriter,
         session: SessionDep,
         ctx: CtxDep,
-        limit: Annotated[int, Query(ge=1, le=1000)] = 500,  # SRV-068: the page of members returned
+        limit: Annotated[int, Query(ge=1, le=sc.PAGE_MAX)] = 500,  # SRV-068: the page of members returned
         offset: Annotated[int, Query(ge=0)] = 0,
     ) -> list[sc.MemberOut]:
         # The answer is the same whether or not the email belongs to an account (no way to probe
@@ -786,7 +786,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         admin: ProjectUserWriter,
         session: SessionDep,
         ctx: CtxDep,
-        limit: Annotated[int, Query(ge=1, le=1000)] = 500,
+        limit: Annotated[int, Query(ge=1, le=sc.PAGE_MAX)] = 500,
         offset: Annotated[int, Query(ge=0)] = 0,
     ) -> list[sc.MemberOut]:
         """Make a member an administrator of the app, or take that away."""
@@ -888,7 +888,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         client_id: str,
         _: ProjectInviter,
         session: SessionDep,
-        limit: Annotated[int, Query(ge=1, le=1000)] = 1000,
+        limit: Annotated[int, Query(ge=1, le=sc.PAGE_MAX)] = 1000,
         offset: Annotated[int, Query(ge=0)] = 0,
     ) -> list[sc.InvitationOut]:
         rows = [
@@ -1044,7 +1044,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         outcome: Annotated[str | None, Query(pattern="^(success|failure)$")] = None,
         category: Annotated[str | None, Query(pattern=_CATEGORY)] = None,
         before_id: Annotated[int | None, Query(ge=1)] = None,
-        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        limit: Annotated[int, Query(ge=1, le=sc.PAGE_MAX)] = 50,
     ) -> sc.AuditPage:
         rows = await project_audit_rows(
             session,
@@ -1698,7 +1698,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         _: RoleManager,
         session: SessionDep,
         user_id: uuid.UUID | None = None,
-        limit: Annotated[int, Query(ge=1, le=1000)] = 1000,
+        limit: Annotated[int, Query(ge=1, le=sc.PAGE_MAX)] = 1000,
         offset: Annotated[int, Query(ge=0)] = 0,
     ) -> list[sc.RoleAssignmentOut]:
         rows = await q.rbac.list_assignments(session, user_id=user_id, limit=limit, offset=offset)
@@ -1848,7 +1848,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         scope_type: Annotated[Text | None, Query(max_length=64)] = None,
         scope_id: Annotated[Text | None, Query(max_length=128)] = None,
         before_id: Annotated[int | None, Query(ge=1)] = None,
-        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+        limit: Annotated[int, Query(ge=1, le=sc.PAGE_MAX)] = 100,
     ) -> sc.AuditPage:
         if scope_id and not scope_type:
             raise AuthError("invalid_request", status=422)
@@ -1946,7 +1946,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         principal: UserSession,
         session: SessionDep,
         before_id: Annotated[int | None, Query(ge=1)] = None,
-        limit: Annotated[int, Query(ge=1, le=100)] = 50,
+        limit: Annotated[int, Query(ge=1, le=sc.PAGE_MAX)] = 50,
     ) -> sc.HistoryPage:
         """The caller's own sign-ins and security changes (never anyone else's)."""
         rows = await q.audit.history_for_user(

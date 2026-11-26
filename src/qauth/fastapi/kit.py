@@ -1426,7 +1426,7 @@ class AuthKit:
             principal: Inviter,
             session: SessionDep,
             active_only: bool = False,
-            limit: Annotated[int, Query(ge=1, le=1000)] = 1000,
+            limit: Annotated[int, Query(ge=1, le=sc.PAGE_MAX)] = 1000,
             offset: Annotated[int, Query(ge=0)] = 0,
         ) -> list[sc.InvitationOut]:
             return [
