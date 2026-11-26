@@ -250,27 +250,34 @@ class Accounts:
         """Redeem an invitation. `password=None` with an `identity` (provider id, subject) is the
         single sign-on path: the account has no password and the IdP vouches for the email. The use count, the new user and its role are written in one
         transaction under a row lock, so a one-use invitation has exactly one winner."""
-        if await self.q.signup.mode(session) == "closed":
+        # SRV-042: instance-wide "closed" sign-up shuts out instance invitations only; an invitation
+        # of a group or app belongs to that pool, whose own modes never include "closed".
+        # SRV-302: look the invitation up first, so a token that does not exist never reaches the
+        # (network) breached-password lookup.
+        row = (
+            await session.execute(
+                select(Invitation.project).where(Invitation.token_hash == hash_token(token))
+            )
+        ).first()
+        project = row[0] if row is not None else None
+        pool = INSTANCE_REALM_ID
+        if project:
+            pool = await self.q.realms.of_client(session, project)
+        if pool in (None, INSTANCE_REALM_ID) and await self.q.signup.mode(session) == "closed":
             raise Forbidden("signup_disabled")
         now = self.q.clock()
         await self._rate_limit_redemptions(session, ctx)
         email = normalize_email(email)
         if password is not None:
             # a weak password never burns an invitation; the invitation's project adds its demands
-            project = (
-                await session.execute(
-                    select(Invitation.project).where(Invitation.token_hash == hash_token(token))
-                )
-            ).scalar_one_or_none()
-            pool = INSTANCE_REALM_ID
-            if project:
-                pool = await self.q.realms.of_client(session, project)
-                if pool is None:  # never fall back to the instance's own pool
-                    raise InvitationInvalid()
+            if pool is None:  # never fall back to the instance's own pool
+                raise InvitationInvalid()
             if not await self.q.sso.password_login_enabled(session, pool):
                 raise Forbidden("password_login_disabled")  # a pool that requires single sign-on
             rules = await self.q.realms.password_rules_of_client(session, project)
-            await self.q.check_password(password, email, policy=rules.policy)
+            await self.q.check_password(
+                password, email, policy=rules.policy, breach_lookup=row is not None
+            )
 
         inv = (
             await session.execute(
