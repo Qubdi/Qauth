@@ -73,7 +73,7 @@ Content-Type: application/json
 {"token": "<access token or q_… API token>"}
 ```
 
-**One app, not the whole instance.** An app that is registered as an app (an OIDC client with a secret) can authenticate with `Authorization: Basic base64(client_id:client_secret)` instead. It then gets `{"active": false}` for anyone who is not a member of its app, and the answer has no `roles` (an app keeps its own). Prefer this over the instance-wide secret for every app that is not part of the same trust boundary as qauth itself. Wrong credentials are throttled like a wrong shared secret.
+**One app, not the whole instance.** An app that is registered as an app (an OIDC client with a secret) can authenticate with `Authorization: Basic base64(client_id:client_secret)` instead. It then gets `{"active": false}` for anyone who is not a member of its app, and the answer has no `roles` (an app keeps its own). Prefer this over the instance-wide secret for every app that is not part of the same trust boundary as qauth itself. Wrong credentials are throttled like a wrong shared secret. The TypeScript client takes `clientId` and `clientSecret` for this.
 
 Answer for a valid token:
 
