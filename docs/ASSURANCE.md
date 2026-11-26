@@ -5,7 +5,7 @@ Every session records how strongly the person proved who they are.
 
 | Level | Meaning | Earned by |
 |---|---|---|
-| `aal1` | One factor | a password, or single sign-on |
+| `aal1` | One factor | a password, or single sign-on; also a password plus a code mailed to the person's address (a check of the mailbox, not a second factor) |
 | `aal2` | Two factors | a password plus an authenticator code, recovery code or security key |
 
 The level is stored on the session (`auth_sessions.aal`) and is never higher than what was proved. Having two-step verification *set up* does not raise it: someone who signs in with single sign-on and has an authenticator app is still at `aal1` until they use it.

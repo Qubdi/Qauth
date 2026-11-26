@@ -116,3 +116,11 @@ async def test_require_aal_tells_someone_to_enroll_or_to_step_up(idp) -> None:  
     assert r.status_code == 200, r.text
     assert (await idp.get("/strong", headers=bearer(access))).status_code == 200
     assert (await idp.get("/auth/me", headers=bearer(access))).json()["aal"] == 2
+
+
+def test_a_code_mailed_to_the_address_is_not_a_second_factor() -> None:
+    """SEC-113: `password+email` stays at aal1 and says `pwd` only."""
+    from qauth.security.assurance import amr_for, level_for
+
+    assert level_for("password+email") == 1 and amr_for("password+email") == ["pwd"]
+    assert level_for("password+totp") == 2 and amr_for("password+totp", 2) == ["pwd", "otp"]
