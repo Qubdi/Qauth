@@ -190,6 +190,7 @@ class Sessions:
                 " Someone is signing in to your account from a new "
                 f"{' and '.join(r.removeprefix('new ') for r in risk.reasons() if r != 'new address')}."
                 "\n\nIf this was not you, do not give anyone this code.",
+                realm_id=user.realm_id,
             )
             q.audit.write(
                 session,

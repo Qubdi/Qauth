@@ -78,6 +78,11 @@ class User(Base):
     last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
     password_changed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
     self_registered: Mapped[bool] = mapped_column(Boolean, default=False)  # joined by open sign-up
+    # disabled by the person's directory (SCIM active=false) rather than an administrator: only then
+    # may the directory switch the account on again (SEC-173)
+    disabled_by_directory: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
 
     __table_args__ = (UniqueConstraint("realm_id", "email", name="uq_qauth_users_realm_email"),)
 
@@ -114,6 +119,19 @@ class AuthSession(Base):
             "user_id",
             postgresql_where=text("revoked_at IS NULL"),
             sqlite_where=text("revoked_at IS NULL"),
+        ),
+        # the housekeeping purge reads only dead rows (DB-029)
+        Index(
+            "ix_qauth_sessions_revoked",
+            "revoked_at",
+            postgresql_where=text("revoked_at IS NOT NULL"),
+            sqlite_where=text("revoked_at IS NOT NULL"),
+        ),
+        Index(
+            "ix_qauth_sessions_expires",
+            "expires_at",
+            postgresql_where=text("expires_at IS NOT NULL"),
+            sqlite_where=text("expires_at IS NOT NULL"),
         ),
     )
 
@@ -156,6 +174,17 @@ class Invitation(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
     created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, default=None)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    # the pool it is for; None on rows made before the column existed (SEC-150)
+    realm_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, default=None)
+
+    __table_args__ = (
+        # address lookups (bulk invite, erasure) and per-app lists (DB-033), and the expiry purge
+        Index("ix_qauth_invitations_email", "email", postgresql_where=text("email IS NOT NULL"),
+              sqlite_where=text("email IS NOT NULL")),
+        Index("ix_qauth_invitations_project", "project", postgresql_where=text("project IS NOT NULL"),
+              sqlite_where=text("project IS NOT NULL")),
+        Index("ix_qauth_invitations_expires", "expires_at"),
+    )
 
 
 class InvitationRedemption(Base):
@@ -193,6 +222,8 @@ class ThrottleCounter(Base):
     window_start: Mapped[datetime] = mapped_column(UTCDateTime)
     locked_until: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
 
+    __table_args__ = (Index("ix_qauth_throttle_window", "window_start"),)  # the idle purge (DB-029)
+
 
 class EphemeralKey(Base):
     """One-time marks and housekeeping claims (see `EphemeralStore`)."""
@@ -212,6 +243,8 @@ class KnownAddress(Base):
     ip_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     last_success: Mapped[datetime] = mapped_column(UTCDateTime)
 
+    __table_args__ = (Index("ix_qauth_known_addresses_seen", "last_success"),)  # the purge (DB-029)
+
 
 class KnownSignal(Base):
     """A device (a browser's cookie) or country a person has signed in from, kept as a keyed hash.
@@ -225,6 +258,8 @@ class KnownSignal(Base):
     kind: Mapped[str] = mapped_column(String(16), primary_key=True)  # device | country
     value_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     last_success: Mapped[datetime] = mapped_column(UTCDateTime)
+
+    __table_args__ = (Index("ix_qauth_known_signals_seen", "last_success"),)  # the purge (DB-029)
 
 
 class ApiToken(Base):
@@ -243,7 +278,11 @@ class ApiToken(Base):
     last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
-    __table_args__ = (Index("ix_qauth_api_tokens_user", "user_id"),)
+    __table_args__ = (
+        Index("ix_qauth_api_tokens_user", "user_id"),
+        Index("ix_qauth_api_tokens_expires", "expires_at", postgresql_where=text("expires_at IS NOT NULL"),
+              sqlite_where=text("expires_at IS NOT NULL")),
+    )
 
 
 class ScimToken(Base):
@@ -350,7 +389,10 @@ class EmailToken(Base):
     used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
-    __table_args__ = (Index("ix_qauth_email_tokens_user", "user_id", "purpose"),)
+    __table_args__ = (
+        Index("ix_qauth_email_tokens_user", "user_id", "purpose"),
+        Index("ix_qauth_email_tokens_expires", "expires_at"),
+    )
 
 
 class OutboxMessage(Base):
@@ -369,6 +411,8 @@ class OutboxMessage(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
     sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
     project: Mapped[str | None] = mapped_column(String(64), default=None)  # client_id, or None
+    # the pool of the person it is for; None on rows made before the column existed (SEC-150)
+    realm_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, default=None)
 
     __table_args__ = (Index("ix_qauth_outbox_due", "status", "next_attempt_at"),)
 
@@ -397,6 +441,14 @@ class AppEvent(Base):
     __table_args__ = (
         Index("ix_qauth_app_events_due", "status", "next_attempt_at"),
         Index("ix_qauth_app_events_client", "client_id", "created_at"),
+        # the ordering and lag queries read only undelivered rows (DB-067)
+        Index(
+            "ix_qauth_app_events_open",
+            "client_id",
+            "created_at",
+            postgresql_where=text("status IN ('pending', 'sending')"),
+            sqlite_where=text("status IN ('pending', 'sending')"),
+        ),
     )
 
 
@@ -498,7 +550,7 @@ class OidcClient(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
     client_id: Mapped[str] = mapped_column(String(64), unique=True)
     realm_id: Mapped[uuid.UUID] = mapped_column(
-        Uuid, ForeignKey("qauth_realms.id")
+        Uuid, ForeignKey("qauth_realms.id"), index=True
     )  # the pool this app's people live in
     name: Mapped[str] = mapped_column(String(120))
     secret_hash: Mapped[str | None] = mapped_column(
@@ -569,6 +621,7 @@ class OidcRefreshToken(Base):
     __table_args__ = (
         Index("ix_qauth_oidc_refresh_grant", "session_id", "client_id"),
         Index("ix_qauth_oidc_refresh_expires", "expires_at"),
+        Index("ix_qauth_oidc_refresh_client", "client_id"),  # a client's delete cascades here
     )
 
 

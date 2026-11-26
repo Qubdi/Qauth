@@ -175,3 +175,21 @@ async def test_migration_0010_turns_app_administrators_into_the_flag_and_drops_o
     assert "roles" not in (json.loads(scopes) if isinstance(scopes, str) else scopes)
     async with raw_engine.begin() as conn:
         await conn.run_sync(downgrade, "0009")
+
+
+async def test_0018_downgrades_and_upgrades_again(raw_engine: AsyncEngine) -> None:
+    """The additive indexes and columns of 0018 come off and go back on cleanly."""
+    from sqlalchemy import inspect as sa_inspect
+
+    await migrate(raw_engine)
+    async with raw_engine.begin() as conn:
+        await conn.run_sync(downgrade, "0017")
+    async with raw_engine.connect() as conn:
+        cols = await conn.run_sync(lambda c: {x["name"] for x in sa_inspect(c).get_columns("qauth_users")})
+        assert "disabled_by_directory" not in cols
+    await migrate(raw_engine)
+    async with raw_engine.connect() as conn:
+        idx = await conn.run_sync(
+            lambda c: {x["name"] for x in sa_inspect(c).get_indexes("qauth_invitations")}
+        )
+    assert {"ix_qauth_invitations_email", "ix_qauth_invitations_project"} <= idx
