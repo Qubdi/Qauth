@@ -30,6 +30,26 @@ LOCK_ATTEMPTS = 4
 _LOCK_NOT_AVAILABLE = "55P03"
 
 
+def head_revision() -> str:
+    """The newest revision this version of qauth knows."""
+    from alembic.script import ScriptDirectory
+
+    cfg = Config()
+    cfg.set_main_option("script_location", str(_DIR))
+    return ScriptDirectory.from_config(cfg).get_current_head() or ""
+
+
+async def schema_current(session) -> bool:  # type: ignore[no-untyped-def]
+    """OPS-008: whether the database is at this version's newest revision (False when the table is
+    missing or behind or ahead). For a server that does not migrate by itself."""
+    try:
+        found = (await session.execute(text("SELECT version_num FROM qauth_alembic_version"))).scalar_one_or_none()
+    except DBAPIError:
+        await session.rollback()
+        return False
+    return found == head_revision()
+
+
 def _config(connection: Connection) -> Config:
     cfg = Config()
     cfg.set_main_option("script_location", str(_DIR))

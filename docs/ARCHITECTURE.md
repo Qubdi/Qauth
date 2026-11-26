@@ -69,7 +69,8 @@ The jobs are safe on several copies at once. When `QAUTH_REPLICATED=true` the co
 
 ## Health, readiness and metrics
 
-- `GET /auth/health`: liveness. 200 unless the database cannot be reached (503). It stays 200 while the copy is draining.
+- `GET /auth/live`: liveness of the process alone (no database; what the Kubernetes liveness probe and the image HEALTHCHECK use).
+- `GET /auth/health`: 200 unless the database cannot be reached (503). It stays 200 while the copy is draining.
 - `GET /auth/ready`: 200 while this copy should get traffic; 503 while draining (after a stop signal, for `QAUTH_SHUTDOWN_DELAY` seconds) or when the database cannot be reached.
 - `GET /metrics`: Prometheus text, only when `QAUTH_METRICS_TOKEN` is set, answered to that bearer token alone.
 

@@ -24,7 +24,7 @@ from qauth import Qauth
 from qauth.fastapi import AuthKit
 from qauth.fastapi.cors import OriginsMiddleware
 from qauth.fastapi.net import BodyLimit
-from qauth.migrations import migrate
+from qauth.migrations import head_revision, migrate, schema_current
 
 from .background import Workers
 from .headers import SecurityHeadersMiddleware
@@ -214,6 +214,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if settings.auto_migrate:
             await migrate(engine)
+        else:  # OPS-008: say so at once when the schema is not the one this version expects
+            async with factory() as session:
+                if not await schema_current(session):
+                    logging.getLogger("qauth.migrations").critical(
+                        "the database schema is not at revision %s: run `qauth migrate` "
+                        "(this copy answers /ready with 503 until it is)", head_revision()
+                    )
         # every copy listens for changes the others announce (allowed websites, roles, signing keys), whatever
         # QAUTH_BACKGROUND says: it is about the requests this copy serves, not about jobs
         listener = asyncio.create_task(q.invalidation.listen(), name="invalidation") if q.stores.bus else None
@@ -258,6 +265,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     kit.install(app)
     app.state.draining = False  # set when a stop signal arrives (see __main__.py)
 
+    schema_checked: list[Any] = [float("-inf"), True]
+
+    @app.get(f"{settings.prefix}/live", include_in_schema=False)
+    async def live() -> Response:
+        """OPS-007: the process answers, nothing else is asked (no database). For a liveness probe:
+        a database outage must not make the orchestrator restart every copy."""
+        return JSONResponse({"status": "ok"}, headers={"Cache-Control": "no-store"})
+
     @app.get(f"{settings.prefix}/ready", include_in_schema=False)
     async def ready(request: Request) -> Response:
         """For a load balancer: 200 while this copy should get requests, 503 while it is
@@ -267,6 +282,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return JSONResponse({"status": "draining"}, status_code=503, headers={"Cache-Control": "no-store"})
         async with factory() as session:
             down = await q.ops.status(session) == "down"
+            if not down and not settings.auto_migrate:  # OPS-008: checked at most every 10 seconds
+                now = time.monotonic()
+                if now - schema_checked[0] > 10:
+                    schema_checked[:] = [now, await schema_current(session)]
+                if not schema_checked[1]:
+                    return JSONResponse(
+                        {"status": "schema_outdated"}, status_code=503, headers={"Cache-Control": "no-store"}
+                    )
         return JSONResponse(
             {"status": "down" if down else "ok"}, status_code=503 if down else 200, headers={"Cache-Control": "no-store"}
         )

@@ -128,3 +128,27 @@ async def test_a_second_signal_while_draining_stops_at_once() -> None:
     assert server.should_exit is False
     server.handle_exit(2, None)
     assert server.should_exit is True
+
+
+async def test_live_asks_no_database_and_ready_checks_the_schema_when_not_migrating(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """OPS-007: /live is the process alone. OPS-008: without auto-migrate, /ready is 503 until the schema is current."""
+    import dataclasses
+
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from qauth.migrations import migrate
+
+    settings = dataclasses.replace(local(tmp_path), auto_migrate=False)
+    app = create_app(settings)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        assert (await c.get("/auth/live")).json() == {"status": "ok"}  # no tables exist yet
+        behind = await c.get("/auth/ready")
+        assert behind.status_code == 503 and behind.json() == {"status": "schema_outdated"}
+        engine = create_async_engine(settings.database_url)
+        await migrate(engine)
+        await engine.dispose()
+        app.state.draining = False
+        # the check is cached for 10 seconds, so ask a fresh app
+        fresh = create_app(settings)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fresh), base_url="http://test") as c2:
+        assert (await c2.get("/auth/ready")).status_code == 200

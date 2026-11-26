@@ -29,8 +29,9 @@ spec:
           startupProbe: { httpGet: { path: /auth/health, port: 8080 }, periodSeconds: 2, failureThreshold: 30 }
           # ready: receives requests. A copy that is stopping answers 503 here for QAUTH_SHUTDOWN_DELAY seconds first.
           readinessProbe: { httpGet: { path: /auth/ready, port: 8080 }, periodSeconds: 2, failureThreshold: 2 }
-          # alive: stays 200 while draining, so a stopping copy is not killed before it has finished
-          livenessProbe: { httpGet: { path: /auth/health, port: 8080 }, periodSeconds: 10, failureThreshold: 3 }
+          # alive: the process answers (no database, OPS-007: a database outage must not restart every copy)
+          # and stays 200 while draining, so a stopping copy is not killed before it has finished
+          livenessProbe: { httpGet: { path: /auth/live, port: 8080 }, periodSeconds: 10, failureThreshold: 3 }
 ---
 apiVersion: v1
 kind: Service
