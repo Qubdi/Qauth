@@ -58,10 +58,11 @@ async def test_the_documented_flow_works_end_to_end(client) -> None:  # type: ig
     }
 
     # the admin invites a member of workspace w1 (a role by link needs a fresh step-up)
-    await client.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
+    inviter = await sign_in(client, "root@example.com")  # its own session, so `admin` below is not yet stepped up
+    await client.post("/auth/step-up", headers=bearer(inviter), json={"password": PW})
     invite = await client.post(
         "/auth/invitations",
-        headers=bearer(admin),
+        headers=bearer(inviter),
         json={"role": "member", "scope_type": "workspace", "scope_id": "w1"},
     )
     token = invite.json()["token"]
