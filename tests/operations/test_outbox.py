@@ -138,3 +138,19 @@ async def test_mail_for_a_pool_follows_the_apps_email_choice(  # type: ignore[no
         await s.commit()
         assert await q.email.process(s) == (1, 1)
     assert [m.subject for m in mailer.sent] == ["Hello"]
+
+
+async def test_a_reset_mail_goes_before_older_ordinary_mail(  # type: ignore[no-untyped-def]
+    make_qauth, session_factory: Factory, clock
+) -> None:
+    """SRV-301: priority mail is sent first, whatever its age."""
+    mailer = MemoryMailer()
+    q = make_qauth(mailer=mailer)
+    async with session_factory() as s:
+        for i in range(3):
+            q.email.queue(s, f"bulk{i}@example.com", f"Bulk {i}", "x")
+            clock.advance(seconds=1)
+        q.email.queue(s, "ann@example.com", "Reset", "x", priority=1)
+        await s.commit()
+        await q.email.process(s, limit=1)
+    assert [m.subject for m in mailer.sent] == ["Reset"]

@@ -339,6 +339,7 @@ class EmailService:
         *,
         project: str | None = None,
         realm_id: uuid.UUID | None = None,
+        priority: int = 0,
     ) -> None:
         """Add a message to the outbox in the caller's transaction (no commit, no sending).
         `project` (a client_id) makes it follow that project's email choice when it is sent.
@@ -352,12 +353,13 @@ class EmailService:
                 body=body[:20000],
                 project=project,
                 realm_id=realm_id,
+                priority=priority,
                 next_attempt_at=now,
                 created_at=now,
             )
         )
 
-    async def process(self, session: AsyncSession, limit: int = 20) -> tuple[int, int]:
+    async def process(self, session: AsyncSession, limit: int = 100) -> tuple[int, int]:
         """Send due messages. Returns (sent, failed this pass). Failures back off and retry.
 
         Each message is claimed (marked "sending") and committed before the mailer is called, so
@@ -403,7 +405,9 @@ class EmailService:
                 await session.execute(
                     select(OutboxMessage)
                     .where(OutboxMessage.status == "pending", OutboxMessage.next_attempt_at <= now)
-                    .order_by(OutboxMessage.next_attempt_at, OutboxMessage.created_at)
+                    .order_by(
+                        OutboxMessage.priority.desc(), OutboxMessage.next_attempt_at, OutboxMessage.created_at
+                    )
                     .limit(1)
                     .with_for_update(skip_locked=True)
                 )

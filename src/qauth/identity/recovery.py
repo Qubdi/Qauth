@@ -297,6 +297,7 @@ class Recovery:
                 f"{cfg.reset_token_minutes} minutes):\n\n{link}\n\n"
                 "If you did not ask for this, ignore this message.",
                 realm_id=user.realm_id,
+                priority=1,  # SRV-301: a person is waiting for it
             )
         q.audit.write(
             session,

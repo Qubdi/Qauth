@@ -21,7 +21,7 @@ from qauth.operations.maintenance import run_maintenance
 
 log = logging.getLogger("qauth_server.background")
 
-OUTBOX_EVERY, SINKS_EVERY, MAINTENANCE_EVERY, APP_EVENTS_EVERY = 20.0, 30.0, 6 * 3600.0, 15.0
+OUTBOX_EVERY, SINKS_EVERY, MAINTENANCE_EVERY, APP_EVENTS_EVERY = 5.0, 30.0, 6 * 3600.0, 15.0
 DOMAINS_EVERY = 3600.0  # each verified domain is looked at again after `domain_recheck_hours`
 STOP_GRACE = 5.0  # seconds a job that is mid-send gets to finish when the workers stop
 

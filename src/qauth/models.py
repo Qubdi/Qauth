@@ -429,6 +429,8 @@ class OutboxMessage(Base):
     project: Mapped[str | None] = mapped_column(String(64), default=None)  # client_id, or None
     # the pool of the person it is for; None on rows made before the column existed (SEC-150)
     realm_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, default=None)
+    # 1: a person is waiting for it (a reset link), sent before the rest (SRV-301)
+    priority: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
     __table_args__ = (Index("ix_qauth_outbox_due", "status", "next_attempt_at"),)
 
