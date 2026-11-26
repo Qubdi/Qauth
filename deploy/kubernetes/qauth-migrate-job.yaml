@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# Applied second (step 2 of 3, see qauth.yaml): wait for it to finish before the Deployment starts.
+# Runs once per release, before the new copies start (a Helm pre-upgrade hook or an Argo CD PreSync hook does the same).
+apiVersion: batch/v1
+kind: Job
+metadata: { name: qauth-migrate }
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 3600  # a finished Job cleans itself up, so the next release's apply can create a fresh one
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: { seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: migrate
+          image: ghcr.io/qubdi/qauth-server:0.1.0
+          command: ["qauth", "migrate"]
+          envFrom: [{ configMapRef: { name: qauth } }, { secretRef: { name: qauth } }]
+          resources: { requests: { cpu: 250m, memory: 256Mi }, limits: { memory: 512Mi } }
+          securityContext: { readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, runAsNonRoot: true, capabilities: { drop: [ALL] } }

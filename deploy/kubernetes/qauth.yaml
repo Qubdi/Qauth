@@ -1,51 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-# Several QAuth copies on Kubernetes (docs/SCALING.md). Postgres and Redis are expected to exist already
-# (managed services or your own); put their addresses and the secrets in the Secret below.
-# Apply the Secret and the Job first, wait for the Job to finish, then the rest:
-#   kubectl apply -f qauth.yaml
-apiVersion: v1
-kind: Secret
-metadata: { name: qauth }
-type: Opaque
-stringData:
-  QAUTH_DATABASE_URL: postgresql+asyncpg://qauth:CHANGE_ME@postgres.example.internal:5432/qauth
-  QAUTH_REDIS_URL: redis://redis.example.internal:6379/0
-  QAUTH_SECRET_KEY: CHANGE_ME_at_least_48_random_characters_shared_by_every_copy
-  QAUTH_SETUP_TOKEN: CHANGE_ME
----
-apiVersion: v1
-kind: ConfigMap
-metadata: { name: qauth }
-data:
-  QAUTH_PUBLIC_URL: https://id.example.com
-  QAUTH_REPLICATED: "true"
-  QAUTH_AUTO_MIGRATE: "false"
-  QAUTH_TRUSTED_PROXIES: 10.0.0.0/8  # your ingress controller's pod range: the real client address comes from X-Forwarded-For
-  QAUTH_DB_POOL_SIZE: "5"
-  QAUTH_DB_MAX_OVERFLOW: "5"  # copies x 10 connections must stay under Postgres max_connections
-  QAUTH_SHUTDOWN_DELAY: "5"
-  QAUTH_SHUTDOWN_TIMEOUT: "25"
----
-# Runs once per release, before the new copies start (a Helm pre-upgrade hook or an Argo CD PreSync hook does the same).
-apiVersion: batch/v1
-kind: Job
-metadata: { name: qauth-migrate }
-spec:
-  backoffLimit: 2
-  ttlSecondsAfterFinished: 3600  # a finished Job cleans itself up, so the next release's apply can create a fresh one
-  template:
-    spec:
-      restartPolicy: Never
-      automountServiceAccountToken: false
-      securityContext: { seccompProfile: { type: RuntimeDefault } }
-      containers:
-        - name: migrate
-          image: ghcr.io/qubdi/qauth-server:0.1.0
-          command: ["qauth", "migrate"]
-          envFrom: [{ configMapRef: { name: qauth } }, { secretRef: { name: qauth } }]
-          resources: { requests: { cpu: 250m, memory: 256Mi }, limits: { memory: 512Mi } }
-          securityContext: { readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, runAsNonRoot: true, capabilities: { drop: [ALL] } }
----
+# Several QAuth copies on Kubernetes (docs/SCALING.md): the Deployment, Service, budget and autoscaler. Apply in this order:
+#   kubectl apply -f qauth-config.yaml        # edit the Secret and ConfigMap first
+#   kubectl apply -f qauth-migrate-job.yaml   # then wait: kubectl wait --for=condition=complete job/qauth-migrate --timeout=300s
+#   kubectl apply -f qauth.yaml               # this file
 apiVersion: apps/v1
 kind: Deployment
 metadata: { name: qauth }
