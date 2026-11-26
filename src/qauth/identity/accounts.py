@@ -954,6 +954,7 @@ class Invitations:
         limit: int | None = None,
         offset: int = 0,
         invitation_id: uuid.UUID | None = None,
+        instance_only: bool = False,
     ) -> list[Invitation]:
         """Newest first. `project` keeps only invitations made for that app (filtered in SQL,
         SRV-035); `limit` and `offset` page the list (SRV-051); both default to everything."""
@@ -963,6 +964,11 @@ class Invitations:
                 Invitation.project == project,
                 Invitation.scope_type == "project",
                 Invitation.scope_id == project,
+            )
+        if instance_only:  # SEC-108: QAuth's own page lists QAuth's own invitations, not an app's
+            stmt = stmt.where(
+                Invitation.project.is_(None),
+                or_(Invitation.realm_id == INSTANCE_REALM_ID, Invitation.realm_id.is_(None)),
             )
         if invitation_id is not None:
             stmt = stmt.where(Invitation.id == invitation_id)
@@ -1002,9 +1008,13 @@ class Invitations:
         *,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
+        instance_only: bool = False,
     ) -> None:
         inv = await session.get(Invitation, invitation_id, with_for_update=True)
-        if inv is None:
+        if inv is None or (
+            instance_only
+            and (inv.project is not None or inv.realm_id not in (None, INSTANCE_REALM_ID))
+        ):
             raise NotFound("invitation_not_found")
         if inv.revoked_at is None:
             inv.revoked_at = self.q.clock()

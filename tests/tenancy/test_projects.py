@@ -449,6 +449,10 @@ async def test_project_invitations_are_capped_and_stay_in_their_project(idp) -> 
         await idp.q.invitations.create(s, project=client.client_id)
     listed = await idp.get(path, headers=bearer(admin))
     assert [i["id"] for i in listed.json()] == [made.json()["id"]]
+    # SEC-108: QAuth's own page neither lists nor revokes an app's invitation
+    assert made.json()["id"] not in [i["id"] for i in (await idp.get("/auth/invitations", headers=bearer(root))).json()]
+    gone = await idp.delete(f"/auth/invitations/{made.json()['id']}", headers=bearer(root))
+    assert gone.status_code == 404
     # closing sign-up on the instance is about QAuth's own people, not an app's
     async with idp.factory() as s:
         await idp.q.signup.update(s, mode="closed")

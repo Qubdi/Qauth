@@ -1436,7 +1436,7 @@ class AuthKit:
             return [
                 invitation_out(i)
                 for i in await q.invitations.list(
-                    session, active_only=active_only, limit=limit, offset=offset
+                    session, active_only=active_only, limit=limit, offset=offset, instance_only=True
                 )
             ]
 
@@ -1505,6 +1505,7 @@ class AuthKit:
                 invitation_id,
                 actor=Actor.of(principal),
                 ctx=ctx,
+                instance_only=True,  # SEC-108: an app's invitations are revoked from the app's page
             )
             return Response(status_code=204)
 
