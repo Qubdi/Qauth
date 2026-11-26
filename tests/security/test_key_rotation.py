@@ -115,3 +115,26 @@ async def test_scheduled_rotation_and_retirement_run_in_maintenance(idp) -> None
         }
     assert {"key.rotated", "key.retired"} <= events
     assert INSTANCE_REALM_ID != shop.realm_id
+
+
+async def test_retired_keys_lose_their_secret(idp) -> None:  # type: ignore[no-untyped-def]
+    """SEC-391: a retired key is never loaded again, so its encrypted private part is dropped, both
+    at retirement and (for keys retired earlier) by maintenance."""
+    from qauth.models import SigningKey
+    from qauth.operations.maintenance import run_maintenance
+
+    await bootstrap(idp)
+    async with idp.factory() as s:
+        old = await idp.q.keys.ring(s)
+        old_kid = old.active
+        await idp.q.keys.rotate(s)
+        await idp.q.keys.retire(s, old_kid)
+        row = await s.get(SigningKey, old_kid)
+        assert row is not None and row.retired_at is not None and row.private_enc == ""
+        # a key retired before this fix still holds its secret until maintenance runs
+        row.private_enc = "stale"
+        await s.commit()
+        removed = await run_maintenance(idp.q, s)
+        assert removed["retired_key_secrets"] == 1
+        await s.refresh(row)
+        assert row.private_enc == ""
