@@ -497,8 +497,11 @@ class Accounts:
         *,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
+        by_directory: bool = False,
     ) -> None:
-        """Disable an account and end all its sessions at once."""
+        """Disable an account and end all its sessions at once. `by_directory` records that the
+        person's directory (SCIM) did it, so the directory may switch it on again; an
+        administrator's disable is the administrator's to undo."""
         await self.lock_admins(session)
         user = await session.get(User, user_id, with_for_update=True)
         if user is None:
@@ -507,6 +510,7 @@ class Accounts:
             if user.is_admin:
                 await self._require_another_admin(session, user)
             user.status = "disabled"
+            user.disabled_by_directory = by_directory
             self.q.audit.write(
                 session,
                 Events.DISABLED,
@@ -535,6 +539,7 @@ class Accounts:
             raise NotFound("user_not_found")
         if user.status != "active":
             user.status = "active"
+            user.disabled_by_directory = False
             self.q.audit.write(
                 session,
                 Events.ENABLED,
@@ -733,6 +738,9 @@ class Invitations:
             raise AuthError("invalid_ttl", status=422)
         token = INVITE_PREFIX + new_opaque_token()
         now = self.q.clock()
+        realm_id = INSTANCE_REALM_ID
+        if project is not None:
+            realm_id = await self.q.realms.of_client(session, project) or INSTANCE_REALM_ID
         inv = Invitation(
             token_hash=hash_token(token),
             email=normalize_email(email) if email else None,
@@ -742,6 +750,7 @@ class Invitations:
             make_admin=make_admin,
             project_admin=project_admin,
             project=project,
+            realm_id=realm_id,
             expires_at=now + timedelta(days=days),
             max_uses=max_uses,
             created_by=uuid.UUID(actor.id) if actor.id else None,
@@ -758,6 +767,7 @@ class Invitations:
                 "You have been invited",
                 f"You have been invited. Open this link to create your account:\n\n{link}",
                 project=project,
+                realm_id=inv.realm_id,
             )
             inv.emailed = True
         await session.flush()

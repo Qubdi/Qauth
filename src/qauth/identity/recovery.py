@@ -88,6 +88,7 @@ class Recovery:
                 user.email,
                 subject,
                 f"{text}\n\nIf this was not you, contact your administrator and change your password.",
+                realm_id=user.realm_id,
             )
 
     async def _new_token(
@@ -158,6 +159,7 @@ class Recovery:
             "Open this link to verify your email address:\n\n"
             + await self.mail_link(session, "verify", token, "/verify-email", user=user),
             project=project,
+            realm_id=user.realm_id,
         )
         await session.commit()
         return True
@@ -284,6 +286,7 @@ class Recovery:
                 f"Open this link to choose a new password (it works once and expires in "
                 f"{cfg.reset_token_minutes} minutes):\n\n{link}\n\n"
                 "If you did not ask for this, ignore this message.",
+                realm_id=user.realm_id,
             )
         q.audit.write(
             session,
@@ -452,6 +455,7 @@ class Recovery:
                 "Someone tried to use your email address",
                 "Someone asked to move another QAuth account to this address. Nothing changed; "
                 "you can ignore this message.",
+                realm_id=taken.realm_id,
             )
             q.audit.write(
                 session,
@@ -474,6 +478,7 @@ class Recovery:
             "Confirm your new email address",
             "Open this link to confirm this address for your account:\n\n"
             + await self.mail_link(session, "email_change", token, "/confirm-email-change", user=user),
+            realm_id=user.realm_id,
         )
         self.alert(
             session,
@@ -518,5 +523,6 @@ class Recovery:
             old,
             "Your email address was changed",
             f"The email address of your account was changed to {row.new_email}.",
+            realm_id=user.realm_id,
         )
         await session.commit()
