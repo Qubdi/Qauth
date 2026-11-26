@@ -2,11 +2,14 @@
 # Build from the repository root:  docker build -f server/Dockerfile -t qauth-server .
 FROM python:3.15-slim@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928 AS build
 WORKDIR /src
-RUN pip install --no-cache-dir build
+# Build tooling is hash-pinned too, and the wheels are built without build isolation so hatchling is the pinned one.
+# Regenerate: same pip-compile command as below, input build-requirements.in, output build-requirements.txt.
+COPY server/build-requirements.txt /tmp/build-requirements.txt
+RUN pip install --no-cache-dir --require-hashes -r /tmp/build-requirements.txt
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
 COPY server ./server
-RUN python -m build --wheel --outdir /dist . && python -m build --wheel --outdir /dist ./server
+RUN python -m build --no-isolation --wheel --outdir /dist . && python -m build --no-isolation --wheel --outdir /dist ./server
 
 FROM python:3.15-slim@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
