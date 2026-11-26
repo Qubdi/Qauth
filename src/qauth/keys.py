@@ -61,6 +61,7 @@ class KeyStore:
         self._rings: dict[uuid.UUID, KeyRing] = {}
         self._kid_realm: dict[str, uuid.UUID] = {}
         self._loaded_at = 0.0
+        self._decrypted: dict[str, Ed25519PrivateKey] = {}  # SRV-300: kid -> key, skip re-decrypting
         self._forced_at = -UNKNOWN_KID_RELOAD - 1.0
         self.on_change: Callable[[], Awaitable[None]] | None = None  # told after a rotation or retirement
 
@@ -84,6 +85,7 @@ class KeyStore:
     ) -> KeyRing:
         """Read every pool's keys. `ensure` is a pool that must have a key afterwards (one is made
         if it has none). Returns that pool's ring."""
+        clean = not (session.new or session.dirty or session.deleted)  # before autoflush
         rows = (
             (
                 await session.execute(
@@ -96,18 +98,29 @@ class KeyStore:
             .all()
         )
         if not any(r.realm_id == ensure for r in rows):
+            # SRV-044: create inside a savepoint so the caller's pending work is neither committed
+            # nor rolled back by a lost race. Commit only when the caller had nothing pending
+            # (the old behaviour, so another process sees the key at once); otherwise the key
+            # is committed together with the caller's own transaction.
             try:
-                await self._create(session, ensure)
-                await session.commit()
+                async with session.begin_nested():
+                    await self._create(session, ensure)
+                if clean:
+                    await session.commit()
             except IntegrityError:  # another process made the first key at the same moment
-                await session.rollback()
+                pass  # the savepoint is already rolled back; the caller's work is untouched
             return await self.reload(session, ensure)
         rings: dict[uuid.UUID, KeyRing] = {}
         for row in rows:
             ring = rings.setdefault(row.realm_id, KeyRing(realm_id=row.realm_id))
-            key = load_pem_private_key(self._box.decrypt(row.private_enc).encode(), password=None)
-            if not isinstance(key, Ed25519PrivateKey):
-                raise AuthError("bad_signing_key", status=500)
+            key = self._decrypted.get(row.kid)
+            if key is None:
+                loaded = load_pem_private_key(
+                    self._box.decrypt(row.private_enc).encode(), password=None
+                )
+                if not isinstance(loaded, Ed25519PrivateKey):
+                    raise AuthError("bad_signing_key", status=500)
+                key = self._decrypted[row.kid] = loaded
             ring.keys[row.kid] = key
             # newest active key signs (two processes creating the first key at once is harmless)
             if row.active and not ring.active:
@@ -115,6 +128,7 @@ class KeyStore:
         for realm_id, ring in rings.items():
             if not ring.active:
                 ring.active = next(r.kid for r in rows if r.realm_id == realm_id)
+        self._decrypted = {kid: k for ring in rings.values() for kid, k in ring.keys.items()}
         self._rings = rings
         self._kid_realm = {kid: r for r, ring in rings.items() for kid in ring.keys}
         self._loaded_at = time.monotonic()
@@ -159,10 +173,16 @@ class KeyStore:
             await self.on_change()
         return kid
 
-    async def retire(self, session: AsyncSession, kid: str) -> None:
-        await self.ring(session)
-        realm_id = self._kid_realm.get(kid)
-        if realm_id is not None and kid == self._rings[realm_id].active:
+    async def retire(self, session: AsyncSession, kid: str, *, commit: bool = True) -> None:
+        """Retire a key. With commit=False (SRV-049) the caller commits, so it can write its audit
+        row in the same transaction, then calls `changed()` to refresh and tell other copies."""
+        # SRV-045: the active flag is read from the database, not the up-to-60-second cache
+        row = (
+            await session.execute(select(SigningKey.active).where(SigningKey.kid == kid))
+        ).first()
+        if row is None:
+            raise NotFound("key_not_found")
+        if row[0]:
             raise AuthError("cannot_retire_active_key", status=409)
         result = await session.execute(
             update(SigningKey).where(SigningKey.kid == kid).values(retired_at=self._clock())
@@ -170,7 +190,12 @@ class KeyStore:
         if not result.rowcount:  # type: ignore[attr-defined]
             await session.rollback()
             raise NotFound("key_not_found")
-        await session.commit()
+        if commit:
+            await session.commit()
+            await self.changed(session)
+
+    async def changed(self, session: AsyncSession) -> None:
+        """After a committed retirement: re-read the keys and tell the other copies."""
         await self.reload(session)
         if self.on_change is not None:
             await self.on_change()
