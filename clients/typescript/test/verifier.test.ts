@@ -270,3 +270,12 @@ describe("verifier conformance (TOKEN-CONTRACT section 5)", () => {
     );
   });
 });
+
+describe("jwksUrl scheme (SEC-212)", () => {
+  it("refuses http outside localhost unless allowInsecureHttp is set", () => {
+    assert.throws(() => createVerifier({ jwksUrl: "http://qauth.example/auth/jwks", issuer: "qauth" }), /must be https/);
+    assert.doesNotThrow(() => createVerifier({ jwksUrl: "http://qauth.example/auth/jwks", issuer: "qauth", allowInsecureHttp: true }));
+    assert.doesNotThrow(() => createVerifier({ jwksUrl: "http://localhost:8080/auth/jwks", issuer: "qauth" }));
+    assert.throws(() => createVerifier({ jwksUrl: "not a url", issuer: "qauth" }), /not a valid URL/);
+  });
+});

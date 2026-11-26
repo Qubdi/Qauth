@@ -3,6 +3,7 @@ import { decodeProtectedHeader, errors, importJWK, jwtVerify } from "jose";
 import type { JWK, CryptoKey } from "jose";
 import { readJson } from "./body.js";
 import { KeySetError, TokenError } from "./errors.js";
+import { isLocalhost } from "./introspect.js";
 import type { AccessClaims, FetchLike } from "./types.js";
 
 /**
@@ -32,6 +33,8 @@ export interface VerifierOptions {
   cacheSeconds?: number;
   /** Defaults to the global `fetch`. */
   fetch?: FetchLike;
+  /** Allow an `http://` `jwksUrl` that is not on localhost. A key set fetched over plain http can be swapped on the way, which lets anyone mint tokens; leave off. */
+  allowInsecureHttp?: boolean;
   /** Clock in milliseconds, for tests. Defaults to `Date.now`. */
   now?: () => number;
 }
@@ -57,6 +60,15 @@ export function createVerifier(options: VerifierOptions): Verifier {
   const { jwksUrl, issuer, realmId } = options;
   if (typeof issuer !== "string" || issuer === "") {
     throw new Error("createVerifier: issuer must be a non-empty string");
+  }
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(jwksUrl);
+  } catch {
+    throw new Error("createVerifier: jwksUrl is not a valid URL");
+  }
+  if (parsedUrl.protocol !== "https:" && !(options.allowInsecureHttp || (parsedUrl.protocol === "http:" && isLocalhost(parsedUrl.hostname)))) {
+    throw new Error("createVerifier: jwksUrl must be https (a key set over http can be replaced on the way); http is allowed only for localhost");
   }
   const leeway = options.leewaySeconds ?? 30;
   const requested = options.cacheSeconds ?? MAX_CACHE_SECONDS;
