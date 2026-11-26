@@ -62,6 +62,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 SCOPES = ("openid", "profile", "email", "offline_access")
+INLINE_ERASE_LIMIT = 50  # an app deleted with more people than this has its pool erased by housekeeping
+ERASE_BATCH = 50  # people erased per pool per housekeeping pass
+ERASE_PREFIX = "pool-erase:"  # InstanceSetting key prefix of a queued pool erasure
 RETIRED_SCOPES = ("roles",)  # an app keeps its own roles; asking for the scope is ignored
 BACKCHANNEL_EVENT = "http://schemas.openid.net/event/backchannel-logout"
 _VERIFIER = re.compile(r"[A-Za-z0-9\-._~]{43,128}")
@@ -312,14 +315,61 @@ class OidcProvider:
         # A group stays: its other apps and its people are still there.
         realm = await session.get(Realm, realm_id)
         if realm is not None and realm.kind == "standalone":
+            # SRV-119: a small pool is erased right here, as before. A large one is queued (a
+            # marker row in the settings table, no schema change) and the housekeeping job erases
+            # it in batches, so the request does not run thousands of deletions.
             ids = list(
-                (await session.execute(select(User.id).where(User.realm_id == realm_id))).scalars()
+                (
+                    await session.execute(
+                        select(User.id).where(User.realm_id == realm_id).limit(INLINE_ERASE_LIMIT + 1)
+                    )
+                ).scalars()
             )
+            if len(ids) > INLINE_ERASE_LIMIT:
+                session.add(InstanceSetting(key=ERASE_PREFIX + str(realm_id), value={"queued": True}))
+                await session.commit()
+                return
             for user_id in ids:
                 await self.q.privacy.delete_user(session, user_id, actor=actor, ctx=ctx)
             await session.execute(delete(PoolDomain).where(PoolDomain.realm_id == realm_id))
             await session.delete(realm)
             await session.commit()
+
+    async def erase_queued_pools(self, session: AsyncSession, *, batch: int = ERASE_BATCH) -> int:
+        """Housekeeping for SRV-119: erase up to `batch` people from each queued pool; a pool that
+        is empty afterwards is removed with its marker. Returns how many people were erased."""
+        erased = 0
+        markers = (
+            await session.execute(
+                select(InstanceSetting.key).where(InstanceSetting.key.like(ERASE_PREFIX + "%"))
+            )
+        ).scalars().all()
+        for key in markers:
+            try:
+                realm_id = uuid.UUID(key[len(ERASE_PREFIX):])
+            except ValueError:
+                continue
+            ids = list(
+                (
+                    await session.execute(
+                        select(User.id).where(User.realm_id == realm_id).limit(batch)
+                    )
+                ).scalars()
+            )
+            for user_id in ids:
+                try:
+                    await self.q.privacy.delete_user(session, user_id)
+                except NotFound:
+                    continue
+                erased += 1
+            if len(ids) < batch:  # that was the last of them
+                await session.execute(delete(PoolDomain).where(PoolDomain.realm_id == realm_id))
+                realm = await session.get(Realm, realm_id)
+                if realm is not None:
+                    await session.delete(realm)
+                await session.execute(delete(InstanceSetting).where(InstanceSetting.key == key))
+            await session.commit()
+        return erased
 
     # ---- discovery ----
 
