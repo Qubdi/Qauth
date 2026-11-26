@@ -20,7 +20,34 @@ function append(el, children) {
   }
 }
 function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
-export function mount(el, ...children) { clear(el); append(el, children); }
+export function mount(el, ...children) { clear(el); append(el, children); enhanceTables(el); }
+
+// Every scrollable table wrapper can be reached and scrolled with the keyboard and has a name, and
+// the columns hidden on small screens (th.hide-sm) are repeated under the first cell there.
+function enhanceTables(root) {
+  for (const wrap of root.querySelectorAll(".table-wrap:not([data-enhanced])")) {
+    wrap.dataset.enhanced = "1";
+    const table = wrap.querySelector("table");
+    if (!wrap.hasAttribute("tabindex")) {
+      wrap.setAttribute("tabindex", "0"); wrap.setAttribute("role", "region");
+      const heading = wrap.closest(".card")?.querySelector("h2, h3")?.textContent?.trim();
+      wrap.setAttribute("aria-label", heading ? `${heading} (table)` : "Table");
+    }
+    if (!table) continue;
+    const heads = [...table.querySelectorAll("thead th")];
+    const hidden = heads.map((th, i) => (th.classList.contains("hide-sm") ? i : -1)).filter((i) => i >= 0);
+    if (!hidden.length) continue;
+    for (const row of table.querySelectorAll("tbody tr")) {
+      const cells = [...row.children];
+      const lines = hidden.map((i) => (cells[i]?.textContent?.trim() ? `${heads[i].textContent.trim()}: ${cells[i].textContent.trim()}` : "")).filter(Boolean);
+      if (!lines.length || !cells[0]) continue;
+      const extra = document.createElement("div");
+      extra.className = "show-sm hint";
+      extra.textContent = lines.join(" \u00b7 ");
+      cells[0].append(extra);
+    }
+  }
+}
 export const $ = (selector, root = document) => root.querySelector(selector);
 
 let live;

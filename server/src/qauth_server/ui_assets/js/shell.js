@@ -212,10 +212,10 @@ function layout(view) {
         h("ul", { role: "list" }, ["Two-step verification and security keys", "Single sign-on with your company account", "Every sign-in is recorded and reviewable"].map((t) =>
           h("li", {}, icon("check"), h("span", {}, t))))));
     const form = h("main", { id: "main", tabindex: "-1", class: "hero-main" },
-      h("div", { class: "hero-box" }, h("header", { class: "page-head" }, h("h1", {}, view.title), view.lead ? h("p", { class: "lead" }, view.lead) : null),
+      h("div", { class: "hero-box" }, h("header", { class: "page-head" }, h("h1", { id: "page-title", tabindex: "-1" }, view.title), view.lead ? h("p", { class: "lead" }, view.lead) : null),
         h("div", { class: "auth-card" }, view.nodes)));
     document.title = `${view.title} \u00b7 ${brand}`;
-    mount(app, h("a", { class: "skip", href: "#main" }, "Skip to content"), h("div", { class: "hero" }, panel, form));
+    mount(app, h("a", { class: "skip", href: "#page-title" }, "Skip to content"), h("div", { class: "hero" }, panel, form));
     if (!firstScreen) $("#main").focus({ preventScroll: true });
     firstScreen = false;
     announce(view.title);
@@ -223,11 +223,11 @@ function layout(view) {
   }
   const shell = signedIn && !view.narrow;
   const scope = signedIn && !view.narrow ? scopeLabel() : null;
-  const head = h("header", { class: "page-head" }, h("h1", {}, view.title), view.lead ? h("p", { class: "lead" }, view.lead) : null,
+  const head = h("header", { class: "page-head" }, h("h1", { id: "page-title", tabindex: "-1" }, view.title), view.lead ? h("p", { class: "lead" }, view.lead) : null,
     scope ? h("p", { class: "scope" }, "For ", h("strong", {}, scope)) : null);
   const main = h("main", { id: "main", tabindex: "-1", class: view.narrow ? "narrow" : "" }, head, shell ? chapterTabs() : null, view.narrow ? h("div", { class: "auth-card" }, view.nodes) : view.nodes);
   mount(app,
-    h("a", { class: "skip", href: "#main" }, "Skip to content"),
+    h("a", { class: "skip", href: "#page-title" }, "Skip to content"),
     banner,
     h("header", { class: "bar" }, signedIn ? switcher() : h("span", { class: "brand" }, h("span", { class: "mark", "aria-hidden": "true" }), brand), nav),
     shell ? h("div", { class: "app" }, sidebar(), main) : main);
@@ -354,15 +354,25 @@ export function confirmDialog(title, text, okLabel = "Delete") {
 }
 
 /** Wrap an async action for a button: shows errors in `box`, disables the button while it runs. */
+const running = new WeakSet(); // forms (or lone buttons) with a request in flight
 export function action(box, fn, { ok, ctx } = {}) {
   return async (event) => {
     const button = event.currentTarget?.querySelector?.("button[type=submit]") || event.submitter || event.currentTarget;
     event.preventDefault();
     // every button of the form goes off while one runs: two requests must not race one ticket
+    // aria-disabled, not disabled: a disabled button drops keyboard focus while the request runs
+    const root = button?.closest?.("form") || button;
+    if (root && running.has(root)) return; // a second Enter or click while the first request runs
+    if (root) running.add(root);
     const buttons = button ? [...(button.closest?.("form")?.querySelectorAll("button") || [button])].filter((b) => !b.disabled) : [];
-    for (const b of buttons) b.disabled = true;
+    for (const b of buttons) b.setAttribute("aria-disabled", "true");
+    root?.setAttribute?.("aria-busy", "true");
     try { const result = await fn(event); if (ok) mount(box, message("ok", ok)); return result; }
     catch (err) { mount(box, message("error", err instanceof ApiError ? explain(err, ctx) : String(err.message || err))); box.querySelector?.(".msg.error")?.focus?.({ preventScroll: true }); box.scrollIntoView?.({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }
-    finally { for (const b of buttons) b.disabled = false; }
+    finally {
+      for (const b of buttons) b.removeAttribute("aria-disabled");
+      root?.removeAttribute?.("aria-busy");
+      if (root) running.delete(root);
+    }
   };
 }
