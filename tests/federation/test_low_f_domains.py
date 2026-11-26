@@ -45,3 +45,33 @@ async def test_track_survives_a_row_inserted_in_between(idp) -> None:  # type: i
         await s.commit()
         count = (await s.execute(select(func.count()).select_from(PoolDomain))).scalar()
     assert count == 2
+
+
+async def test_verify_is_limited_per_domain(idp) -> None:  # type: ignore[no-untyped-def]
+    """SRV-071: a flood of verify calls stops making DNS lookups."""
+    from qauth.errors import AuthError
+    from qauth.federation.domains import VERIFY_TRIES
+
+    realm = await group(idp)
+    lookups = 0
+
+    async def dns(name):  # type: ignore[no-untyped-def]
+        nonlocal lookups
+        lookups += 1
+        return []
+
+    idp.q.domains.lookup = dns
+    async with idp.factory() as s:
+        await idp.q.domains.track(s, realm, ["acme.com"])
+        idp.q.domains.listed = lambda session, r: _listed()  # type: ignore[method-assign]
+        for _ in range(VERIFY_TRIES + 3):
+            try:
+                await idp.q.domains.verify(s, realm, "acme.com")
+            except AuthError as exc:
+                last = exc
+        assert last.code == "rate_limited" and last.status == 429
+    assert lookups == VERIFY_TRIES
+
+
+async def _listed():  # type: ignore[no-untyped-def]
+    return {"acme.com": ["sign-up"]}
