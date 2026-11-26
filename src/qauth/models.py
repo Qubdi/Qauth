@@ -127,6 +127,7 @@ class AuthSession(Base):
             postgresql_where=text("revoked_at IS NOT NULL"),
             sqlite_where=text("revoked_at IS NOT NULL"),
         ),
+        Index("ix_qauth_sessions_last_seen", "last_seen_at"),  # the idle purge (DB-029)
         Index(
             "ix_qauth_sessions_expires",
             "expires_at",
@@ -184,6 +185,8 @@ class Invitation(Base):
         Index("ix_qauth_invitations_project", "project", postgresql_where=text("project IS NOT NULL"),
               sqlite_where=text("project IS NOT NULL")),
         Index("ix_qauth_invitations_expires", "expires_at"),
+        Index("ix_qauth_invitations_revoked", "revoked_at", postgresql_where=text("revoked_at IS NOT NULL"),
+              sqlite_where=text("revoked_at IS NOT NULL")),
     )
 
 
@@ -282,6 +285,8 @@ class ApiToken(Base):
         Index("ix_qauth_api_tokens_user", "user_id"),
         Index("ix_qauth_api_tokens_expires", "expires_at", postgresql_where=text("expires_at IS NOT NULL"),
               sqlite_where=text("expires_at IS NOT NULL")),
+        Index("ix_qauth_api_tokens_revoked", "revoked_at", postgresql_where=text("revoked_at IS NOT NULL"),
+              sqlite_where=text("revoked_at IS NOT NULL")),
     )
 
 
@@ -401,6 +406,8 @@ class EmailToken(Base):
     __table_args__ = (
         Index("ix_qauth_email_tokens_user", "user_id", "purpose"),
         Index("ix_qauth_email_tokens_expires", "expires_at"),
+        Index("ix_qauth_email_tokens_used", "used_at", postgresql_where=text("used_at IS NOT NULL"),
+              sqlite_where=text("used_at IS NOT NULL")),
     )
 
 
