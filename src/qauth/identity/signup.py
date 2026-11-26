@@ -19,6 +19,8 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -197,9 +199,17 @@ class SignupService:
                 )
             ).scalars()
         )
+        dialect = session.get_bind().dialect.name
+        insert = pg_insert if dialect == "postgresql" else sqlite_insert
         for client_id in apps:
             if client_id not in member_of:
-                session.add(ProjectMember(user_id=user.id, client_id=client_id, created_at=now))
+                # two verifications racing (an administrator's and the emailed link) must not
+                # collide on the primary key (DB-300)
+                await session.execute(
+                    insert(ProjectMember)
+                    .values(user_id=user.id, client_id=client_id, is_admin=False, created_at=now)
+                    .on_conflict_do_nothing()
+                )
 
     @staticmethod
     def _domains(values: list[str]) -> list[str]:
