@@ -245,7 +245,89 @@ async def test_locked_account_costs_one_hash_too(
         monkeypatch.setattr(q.hasher, "_hasher", Spy())
         with pytest.raises(InvalidCredentials):
             await login(q, s)
-        assert len(calls) == 1
+        assert calls == []  # SEC-301: a locked account costs no hash at all
+
+
+async def test_locked_attempts_write_audit_rows_only_within_a_budget(  # type: ignore[no-untyped-def]
+    make_qauth, session_factory: Factory
+) -> None:
+    q = make_qauth(login_attempts=1, rate_limit_per_minute=10_000)
+    async with session_factory() as s:
+        await seed(q, s)
+        with pytest.raises(InvalidCredentials):
+            await login(q, s, password="wrong wrong wrong")
+        for _ in range(30):
+            with pytest.raises(InvalidCredentials) as err:
+                await login(q, s)
+            assert err.value.retry_after is not None  # still told when to come back
+        assert 0 < len(await events(s, "auth.sign_in_failed")) < 30
+
+
+async def test_password_off_for_the_address_is_counted_and_locks_like_any_other(  # type: ignore[no-untyped-def]
+    make_qauth, session_factory: Factory, monkeypatch
+) -> None:
+    """SEC-111: in a pool that requires single sign-on, an address that may not use a password
+    locks, and says Retry-After, the same as an administrator's does."""
+    q = make_qauth(login_attempts=2, lockout_seconds=600)
+    async with session_factory() as s:
+        await seed(q, s)
+
+        async def refuse(*a, **k):  # type: ignore[no-untyped-def]
+            return False
+
+        monkeypatch.setattr(q.sso, "password_allowed", refuse)
+        waits = []
+        for _ in range(4):
+            with pytest.raises(InvalidCredentials) as err:
+                await login(q, s)
+            waits.append(err.value.retry_after)
+        assert waits[0] is None and waits[1] is None and waits[2] is not None
+
+
+async def test_parallel_burst_cannot_exceed_the_attempt_limit(  # type: ignore[no-untyped-def]
+    make_qauth, session_factory: Factory, monkeypatch
+) -> None:
+    """SEC-093: ten guesses at once on one account verify at most `login_attempts` of them."""
+    import asyncio
+
+    q = make_qauth(login_attempts=3, rate_limit_per_minute=10_000)
+    async with session_factory() as s:
+        await seed(q, s)
+    calls = []
+    real = q.hasher.verify_or_dummy
+
+    def spy(stored, password):  # type: ignore[no-untyped-def]
+        calls.append(1)
+        return real(stored, password)
+
+    monkeypatch.setattr(q.hasher, "verify_or_dummy", spy)
+
+    async def attempt() -> None:
+        async with session_factory() as own:
+            with pytest.raises(InvalidCredentials):
+                await login(q, own, password="wrong wrong wrong")
+
+    await asyncio.gather(*(attempt() for _ in range(10)))
+    assert len(calls) == 3
+
+
+async def test_known_addresses_survive_a_secret_rotation(session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    """SEC-128: an address remembered under the old key is still known while it is the previous one."""
+    from qauth import Qauth, QauthConfig
+
+    def build(key, previous=None):  # type: ignore[no-untyped-def]
+        return Qauth(
+            QauthConfig(secret_key=key, secret_key_previous=previous, product="test", allow_open_bootstrap=True),
+            hasher=PasswordHasher(time_cost=1, memory_cost=8, parallelism=1),
+        )
+
+    old, new = build("a" * 32), build("b" * 32, "a" * 32)
+    async with session_factory() as s:
+        user = await seed(old, s)
+        await old.sessions.sign_in_succeeded(s, user, HOME)
+        await s.commit()
+        assert await new.sessions._is_known(s, user, HOME)
+        assert not await new.sessions._is_known(s, user, RequestContext(ip="203.0.113.7"))
 
 
 async def test_password_is_rehashed_when_costs_change(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
