@@ -58,6 +58,7 @@ ALLOWED_ALGS = ("RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "
 BACKCHANNEL_EVENT = "http://schemas.openid.net/event/backchannel-logout"
 PASSWORD_LOGIN_SETTING = "password_login"
 DISCOVERY_TTL, JWKS_TTL = 3600.0, 600.0
+DISCOVERY_FAILURE_TTL = 10.0  # SRV-067: a down IdP is not asked again for this long
 MAX_IDP_RESPONSE = 256 * 1024  # bytes read from an identity provider before giving up
 _SLUG = re.compile(r"[a-z][a-z0-9-]{1,47}")
 
@@ -127,6 +128,7 @@ class SsoService:
         self.client_factory: Callable[[], httpx.AsyncClient] = self._default_factory
         self._discovery: dict[str, tuple[float, dict[str, Any]]] = {}
         self._jwks: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._discovery_failed: dict[str, float] = {}  # issuer -> when the last fetch failed
 
     # ---- password login switch (lockout-safe: `qauth enable-password-login` reverses it) ----
 
@@ -404,6 +406,7 @@ class SsoService:
         )
         await session.commit()
         self._discovery.pop(provider.issuer, None)
+        self._discovery_failed.pop(provider.issuer, None)
         self._jwks.pop(provider.issuer, None)
 
     async def _provider(
@@ -471,11 +474,23 @@ class SsoService:
     async def _get_json(self, url: str) -> dict[str, Any]:
         return await self._json_request("GET", url)
 
-    async def discovery(self, provider: SsoProvider) -> dict[str, Any]:
+    async def discovery(self, provider: SsoProvider, *, fresh: bool = False) -> dict[str, Any]:
+        """The provider's discovery document. A failure is remembered for a few seconds, so
+        anonymous sign-in attempts do not each wait on a provider that is down; `fresh` (the
+        admin's test button) ignores that memory."""
         cached = self._discovery.get(provider.issuer)
         if cached and time.monotonic() - cached[0] < DISCOVERY_TTL:
             return cached[1]
-        doc = await self._get_json(provider.issuer + "/.well-known/openid-configuration")
+        failed = self._discovery_failed.get(provider.issuer)
+        if not fresh and failed is not None and time.monotonic() - failed < DISCOVERY_FAILURE_TTL:
+            raise ValueError("identity provider unavailable")
+        try:
+            doc = await self._get_json(provider.issuer + "/.well-known/openid-configuration")
+        except Exception:
+            if len(self._discovery_failed) < 1000:
+                self._discovery_failed[provider.issuer] = time.monotonic()
+            raise
+        self._discovery_failed.pop(provider.issuer, None)
         if str(doc.get("issuer", "")).rstrip("/") != provider.issuer:
             raise ValueError("issuer mismatch in discovery document")
         for key in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
@@ -558,7 +573,7 @@ class SsoService:
         """Fetch the discovery document and key set, to show an admin that the setup is right."""
         provider = await self._provider(session, slug, require_enabled=False, realm_id=realm_id)
         try:
-            doc = await self.discovery(provider)
+            doc = await self.discovery(provider, fresh=True)
             jwks = await self._get_json(doc["jwks_uri"])
         except Exception as exc:
             self.q.audit.write(
