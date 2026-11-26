@@ -14,7 +14,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
-from urllib.parse import parse_qs, quote, unquote, urlencode
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -353,6 +353,22 @@ class AuthKit:
         cookie, header = request.cookies.get(csrf_name, ""), request.headers.get(CSRF_HEADER, "")
         return bool(cookie) and hmac.compare_digest(cookie.encode(), header.encode())
 
+    async def _origin_ok(self, request: Request, session: AsyncSession, client_id: str | None) -> None:
+        """SEC-155: a browser page on another origin that signs in for an app must be on that app's
+        own list, not just on some other app's."""
+        if not client_id:
+            return
+        from .cors import request_origin
+
+        public = self.q.config.public_url
+        own = None
+        if public:
+            parts = urlsplit(public)
+            own = f"{parts.scheme}://{parts.netloc}".lower()
+        origin = request_origin(request.headers, request.headers.get("host", ""), own)
+        if origin is not None and origin not in await self.q.projects.origins_of(session, client_id):
+            raise Forbidden("origin_not_allowed")
+
     async def _body_token_allowed(self, session: AsyncSession, client_id: str | None) -> bool:
         """SEC-430: with `refresh_in_body` the refresh token goes in the JSON only to a request that
         names a registered app; the first-party pages (no `client_id`) get the cookie alone, so a
@@ -588,6 +604,7 @@ class AuthKit:
         async def login(
             body: sc.LoginIn, request: Request, response: Response, session: SessionDep, ctx: CtxDep
         ) -> sc.LoginOut | sc.MfaRequiredOut:
+            await kit._origin_ok(request, session, body.client_id)
             result = await q.sessions.login(
                 session,
                 email=body.email,
@@ -617,6 +634,7 @@ class AuthKit:
             ctx: CtxDep,
         ) -> sc.LoginOut | sc.MfaRequiredOut:
             """Public. Sign in with a passkey: no password and no second step."""
+            await kit._origin_ok(request, session, body.client_id)
             result = await q.sessions.passkey_login(
                 session,
                 state=body.state,

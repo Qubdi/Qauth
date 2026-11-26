@@ -171,6 +171,17 @@ class ProjectService:
         self._origins_cache = (now, found)
         return found
 
+    async def origins_of(self, session: AsyncSession, client_id: str) -> frozenset[str]:
+        """The origins this one app lists (SEC-155): empty for an unknown or disabled app."""
+        row = (
+            await session.execute(
+                select(OidcClient.allowed_origins).where(
+                    OidcClient.client_id == client_id, OidcClient.enabled.is_(True)
+                )
+            )
+        ).scalar_one_or_none()
+        return frozenset(row or [])
+
     # ---- where the links in the mail lead ----
 
     @staticmethod

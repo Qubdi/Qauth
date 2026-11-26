@@ -115,3 +115,22 @@ async def test_the_list_is_checked(idp) -> None:  # type: ignore[no-untyped-def]
     assert (await set_origins(idp, one, boss)).json() == {"origins": []}  # empty clears
     view = (await idp.get(f"/auth/admin/projects/{one.client_id}", headers=bearer(boss))).json()
     assert view["allowed_origins"] == []
+
+
+async def test_an_origin_is_judged_by_the_app_it_names(idp) -> None:  # type: ignore[no-untyped-def]
+    """SEC-155: app A's origin does not unlock app B's sign-in or config."""
+    one, boss = await with_app(idp)
+    realm = await group(idp, "Other")
+    two = await app_in(idp, "Shop", realm)
+    await set_origins(idp, one, boss, APP)
+    idp.q.projects._origins_cache = None
+    mine = await idp.get("/auth/config", params={"client_id": one.client_id}, headers={"origin": APP})
+    assert mine.headers["access-control-allow-origin"] == APP
+    theirs = await idp.get("/auth/config", params={"client_id": two.client_id}, headers={"origin": APP})
+    assert "access-control-allow-origin" not in theirs.headers  # the browser keeps it from the page
+    r = await idp.post(
+        "/auth/login",
+        json={"email": "x@example.com", "password": PW, "client_id": two.client_id},
+        headers={"origin": APP},
+    )
+    assert r.status_code == 403 and r.json()["error"]["code"] == "origin_not_allowed"

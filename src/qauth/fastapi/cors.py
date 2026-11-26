@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -30,6 +30,17 @@ ALLOW_METHODS = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
 ALLOW_HEADERS = "authorization, content-type, x-request-id"
 EXPOSE_HEADERS = "retry-after, www-authenticate, x-request-id"
 MAX_AGE = "600"
+
+
+def request_origin(headers: Any, host: str, own: str | None) -> str | None:
+    """The page's origin when a browser sent one that is not QAuth's own; else None."""
+    raw = headers.get("origin")
+    if raw is None:
+        return None
+    origin = raw.strip().rstrip("/").lower()
+    if origin == own or urlsplit(origin).netloc == host.lower():
+        return None
+    return origin
 
 
 class OriginsMiddleware:
@@ -63,6 +74,11 @@ class OriginsMiddleware:
             await self.app(scope, receive, send)  # QAuth's own pages
             return
         allowed = await self._allowed(origin)
+        # SEC-155: a request that names its app (`?client_id=`) is judged by that app's own list
+        named = parse_qs(scope.get("query_string", b"").decode("latin-1")).get("client_id")
+        if allowed and named and scope["method"] != "OPTIONS":
+            async with self.factory() as session:
+                allowed = origin in await self.q.projects.origins_of(session, named[0])
         if scope["method"] == "OPTIONS" and b"access-control-request-method" in headers:
             if not allowed:
                 body = json.dumps({"error": {"code": "origin_not_allowed"}}).encode()
