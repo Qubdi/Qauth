@@ -146,7 +146,6 @@ export async function loginView({ query }) {
 function setupView(box, body) {
   const v = (id) => document.getElementById(id).value;
   mount(body, h("form", { onsubmit: action(box, async () => {
-    if (v("password") !== v("again")) throw new Error("The two passwords are not the same.");
     await api("/bootstrap", { method: "POST", auth: false, body: { email: v("email"), password: v("password"), display_name: v("name"), setup_token: state.config.setup_token_required ? v("token").trim() : undefined } });
     await loadConfig();
     return navigate("/login?notice=registered", { replace: true });
@@ -155,7 +154,6 @@ function setupView(box, body) {
     field("email", "Email", { type: "email", autocomplete: "username", required: true }),
     field("name", "Your name", { autocomplete: "name" }),
     passwordInput("password", "Password", "new-password", policy.hint()),
-    field("again", "Repeat the password", { type: "password", autocomplete: "new-password", required: true }),
     h("p", {}, h("button", { class: "primary", type: "submit" }, "Create administrator"))));
   return { title: "Set up", lead: "Nobody has an account yet. Create the first administrator.", hero: true, nodes: [box, body] };
 }
@@ -172,7 +170,6 @@ export async function registerView({ query }) {
   if (!invite && !open) return { title: "Create your account", narrow: true, nodes: [h("p", {}, state.config.signup_mode === "closed" ? "Creating accounts is closed here. Ask the person who runs this service." : "You need an invitation link to create an account. Ask the person who runs this service.")] };
   const form = h("form", { onsubmit: action(box, async () => {
     const v = (id) => document.getElementById(id).value;
-    if (v("password") !== v("again")) throw new Error("The two passwords are not the same.");
     const made = await api("/register", { method: "POST", auth: false, body: { token: invite || undefined, client_id: !invite && app ? app : undefined, email: v("email"), password: v("password"), display_name: v("name") } });
     // someone invited to an app, or signing up to it, signs in among that app's people
     const to = made.client_id ? `&client_id=${encodeURIComponent(made.client_id)}` : "";
@@ -181,7 +178,6 @@ export async function registerView({ query }) {
     field("email", "Email", { type: "email", autocomplete: "username", required: true }),
     field("name", "Your name", { autocomplete: "name" }),
     passwordInput("password", "Password", "new-password", policy.hint()),
-    field("again", "Repeat the password", { type: "password", autocomplete: "new-password", required: true }),
     h("p", {}, h("button", { class: "primary", type: "submit" }, "Create account")));
   return { title: "Create your account", lead: invite ? "You were invited. Choose how you will sign in." : "It takes a minute.", narrow: true, nodes: [box, form] };
 }
@@ -205,12 +201,10 @@ export async function resetView({ query }) {
   const box = h("div", {});
   const form = h("form", { onsubmit: action(box, async () => {
     const v = (id) => document.getElementById(id).value;
-    if (v("password") !== v("again")) throw new Error("The two passwords are not the same.");
     await api("/reset-password", { method: "POST", auth: false, body: { token, new_password: v("password") } });
     return navigate("/login?notice=reset", { replace: true });
   }) },
   passwordInput("password", "New password", "new-password", policy.hint()),
-  field("again", "Repeat the password", { type: "password", autocomplete: "new-password", required: true }),
   h("p", {}, h("button", { class: "primary", type: "submit" }, "Change password")));
   return { title: "Choose a new password", narrow: true, nodes: [box, token ? form : h("p", {}, "This link is incomplete. Request a new one.")] };
 }

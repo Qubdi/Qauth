@@ -29,16 +29,13 @@ test("the first administrator is created from the sign-in page, and then anonymo
   await page.getByLabel("Email").fill(ADMIN);
   await page.getByLabel("Your name").fill("Root");
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
-  await page.getByLabel("Repeat the password").fill(PASSWORD);
   await page.getByRole("button", { name: "Create administrator" }).click();
   await expect(page.getByRole("alert")).toBeVisible(); // a wrong token is refused
   await page.getByLabel("Setup token").fill(SETUP_TOKEN);
   await page.getByLabel("Password", { exact: true }).fill("weak");
-  await page.getByLabel("Repeat the password").fill("weak");
   await page.getByRole("button", { name: "Create administrator" }).click();
   await expect(page.getByRole("alert")).toBeVisible(); // a password that breaks the rules is refused
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
-  await page.getByLabel("Repeat the password").fill(PASSWORD);
   await page.getByRole("button", { name: "Create administrator" }).click();
   await expect(page).toHaveURL(/\/login\?notice=registered/);
   await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible(); // the first-run form is gone for good
@@ -278,7 +275,6 @@ test("an administrator invites someone, who registers and signs in", async ({ pa
   await gp.getByLabel("Email").fill("ann@example.com");
   await gp.getByLabel("Your name").fill("Ann Lee");
   await gp.getByLabel("Password", { exact: true }).fill(PASSWORD);
-  await gp.getByLabel("Repeat the password").fill(PASSWORD);
   await gp.getByRole("button", { name: "Create account" }).click();
   await expect(gp.getByText(/account is ready/i)).toBeVisible();
   await signIn(gp, "ann@example.com");
@@ -290,7 +286,6 @@ test("an administrator invites someone, who registers and signs in", async ({ pa
   await gp.getByLabel("Email").fill("eve@example.com");
   await gp.getByLabel("Your name").fill("Eve");
   await gp.getByLabel("Password", { exact: true }).fill(PASSWORD);
-  await gp.getByLabel("Repeat the password").fill(PASSWORD);
   await gp.getByRole("button", { name: "Create account" }).click();
   await expect(gp.getByRole("alert")).toContainText(/not valid/i); // a one-use link works once
   await guest.close();
@@ -487,7 +482,6 @@ test("registration is chosen from the screen; projects are members-only with the
   await expect(anon.getByRole("heading", { level: 1, name: "Create your account" })).toBeVisible(); // the sign-in form is gone
   await anon.getByLabel("Email").fill("visitor@gmail.com");
   await anon.getByLabel("Password", { exact: true }).fill("A-long-unusual-passphrase-42!");
-  await anon.getByLabel("Repeat the password").fill("A-long-unusual-passphrase-42!");
   await anon.getByRole("button", { name: "Create account" }).click();
   await expect(anon.getByRole("alert")).toContainText(/certain email domains/);
   await anon.getByLabel("Email").fill("visitor@example.org");
@@ -564,7 +558,6 @@ test("registration is chosen from the screen; projects are members-only with the
   await bp.getByLabel("Email").fill("boss@shop.example.org");
   await bp.getByLabel("Your name").fill("Boss");
   await bp.getByLabel("Password", { exact: true }).fill(PASSWORD);
-  await bp.getByLabel("Repeat the password").fill(PASSWORD);
   await bp.getByRole("button", { name: "Create account" }).click();
   await expect(bp).toHaveURL(/\/login\?notice=registered&client_id=/); // sent on to Shop's sign-in
   await expect(bp.getByText(/account is ready/i)).toBeVisible();
@@ -600,7 +593,6 @@ test("registration is chosen from the screen; projects are members-only with the
   await dp.getByLabel("Email").fill("dana@shop.example.org");
   await dp.getByLabel("Your name").fill("Dana");
   await dp.getByLabel("Password", { exact: true }).fill(PASSWORD);
-  await dp.getByLabel("Repeat the password").fill(PASSWORD);
   await dp.getByRole("button", { name: "Create account" }).click();
   await expect(dp).toHaveURL(/\/login\?notice=registered&client_id=/);
   await dp.getByLabel("Email").fill("dana@shop.example.org");
@@ -720,7 +712,6 @@ test("roles, a person's page, administrator rights, support sign-in and deleting
   await page.getByRole("link", { name: "Security", exact: true }).click(); // in-app: an impersonated session cannot survive a reload
   await page.getByLabel("Current password").fill("x");
   await page.getByLabel("New password", { exact: true }).fill("Another-long-passphrase-3!");
-  await page.getByLabel("Repeat the new password").fill("Another-long-passphrase-3!");
   await page.getByRole("button", { name: "Change password" }).click();
   await expect(page.getByRole("alert")).toBeVisible(); // changing her password is blocked while impersonating
   await page.getByRole("button", { name: "Stop and go back to your own account" }).click();
