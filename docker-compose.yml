@@ -6,7 +6,7 @@ services:
     build:
       context: .
       dockerfile: server/Dockerfile
-    image: ${QAUTH_IMAGE:-qubdi/qauth-server}:${QAUTH_VERSION:-local}  # run.sh builds, runs and pushes this name
+    image: ${QAUTH_IMAGE:-ghcr.io/qubdi/qauth-server}:${QAUTH_VERSION:-local}  # run.sh builds, runs and pushes this name
     restart: unless-stopped
     mem_limit: ${QAUTH_MEM_LIMIT:-512m}
     cpus: ${QAUTH_CPUS:-2}

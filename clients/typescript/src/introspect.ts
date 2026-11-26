@@ -6,8 +6,11 @@ import type { FetchLike, Introspection } from "./types.js";
 export interface IntrospectorOptions {
   /** `https://qauth.example/auth/introspect` */
   url: string;
-  /** The instance's `introspection_secret`. */
-  secret: string;
+  /** The instance's `introspection_secret`. Give this, or `clientId` and `clientSecret`, not both. */
+  secret?: string;
+  /** An app's own credentials (sent as Basic): the answer covers that app's members only. Preferred over the instance secret. */
+  clientId?: string;
+  clientSecret?: string;
   /** Defaults to the global `fetch`. */
   fetch?: FetchLike;
   /** The secret is sent with every call, so `http:` is refused except for localhost. Set this to allow it on a trusted private network. */
@@ -26,7 +29,13 @@ function isLocalhost(hostname: string): boolean {
 }
 
 export function createIntrospector(options: IntrospectorOptions): Introspector {
-  const { url, secret } = options;
+  const { url } = options;
+  const hasApp = options.clientId !== undefined || options.clientSecret !== undefined;
+  if (hasApp && (!options.clientId || !options.clientSecret)) throw new Error("Give both clientId and clientSecret");
+  if (hasApp === (options.secret !== undefined)) throw new Error("Give either secret, or clientId and clientSecret");
+  const authorization = hasApp
+    ? `Basic ${Buffer.from(`${encodeURIComponent(options.clientId!)}:${encodeURIComponent(options.clientSecret!)}`).toString("base64")}`
+    : `Bearer ${options.secret}`;
   const doFetch: FetchLike | undefined =
     options.fetch ?? (globalThis.fetch as unknown as FetchLike | undefined);
   if (!doFetch) throw new Error("No fetch implementation available; pass options.fetch");
@@ -46,7 +55,7 @@ export function createIntrospector(options: IntrospectorOptions): Introspector {
       res = await doFetch!(url, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${secret}`,
+          Authorization: authorization,
           "Content-Type": "application/json",
           Accept: "application/json",
         },

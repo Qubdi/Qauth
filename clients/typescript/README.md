@@ -85,6 +85,8 @@ if (!result.active) throw new Error("not signed in");
 console.log(result.roles, result.is_admin, result.restricted);
 ```
 
+For an app registered as an OIDC client, prefer its own credentials: pass `clientId` and `clientSecret` instead of `secret`. They are sent as Basic, and the answer is `{active: false}` for anyone who is not a member of that app.
+
 `createIntrospector` refuses an `http:` url (the secret goes with every call) except for localhost; pass `allowInsecureHttp: true` on a trusted private network. Redirects are not followed.
 
 `IntrospectionError.code` is `unauthorized` (401), `rate_limited` (429, see `retryAfterSeconds`), `disabled` (404), `unavailable` (network, 5xx) or `bad_response`. Messages never contain the secret. Roles are resolved by your product, keyed on `sub`. For an app registered as a project the answer has no `roles`; QAuth only says who the person is.
