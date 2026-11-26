@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Settings and secrets for QAuth (step 1 of 3, see qauth.yaml). Postgres and Redis are expected to exist already;
+# put their addresses and the secrets in the Secret below.
+apiVersion: v1
+kind: Secret
+metadata: { name: qauth }
+type: Opaque
+stringData:
+  QAUTH_DATABASE_URL: postgresql+asyncpg://qauth:CHANGE_ME@postgres.example.internal:5432/qauth
+  QAUTH_REDIS_URL: redis://redis.example.internal:6379/0
+  QAUTH_SECRET_KEY: CHANGE_ME_at_least_48_random_characters_shared_by_every_copy
+  QAUTH_SETUP_TOKEN: CHANGE_ME
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: qauth }
+data:
+  QAUTH_PUBLIC_URL: https://id.example.com
+  QAUTH_REPLICATED: "true"
+  QAUTH_AUTO_MIGRATE: "false"
+  QAUTH_TRUSTED_PROXIES: 10.0.0.0/8  # your ingress controller's pod range: the real client address comes from X-Forwarded-For
+  QAUTH_DB_POOL_SIZE: "5"
+  QAUTH_DB_MAX_OVERFLOW: "5"  # copies x 10 connections must stay under Postgres max_connections
+  QAUTH_SHUTDOWN_DELAY: "5"
+  QAUTH_SHUTDOWN_TIMEOUT: "25"

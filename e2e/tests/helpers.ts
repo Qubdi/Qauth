@@ -32,7 +32,7 @@ export async function watchCsp(page: Page): Promise<string[]> {
 export async function signIn(page: Page, email: string, password = PASSWORD) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(password);
+  await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
 }
 
@@ -40,6 +40,6 @@ export async function signIn(page: Page, email: string, password = PASSWORD) {
 export async function signInAt(page: Page, email: string, clientId: string, password = PASSWORD) {
   await page.goto(`/login?client_id=${encodeURIComponent(clientId)}`);
   await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(password);
+  await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
 }

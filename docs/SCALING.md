@@ -11,7 +11,7 @@ One server process has a limit. A larger installation runs several copies of the
 - a load balancer that sends requests only to copies that answer `GET /auth/ready` with 200;
 - the real client address: list the balancer's address range in `QAUTH_TRUSTED_PROXIES`, and the copies read `X-Forwarded-For` from it and from nobody else. Without it every sign-in looks like it comes from the balancer, and the per-address limits and the "new address" notices become useless.
 
-Ready-made examples: [`deploy/docker-compose.replicas.yml`](../deploy/docker-compose.replicas.yml) with [`deploy/haproxy.cfg`](../deploy/haproxy.cfg) (three copies on one machine), and [`deploy/kubernetes/qauth.yaml`](../deploy/kubernetes/qauth.yaml). The Compose example is run by the checks at the end of this page; the Kubernetes manifests follow the same settings but have not been run on a cluster yet, so read them as a starting point.
+Ready-made examples: [`deploy/docker-compose.replicas.yml`](../deploy/docker-compose.replicas.yml) with [`deploy/haproxy.cfg`](../deploy/haproxy.cfg) (three copies on one machine), and the manifests in [`deploy/kubernetes/`](../deploy/kubernetes/) (apply `qauth-config.yaml`, then `qauth-migrate-job.yaml`, then `qauth.yaml`). The Compose example is run by the checks at the end of this page; the Kubernetes manifests follow the same settings but have not been run on a cluster yet, so read them as a starting point.
 
 ```bash
 docker compose -f deploy/docker-compose.replicas.yml --env-file .env up --build -d --scale qauth=3

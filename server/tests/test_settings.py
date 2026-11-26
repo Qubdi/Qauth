@@ -161,3 +161,20 @@ def test_max_concurrency_is_optional_and_positive() -> None:  # SRV-077
     assert load(QAUTH_MAX_CONCURRENCY="40").max_concurrency == 40
     with pytest.raises(SettingsError, match="QAUTH_MAX_CONCURRENCY"):
         load(QAUTH_MAX_CONCURRENCY="0")
+
+
+def test_json_log_format_leaves_uvicorn_logs_to_the_root_handler(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import uvicorn
+    from qauth_server import __main__ as entry
+
+    seen: dict[str, object] = {}
+    monkeypatch.setattr(entry, "create_app", lambda s: object())
+    monkeypatch.setattr(entry.Server, "run", lambda self: None)
+    real = uvicorn.Config
+    monkeypatch.setattr(uvicorn, "Config", lambda *a, **k: seen.update(k) or real(*a, **k))
+    built_for = {fmt: load(QAUTH_LOG_FORMAT=fmt) for fmt in ("json", "text")}
+    for fmt, expect_none in (("json", True), ("text", False)):
+        built = built_for[fmt]
+        monkeypatch.setattr(entry.Settings, "from_env", classmethod(lambda cls, b=built: b))
+        assert entry.main() == 0
+        assert (seen["log_config"] is None) is expect_none

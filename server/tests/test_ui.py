@@ -234,3 +234,14 @@ def test_the_scripts_follow_the_configured_prefix_and_use_no_half_made_menu() ->
         if path.name != "api.js":
             assert not re.search(r"[`\"']/auth/", text), path.name
         assert 'role: "menu' not in text and "haspopup" not in text, path.name
+
+
+async def test_the_shell_preloads_the_sign_in_modules_but_not_the_admin_screens(client) -> None:
+    html = (await client.get("/login")).text
+    links = re.findall(r'<link rel="modulepreload" href="([^"]+)"', html)
+    assert "/_ui/js/shell.js" in links and "/_ui/js/views/public.js" in links
+    assert "/_ui/js/views/admin.js" not in links and "/_ui/js/views/account.js" not in links
+    for href in links:  # every hint points at a real asset
+        assert (await client.get(href)).status_code == 200, href
+    main = (ASSETS / "js" / "main.js").read_text()
+    assert "import(" in main and 'from "./views/admin.js"' not in main

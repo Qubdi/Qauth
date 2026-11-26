@@ -227,3 +227,14 @@ def test_purge_and_maintenance(env, monkeypatch, capsys) -> None:  # type: ignor
         ).scalar_one()
 
     assert with_db(env, users)[0] == 1  # maintenance never touches accounts
+
+
+def test_delivery_commands_run_and_report_on_an_empty_database(env, capsys) -> None:  # type: ignore[no-untyped-def]
+    assert main(["send-outbox", "--limit", "5"]) == 0
+    assert "sent 0 message(s), 0 failed this pass" in capsys.readouterr().out
+    assert main(["deliver-app-events", "--limit", "5"]) == 0
+    assert "delivered 0 event(s) to apps, 0 failed this pass" in capsys.readouterr().out
+    assert main(["deliver-audit", "--batch", "5"]) == 0
+    assert "delivered 0 event(s) to 0 sink(s)" in capsys.readouterr().out
+    assert main(["recheck-domains"]) == 0
+    assert "0 email domain(s) stopped being verified" in capsys.readouterr().out

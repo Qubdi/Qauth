@@ -40,5 +40,5 @@ else
 fi
 WORK=$(mktemp -d); cp -r e2e/. "$WORK"/
 # share the server's network namespace, so the browser reaches it as http://localhost:8080 (a secure context for WebAuthn)
-docker run --rm --init --ipc=host --network "container:$FRONT" -v "$WORK":/work -w /work -e HOME=/tmp \
+docker run --rm --init --ipc=host --user "$(id -u):$(id -g)" --network "container:$FRONT" -v "$WORK":/work -w /work -e HOME=/tmp \
   mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579 sh -c 'npm ci --no-audit --no-fund --silent && npx playwright test "$@"' sh "$@"
