@@ -177,3 +177,17 @@ async def test_patching_one_name_part_keeps_the_other_and_odd_shapes_are_400(c) 
         ]},
     )
     assert r.status_code < 500
+
+
+async def test_a_directory_can_read_what_the_server_supports(c) -> None:  # type: ignore[no-untyped-def]
+    assert (await c.get(f"{BASE}/Schemas")).status_code == 401
+    assert (await c.get(f"{BASE}/ResourceTypes")).status_code == 401
+    await bootstrap(c)
+    h = auth(await key(c, await signed_in(c)))
+    schemas = await c.get(f"{BASE}/Schemas", headers=h)
+    assert schemas.status_code == 200 and schemas.headers["content-type"].startswith("application/scim+json")
+    assert [r["id"] for r in schemas.json()["Resources"]] == [USER]
+    types = await c.get(f"{BASE}/ResourceTypes", headers=h)
+    assert types.status_code == 200
+    only = types.json()["Resources"]
+    assert [r["name"] for r in only] == ["User"] and only[0]["endpoint"] == "/Users"
