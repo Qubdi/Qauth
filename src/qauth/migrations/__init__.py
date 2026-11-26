@@ -9,6 +9,7 @@ with a product's own migrations. Products call `await migrate(engine)` at deploy
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import Path
 
 from alembic import command
@@ -17,6 +18,7 @@ from sqlalchemy import Connection, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+log = logging.getLogger("qauth.migrations")
 _DIR = Path(__file__).parent
 
 # "qauth" as a number: every process that migrates takes this lock first
@@ -50,13 +52,64 @@ def upgrade(
     command.upgrade(_config(connection), revision)
 
 
-def downgrade(connection: Connection, revision: str) -> None:
-    command.downgrade(_config(connection), revision)
+def downgrade(connection: Connection, revision: str, *, allow_data_loss: bool = False) -> None:
+    """Take the qauth tables back to `revision`. A migration that deleted rows on the way up
+    (0002 orphans, 0010 roles) cannot bring them back: going down through it is refused unless
+    `allow_data_loss=True` (DB-051)."""
+    cfg = _config(connection)
+    cfg.attributes["allow_data_loss"] = allow_data_loss
+    command.downgrade(cfg, revision)
+
+
+def require_data_loss_ok(what: str) -> None:
+    """Called by a migration's `downgrade` that cannot restore what its `upgrade` removed."""
+    from alembic import op
+
+    if not op.get_context().config.attributes.get("allow_data_loss"):  # type: ignore[union-attr]
+        raise RuntimeError(
+            f"downgrading would not restore {what}; pass allow_data_loss=True to downgrade() "
+            "if that is acceptable (restore from a backup instead if it is not)"
+        )
 
 
 def _lock_timed_out(exc: BaseException) -> bool:
     orig = getattr(exc, "orig", None)
     return (getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)) == _LOCK_NOT_AVAILABLE
+
+
+# constraints that are added NOT VALID by a migration and validated outside its transaction (DB-048)
+VALIDATE_AFTER = (
+    ("qauth_oidc_grants", "fk_qauth_oidc_grants_client_id"),
+    ("qauth_project_members", "fk_qauth_project_members_client_id"),
+    ("qauth_project_mfa", "fk_qauth_project_mfa_client_id"),
+    ("qauth_invitation_redemptions", "fk_qauth_redemptions_user_id"),
+    ("qauth_invitation_redemptions", "fk_qauth_redemptions_invitation_id"),
+)
+
+
+def validate_constraints(connection: Connection) -> list[str]:
+    """Validate the foreign keys that migration 0002 left NOT VALID (Postgres). Take a connection
+    in autocommit mode (or any outside a transaction you hold locks in): VALIDATE only needs a
+    lock that lets reads and writes continue, but it should not extend a long transaction.
+    A constraint that fails (rows broke it meanwhile) is left as it was and named in the result."""
+    if connection.dialect.name != "postgresql":
+        return []
+    failed: list[str] = []
+    for table, name in VALIDATE_AFTER:
+        pending = connection.execute(
+            text(
+                "SELECT 1 FROM pg_constraint WHERE conname = :n AND NOT convalidated "
+                "AND conrelid = to_regclass(:t)"
+            ),
+            {"n": name, "t": table},
+        ).first()
+        if pending is None:
+            continue
+        try:
+            connection.execute(text(f"ALTER TABLE {table} VALIDATE CONSTRAINT {name}"))
+        except DBAPIError:
+            failed.append(name)
+    return failed
 
 
 async def migrate(engine: AsyncEngine, revision: str = "head") -> None:
@@ -67,8 +120,14 @@ async def migrate(engine: AsyncEngine, revision: str = "head") -> None:
         try:
             async with engine.begin() as conn:
                 await conn.run_sync(upgrade, revision, lock_timeout=LOCK_TIMEOUT)
-            return
+            break
         except DBAPIError as exc:
             if attempt == LOCK_ATTEMPTS or not _lock_timed_out(exc):
                 raise
             await asyncio.sleep(2.0 * attempt)
+    if engine.dialect.name == "postgresql":  # DB-048: after the commit, one constraint at a time
+        async with engine.connect() as conn:
+            conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
+            failed = await conn.run_sync(validate_constraints)
+        if failed:
+            log.warning("could not validate constraints %s: rows break them; fix and re-run", failed)

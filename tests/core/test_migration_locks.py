@@ -89,7 +89,7 @@ async def test_migration_0003_keeps_the_newest_of_several_active_keys(  # type: 
         active = (await conn.execute(text("SELECT kid FROM qauth_signing_keys WHERE active"))).all()
     assert [r[0] for r in active] == ["b"]
     async with raw_engine.begin() as conn:
-        await conn.run_sync(downgrade, "0002")
+        await conn.run_sync(lambda c: downgrade(c, "0002", allow_data_loss=True))
 
 
 # ---- DB-009 / DB-010: already indexed ----
