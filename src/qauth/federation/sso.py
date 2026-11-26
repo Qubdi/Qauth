@@ -43,6 +43,7 @@ from ..models import (
     InstanceSetting,
     Invitation,
     ProjectMember,
+    Realm,
     SsoProvider,
     User,
 )
@@ -158,6 +159,15 @@ class SsoService:
         )
         return flagged.first() is not None
 
+    async def _lock_pool_login(self, session: AsyncSession, realm_id: uuid.UUID) -> None:
+        """SRV-095: serialize the changes that could leave a pool with no way to sign in (turn
+        passwords off, disable or delete the last provider). A pool has a row to lock; the instance
+        has its password setting row, when it exists."""
+        if realm_id == INSTANCE_REALM_ID:
+            await session.get(InstanceSetting, _password_key(realm_id), with_for_update=True)
+        else:
+            await session.execute(select(Realm.id).where(Realm.id == realm_id).with_for_update())
+
     async def set_password_login(
         self,
         session: AsyncSession,
@@ -172,6 +182,7 @@ class SsoService:
         provider of that pool is enabled, so an admin cannot lock everyone out by accident. In an
         app's or group's pool the administrator doing it must also have signed in through one of
         its providers, which proves single sign-on works before passwords go."""
+        await self._lock_pool_login(session, realm_id)
         if not enabled:
             providers = await self.list_providers(session, realm_id)
             if not any(p.enabled for p in providers):
@@ -330,6 +341,8 @@ class SsoService:
         if provider.auto_create and not provider.allowed_domains:
             raise AuthError("auto_create_needs_domains", status=422)
         if enabled is not None:
+            if not enabled:
+                await self._lock_pool_login(session, realm_id)
             if not enabled and not await self.password_login_enabled(session, realm_id):
                 others = [
                     p
@@ -368,6 +381,7 @@ class SsoService:
         provider = await self._provider(
             session, slug, require_enabled=False, lock=True, realm_id=realm_id
         )
+        await self._lock_pool_login(session, realm_id)
         if not await self.password_login_enabled(session, realm_id):
             others = [
                 p
