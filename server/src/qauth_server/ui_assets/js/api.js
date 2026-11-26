@@ -14,7 +14,12 @@ export class ApiError extends Error {
 // The shell registers what to do when a session cannot be renewed (clear state, go to sign-in).
 let onSessionLost = () => {};
 export const setSessionLostHandler = (fn) => { onSessionLost = fn; };
-export const setToken = (value) => { access = value; };
+// A support session (an administrator acting as someone) has no refresh token of its own: when it
+// expires, the refresh cookie belongs to the administrator, so the page must stop showing the other person.
+let impersonating = false;
+let onImpersonationEnded = () => {};
+export const setImpersonationEndedHandler = (fn) => { onImpersonationEnded = fn; };
+export const setToken = (value, { impersonated = false } = {}) => { access = value; impersonating = impersonated; };
 
 function csrf() {
   const match = document.cookie.split("; ").find((c) => c.startsWith("qauth_csrf=") || c.startsWith("__Host-qauth_csrf="));
@@ -27,6 +32,7 @@ export async function refresh() {
       const r = await fetch(`${prefix}/refresh`, { method: "POST", credentials: "same-origin", headers: { "X-CSRF-Token": csrf() } });
       if (!r.ok) { access = null; return false; }
       access = (await r.json()).access_token;
+      if (impersonating) { impersonating = false; setTimeout(onImpersonationEnded, 0); }
       return true;
     } catch { access = null; return false; } finally { setTimeout(() => { refreshing = null; }, 0); }
   })();

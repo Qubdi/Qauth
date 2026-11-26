@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { h, mount, $, announce, field, message, avatar, icon } from "./dom.js";
-import { api, ApiError, refresh, setSessionLostHandler, setToken } from "./api.js";
+import { api, ApiError, refresh, setImpersonationEndedHandler, setSessionLostHandler, setToken } from "./api.js";
 import { explain, policy } from "./strings.js";
 import * as webauthn from "./webauthn.js";
 
@@ -55,6 +55,12 @@ setSessionLostHandler(() => {
   if (!state.me) return;
   state.me = null; state.projects = [];
   navigate(`/login?next=${encodeURIComponent(location.pathname + location.search)}`, { replace: true });
+});
+
+// The support session ran out and the page now holds the administrator's own session: load who that is.
+setImpersonationEndedHandler(async () => {
+  await loadMe();
+  navigate("/admin", { replace: true });
 });
 
 // Other tabs learn of a sign-out and drop what they show.
