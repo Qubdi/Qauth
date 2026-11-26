@@ -28,3 +28,15 @@ async def delete_batched(
         total += removed
         if removed < batch:
             return total
+
+
+async def release_connection(session: AsyncSession) -> None:
+    """End the session's read-only transaction before a slow network call, so the pooled connection
+    goes back to the pool instead of idling for the length of the call (DB-062, DB-063).
+
+    Needs `expire_on_commit=False` (qauth requires it), so the rows already loaded stay usable.
+    A session with unflushed work is left alone: committing it here would commit what the caller
+    meant to commit later, or not at all."""
+    if session.new or session.dirty or session.deleted:
+        return
+    await session.commit()

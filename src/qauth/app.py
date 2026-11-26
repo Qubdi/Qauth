@@ -124,7 +124,9 @@ class Qauth:
         )
         self.box = SecretBox(config.secret_key, config.secret_key_previous)
         self.keyed = KeyedHasher(config.secret_key, config.secret_key_previous)
-        self.keys = KeyStore(self.box, config.issuer, self.clock)
+        self.keys = KeyStore(
+            self.box, config.issuer, self.clock, activation_delay=config.key_activation_delay
+        )
         self.invalidation = Invalidation(self)
         self.keys.on_change = lambda: self.invalidation.announce(KEYS)
         self.invalidation.on(KEYS, self.keys.forget)

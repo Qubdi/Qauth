@@ -8,11 +8,11 @@ import uuid
 from datetime import datetime, timedelta
 
 from sqlalchemy import delete, or_, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..batching import delete_batched
 from ..models import EphemeralKey, ThrottleCounter
+from ..upsert import insert_if_absent
 from .base import (
     CachedSession,
     FailResult,
@@ -46,19 +46,17 @@ class DbThrottleStore:
             )
             await session.flush()
             return
-        try:
-            async with session.begin_nested():
-                session.add(
-                    ThrottleCounter(
-                        key=key,
-                        count=new.count,
-                        window_start=new.window_start,
-                        locked_until=new.locked_until,
-                    )
-                )
-        except IntegrityError:
+        # one INSERT ... ON CONFLICT DO NOTHING, no savepoint (DB-070)
+        if not await insert_if_absent(
+            session,
+            ThrottleCounter,
+            key=key,
+            count=new.count,
+            window_start=new.window_start,
+            locked_until=new.locked_until,
+        ):
             # another request created the row first: lock it and apply our change on top
-            raise _Retry from None
+            raise _Retry
 
     async def _update(
         self, session: AsyncSession, key: str, now: datetime, compute
@@ -139,12 +137,9 @@ class DbEphemeralStore:
                 row.expires_at = new
                 await session.flush()
                 return True
-            try:
-                async with session.begin_nested():
-                    session.add(EphemeralKey(key=key, expires_at=new))
+            if await insert_if_absent(session, EphemeralKey, key=key, expires_at=new):
                 return True
-            except IntegrityError:
-                continue  # lost the race to create it; look again
+            # lost the race to create it; look again
         return False
 
     async def purge(self, session: AsyncSession, now: datetime) -> int:

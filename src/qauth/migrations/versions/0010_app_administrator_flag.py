@@ -142,6 +142,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    from qauth.migrations import require_data_loss_ok
+
+    require_data_loss_ok('the app roles its upgrade deleted')  # DB-051
     with op.batch_alter_table("qauth_invitations") as batch:
         batch.drop_column("project_admin")
     with op.batch_alter_table("qauth_project_members") as batch:

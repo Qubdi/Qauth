@@ -5,9 +5,9 @@ Revision ID: 0002
 Revises: 0001
 
 Rows that would break a new foreign key (a project link whose project is gone, a redemption
-whose person is gone) are removed first. On Postgres the keys are added NOT VALID and then
-validated; both steps run in the one migration transaction, so the lock is held until it ends
-(a commit between them would break the transaction a product's own migration owns, DB-048).
+whose person is gone) are removed first. On Postgres the keys are added NOT VALID (checked for
+every new row at once) and validated afterwards by `migrate()` outside the migration transaction
+(DB-048); a product that runs `upgrade(connection)` itself calls `validate_constraints` later.
 The deletes are not undone by a downgrade (DB-051). SQLite cannot add constraints to an existing table;
 it rebuilds the tables through Alembic batch mode.
 """
@@ -28,7 +28,9 @@ def _add_fk(name: str, table: str, column: str, target: str, target_col: str) ->
         f"ALTER TABLE {table} ADD CONSTRAINT {name} FOREIGN KEY ({column}) "
         f"REFERENCES {target} ({target_col}) ON DELETE CASCADE NOT VALID"
     )
-    op.execute(f"ALTER TABLE {table} VALIDATE CONSTRAINT {name}")
+    # DB-048: not validated here. VALIDATE needs a long scan, and inside this transaction it would
+    # keep the ADD's lock for all of it; `migrate()` validates afterwards, outside the transaction
+    # (`qauth.migrations.validate_constraints`), taking only a lock that lets reads and writes run.
 
 
 _NAMING = {"fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s"}
@@ -132,6 +134,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    from qauth.migrations import require_data_loss_ok
+
+    require_data_loss_ok('the orphan rows its upgrade deleted')  # DB-051
     pg = op.get_bind().dialect.name == "postgresql"
     op.drop_index("ix_qauth_sessions_active", table_name="qauth_sessions")
     op.create_index("ix_qauth_audit_log_event", "qauth_audit_log", ["event"])

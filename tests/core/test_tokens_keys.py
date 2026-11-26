@@ -187,13 +187,13 @@ async def test_unknown_key_ids_cannot_force_a_reload_every_time(  # type: ignore
     async with session_factory() as s:
         await ks.ring(s)
         reloads = []
-        real = ks.reload
+        real = s.execute
 
-        async def counting(session):  # type: ignore[no-untyped-def]
+        async def counting(*args, **kwargs):  # type: ignore[no-untyped-def]
             reloads.append(1)
-            return await real(session)
+            return await real(*args, **kwargs)
 
-        monkeypatch.setattr(ks, "reload", counting)
+        monkeypatch.setattr(s, "execute", counting)  # the one lookup of the unknown key id
         forged = jwt.encode(
             {"iss": "qauth-test", "sub": "u", "typ": "access", "exp": 9999999999, "iat": 1},
             Ed25519PrivateKey.generate(),

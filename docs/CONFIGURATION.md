@@ -87,6 +87,7 @@ Email is off until an admin saves SMTP settings (`PUT /auth/admin/email`) and a 
 | `outbox_max_attempts` | `6` | Delivery attempts (with backoff) before a message is marked failed |
 | `outbox_send_timeout` | `600` s | A message being sent is marked "sending" and its row is released; if the sender dies, it is queued again after this long |
 | `sink_commit_lag_seconds` | `10` | Audit sinks send only events older than this, so an event written by a slow transaction is not skipped by the cursor. Raise it if your transactions can stay open longer; `0` sends at once |
+| `sink_hold_for_open_transactions` | `False` | Postgres only (SRV-025). Audit sinks also wait for the oldest other open transaction, so a transaction that runs longer than `sink_commit_lag_seconds` cannot have its events skipped. A transaction left open for hours holds delivery back. The database user must see other sessions in `pg_stat_activity` (same role, or `pg_read_all_stats`) and the app and database clocks should agree |
 
 Send queued mail with `qauth send-outbox` every minute or so.
 
@@ -171,6 +172,7 @@ The server image includes Redis support: set `QAUTH_REDIS_URL` (or run `docker c
 
 | Setting | Default | Meaning |
 |---|---|---|
+| `key_activation_delay` | `65` | Seconds a new signing key is published before it starts to sign (SRV-341). Copies re-read the key table every 60 s, so with several copies a token signed by a brand-new key could reach one that does not know it yet. The key before it keeps signing meanwhile; `0` signs at once (fine for one copy). A manual rotation therefore takes effect after this delay |
 | `audit_retention_days` | `365` | Used by `qauth purge-audit` (needs `--days` of at least 1 and `--yes`) and `qauth maintenance` |
 | `expired_retention_days` | `30` | `qauth maintenance` deletes dead sessions (with their address and user agent), used or expired email tokens, expired or revoked API tokens, spent invitations, sent mail and delivered app events once they are this old |
 | `unverified_account_days` | `None` | When set, `qauth maintenance` erases (through the normal erasure) accounts that signed themselves up, never verified their address and never signed in, once they are this many days old, a hundred per run. Unset keeps them |

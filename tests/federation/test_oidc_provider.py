@@ -646,3 +646,38 @@ async def test_signing_out_at_the_central_instance_ends_the_shops_session(idp, m
 
         with pytest.raises(InvalidToken):
             await shop.sessions.authenticate(s, result.tokens.access_token)
+
+
+async def test_logout_notices_are_sent_without_a_pooled_connection_held(idp) -> None:  # type: ignore[no-untyped-def]
+    """DB-063: the rows are read, the connection goes back, the POSTs go out, then the audit is written."""
+    made = []
+    real = idp.q.session_factory
+
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def watched():  # type: ignore[no-untyped-def]
+        async with real() as s:
+            made.append(s)
+            yield s
+
+    idp.q.session_factory = watched
+    in_transaction: list[bool] = []
+
+    async def fake_send(url: str, token: str) -> bool:
+        in_transaction.append(made[-1].in_transaction())
+        return True
+
+    idp.q.oidc._send_logout = fake_send
+    client, secret = await register(idp, backchannel_logout_uri="https://shop.example.com/logout")
+    await sign_in_here(idp)
+    assert (await token(idp, client, secret, await get_code(idp, client.client_id))).status_code == 200
+    me = (
+        await idp.post("/auth/refresh", headers={"X-CSRF-Token": idp.cookies.get("qauth_csrf")})
+    ).json()["access_token"]
+    await idp.post("/auth/logout-all", headers=bearer(me))
+    await idp.q.oidc.wait_for_logout_notices()
+    assert in_transaction == [False]
+    async with idp.factory() as s:
+        sent = (await s.execute(select(AuditLog).where(AuditLog.event == "oidc.logout_sent"))).scalars().all()
+        assert len(sent) == 1  # the audit row was still written

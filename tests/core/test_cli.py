@@ -24,6 +24,7 @@ def env(tmp_path, monkeypatch):  # type: ignore[no-untyped-def]
     monkeypatch.setenv("QAUTH_DATABASE_URL", url)
     monkeypatch.setenv("QAUTH_SECRET_KEY", SECRET)
     monkeypatch.setenv("QAUTH_PRODUCT", "clitest")
+    monkeypatch.setenv("QAUTH_KEY_ACTIVATION_DELAY", "0")
     monkeypatch.delenv("QAUTH_REDIS_URL", raising=False)
     assert main(["migrate"]) == 0
     return url
@@ -35,7 +36,7 @@ def with_db(url, fn):  # type: ignore[no-untyped-def]
     async def go():  # type: ignore[no-untyped-def]
         engine = create_async_engine(url)
         q = Qauth(
-            QauthConfig(secret_key=SECRET),
+            QauthConfig(secret_key=SECRET, key_activation_delay=0),
             hasher=PasswordHasher(time_cost=1, memory_cost=8, parallelism=1),
         )
         try:

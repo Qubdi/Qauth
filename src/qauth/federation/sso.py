@@ -33,6 +33,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..audit import NO_ACTOR, NO_CONTEXT, Actor, Events, realm_of
+from ..batching import release_connection
 from ..config import RequestContext
 from ..errors import AuthError, Conflict, Forbidden, InvalidToken, NotFound
 from ..identity.sessions import TokenPair
@@ -572,6 +573,7 @@ class SsoService:
     ) -> dict[str, Any]:
         """Fetch the discovery document and key set, to show an admin that the setup is right."""
         provider = await self._provider(session, slug, require_enabled=False, realm_id=realm_id)
+        await release_connection(session)
         try:
             doc = await self.discovery(provider, fresh=True)
             jwks = await self._get_json(doc["jwks_uri"])
@@ -649,6 +651,7 @@ class SsoService:
         session_id: uuid.UUID | None = None,
     ) -> tuple[str, str]:
         provider = await self._provider(session, slug)
+        await release_connection(session)  # DB-062: no pooled connection held through the IdP call
         try:
             doc = await self.discovery(provider)
         except Exception as exc:
@@ -788,6 +791,9 @@ class SsoService:
             )  # login CSRF / wrong browser
         try:
             provider = await self._provider(session, slug)
+            # DB-062: the token exchange, the key-set fetch and discovery can take 10 s each; the
+            # connection goes back to the pool first and the session reopens when it is next used
+            await release_connection(session)
             doc = await self.discovery(provider)
         except (NotFound, ValueError, TypeError, AttributeError, httpx.HTTPError):
             raise await self._fail(session, slug, "provider_unavailable", ctx) from None

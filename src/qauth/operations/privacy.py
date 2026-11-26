@@ -390,7 +390,7 @@ class Privacy:
             # that fails the account stays erased and the error is logged for the operator
             try:
                 async with q.audit.maintenance_factory() as maintenance:
-                    await q.audit.anonymise(maintenance, user_id, pseudonym, mine)
+                    await q.audit.anonymise(maintenance, user_id, pseudonym, mine, commit_slices=True)
                     await maintenance.commit()
             except Exception as exc:  # noqa: BLE001
                 # PRIV-302: the class only. A traceback's message can carry the SQL parameters

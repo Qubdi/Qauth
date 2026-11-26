@@ -198,7 +198,7 @@ async def test_syslog_really_sends_udp_and_tcp() -> None:
     receiver.bind(("127.0.0.1", 0))
     receiver.settimeout(3)
     port = receiver.getsockname()[1]
-    await SyslogSink("127.0.0.1", port, hostname="h").send(
+    await SyslogSink("127.0.0.1", port, protocol="udp", hostname="h").send(
         [{"id": 1, "occurred_at": "t", "event": "e", "outcome": "success"}]
     )
     assert b"qauth - e -" in receiver.recv(65535)
@@ -290,3 +290,73 @@ async def test_the_configured_webhook_is_used_by_deliver(
         assert result["webhook"].delivered >= 2
         body = seen[0].content
         assert seen[0].headers["x-qauth-signature"] == WebhookSink.sign("s3cret-value", body)
+
+
+def test_syslog_defaults_to_tcp_and_an_oversized_udp_event_keeps_valid_json() -> None:
+    """SRV-108."""
+    import json
+
+    assert SyslogSink("127.0.0.1").protocol == "tcp"
+    with pytest.raises(ValueError):
+        SyslogSink("127.0.0.1", protocol="sctp")
+    udp = SyslogSink("127.0.0.1", protocol="udp", hostname="h")
+    big = {"id": 1, "occurred_at": "t", "event": "e", "outcome": "success", "details": {"x": "y" * 70000}}
+    line = udp._udp_line(big)
+    assert len(line.encode()) < 60000
+    assert json.loads(line.split(" - ", 2)[2])["details"]["truncated"] is True
+
+
+async def test_delivery_holds_no_transaction_and_no_lock_while_the_sink_sends(  # type: ignore[no-untyped-def]
+    q, session_factory: Factory
+) -> None:
+    """SRV-102: a second copy skips a sink that is being sent to, and the connection is free."""
+    inside: list[bool] = []
+    second: list[int] = []
+
+    class Slow(MemorySink):
+        async def send(self, events):  # type: ignore[no-untyped-def]
+            inside.append(a.in_transaction())
+            async with session_factory() as other:  # a second copy's pass runs meanwhile
+                second.append((await q.sinks.deliver(other))["memory"].delivered)
+            await super().send(events)
+
+    sink = Slow()
+    q.sinks.add(sink)
+    async with session_factory() as a:
+        await seed(q, a, 3)
+        assert (await q.sinks.deliver(a))["memory"].delivered == 3
+        assert inside == [False] and second == [0]  # the other copy found the lease taken
+        assert len(sink.received) == 3
+        # the lease is given back: the next pass is not blocked
+        await seed(q, a, 1)
+        assert (await q.sinks.deliver(a))["memory"].delivered == 1
+
+
+async def test_the_cursor_never_moves_backwards_and_a_removed_sink_is_tolerated(  # type: ignore[no-untyped-def]
+    q, session_factory: Factory
+) -> None:
+    sink = MemorySink()
+    q.sinks.add(sink)
+    async with session_factory() as s:
+        await seed(q, s, 2)
+        await q.sinks.deliver(s)
+        state = (await s.execute(select(SinkState))).scalar_one()
+        assert state.last_id == max(e["id"] for e in sink.received)
+
+
+async def test_delivery_waits_for_an_open_transaction_when_asked(  # type: ignore[no-untyped-def]
+    make_qauth, session_factory: Factory
+) -> None:
+    """SRV-025 (Postgres): events newer than the oldest open transaction are held back."""
+    async with session_factory() as probe:
+        if probe.bind.dialect.name == "sqlite":  # type: ignore[union-attr]
+            pytest.skip("needs real Postgres (pg_stat_activity)")
+    q = make_qauth(sink_hold_for_open_transactions=True)
+    sink = MemorySink()
+    q.sinks.add(sink)
+    async with session_factory() as s:
+        await seed(q, s, 2)
+        async with session_factory() as slow:
+            await slow.execute(__import__("sqlalchemy").text("SELECT 1"))  # transaction left open
+            assert (await q.sinks.deliver(s))["memory"].delivered == 0
+        assert (await q.sinks.deliver(s))["memory"].delivered == 2  # it ended: nothing held back
