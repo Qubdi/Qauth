@@ -248,3 +248,18 @@ async def test_a_directory_can_read_what_the_server_supports(c) -> None:  # type
     assert types.status_code == 200
     only = types.json()["Resources"]
     assert [r["name"] for r in only] == ["User"] and only[0]["endpoint"] == "/Users"
+
+
+async def test_a_directory_cannot_change_a_person_who_holds_a_role(c) -> None:  # type: ignore[no-untyped-def]
+    """SEC-172: not only is_admin: a role holder is protected too."""
+    await bootstrap(c)
+    root = await signed_in(c)
+    h = auth(await key(c, root))
+    made = await c.post(f"{BASE}/Users", headers=h, json={"schemas": [USER], "userName": "lead@example.com"})
+    uid = made.json()["id"]
+    async with c.factory() as s:
+        import uuid as _uuid
+
+        await c.q.rbac.assign(s, _uuid.UUID(uid), "admin")
+    gone = await c.delete(f"{BASE}/Users/{uid}", headers=h)
+    assert gone.status_code == 403

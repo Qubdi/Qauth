@@ -24,7 +24,7 @@ from ..audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from ..config import RequestContext
 from ..errors import AuthError, Conflict, NotFound
 from ..identity.accounts import canonical_email, normalize_email
-from ..models import INSTANCE_REALM_ID, Realm, ScimToken, User
+from ..models import INSTANCE_REALM_ID, ProjectMember, Realm, RoleAssignment, ScimToken, User
 from ..tokens import hash_token, new_opaque_token
 
 if TYPE_CHECKING:
@@ -233,9 +233,23 @@ class Scim:
         return user
 
     @staticmethod
-    def _protect(user: User) -> None:
+    async def _protect(session: AsyncSession, user: User) -> None:
+        """SEC-172: provisioning never changes someone who administers: a QAuth administrator, a
+        person holding a role, or the administrator of an app."""
         if user.is_admin:
             raise ScimError(403, "A QAuth administrator cannot be changed by provisioning.")
+        holds_role = (
+            await session.execute(select(RoleAssignment.id).where(RoleAssignment.user_id == user.id).limit(1))
+        ).first()
+        runs_app = (
+            await session.execute(
+                select(ProjectMember.user_id)
+                .where(ProjectMember.user_id == user.id, ProjectMember.is_admin.is_(True))
+                .limit(1)
+            )
+        ).first()
+        if holds_role is not None or runs_app is not None:
+            raise ScimError(403, "A person who holds a role or administers an app cannot be changed by provisioning.")
 
     async def list_users(
         self,
@@ -340,7 +354,7 @@ class Scim:
         ctx: RequestContext,
     ) -> User:
         user = await self._user(session, token.realm_id, user_id)
-        self._protect(user)
+        await self._protect(session, user)
         active = _truthy(body["active"]) if "active" in body else True  # PUT replaces: absent means on
         email = _email_of(body)
         return await self._apply(
@@ -356,7 +370,7 @@ class Scim:
         ctx: RequestContext,
     ) -> User:
         user = await self._user(session, token.realm_id, user_id)
-        self._protect(user)
+        await self._protect(session, user)
         ops = body.get("Operations")
         if not isinstance(ops, list) or not ops:
             raise ScimError(400, "Operations is required.", "invalidSyntax")
@@ -404,5 +418,5 @@ class Scim:
         self, session: AsyncSession, token: ScimToken, user_id: str, ctx: RequestContext
     ) -> None:
         user = await self._user(session, token.realm_id, user_id)
-        self._protect(user)
+        await self._protect(session, user)
         await self.q.privacy.delete_user(session, user.id, actor=self._actor(token), ctx=ctx)
