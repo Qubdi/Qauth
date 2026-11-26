@@ -121,6 +121,10 @@ class _Retry(Exception):
 
 
 class DbEphemeralStore:
+    async def release(self, session: AsyncSession, key: str) -> None:
+        """Give a claim back (SRV-054: the work it guarded did not happen)."""
+        await session.execute(delete(EphemeralKey).where(EphemeralKey.key == key))
+
     async def claim(self, session: AsyncSession, key: str, *, ttl: int, now: datetime) -> bool:
         for _ in range(3):
             row = (

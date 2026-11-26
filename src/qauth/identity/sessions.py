@@ -308,9 +308,17 @@ class Sessions:
         ):
             return
         lookup = getattr(checker, "lookup", None)
+        key = f"breach-recheck:{user.id.hex}"
         try:
             found = await lookup(password) if lookup else await checker.is_breached(password)
         except Exception:  # noqa: BLE001 - a broken checker must never stop a sign-in
+            found = None
+        if found is None:
+            # SRV-054: an outage is not a recheck; give the claim back so the next sign-in tries
+            # again instead of waiting out `breach_recheck_hours` (stores without release keep it)
+            release = getattr(q.stores.ephemeral, "release", None)
+            if release is not None:
+                await release(session, key)
             return
         if not found:
             return

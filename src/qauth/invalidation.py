@@ -65,8 +65,10 @@ class Invalidation:
         while True:
             try:
                 async for message in bus.subscribe():
-                    self.listening = True
+                    self.listening = True  # a bus may send "" once it is subscribed (SRV-107)
                     pause = 1.0
+                    if not message:
+                        continue
                     sender, _, name = message.partition("|")
                     if sender != self.instance:
                         self._forget(name)

@@ -174,3 +174,20 @@ async def test_a_password_that_is_listed_now_must_be_changed_at_sign_in(make_qau
         clock.advance(hours=25)
         ann = await q.sessions.login(s, email="ann@example.com", password=PW, ctx=home)
         assert ann.must_change_password is False
+
+
+async def test_an_outage_does_not_spend_the_daily_recheck(make_qauth, session_factory) -> None:  # type: ignore[no-untyped-def]
+    """SRV-054: the claim is only kept after a lookup that gave an answer."""
+    from qauth import RequestContext
+
+    q = make_qauth()
+    home = RequestContext(ip="198.51.100.1")
+    async with session_factory() as s:
+        await q.accounts.create_user(s, email="ann@example.com", password=PW, must_change_password=False)
+        checker = q.breach_checker = Listed(PW)
+        checker.down = True
+        first = await q.sessions.login(s, email="ann@example.com", password=PW, ctx=home)
+        assert first.must_change_password is False and checker.calls == 1
+        checker.down = False  # back up: the very next sign-in checks again
+        second = await q.sessions.login(s, email="ann@example.com", password=PW, ctx=home)
+        assert checker.calls == 2 and second.must_change_password is True
