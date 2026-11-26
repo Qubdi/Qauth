@@ -88,7 +88,7 @@ test("pages have no serious accessibility problems", async ({ page }) => {
   for (const path of ["/account", "/account/security", "/account/two-step", "/account/sessions", "/admin", "/admin/invitations", "/admin/audit", "/admin/reports", "/admin/settings/sign-up", "/admin/settings/password-rules", "/admin/settings/shared-login", "/admin/settings/groups", "/account/data", "/account/history", "/account/tokens", "/admin/users", "/admin/settings/sign-in", "/admin/settings/defaults", "/admin/settings/sso", "/admin/settings/email", "/admin/settings/keys", "/admin/settings/audit-webhook", "/admin/settings/health"]) {
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-    await page.waitForLoadState("networkidle");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     expect(await axeProblems(page), path).toEqual([]);
   }
 });
@@ -446,7 +446,7 @@ test("the settings screens: email, single sign-on, shared login, log delivery, p
   // the new screens are accessible too
   for (const path of ["/admin/settings/email", "/admin/settings/sso", "/admin/settings/shared-login", "/admin/settings/audit-webhook", "/admin/settings/health", "/account/two-step"]) {
     await page.goto(path);
-    await page.waitForLoadState("networkidle");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     const results = await new AxeBuilder({ page }).analyze();
     expect(results.violations.filter((v) => v.impact === "serious" || v.impact === "critical"), path).toEqual([]);
   }
@@ -957,6 +957,8 @@ test("signing keys: one key signs, rotating makes a new one, and the automatic s
   await expect(active).toHaveCount(1);
   const kidBefore = await active.locator("td").first().innerText();
   const countBefore = await card.locator("tbody tr").count();
+  const jwksBefore = (await (await page.request.get("/auth/jwks")).json()).keys.map((k: { kid: string }) => k.kid);
+  expect(jwksBefore).toContain(kidBefore);
   expect(await axeProblems(page), "signing keys").toEqual([]);
 
   await card.getByRole("button", { name: "Rotate now" }).click();
@@ -965,7 +967,9 @@ test("signing keys: one key signs, rotating makes a new one, and the automatic s
   await expect(page.getByText("A new signing key is in use.")).toBeVisible();
   await expect(active).toHaveCount(1);
   expect(await active.locator("td").first().innerText()).not.toBe(kidBefore);
-  expect(await card.locator("tbody tr").count()).toBeGreaterThanOrEqual(countBefore); // the old key stays published for a while
+  expect(await card.locator("tbody tr").count()).toBe(countBefore + 1); // the old key stays published for a while
+  const jwksAfter = (await (await page.request.get("/auth/jwks")).json()).keys.map((k: { kid: string }) => k.kid);
+  expect(jwksAfter).toContain(kidBefore); // old key still verifies tokens already issued
 
   await card.getByLabel("Rotate by itself").selectOption("90");
   await card.getByRole("button", { name: "Save" }).click();
