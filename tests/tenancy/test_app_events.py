@@ -175,3 +175,42 @@ async def test_the_address_is_checked_and_can_be_removed(
         assert client.lifecycle_uri is None
         await q.accounts.create_user(s, email="b@example.com", password=PW, realm_id=shop.realm_id)
         assert len((await s.execute(select(AppEvent))).scalars().all()) == 1  # none queued after
+
+
+async def test_a_404_is_retried_and_a_switched_off_app_keeps_its_events(
+    qs, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
+    """SRV-088: 401/403/404 and a disabled app do not lose the event."""
+    async with session_factory() as s:
+        shop = await an_app(qs, s)
+        await qs.accounts.create_user(s, email="ann@example.com", password=PW, realm_id=shop.realm_id)
+        qs.receiver.status = 404
+        assert await qs.app_events.deliver(s) == (0, 1)
+        row = (await s.execute(select(AppEvent))).scalars().one()
+        assert row.status == "pending"  # not final
+        await qs.oidc.update_client(s, shop.client_id, enabled=False)
+        qs.clock.advance(seconds=3600 * 24)
+        assert await qs.app_events.deliver(s) == (0, 0)
+        row = (await s.execute(select(AppEvent))).scalars().one()
+        assert row.status == "pending"  # kept while the app is off
+        await qs.oidc.update_client(s, shop.client_id, enabled=True)
+        qs.receiver.status = 202
+        qs.clock.advance(seconds=3600 * 2)
+        assert await qs.app_events.deliver(s) == (1, 0)
+
+
+async def test_a_dns_failure_is_a_retry_not_a_loss(qs, session_factory: Factory, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """SRV-098."""
+    from qauth.operations import sinks
+
+    async with session_factory() as s:
+        shop = await an_app(qs, s)
+        await qs.accounts.create_user(s, email="ann@example.com", password=PW, realm_id=shop.realm_id)
+
+        async def blip(host, *, allow_private=False):  # type: ignore[no-untyped-def]
+            raise sinks.HostLookupFailed()
+
+        monkeypatch.setattr("qauth.tenancy.app_events.ensure_public_host", blip)
+        assert await qs.app_events.deliver(s) == (0, 1)
+        row = (await s.execute(select(AppEvent))).scalars().one()
+        assert row.status == "pending" and "DNS" in row.last_error

@@ -27,7 +27,13 @@ from sqlalchemy.orm import aliased
 from ..batching import delete_batched
 from ..errors import AuthError
 from ..models import INSTANCE_REALM_ID, AppEvent, OidcClient, User
-from ..operations.sinks import ensure_public_host, pin_address, post_capped, validate_webhook_url
+from ..operations.sinks import (
+    HostLookupFailed,
+    ensure_public_host,
+    pin_address,
+    post_capped,
+    validate_webhook_url,
+)
 
 if TYPE_CHECKING:
     from ..app import Qauth
@@ -44,7 +50,10 @@ BACKOFF = (60, 300, 1800, 7200, 43200, 86400, 86400)  # seconds after each faile
 MAX_ATTEMPTS = len(BACKOFF) + 1
 SEND_TIMEOUT = 10.0
 TOKEN_TTL = 600  # seconds an event token is good for, counted from the delivery attempt
-PERMANENT = frozenset({400, 401, 403, 404, 405, 410, 413, 422})  # the app refused it: do not retry
+# the app refused the event itself: do not retry. 401, 403 and 404 are not here (SRV-088): they usually
+# mean a misconfigured or moving endpoint, which an administrator fixes while the event waits
+PERMANENT = frozenset({400, 405, 410, 413, 422})
+WAIT_FOR_APP = 7 * 86400  # an event for a disabled app waits this long, then is dropped
 
 
 async def check_uri(q: Qauth, uri: str) -> str:
@@ -181,9 +190,15 @@ class AppEvents:
             if row is None:
                 break
             client = await q.oidc._client(session, row.client_id)
-            if client is None or not client.enabled or not client.lifecycle_uri:
+            if client is None or now - row.created_at > timedelta(seconds=WAIT_FOR_APP):
                 row.status, row.last_error = "failed", "the app no longer takes events"
                 failed += 1
+                await session.commit()
+                continue
+            if not client.enabled or not client.lifecycle_uri:
+                # SRV-088: switched off or no address for now: keep the event and look again later
+                row.next_attempt_at = now + timedelta(hours=1)
+                row.last_error = "the app is switched off or has no event address"
                 await session.commit()
                 continue
             row_id, uri = row.id, client.lifecycle_uri
@@ -242,6 +257,8 @@ class AppEvents:
                 )
             finally:
                 await client.aclose()
+        except HostLookupFailed:
+            return "DNS lookup failed", False  # SRV-098: a blip, tried again later
         except AuthError:
             return "address not allowed", True
         except Exception as exc:  # noqa: BLE001  (an app that is down is retried, never fatal)

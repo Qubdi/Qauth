@@ -82,6 +82,14 @@ class AuditSink(Protocol):
         """Deliver the batch or raise (the batch is then retried later)."""
 
 
+class HostLookupFailed(AuthError):
+    """The name could not be looked up right now (SRV-098). Same answer as a refused address for
+    whoever saves a URL, but a delivery treats it as a hiccup to retry, not a final refusal."""
+
+    def __init__(self) -> None:
+        super().__init__("webhook_url_not_allowed", status=422)
+
+
 async def ensure_public_host(host: str, *, allow_private: bool = False) -> list[str]:
     """Refuse addresses on the private network, so a webhook cannot be used to reach internal
     services (SSRF). Checked when the webhook is saved and again before every delivery.
@@ -100,7 +108,7 @@ async def ensure_public_host(host: str, *, allow_private: bool = False) -> list[
         try:
             infos = await asyncio.get_running_loop().getaddrinfo(host, None)
         except OSError as exc:
-            raise bad from exc
+            raise HostLookupFailed() from exc
         addresses = [ipaddress.ip_address(info[4][0]) for info in infos]
         resolved = [str(a) for a in addresses]
     if not addresses or not all(a.is_global for a in addresses):
