@@ -39,13 +39,14 @@ _NORMALIZE = re.compile(r"[\s-]")
 _CODE = re.compile(r"[0-9]{6}")  # ASCII digits only (str.isdigit accepts others)
 
 
-def _hash(code: str) -> str:
+def _legacy_hash(code: str) -> str:
+    """Codes issued before SEC-115 (48 bits, plain SHA-256) are still accepted once."""
     return hash_token(_NORMALIZE.sub("", code).lower())
 
 
 def _new_code() -> str:
-    raw = secrets.token_hex(6)
-    return f"{raw[:6]}-{raw[6:]}"
+    raw = secrets.token_hex(10)  # 80 bits, like the account's own recovery codes
+    return "-".join(raw[i : i + 5] for i in range(0, 20, 5))
 
 
 class ProjectMfaService:
@@ -53,6 +54,13 @@ class ProjectMfaService:
         self.q = q
 
     # ---- helpers ----
+
+    def _hash(self, code: str) -> str:
+        """SEC-115: a keyed hash (the server secret), not a bare SHA-256 of a short code."""
+        return self.q.keyed.hash("project-recovery:" + _NORMALIZE.sub("", code).lower())
+
+    def _hashes(self, code: str) -> list[str]:
+        return self.q.keyed.hashes("project-recovery:" + _NORMALIZE.sub("", code).lower())
 
     async def _client(self, session: AsyncSession, client_id: str) -> OidcClient:
         client = await self.q.oidc._client(session, client_id)
@@ -192,7 +200,7 @@ class ProjectMfaService:
         codes = [_new_code() for _ in range(RECOVERY_CODES)]
         row.secret_enc, row.pending_enc = row.pending_enc, None
         row.enabled, row.last_step = True, step
-        row.recovery = [_hash(c) for c in codes]
+        row.recovery = [self._hash(c) for c in codes]
         await self.q.stores.throttle.reset(session, self._key(user, client_id))
         await self._remember(session, principal, client_id)
         self.q.audit.write(
@@ -249,9 +257,9 @@ class ProjectMfaService:
                     row.last_step = step
                     method = "totp"
         else:
-            digest = _hash(code)
-            if digest in (row.recovery or []):
-                row.recovery = [h for h in row.recovery if h != digest]  # a new list: used once
+            wanted = {*self._hashes(code), _legacy_hash(code)}
+            if any(h in wanted for h in (row.recovery or [])):
+                row.recovery = [h for h in row.recovery if h not in wanted]  # a new list: used once
                 method = "recovery"
         if method is None:
             await self._fail(session, user, client_id, ctx, "verify")

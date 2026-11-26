@@ -417,3 +417,42 @@ async def test_the_project_list_says_what_a_person_can_do_in_each(idp) -> None: 
     assert {p["name"] for p in everything} == {"Shop", "Docs"} and all(
         p["can_manage"] for p in everything
     )
+
+
+async def test_a_project_authenticator_locks_after_too_many_wrong_codes(idp) -> None:  # type: ignore[no-untyped-def]
+    """TEST-001: the project's own attempt limit, separate from the account's."""
+    (shop, _), = (await project(idp, "Shop"),)
+    await sign_in_here(idp)
+    user = await user_of(idp)
+    async with idp.factory() as s:
+        await idp.q.projects.add_member(s, shop.client_id, user.id)
+    tok = await access(idp)
+    body, codes = await enroll(idp, tok, shop.client_id)
+    path = f"/auth/projects/{shop.client_id}/mfa/verify"
+    for _ in range(idp.q.config.mfa_attempts):
+        assert (await idp.post(path, headers=bearer(tok), json={"code": "000000"})).status_code == 401
+    # now even a right code is refused: the project's second step is locked
+    locked = await idp.post(path, headers=bearer(tok), json={"code": codes[0]})
+    assert locked.status_code == 401
+    assert (await idp.get(f"/auth/projects/{shop.client_id}/mfa", headers=bearer(tok))).json()["enabled"] is True
+    assert body["secret"]
+
+
+async def test_a_person_can_disable_their_project_authenticator_with_a_valid_code(idp) -> None:  # type: ignore[no-untyped-def]
+    """TEST-011: disabling needs a step-up and a valid code, then the secret is gone."""
+    (shop, _), = (await project(idp, "Shop"),)
+    await sign_in_here(idp)
+    user = await user_of(idp)
+    async with idp.factory() as s:
+        await idp.q.projects.add_member(s, shop.client_id, user.id)
+    tok = await access(idp)
+    body, codes = await enroll(idp, tok, shop.client_id)
+    path = f"/auth/projects/{shop.client_id}/mfa/disable"
+    bad = await idp.post(path, headers=bearer(tok), json={"code": "000000"})
+    assert bad.status_code in (401, 422)
+    assert (await idp.get(f"/auth/projects/{shop.client_id}/mfa", headers=bearer(tok))).json()["enabled"] is True
+    await idp.post("/auth/step-up", headers=bearer(tok), json={"password": PW})
+    ok = await idp.post(path, headers=bearer(tok), json={"code": codes[0]})
+    assert ok.status_code == 204, ok.text
+    assert (await idp.get(f"/auth/projects/{shop.client_id}/mfa", headers=bearer(tok))).json()["enabled"] is False
+    assert body["secret"]
