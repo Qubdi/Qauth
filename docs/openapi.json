@@ -4305,6 +4305,22 @@
       "title": "Api Tokens",
       "type": "array"
      },
+     "app_events": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "App Events",
+      "type": "array"
+     },
+     "app_grants": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "App Grants",
+      "type": "array"
+     },
      "audit_events": {
       "items": {
        "$ref": "#/components/schemas/ExportAuditEvent"
@@ -4312,9 +4328,25 @@
       "title": "Audit Events",
       "type": "array"
      },
+     "email_change_requests": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Email Change Requests",
+      "type": "array"
+     },
      "exported_at": {
       "title": "Exported At",
       "type": "string"
+     },
+     "invitations_addressed": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Invitations Addressed",
+      "type": "array"
      },
      "invitations_created": {
       "items": {
@@ -4345,6 +4377,14 @@
        "$ref": "#/components/schemas/ExportMembership"
       },
       "title": "Project Memberships",
+      "type": "array"
+     },
+     "queued_mail": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Queued Mail",
       "type": "array"
      },
      "roles": {
@@ -4647,6 +4687,11 @@
      "enabled": {
       "default": true,
       "title": "Enabled",
+      "type": "boolean"
+     },
+     "replay_history": {
+      "default": false,
+      "title": "Replay History",
       "type": "boolean"
      },
      "secret": {
@@ -6499,6 +6544,29 @@
        "title": "Client Id",
        "type": "string"
       }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 1000,
+       "maximum": 1000,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "offset",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "minimum": 0,
+       "title": "Offset",
+       "type": "integer"
+      }
      }
     ],
     "responses": {
@@ -6989,6 +7057,29 @@
        "title": "Client Id",
        "type": "string"
       }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 500,
+       "maximum": 1000,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "offset",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "minimum": 0,
+       "title": "Offset",
+       "type": "integer"
+      }
      }
     ],
     "requestBody": {
@@ -7112,6 +7203,29 @@
        "format": "uuid",
        "title": "User Id",
        "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 500,
+       "maximum": 1000,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "offset",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "minimum": 0,
+       "title": "Offset",
+       "type": "integer"
       }
      }
     ],
@@ -10618,6 +10732,29 @@
        "default": false,
        "title": "Active Only",
        "type": "boolean"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 1000,
+       "maximum": 1000,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "offset",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "minimum": 0,
+       "title": "Offset",
+       "type": "integer"
       }
      }
     ],
