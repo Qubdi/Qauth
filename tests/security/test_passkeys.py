@@ -142,6 +142,23 @@ async def test_at_most_ten_keys(qk, session_factory: Factory) -> None:  # type: 
         assert err.value.code == "too_many_keys"
 
 
+async def test_repeated_options_calls_cannot_register_past_the_cap(qk, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    """SRV-340: options handed out while there was room cannot all be redeemed."""
+    async with session_factory() as s:
+        _, principal, _ = await service_signed_in(qk, s)
+        for i in range(9):
+            await add_key(qk, s, principal, name=f"key{i}")
+        pending = []
+        for _ in range(3):  # each is asked while only nine keys exist
+            auth = VirtualAuthenticator()
+            options, state = await qk.passkeys.registration_options(s, principal)
+            pending.append((auth.create(options), state))
+        await qk.passkeys.register(s, principal, state=pending[0][1], credential=pending[0][0], name="tenth")
+        with pytest.raises(AuthError) as err:
+            await qk.passkeys.register(s, principal, state=pending[1][1], credential=pending[1][0], name="eleventh")
+        assert err.value.code == "too_many_keys"
+
+
 # ---- signing in with a key ----
 
 
