@@ -193,7 +193,7 @@ test("the security log can be exported as CSV", async ({ page }) => {
   await page.goto("/admin/audit");
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export CSV" }).click();
-  try { await page.getByRole("dialog").waitFor({ state: "visible", timeout: 1500 }); await confirmWithPassword(page); } catch { /* no confirmation was needed */ }
+  if (await dialogAppears(page, 1500)) await confirmWithPassword(page); // no dialog: no confirmation was needed
   const file = await download;
   expect(file.suggestedFilename()).toBe("audit.csv");
 });
@@ -204,7 +204,7 @@ test("two-step verification: set up an authenticator app, then sign in with a co
   await expect(page).toHaveURL(/\/account$/);
   await page.goto("/account/two-step");
   await page.getByRole("button", { name: "Set up an authenticator app" }).click();
-  try { await page.getByRole("dialog").waitFor({ state: "visible", timeout: 1500 }); await confirmWithPassword(page); } catch { /* no confirmation was needed */ }
+  if (await dialogAppears(page, 1500)) await confirmWithPassword(page); // no dialog: no confirmation was needed
   const qr = page.getByRole("img", { name: /QR code/ });
   await expect(qr).toBeVisible();
   expect(await qr.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true); // it is really drawn, not a broken picture
@@ -322,9 +322,14 @@ async function adminSignIn(page: Page) {
 }
 
 /** If the page asks to confirm it is you, do it (with a recovery code). */
+/** Only the wait is allowed to time out (TEST-005): the steps after it must fail loudly. */
+async function dialogAppears(page: Page, timeout: number): Promise<boolean> {
+  return page.getByRole("dialog").waitFor({ state: "visible", timeout }).then(() => true, () => false);
+}
+
 async function confirmIfAsked(page: Page) {
   const dialog = page.getByRole("dialog");
-  try { await dialog.waitFor({ state: "visible", timeout: 2500 }); } catch { return; }
+  if (!(await dialogAppears(page, 2500))) return;
   await dialog.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await dialog.getByLabel(/Authenticator or recovery code/).fill(nextRecovery());
   await dialog.getByRole("button", { name: "Confirm" }).click();
@@ -583,7 +588,7 @@ test("registration is chosen from the screen; projects are members-only with the
   // the first administrator invites a member of Shop, who sets up an authenticator that belongs to Shop alone
   await bp.goto(`${shopPath}/invitations`);
   await bp.getByRole("button", { name: "Create invitation" }).click();
-  try { await bp.getByRole("dialog").waitFor({ state: "visible", timeout: 2500 }); await confirmWithPassword(bp); } catch { /* no confirmation was needed */ }
+  if (await dialogAppears(bp, 2500)) await confirmWithPassword(bp); // no dialog: no confirmation was needed
   const danaLink = bp.locator(".msg.ok .secret");
   await expect(danaLink).toContainText("/register?invite=");
   const danaPath = (await danaLink.innerText()).trim().replace(/^https?:\/\/[^/]+/, "");
@@ -618,7 +623,7 @@ test("registration is chosen from the screen; projects are members-only with the
   await bp.goto(`${shopPath}/people`);
   await expect(bp.getByRole("row", { name: /dana@shop.example.org/ })).toContainText("on");
   await bp.getByRole("button", { name: "Reset two-step" }).click();
-  try { await bp.getByRole("dialog").waitFor({ state: "visible", timeout: 2500 }); await confirmWithPassword(bp); } catch { /* no confirmation was needed */ }
+  if (await dialogAppears(bp, 2500)) await confirmWithPassword(bp); // no dialog: no confirmation was needed
   await expect(bp.getByText(/authenticator for this app was cleared/)).toBeVisible();
 
   // every page of the project area, for the pool's own administrator

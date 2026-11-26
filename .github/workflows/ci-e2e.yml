@@ -3,9 +3,9 @@
 name: ci-e2e
 on:
   push:
-    paths: ["server/**", "src/**", "e2e/**", "docker-compose.yml", "scripts/smoke-docker.sh", "scripts/e2e-ui.sh", ".github/workflows/ci-e2e.yml"]
+    paths: ["server/**", "src/**", "e2e/**", "docker-compose.yml", "scripts/smoke-docker.sh", "scripts/e2e-ui.sh", "scripts/*-live.sh", "deploy/**", ".github/workflows/ci-e2e.yml"]
   pull_request:
-    paths: ["server/**", "src/**", "e2e/**", "docker-compose.yml", "scripts/smoke-docker.sh", "scripts/e2e-ui.sh", ".github/workflows/ci-e2e.yml"]
+    paths: ["server/**", "src/**", "e2e/**", "docker-compose.yml", "scripts/smoke-docker.sh", "scripts/e2e-ui.sh", "scripts/*-live.sh", "deploy/**", ".github/workflows/ci-e2e.yml"]
 permissions:
   contents: read
 concurrency:
@@ -19,8 +19,29 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: scripts/smoke-docker.sh
   browser:
+    # TEST-002: one copy of the server, and two behind a load balancer with Redis (docs/SCALING.md)
+    strategy:
+      fail-fast: false
+      matrix:
+        replicas: [1, 2]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - run: scripts/e2e-ui.sh
+      - run: REPLICAS=${{ matrix.replicas }} scripts/e2e-ui.sh
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-report-${{ matrix.replicas }}
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          if-no-files-found: ignore
+  replicas-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: scripts/replica-live.sh
+      - run: scripts/replicas-live.sh
+      - run: scripts/invalidation-live.sh
