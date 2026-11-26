@@ -49,7 +49,7 @@ q.registry.set_role("admin",  ["myapp.*"])              # patterns: "*", "myapp.
 
 `set_role` adds, so each app contributes its part of a shared role. A permission or role name with a typo raises immediately.
 
-Built-in permissions (granted to `admin` as `qauth.*`, and to everyone by being an instance admin): `qauth.user.manage`, `qauth.invitation.manage`, `qauth.role.manage`, `qauth.audit.read`, `qauth.session.manage`, `qauth.apitoken.manage`.
+Built-in permissions (granted to `admin` as `qauth.*`, and to everyone by being an instance admin): `qauth.user.manage`, `qauth.invitation.manage`, `qauth.role.manage`, `qauth.audit.read`, `qauth.apitoken.manage`.
 
 ### Scopes
 

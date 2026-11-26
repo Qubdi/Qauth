@@ -306,7 +306,7 @@ class InvitationOut(BaseModel):
 
 
 class ApiTokenIn(Body):
-    name: str = Field(max_length=120)
+    name: str = Field(min_length=1, max_length=120)
     scopes: list[str] = Field(min_length=1, max_length=100)
     bound_scope_type: str | None = Field(default=None, max_length=64, pattern=SCOPE_TYPE)
     bound_scope_id: str | None = Field(default=None, max_length=128)
@@ -464,7 +464,7 @@ class StatusOut(BaseModel):
 
 
 class RoleIn(Body):
-    name: str = Field(max_length=64)
+    name: str = Field(min_length=1, max_length=64, pattern=r"^[a-z][a-z0-9_]*$")
     description: str = Field(default="", max_length=300)
     permissions: list[str] = Field(default_factory=list, max_length=500)
 
@@ -528,7 +528,7 @@ class ImpersonationOut(BaseModel):
 
 
 class SsoProviderIn(Body):
-    slug: str = Field(max_length=48)
+    slug: str = Field(min_length=2, max_length=48, pattern=r"^[a-z][a-z0-9-]*$")
     label: str = Field(max_length=100)
     issuer: str = Field(max_length=500)
     client_id: str = Field(max_length=255)

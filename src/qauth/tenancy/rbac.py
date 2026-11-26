@@ -35,7 +35,6 @@ QAUTH_PERMISSIONS: dict[str, str] = {
     "qauth.invitation.manage": "Create and revoke invitations",
     "qauth.role.manage": "Assign and remove roles",
     "qauth.audit.read": "Read the audit log",
-    "qauth.session.manage": "See and revoke other people's sessions",
     "qauth.apitoken.manage": "Manage API tokens of other users",
     "qauth.settings.manage": "Change instance settings (email, SSO, audit sinks)",
     "qauth.profile.read": "Let an API token read its owner's profile (address, name, roles) at /auth/me",
