@@ -8,7 +8,7 @@ from sqlalchemy import select
 from flows import ISSUER_HOST, REDIRECT, app_in, authorize_params, group, location, person
 from http_helpers import PW, Factory, bearer, bootstrap, build, login, make_user, signed_in
 from qauth.errors import AuthError, Conflict
-from qauth.models import AuditLog, Realm, User
+from qauth.models import AuditLog, OidcClient, Realm, User
 
 
 @pytest.fixture
@@ -359,3 +359,29 @@ async def test_the_extras_are_set_by_the_app_administrators_over_http(idp) -> No
         json={"extra_mfa": True},
     )
     assert r.status_code == 200 and r.json()["extra"]["mfa"] is True and r.json()["mfa_required"] is True
+
+
+async def test_moving_an_app_between_pools_over_http_is_for_instance_admins(idp) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(idp)
+    root = await signed_in(idp)
+    shop = await app_in(idp, "Shop")
+    realm = await group(idp)
+    path = f"/auth/admin/projects/{shop.client_id}/realm"
+    # a settings manager who is not an instance admin is refused
+    idp.q.registry.set_role("settings", ["qauth.settings.manage"])
+    staff = await make_user(idp, "staff@example.com", must_change_password=False)
+    async with idp.factory() as s:
+        await idp.q.rbac.assign(s, staff.id, "settings")
+    desk = await signed_in(idp, "staff@example.com")
+    await idp.post("/auth/step-up", headers=bearer(desk), json={"password": PW})
+    r = await idp.put(path, headers=bearer(desk), json={"realm_id": str(realm)})
+    assert r.status_code == 403 and r.json()["error"]["code"] == "instance_admin_required"
+    # an instance admin needs a fresh step-up, then it works
+    r = await idp.put(path, headers=bearer(root), json={"realm_id": str(realm)})
+    assert r.status_code == 403 and r.json()["error"]["code"] == "step_up_required"
+    await idp.post("/auth/step-up", headers=bearer(root), json={"password": PW})
+    r = await idp.put(path, headers=bearer(root), json={"realm_id": str(realm)})
+    assert r.status_code == 200, r.text
+    async with idp.factory() as s:
+        row = await s.scalar(select(OidcClient).where(OidcClient.client_id == shop.client_id))
+        assert row is not None and row.realm_id == realm

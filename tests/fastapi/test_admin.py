@@ -529,3 +529,14 @@ async def test_a_pool_member_cannot_be_made_an_instance_admin(q, session_factory
         await s.flush()
         with pytest.raises(NotFound):
             await q.accounts.set_admin(s, user.id, True)
+
+
+async def test_a_users_projects_are_listed_for_managers_only(web) -> None:  # type: ignore[no-untyped-def]
+    await bootstrap(web)
+    admin = await signed_in(web)
+    ann, plain = await _plain(web)
+    assert (await web.get(f"/auth/admin/users/{ann.id}/projects", headers=bearer(plain))).status_code == 403
+    r = await web.get(f"/auth/admin/users/{ann.id}/projects", headers=bearer(admin))
+    assert r.status_code == 200 and r.json() == []  # no app belongs to the instance pool here
+    missing = "00000000-0000-4000-8000-000000000000"
+    assert (await web.get(f"/auth/admin/users/{missing}/projects", headers=bearer(admin))).status_code == 404
