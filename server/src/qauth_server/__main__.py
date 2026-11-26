@@ -55,6 +55,7 @@ def main() -> int:
         log_level=settings.log_level,
         access_log=False,  # request lines carry reset and SSO tokens in the query string
         timeout_graceful_shutdown=settings.shutdown_timeout,
+        limit_concurrency=settings.max_concurrency,  # SRV-077: None = unlimited, as before
     )
     Server(config, app, settings.shutdown_delay or 0).run()
     return 0

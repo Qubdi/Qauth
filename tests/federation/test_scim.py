@@ -218,3 +218,19 @@ async def test_bad_paging_values_answer_in_the_scim_error_shape_and_big_counts_a
     assert bad.headers["content-type"].startswith("application/scim+json")
     ok = await c.get(f"{BASE}/Users?count=100000&startIndex=-5", headers=h)
     assert ok.status_code == 200 and ok.json()["startIndex"] == 1
+
+
+async def test_a_person_created_inactive_is_never_active_even_briefly(c) -> None:  # type: ignore[no-untyped-def]
+    """SRV-089: one transaction, born disabled."""
+    await bootstrap(c)
+    root = await signed_in(c)
+    token = await key(c, root)
+    made = await c.post(
+        f"{BASE}/Users", headers=auth(token), json={"schemas": [USER], "userName": "off@example.com", "active": False}
+    )
+    assert made.status_code == 201 and made.json()["active"] is False
+    async with c.factory() as s:
+        user = (await s.execute(select(User).where(User.email == "off@example.com"))).scalar_one()
+        events = (await s.execute(select(AuditLog.event).where(AuditLog.target_id == str(user.id)))).scalars().all()
+    assert user.status == "disabled"
+    assert len(events) >= 2

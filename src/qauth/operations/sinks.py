@@ -18,7 +18,7 @@ import socket
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Protocol
 from urllib.parse import urlsplit
 
@@ -31,6 +31,8 @@ from ..audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from ..config import RequestContext
 from ..errors import AuthError
 from ..models import INSTANCE_REALM_ID, AuditLog, InstanceSetting, SinkState
+
+log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from ..app import Qauth
@@ -191,25 +193,39 @@ class WebhookSink:
             "X-Qauth-Timestamp": timestamp,
             "X-Qauth-Signature-Timed": self.sign_timed(self._secret, body, timestamp, delivery),
         }
-        url, extra_headers, extensions = self.url, {}, {}
-        if self._client is None:  # an injected client is the caller's own transport
-            url, extra_headers, extensions = pin_address(self.url, addresses)
-        headers.update(extra_headers)
         client = self._client or httpx.AsyncClient()
+        # SRV-094: a dual-stack host has several checked addresses; when one cannot be reached,
+        # try the next (an injected client is the caller's own transport and is used as is)
+        attempts = [addresses[i:] for i in range(len(addresses))] or [[]]
+        if self._client is not None:
+            attempts = [[]]
         try:
-            # redirects are not followed: a 302 could point at an internal address
-            response = await client.post(
-                url,
-                content=body,
-                headers=headers,
-                timeout=self._timeout,
-                follow_redirects=False,
-                extensions=extensions,
-            )
-            response.raise_for_status()
+            for n, remaining in enumerate(attempts):
+                url, extra_headers, extensions = self.url, {}, {}
+                if self._client is None:
+                    url, extra_headers, extensions = pin_address(self.url, remaining)
+                try:
+                    # redirects are not followed: a 302 could point at an internal address
+                    response = await client.post(
+                        url,
+                        content=body,
+                        headers={**headers, **extra_headers},
+                        timeout=self._timeout,
+                        follow_redirects=False,
+                        extensions=extensions,
+                    )
+                except (httpx.ConnectError, httpx.ConnectTimeout):
+                    if n == len(attempts) - 1:
+                        raise
+                    continue
+                response.raise_for_status()
+                break
         finally:
             if self._client is None:
                 await client.aclose()
+
+
+UDP_MAX_LINE = 60000
 
 
 class SyslogSink:
@@ -243,7 +259,10 @@ class SyslogSink:
             )[0]
             with socket.socket(family, socket.SOCK_DGRAM) as sock:
                 for line in lines:
-                    sock.sendto(line.encode()[:60000], addr)
+                    data = line.encode()
+                    if len(data) > UDP_MAX_LINE:  # SRV-108: UDP cannot carry it all; say so
+                        log.warning("syslog line of %d bytes truncated for UDP", len(data))
+                    sock.sendto(data[:UDP_MAX_LINE], addr)
             return
         with socket.create_connection((self.host, self.port), timeout=10) as sock:
             for line in lines:
@@ -266,6 +285,10 @@ class MemorySink:
         self.received.extend(events)
 
 
+SINK_BACKOFF_BASE = 5  # seconds; doubles per consecutive failure after the first
+SINK_BACKOFF_MAX = 300
+
+
 @dataclass
 class DeliveryResult:
     delivered: int = 0
@@ -276,6 +299,10 @@ class AuditSinks:
     def __init__(self, q: Qauth) -> None:
         self.q = q
         self._sinks: list[AuditSink] = []
+        # SRV-037: per sink, (consecutive failures, retry not before). In memory only (no schema
+        # change): a restart simply retries at once. The first failure is retried on the next
+        # pass as before; from the second on the wait doubles, capped. Events are never dropped.
+        self._backoff: dict[str, tuple[int, datetime]] = {}
 
     def add(self, sink: AuditSink) -> None:
         """Register a sink in code (a webhook can also be configured by an admin)."""
@@ -423,6 +450,9 @@ class AuditSinks:
         results: dict[str, DeliveryResult] = {}
         for sink in await self._configured(session):
             result = results.setdefault(sink.name, DeliveryResult())
+            failures, retry_at = self._backoff.get(sink.name, (0, self.q.clock()))
+            if failures >= 2 and self.q.clock() < retry_at:
+                continue  # still backing off; the cursor stays where it is
             state = (
                 await session.execute(
                     select(SinkState).where(SinkState.name == sink.name).with_for_update()
@@ -474,7 +504,11 @@ class AuditSinks:
                 except Exception as exc:  # noqa: BLE001  (any failure means "retry this batch later")
                     state.last_error = failure_text(exc)
                     result.error = state.last_error
+                    failures += 1
+                    wait = min(SINK_BACKOFF_MAX, SINK_BACKOFF_BASE * 2 ** max(0, failures - 2))
+                    self._backoff[sink.name] = (failures, self.q.clock() + timedelta(seconds=wait))
                 else:
+                    self._backoff.pop(sink.name, None)
                     state.last_id, state.last_error = rows[-1].id, ""
                     result.delivered = len(rows)
             state.updated_at = self.q.clock()

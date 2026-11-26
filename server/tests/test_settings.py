@@ -154,3 +154,10 @@ def test_log_format_json_is_accepted_and_formats_one_object_per_line() -> None:
     record = logging.LogRecord("qauth.test", logging.WARNING, __file__, 1, "hello %s", ("you",), None)
     line = json.loads(_JsonFormatter().format(record))
     assert line["message"] == "hello you" and line["level"] == "warning" and line["logger"] == "qauth.test"
+
+
+def test_max_concurrency_is_optional_and_positive() -> None:  # SRV-077
+    assert load().max_concurrency is None
+    assert load(QAUTH_MAX_CONCURRENCY="40").max_concurrency == 40
+    with pytest.raises(SettingsError, match="QAUTH_MAX_CONCURRENCY"):
+        load(QAUTH_MAX_CONCURRENCY="0")

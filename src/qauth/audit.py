@@ -197,18 +197,35 @@ def _csv_safe(value: object) -> str:
     return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
 
 
+class AuditCsv:
+    """Builds an audit CSV a page at a time, so an export holds the rendered text and one page of
+    rows rather than every row and the text (SRV-070)."""
+
+    def __init__(self) -> None:
+        self._out = io.StringIO()
+        self._writer = csv.writer(self._out)
+        self._writer.writerow(_CSV_COLUMNS)
+        self.rows = 0
+
+    def add(self, rows: list[AuditLog], *, room: int | None = None) -> None:
+        """Append rows (at most `room` of them)."""
+        for r in rows if room is None else rows[:room]:
+            self._writer.writerow(
+                [
+                    _csv_safe(r.occurred_at.isoformat() if c == "occurred_at" else getattr(r, c))
+                    for c in _CSV_COLUMNS
+                ]
+            )
+            self.rows += 1
+
+    def text(self) -> str:
+        return self._out.getvalue()
+
+
 def audit_to_csv(rows: list[AuditLog]) -> str:
-    out = io.StringIO()
-    writer = csv.writer(out)
-    writer.writerow(_CSV_COLUMNS)
-    for r in rows:
-        writer.writerow(
-            [
-                _csv_safe(r.occurred_at.isoformat() if c == "occurred_at" else getattr(r, c))
-                for c in _CSV_COLUMNS
-            ]
-        )
-    return out.getvalue()
+    builder = AuditCsv()
+    builder.add(rows)
+    return builder.text()
 
 
 @dataclass(frozen=True)

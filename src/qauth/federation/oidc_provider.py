@@ -62,6 +62,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 SCOPES = ("openid", "profile", "email", "offline_access")
+INLINE_ERASE_LIMIT = 50  # an app deleted with more people than this has its pool erased by housekeeping
+ERASE_BATCH = 50  # people erased per pool per housekeeping pass
+ERASE_PREFIX = "pool-erase:"  # InstanceSetting key prefix of a queued pool erasure
 RETIRED_SCOPES = ("roles",)  # an app keeps its own roles; asking for the scope is ignored
 BACKCHANNEL_EVENT = "http://schemas.openid.net/event/backchannel-logout"
 _VERIFIER = re.compile(r"[A-Za-z0-9\-._~]{43,128}")
@@ -301,13 +304,23 @@ class OidcProvider:
         # app that can be deleted again instead of people nobody can reach (DB-032).
         realm = await session.get(Realm, realm_id)
         standalone = realm is not None and realm.kind == "standalone"
+        queued = False
         if standalone:
             await session.commit()
+            # SRV-119: a small pool is erased right here. A large one is queued (a marker row in
+            # the settings table, no schema change) and the housekeeping job erases its people in
+            # batches, so the request does not run thousands of deletions.
             ids = list(
-                (await session.execute(select(User.id).where(User.realm_id == realm_id))).scalars()
+                (
+                    await session.execute(
+                        select(User.id).where(User.realm_id == realm_id).limit(INLINE_ERASE_LIMIT + 1)
+                    )
+                ).scalars()
             )
-            for user_id in ids:
-                await self.q.privacy.delete_user(session, user_id, actor=actor, ctx=ctx)
+            queued = len(ids) > INLINE_ERASE_LIMIT
+            if not queued:
+                for user_id in ids:
+                    await self.q.privacy.delete_user(session, user_id, actor=actor, ctx=ctx)
             client = await self._client(session, client_id, lock=True)
             if client is None:  # deleted by someone else meanwhile
                 return
@@ -327,11 +340,51 @@ class OidcProvider:
             realm_id=client.realm_id,  # SEC-331: the pool's own log shows it
         )
         if standalone and realm is not None:
-            await self.q.realms.erase_pool_rows(session, realm_id)
-            await session.flush()
-            await session.delete(realm)
+            if queued:
+                session.add(InstanceSetting(key=ERASE_PREFIX + str(realm_id), value={"queued": True}))
+            else:
+                await self.q.realms.erase_pool_rows(session, realm_id)
+                await session.flush()
+                await session.delete(realm)
         await session.commit()
         await self.q.invalidation.announce(ORIGINS)
+
+    async def erase_queued_pools(self, session: AsyncSession, *, batch: int = ERASE_BATCH) -> int:
+        """Housekeeping for SRV-119: erase up to `batch` people from each queued pool; a pool that
+        is empty afterwards is removed with its marker. Returns how many people were erased."""
+        erased = 0
+        markers = (
+            await session.execute(
+                select(InstanceSetting.key).where(InstanceSetting.key.like(ERASE_PREFIX + "%"))
+            )
+        ).scalars().all()
+        for key in markers:
+            try:
+                realm_id = uuid.UUID(key[len(ERASE_PREFIX):])
+            except ValueError:
+                continue
+            ids = list(
+                (
+                    await session.execute(
+                        select(User.id).where(User.realm_id == realm_id).limit(batch)
+                    )
+                ).scalars()
+            )
+            for user_id in ids:
+                try:
+                    await self.q.privacy.delete_user(session, user_id)
+                except NotFound:
+                    continue
+                erased += 1
+            if len(ids) < batch:  # that was the last of them
+                await self.q.realms.erase_pool_rows(session, realm_id)
+                await session.flush()
+                realm = await session.get(Realm, realm_id)
+                if realm is not None:
+                    await session.delete(realm)
+                await session.execute(delete(InstanceSetting).where(InstanceSetting.key == key))
+            await session.commit()
+        return erased
 
     # ---- discovery ----
 

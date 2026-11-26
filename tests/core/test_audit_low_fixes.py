@@ -40,3 +40,23 @@ async def test_no_store_covers_responses_a_route_built_itself() -> None:
     await mw({"type": "http", "path": "/other"}, receive, send)
     assert (b"cache-control", b"no-store") in sent[0]["headers"]
     assert sent[2]["headers"] == []
+
+
+def test_audit_csv_is_built_page_by_page_and_capped() -> None:
+    """SRV-070: the builder takes pages, honours a cap and matches the one-shot helper."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from qauth.audit import _CSV_COLUMNS, AuditCsv, audit_to_csv
+
+    def row(i: int) -> SimpleNamespace:
+        values = {c: f"v{i}" for c in _CSV_COLUMNS}
+        values["occurred_at"] = datetime(2030, 1, 1, tzinfo=UTC)
+        return SimpleNamespace(**values)
+
+    rows = [row(i) for i in range(5)]
+    built = AuditCsv()
+    built.add(rows[:3])
+    built.add(rows[3:], room=1)
+    assert built.rows == 4 and len(built.text().splitlines()) == 5
+    assert audit_to_csv(rows).splitlines()[:5] == built.text().splitlines()

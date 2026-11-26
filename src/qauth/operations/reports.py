@@ -404,6 +404,7 @@ class ReportService:
         days = self._days(days)
         header: list[str]
         rows: list[list[Any]]
+        truncated = False
         if kind == "sign_ins":
             data = await self._sign_ins(
                 session, self.q.clock() - timedelta(days=days), days, self.q.clock()
@@ -436,12 +437,15 @@ class ReportService:
                         select(User)
                         .where(User.realm_id == INSTANCE_REALM_ID)
                         .order_by(User.created_at)
-                        .limit(MAX_ROWS)
+                        .limit(MAX_ROWS + 1)  # one more, to know whether the list was cut
                     )
                 )
                 .scalars()
                 .all()
             )
+            cut = len(users) > MAX_ROWS
+            users = users[:MAX_ROWS]
+            truncated = cut
             rows = [
                 [
                     u.email,
@@ -461,4 +465,6 @@ class ReportService:
         writer.writerow(header)
         for row in rows:
             writer.writerow([_csv_safe(v) for v in row])
+        if truncated:  # SRV-105: never cut silently
+            writer.writerow([f"# truncated: only the first {MAX_ROWS} rows are listed"])
         return out.getvalue()

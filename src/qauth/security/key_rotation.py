@@ -118,6 +118,19 @@ class KeyRotation:
             rows = await self._live(session, realm_id)
             active = next((r for r in rows if r.active), None)
             if days and active is not None and active.created_at + timedelta(days=days) <= now:
+                # SRV-048: lock the active row and re-check that it is still active, so two
+                # replicas that both saw it due do not both rotate (the second finds it replaced)
+                still = (
+                    await session.execute(
+                        select(SigningKey.kid)
+                        .where(SigningKey.kid == active.kid, SigningKey.active.is_(True))
+                        .with_for_update()
+                        .execution_options(populate_existing=True)
+                    )
+                ).first()
+                if still is None:
+                    await session.rollback()
+                    continue
                 await self.rotate(session, realm_id, automatic=True)
                 rotated += 1
                 rows = await self._live(session, realm_id)
@@ -133,7 +146,7 @@ class KeyRotation:
         gone = 0
         for newer, older in pairwise(newest_first):
             if not older.active and newer.created_at + grace <= now:
-                await self.q.keys.retire(session, older.kid)
+                await self.q.keys.retire(session, older.kid, commit=False)
                 self.q.audit.write(
                     session,
                     Events.KEY_RETIRED,
@@ -142,7 +155,8 @@ class KeyRotation:
                 )
                 gone += 1
         if gone:
-            await session.commit()
+            await session.commit()  # SRV-049: the retirements and their audit rows commit together
+            await self.q.keys.changed(session)
         return gone
 
     def _grace(self) -> int:

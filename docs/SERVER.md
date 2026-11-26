@@ -41,6 +41,7 @@ Server-only settings:
 | `QAUTH_DB_STATEMENT_CACHE_SIZE` | `100` | asyncpg prepared-statement cache per connection. Set `0` behind PgBouncer in transaction pooling mode, which cannot keep prepared statements |
 | `QAUTH_BACKGROUND` | `true` | Send queued email, deliver audit events and tidy up inside the server. Safe with several replicas |
 | `QAUTH_REPLICATED` | `false` | This instance runs as several copies ([SCALING.md](SCALING.md)). Makes `QAUTH_REDIS_URL` and Postgres mandatory (the server refuses to start without them), and the copies take turns at background jobs |
+| `QAUTH_MAX_CONCURRENCY` | unset | Most requests one process handles at once; more get an immediate 503 instead of queueing behind the database pool (size it near `QAUTH_DB_POOL_SIZE` + `QAUTH_DB_MAX_OVERFLOW`). Unset: no limit |
 | `QAUTH_SHUTDOWN_DELAY` | `5` when replicated, else `0` | Seconds a stopping copy answers `GET /auth/ready` with 503 before it stops accepting requests, so the load balancer drops it first |
 | `QAUTH_SHUTDOWN_TIMEOUT` | `25` | Seconds requests in flight get to finish after that |
 | `QAUTH_REFRESH_IN_BODY` | `false` | Return and accept the refresh token in the JSON body instead of an `HttpOnly` cookie, for pages on another origin ([OWN-SCREENS.md](OWN-SCREENS.md)) |

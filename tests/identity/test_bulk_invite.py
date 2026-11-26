@@ -95,3 +95,21 @@ async def test_an_app_invites_its_own_people_in_bulk_and_never_administrators(c)
     # the same list again changes nothing
     again = await c.post(path, headers=bearer(admin), json={"emails": ["ann@shop.example"]})
     assert again.json()["results"][0]["reason"] == "already_invited"
+
+
+async def test_invitation_lists_can_be_paged_and_filtered_in_sql(c) -> None:  # type: ignore[no-untyped-def]
+    """SRV-035, SRV-051: limit/offset and the project filter happen in the query."""
+    await bootstrap(c)
+    admin = await signed_in(c)
+    async with c.factory() as s:
+        for i in range(5):
+            await c.q.invitations.create(s, email=f"p{i}@example.com")
+        assert len(await c.q.invitations.list(s)) == 5
+        first = await c.q.invitations.list(s, limit=2)
+        rest = await c.q.invitations.list(s, limit=2, offset=2)
+        assert len(first) == 2 and len(rest) == 2 and not {i.id for i in first} & {i.id for i in rest}
+        assert await c.q.invitations.list(s, project="c_nope") == []
+        assert await c.q.invitations.redemptions(s, first[0].id, limit=1) == []
+    page = await c.get("/auth/invitations?limit=2&offset=4", headers=bearer(admin))
+    assert page.status_code == 200 and len(page.json()) == 1
+    assert (await c.get("/auth/invitations?limit=0", headers=bearer(admin))).status_code == 422

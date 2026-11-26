@@ -119,6 +119,9 @@ class RedisEphemeralStore:
         self._r = client
         self._p = prefix + "eph:"
 
+    async def release(self, session: AsyncSession, key: str) -> None:
+        await self._r.delete(self._p + key)
+
     async def claim(self, session: AsyncSession, key: str, *, ttl: int, now: datetime) -> bool:
         def compute(raw: bytes | None) -> tuple[str, int, bool]:
             existing = _dt(float(raw)) if raw is not None else None
@@ -257,9 +260,6 @@ class FallbackThrottleStore:
 
     async def check(self, session: AsyncSession, key: str, now: datetime) -> datetime | None:
         found: list[datetime] = []
-        remembered = self._remembered(key, now)
-        if remembered is not None:
-            found.append(remembered)
         redis_down = self._breaker.open
         if not redis_down:
             try:
@@ -273,6 +273,11 @@ class FallbackThrottleStore:
                 redis_down = True
         if redis_down:
             self._used_fallback()
+            # SRV-342: what this process remembers only stands in for Redis while Redis is away;
+            # when Redis answers, its answer wins, so a reset made by another copy takes effect here
+            remembered = self._remembered(key, now)
+            if remembered is not None:
+                found.append(remembered)
         if (redis_down or time.monotonic() < self._fallback_until) and (
             self._primary is not self._fallback
         ):
@@ -329,6 +334,17 @@ class FallbackEphemeralStore:
         # Redis said yes, or was down: Postgres has the last word (and keeps the mark)
         return await self._fallback.claim(session, key, ttl=ttl, now=now)
 
+    async def release(self, session: AsyncSession, key: str) -> None:
+        """Best effort: a claim that cannot be given back simply runs out (SRV-054)."""
+        if not self._breaker.open:
+            try:
+                await self._primary.release(session, key)  # type: ignore[attr-defined]
+            except (RedisError, OSError) as exc:
+                self._breaker.trip("release", exc)
+        release = getattr(self._fallback, "release", None)
+        if release is not None:
+            await release(session, key)
+
 
 class RedisBus:
     """Pub/sub on one channel. Publishing uses the shared client (with its short timeouts); a
@@ -346,6 +362,7 @@ class RedisBus:
         pubsub = sub.pubsub()
         try:
             await pubsub.subscribe(self._channel)
+            yield ""  # SRV-107: "subscribed" marker (never a real message), see invalidation.listen
             async for item in pubsub.listen():
                 if item.get("type") == "message":
                     data = item["data"]

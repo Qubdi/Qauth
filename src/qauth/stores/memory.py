@@ -72,6 +72,9 @@ class MemoryEphemeralStore:
         self._until: dict[str, datetime] = {}
         self._writes = 0
 
+    async def release(self, session: AsyncSession, key: str) -> None:
+        self._until.pop(key, None)
+
     async def claim(self, session: AsyncSession, key: str, *, ttl: int, now: datetime) -> bool:
         new = claim_until(self._until.get(key), ttl=ttl, now=now)
         if new is None:

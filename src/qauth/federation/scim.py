@@ -295,14 +295,12 @@ class Scim:
                 realm_id=token.realm_id,
                 actor=self._actor(token),
                 ctx=ctx,
+                # SRV-089: created disabled in the same transaction, never active-then-disabled
+                disabled="active" in body and not _truthy(body["active"]),
+                disabled_by_directory=True,  # SEC-173: the directory may switch it on again
             )
         except Conflict:
             raise ScimError(409, "A person with this userName already exists.", "uniqueness") from None
-        if "active" in body and not _truthy(body["active"]):
-            await self.q.accounts.disable_user(
-                session, user.id, actor=self._actor(token), ctx=ctx, by_directory=True
-            )
-            user = await self.q.accounts.get(session, user.id)
         return user
 
     async def _apply(

@@ -239,3 +239,29 @@ async def test_locks_are_seen_in_both_stores_around_an_outage(
         redis.down, redis.lock = False, None  # Redis is back and knows nothing of "b"
         assert await store.check(s, "b", T0) is not None  # the Postgres lock still counts
         assert await store.check(s, "other", T0) is None
+
+
+async def test_a_reset_made_by_another_copy_lifts_a_remembered_lock(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """SRV-342: while Redis answers, its answer wins over what this process remembers."""
+    from qauth.stores.base import FailResult
+    from qauth.stores.redis_store import FallbackThrottleStore
+
+    class Redis:
+        lock = None
+
+        async def check(self, session, key, now):  # type: ignore[no-untyped-def]
+            return self.lock
+
+        async def fail(self, session, key, **kw):  # type: ignore[no-untyped-def]
+            self.lock = datetime(2030, 1, 1, 0, 5, tzinfo=UTC)
+            return FailResult(3, self.lock)
+
+    redis = Redis()
+    store = FallbackThrottleStore(redis, DbThrottleStore(), cooldown=0)  # type: ignore[arg-type]
+    async with session_factory() as s:
+        await store.fail(s, "a", limit=3, window=60, lockout=300, now=T0)
+        assert await store.check(s, "a", T0) is not None
+        redis.lock = None  # another copy's admin reset cleared it in Redis
+        assert await store.check(s, "a", T0) is None

@@ -213,12 +213,13 @@ class Qauth:
         *,
         policy: PasswordPolicy | None = None,
         breached: bool | None = None,
+        breach_lookup: bool = True,
     ) -> None:
         """The rules (the instance's, or `policy` when a project's demands were added), then (when
         switched on) the breached-password check. Raises WeakPassword with the broken rule ids,
         `breached` among them. `breached` is an answer already fetched with `lookup_breach`."""
         broken = (policy or self.policy).check(password, email)
-        if not broken and self.breach_checker:
+        if not broken and breach_lookup and self.breach_checker:
             if breached is None:
                 breached = await self.breach_checker.is_breached(password)
             if breached:

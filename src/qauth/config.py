@@ -19,6 +19,24 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+def _check_rp_id(rp_id: str, host: str) -> None:
+    """A WebAuthn rp_id must be the origin's host or a parent domain of it (SRV-053)."""
+    if not rp_id or rp_id != rp_id.strip().lower() or "/" in rp_id or ":" in rp_id:
+        raise ValueError("webauthn_rp_id must be a bare lowercase host name")
+    if host != rp_id and not host.endswith("." + rp_id):
+        raise ValueError("webauthn_rp_id must be the host of the origin or a parent domain of it")
+
+
+def _check_webauthn_origin(origin: str, rp_id: str | None) -> None:
+    parts = urlsplit(origin)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("webauthn_origin must be an http(s) origin such as https://example.com")
+    if parts.path not in ("", "/") or parts.query or parts.fragment:
+        raise ValueError("webauthn_origin must be an origin only (no path, query or fragment)")
+    if rp_id is not None:
+        _check_rp_id(rp_id, parts.hostname)
+
+
 def _check_public_url(url: str) -> None:
     """Links in emails and the SSO callback are built from this: an https origin (plain http
     only for a machine's own loopback address, for development)."""
@@ -223,6 +241,14 @@ class QauthConfig:
             raise ValueError("password_min_length must be at least 8")
         if self.public_url is not None:
             _check_public_url(self.public_url)
+        if self.oidc_provider_enabled and self.public_url is None:
+            # SRV-361: the issuer and discovery URLs are built from public_url
+            raise ValueError("oidc_provider_enabled requires public_url")
+        if self.webauthn_origin is not None:
+            _check_webauthn_origin(self.webauthn_origin, self.webauthn_rp_id)
+        elif self.webauthn_rp_id is not None and self.public_url is not None:
+            host = urlsplit(self.public_url).hostname or ""
+            _check_rp_id(self.webauthn_rp_id, host)
         if self.signup_mode not in {"invite_only", "open", "closed"}:
             raise ValueError("signup_mode must be 'invite_only', 'open' or 'closed'")
         for proxy in self.trusted_proxies:

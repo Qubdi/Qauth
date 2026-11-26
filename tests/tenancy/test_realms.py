@@ -413,3 +413,23 @@ async def test_the_extras_are_set_by_the_app_administrators_over_http(idp) -> No
         json={"extra_mfa": True},
     )
     assert r.status_code == 200 and r.json()["extra"]["mfa"] is True and r.json()["mfa_required"] is True
+
+
+async def test_a_big_pool_is_erased_by_housekeeping_in_batches(idp, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """SRV-119: past the inline limit the request only queues the erasure."""
+    from qauth.federation import oidc_provider
+    from qauth.models import InstanceSetting
+
+    monkeypatch.setattr(oidc_provider, "INLINE_ERASE_LIMIT", 1)
+    own = await app_in(idp, "Own")
+    users = [await person(idp, f"u{i}@example.com", own.realm_id) for i in range(3)]
+    async with idp.factory() as s:
+        await idp.q.oidc.delete_client(s, own.client_id)
+        assert await s.get(User, users[0].id) is not None  # not erased inside the request
+        assert await s.get(InstanceSetting, f"pool-erase:{own.realm_id}") is not None
+        assert await idp.q.oidc.erase_queued_pools(s, batch=2) == 2
+        assert await s.get(Realm, own.realm_id) is not None  # one person left
+        assert await idp.q.oidc.erase_queued_pools(s, batch=2) == 1
+        assert await s.get(Realm, own.realm_id) is None
+        assert await s.get(InstanceSetting, f"pool-erase:{own.realm_id}") is None
+        assert await idp.q.oidc.erase_queued_pools(s) == 0
