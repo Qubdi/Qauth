@@ -485,6 +485,10 @@ class Sessions:
         q, cfg = self.q, self.q.config
         now = q.clock()
         if cfg.max_sessions is not None:
+            # SRV-047: lock the person's row so two simultaneous sign-ins count one after the
+            # other and the cap holds (the lock lasts until the caller commits). The default stays
+            # unlimited: changing it would sign people out on upgrade.
+            await session.execute(select(User.id).where(User.id == user.id).with_for_update())
             active = (
                 (
                     await session.execute(
