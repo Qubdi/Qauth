@@ -13,6 +13,7 @@ Existing role assignments scoped to an app are migrated:
   permission) becomes the flag, and the person is made a member if they were not;
 - every other role is dropped. Apps that used them can recreate them from the person's `sub`.
 Roles that people of an app's pool held at instance scope (given by open sign-up) are dropped too.
+The dropped roles are not restored by a downgrade (DB-051).
 QAuth's own administrators keep their roles.
 """
 

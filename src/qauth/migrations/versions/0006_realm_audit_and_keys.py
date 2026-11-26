@@ -8,6 +8,8 @@ Existing audit rows and signing keys belong to QAuth's own pool. Each pool gets 
 key (made when it is first needed), so a token of one pool does not verify with another pool's keys.
 """
 
+import uuid
+
 import sqlalchemy as sa
 from alembic import op
 
@@ -48,6 +50,16 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # the old one-active-key index cannot hold several pools' keys (DB-049)
+    pool_keys = op.get_bind().execute(
+        sa.text("SELECT count(*) FROM qauth_signing_keys WHERE realm_id <> :i").bindparams(
+            sa.bindparam("i", uuid.UUID("00000000-0000-0000-0000-000000000001"), type_=sa.Uuid())
+        )
+    ).scalar()
+    if pool_keys:
+        raise RuntimeError(
+            "cannot downgrade 0006: pools hold signing keys of their own; delete those pools first"
+        )
     op.drop_index(INDEX, table_name="qauth_signing_keys")
     with op.batch_alter_table("qauth_signing_keys") as batch:
         batch.drop_column("realm_id")
