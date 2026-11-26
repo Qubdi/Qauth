@@ -399,10 +399,11 @@ async def test_invitations_over_http(web) -> None:  # type: ignore[no-untyped-de
     assert (
         await web.get("/auth/invitations", headers=bearer(plain))
     ).status_code == 403  # no permission
+    await web.post("/auth/step-up", headers=bearer(admin), json={"password": PW})  # SEC-141: a role needs it
     created = await web.post(
         "/auth/invitations",
         headers=bearer(admin),
-        json={"role": "member", "scope_type": "workspace", "scope_id": "w1", "max_uses": 2},
+        json={"role": "member", "scope_type": "workspace", "scope_id": "w1", "max_uses": 1},
     )
     assert created.status_code == 201
     token = created.json()["token"]
@@ -442,6 +443,7 @@ async def test_invitations_cannot_grant_more_than_the_inviter_holds(web) -> None
     async with web.factory() as session:
         await web.q.rbac.assign(session, helper.id, "recruiter")
     token = await signed_in(web, "helper@example.com")
+    await web.post("/auth/step-up", headers=bearer(token), json={"password": PW})
     ok = await web.post("/auth/invitations", headers=bearer(token), json={"role": "member"})
     assert ok.status_code == 201
     for body in ({"role": "owner"}, {"role": "admin"}, {"make_admin": True}):
@@ -621,3 +623,28 @@ async def test_public_config_is_kept_for_a_few_seconds(make_qauth, session_facto
         event.listen(engine, "before_cursor_execute", lambda *a: seen.append(a[2]))
         second = await c.get("/auth/config")
         assert second.json() == first.json() and seen == []
+
+
+async def test_role_invitations_need_an_address_or_one_use_and_die_with_their_creator(web) -> None:  # type: ignore[no-untyped-def]
+    """SEC-141, SEC-116."""
+    await bootstrap(web)
+    admin = await signed_in(web)
+    bare = await web.post("/auth/invitations", headers=bearer(admin), json={"role": "member"})
+    assert bare.status_code == 403 and bare.json()["error"]["code"] == "step_up_required"
+    await web.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
+    many = await web.post("/auth/invitations", headers=bearer(admin), json={"role": "member", "max_uses": 5})
+    assert many.status_code == 422 and many.json()["error"]["code"] == "role_invitation_needs_address_or_single_use"
+    one = await web.post("/auth/invitations", headers=bearer(admin), json={"role": "member"})
+    assert one.status_code == 201, one.text
+    # the creator is disabled: the link no longer works
+    async with web.factory() as s:
+        from sqlalchemy import update
+
+        from qauth.models import User
+
+        await s.execute(update(User).where(User.email == "root@example.com").values(status="disabled"))
+        await s.commit()
+    r = await web.post(
+        "/auth/register", json={"token": one.json()["token"], "email": "new@example.com", "password": PW}
+    )
+    assert r.status_code in (400, 403), r.text

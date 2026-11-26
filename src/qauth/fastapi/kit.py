@@ -1455,6 +1455,12 @@ class AuthKit:
                 q.stepup.require(principal)  # minting an administrator: a person, freshly confirmed
             if body.role and not await q.rbac.may_grant(session, principal, body.role, scope):
                 raise Forbidden("cannot_grant_more_than_you_hold")
+            if body.role:
+                # SEC-141: handing out a role by link is as weighty as assigning it: a fresh
+                # step-up, and a link for many people must name its address (or be single-use)
+                q.stepup.require(principal)
+                if body.email is None and body.max_uses > 1:
+                    raise AuthError("role_invitation_needs_address_or_single_use", status=422)
             inv, token = await q.invitations.create(
                 session,
                 role=body.role,

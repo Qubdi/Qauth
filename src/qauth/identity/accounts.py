@@ -327,6 +327,12 @@ class Accounts:
             reason = "email_mismatch"
         elif email_verified is False:
             reason = "email_unverified"  # an IdP sign-up needs an email the IdP vouches for
+        if reason is None and inv is not None and (inv.make_admin or inv.role) and inv.created_by:
+            # SEC-116: an invitation that grants rights is only as good as the person who made it:
+            # once they are disabled, erased or no longer an administrator it is dead
+            creator = await session.get(User, inv.created_by)
+            if creator is None or creator.status != "active" or (inv.make_admin and not creator.is_admin):
+                reason = "creator_gone"
         if reason is not None:
             rejected_in = (
                 await self.q.realms.of_client(session, inv.project) if inv and inv.project else None

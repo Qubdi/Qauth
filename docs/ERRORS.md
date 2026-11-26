@@ -27,7 +27,7 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `forbidden` | The caller lacks the permission at that scope |
 | `mfa_enrollment_required` | MFA is mandatory and its grace period is over. Only enrollment endpoints work until it is set up |
 | `must_change_password` | A temporary password must be replaced first (`/auth/change-password`) |
-| `step_up_required` | Re-enter the password (and code) with `/auth/step-up`, then retry. Needed for role and role-definition changes and for invitations that make administrators |
+| `step_up_required` | Re-enter the password (and code) with `/auth/step-up`, then retry. Needed for role and role-definition changes and for invitations that carry a role or make administrators |
 | `step_up_not_available_for_tokens` | API tokens can never step up |
 | `session_required` | An account endpoint was called with an API token |
 | `tokens_cannot_create_tokens` | Create tokens with a signed-in session |
@@ -105,6 +105,7 @@ An unknown route under the API prefix answers `404 {"error": {"code": "not_found
 | `dns_unavailable` | 503 | The DNS lookup could not be made; try again |
 | `invalid_domain` | 422 | Not a domain name |
 | `roles_are_not_kept_for_apps` | 422 | A role cannot be given at an app's scope: apps keep their own roles (use the administrator flag) |
+| `role_invitation_needs_address_or_single_use` | 422 | An invitation with a role is for one person: give the address it is for, or leave `max_uses` at 1 |
 | `invalid_invitation_scope` | 422 | An invitation to an app carries no role; use `administrator`. `POST /auth/invitations` is for QAuth's own people |
 | `invalid_signup_settings` | 422 | The sign-up mode or domain list is not acceptable |
 | `email_not_set_up` | 409 | "Require a verified email" needs email to be set up first |
