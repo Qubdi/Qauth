@@ -50,6 +50,9 @@ def clean_domain(value: str) -> str:
     return domain
 
 
+VERIFY_TRIES, VERIFY_WINDOW = 10, 60  # lookups per domain per window (SRV-071)
+
+
 class DomainService:
     def __init__(self, q: Qauth) -> None:
         self.q = q
@@ -189,6 +192,13 @@ class DomainService:
         listed = await self.listed(session, realm_id)
         if domain not in listed:
             raise AuthError("not_found", status=404)
+        # SRV-071: each call is a DNS lookup, so a domain gets a few tries a minute
+        tries = await self.q.stores.throttle.hit(
+            session, f"domain-verify:{realm_id.hex}:" + self.q.keyed.hash(domain), window=VERIFY_WINDOW, now=self.q.clock()
+        )
+        if tries > VERIFY_TRIES:
+            await session.commit()
+            raise AuthError("rate_limited", status=429, retry_after=VERIFY_WINDOW)
         await self.track(session, realm_id, [domain])
         row = (
             await session.execute(
