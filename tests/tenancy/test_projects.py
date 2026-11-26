@@ -136,6 +136,9 @@ async def test_a_project_can_demand_two_step_when_the_instance_does_not(idp) -> 
     )
     url, query = await authorize(idp, client)
     assert query["notice"] == "app_aal"
+    # prompt=none cannot send them to the second step either: interaction_required, not a code
+    _, denied = await authorize(idp, client, prompt="none")
+    assert denied["error"] == "interaction_required" and denied["error_description"] == "aal2_required"
     idp.q.clock.advance(seconds=60)
     access = await token_for(idp)
     r = await idp.post(

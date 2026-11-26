@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, mount, field, message, fmt, avatar, actionsHead, copyButton, eventName, downloadBlob } from "../dom.js";
+import { h, mount, field, message, fmt, avatar, actionsHead, copyButton, eventName, downloadBlob, passwordInput } from "../dom.js";
 import { api, ApiError, prefix, setToken } from "../api.js";
 import { explain, policy } from "../strings.js";
 import { action, confirmDialog, loadMe, navigate, state, stepUpDialog, withStepUp } from "../shell.js";
@@ -71,14 +71,12 @@ function security(body, box) {
   mount(body,
     h("div", { class: "card" }, h("h2", {}, "Password"), pwBox,
       h("form", { onsubmit: action(pwBox, async () => {
-        if (v("new") !== v("again")) throw new Error("The two new passwords are not the same.");
         await api("/change-password", { method: "POST", body: { current_password: v("current"), new_password: v("new"), mfa_code: (u.mfa_enabled && v("pwcode").trim()) || undefined } });
         await loadMe(); mount(box, message("ok", "Your password was changed. Your other devices were signed out."));
         document.querySelector("form").reset();
       }) },
         field("current", "Current password", { type: "password", autocomplete: "current-password", required: true }),
-        field("new", "New password", { type: "password", autocomplete: "new-password", required: true }, policy.hint()),
-        field("again", "Repeat the new password", { type: "password", autocomplete: "new-password", required: true }),
+        passwordInput("new", "New password", "new-password", policy.hint()),
         u.mfa_enabled ? field("pwcode", "Authenticator or recovery code", { autocomplete: "one-time-code" }) : null,
         h("p", {}, h("button", { class: "primary", type: "submit" }, "Change password")))),
     state.config?.email ? h("div", { class: "card" }, h("h2", {}, "Email address"), emailBox(u)) : null);
@@ -254,7 +252,7 @@ async function tokens(body, box) {
     h("h2", {}, "Your API tokens"),
     list.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Scopes"), h("th", { class: "hide-sm" }, "Expires"), actionsHead())),
       h("tbody", {}, list.map((t) => h("tr", {}, h("td", {}, t.name, " ", h("span", { class: "mono" }, `${t.prefix}…`)), h("td", { class: "mono" }, t.scopes.join(", ")), h("td", { class: "hide-sm" }, fmt(t.expires_at)),
-        h("td", {}, h("button", { type: "button", class: "danger", onclick: action(box, async () => { await api(`/api-tokens/${t.id}`, { method: "DELETE" }); await tokens(body, box); }) }, "Revoke"))))))) : h("p", {}, "None yet."),
+        h("td", {}, h("button", { type: "button", class: "danger", onclick: action(box, async () => { if (!(await confirmDialog(`Revoke the token “${t.name}”?`, "Anything using it stops working at once.", "Revoke"))) return; await api(`/api-tokens/${t.id}`, { method: "DELETE" }); await tokens(body, box); }) }, "Revoke"))))))) : h("p", {}, "None yet."),
     h("h2", {}, "Create a token"),
     h("form", { onsubmit: action(out, async () => {
       const scopes = v("scopes").split(",").map((s) => s.trim()).filter(Boolean);

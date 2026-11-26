@@ -211,8 +211,15 @@ export async function projectView(body, box, clientId, notice, part = "sign-in")
     ["members", "Only people I add", "Nobody can open this app unless they were added to it (or invited to it). Belonging to another app gives no access here."],
     ["everyone", "Everyone on this instance", "Any signed-in person can open it. Two-step still applies."]]);
   const peopleBox = h("div", {});
+  const MEMBERS_PAGE = 100;
+  let memberOffset = 0;
   const drawPeople = async () => {
-    const rows = await api(`/admin/projects/${clientId}/members`);
+    const rows = await api(`/admin/projects/${clientId}/members?limit=${MEMBERS_PAGE}&offset=${memberOffset}`);
+    if (!rows.length && memberOffset > 0) { memberOffset = Math.max(0, memberOffset - MEMBERS_PAGE); return drawPeople(); } // the last page emptied out
+    const pager = memberOffset === 0 && rows.length < MEMBERS_PAGE ? null : h("div", { class: "row" },
+      h("button", { type: "button", disabled: memberOffset === 0, onclick: action(out, async () => { memberOffset = Math.max(0, memberOffset - MEMBERS_PAGE); await drawPeople(); }) }, "Previous"),
+      h("span", { class: "hint" }, `${memberOffset + 1} to ${memberOffset + rows.length}`),
+      h("button", { type: "button", disabled: rows.length < MEMBERS_PAGE, onclick: action(out, async () => { memberOffset += MEMBERS_PAGE; await drawPeople(); }) }, "Next"));
     mount(peopleBox,
       rows.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Person", "Administrator", "Two-step"].map((t) => h("th", {}, t)), actionsHead())),
         h("tbody", {}, rows.map((m) => h("tr", {},
@@ -223,6 +230,7 @@ export async function projectView(body, box, clientId, notice, part = "sign-in")
             h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api(`/admin/projects/${clientId}/members/${m.user_id}/administrator`, { method: "PUT", body: { administrator: !m.administrator } })); drawPeople(); }) }, m.administrator ? "Remove as administrator" : "Make administrator"),
             m.two_step ? h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api(`/admin/projects/${clientId}/members/${m.user_id}/mfa`, { method: "DELETE" })); mount(out, message("ok", "Their authenticator for this app was cleared. They can set up a new one.")); drawPeople(); }) }, "Reset two-step") : null,
             h("button", { type: "button", class: "danger", onclick: action(out, async () => { if (!(await confirmDialog(`Remove ${m.email} from this app?`, "They can no longer sign in to it.", "Remove"))) return; await withStepUp(() => api(`/admin/projects/${clientId}/members/${m.user_id}`, { method: "DELETE" })); await drawPeople(); }) }, "Remove")))))))) : h("p", { class: "empty" }, "Nobody belongs to this app yet."),
+      pager,
       h("form", { class: "subform", onsubmit: action(out, async () => {
         await withStepUp(() => api(`/admin/projects/${clientId}/members`, { method: "POST", body: { email: v("mem-email").trim(), administrator: document.getElementById("mem-admin").checked } }));
         await drawPeople();

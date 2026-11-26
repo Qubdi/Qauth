@@ -2,7 +2,7 @@
 import { h, mount, field, message, fmt, avatar, stat, eventName, icon, actionsHead, copyButton, downloadBlob } from "../dom.js";
 import { api, ApiError } from "../api.js";
 import { explain } from "../strings.js";
-import { action, navigate, state, withStepUp } from "../shell.js";
+import { action, confirmDialog, navigate, state, withStepUp } from "../shell.js";
 import { userDetail } from "./admin_user.js";
 import { rolesView } from "./admin_roles.js";
 import { settingsView, settingsTitle } from "./admin_settings.js";
@@ -35,13 +35,19 @@ async function users(body, box) {
   const stats = h("div", { class: "stats" });
   const list = h("div", {});
   const out = h("div", {});
+  const PAGE = 50;
+  let offset = 0;
   async function load() {
-    const params = new URLSearchParams({ limit: "50" });
+    const params = new URLSearchParams({ limit: String(PAGE), offset: String(offset) });
     if (v("q")) params.set("search", v("q"));
     if (v("status")) params.set("status", v("status"));
     const page = await api(`/admin/users?${params}`);
     const [active, disabled] = await Promise.all(["active", "disabled"].map((s) => api(`/admin/users?limit=1&status=${s}`)));
     mount(stats, stat("Accounts", active.total + disabled.total), stat("Active", active.total), stat("Disabled", disabled.total));
+    const pager = h("div", { class: "row" },
+      h("button", { type: "button", disabled: offset === 0, onclick: action(box, async () => { offset = Math.max(0, offset - PAGE); await load(); }) }, "Previous"),
+      h("span", { class: "hint" }, page.total ? `${offset + 1} to ${Math.min(offset + PAGE, page.total)} of ${page.total}` : "None"),
+      h("button", { type: "button", disabled: offset + PAGE >= page.total, onclick: action(box, async () => { offset += PAGE; await load(); }) }, "Next"));
     mount(list, h("p", { class: "hint" }, `${page.total} account(s)`),
       h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Account"), h("th", { class: "hide-sm" }, "Last sign-in"), h("th", {}, "Actions"))),
         h("tbody", {}, page.items.map((u) => h("tr", {},
@@ -56,10 +62,10 @@ async function users(body, box) {
               const r = await withStepUp(() => api(`/admin/users/${u.id}/temporary-password`, { method: "POST" }));
               mount(box, h("div", { class: "msg ok" }, h("p", {}, `Temporary password for ${u.email} (shown once; they must change it):`), h("p", { class: "secret mono" }, r.temporary_password)));
             }) }, "Reset password"),
-            u.mfa_enabled ? h("button", { type: "button", onclick: action(box, async () => { await withStepUp(() => api(`/admin/users/${u.id}/reset-mfa`, { method: "POST" })); mount(box, message("ok", "Two-step verification removed.")); await load(); }) }, "Reset MFA") : null))))))));
+            u.mfa_enabled ? h("button", { type: "button", onclick: action(box, async () => { await withStepUp(() => api(`/admin/users/${u.id}/reset-mfa`, { method: "POST" })); mount(box, message("ok", "Two-step verification removed.")); await load(); }) }, "Reset MFA") : null))))))), pager);
   }
   mount(body, out, stats,
-    h("form", { class: "card", onsubmit: (e) => { e.preventDefault(); action(box, load)(e); } },
+    h("form", { class: "card", onsubmit: (e) => { e.preventDefault(); offset = 0; action(box, load)(e); } },
       h("div", { class: "row end" }, h("div", {}, h("label", { for: "q" }, "Search"), h("input", { id: "q", type: "search" })),
         h("div", {}, h("label", { for: "status" }, "Status"), h("select", { id: "status" }, h("option", { value: "" }, "All"), h("option", { value: "active" }, "Active"), h("option", { value: "disabled" }, "Disabled"))),
         h("div", {}, h("button", { class: "primary", type: "submit" }, "Search")))),
@@ -87,7 +93,7 @@ async function invitations(body, box) {
     if (!rows.length) { mount(list, h("p", { class: "empty" }, "No invitations yet. Create one above and send the link.")); return; }
     mount(list, h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "For"), h("th", {}, "Role"), h("th", { class: "hide-sm" }, "Uses"), h("th", {}, "Expires"), actionsHead())),
       h("tbody", {}, rows.map((i) => h("tr", {}, h("td", {}, i.email || "anyone with the link"), h("td", {}, i.role || "–", i.make_admin ? " (admin)" : ""), h("td", { class: "hide-sm" }, `${i.uses}/${i.max_uses}`), h("td", {}, i.revoked ? "revoked" : fmt(i.expires_at)),
-        h("td", {}, i.revoked ? null : h("button", { type: "button", class: "danger", onclick: action(box, async () => { await api(`/invitations/${i.id}`, { method: "DELETE" }); await load(); }) }, "Revoke"))))))));
+        h("td", {}, i.revoked ? null : h("button", { type: "button", class: "danger", onclick: action(box, async () => { if (!(await confirmDialog("Revoke this invitation?", "The link stops working.", "Revoke"))) return; await api(`/invitations/${i.id}`, { method: "DELETE" }); await load(); }) }, "Revoke"))))))));
   }
   mount(body, out, h("form", { class: "card", onsubmit: action(out, async () => {
     const r = await api("/invitations", { method: "POST", body: { email: v("inv-email") || null, role: v("inv-role") || null, max_uses: Number(v("inv-uses")) || 1, ttl_days: Number(v("inv-days")) || 7, project: v("inv-app") || null, send_email: !!document.getElementById("inv-mail")?.checked } });

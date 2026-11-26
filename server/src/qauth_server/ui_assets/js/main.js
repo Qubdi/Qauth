@@ -3,9 +3,12 @@ import { mount, message } from "./dom.js";
 import { refresh } from "./api.js";
 import { loadConfig, loadMe, navigate, render, route, state } from "./shell.js";
 import { confirmChangeView, forgotView, loginView, registerView, resetView, verifyEmailView } from "./views/public.js";
-import { accountView } from "./views/account.js";
-import { adminView } from "./views/admin.js";
-import { projectArea } from "./views/project.js";
+
+// The signed-in areas load when first visited: the sign-in page does not pay for the admin screens.
+const lazy = (load, name) => async (ctx) => (await load())[name](ctx);
+const accountView = lazy(() => import("./views/account.js"), "accountView");
+const adminView = lazy(() => import("./views/admin.js"), "adminView");
+const projectArea = lazy(() => import("./views/project.js"), "projectArea");
 
 route("/", async () => { await navigate(state.me ? "/account" : "/login", { replace: true }); return null; });
 route("/login", loginView);

@@ -12,6 +12,7 @@ Start with the [project README](../README.md) for the Docker quickstart. Then pi
 | [SCALING.md](SCALING.md) | Several copies behind a load balancer (Redis required), read replica |
 | [PERFORMANCE.md](PERFORMANCE.md) | Requests per second by kind, and how to measure it |
 | [UPGRADING.md](UPGRADING.md) | Moving between versions |
+| [RUNBOOK.md](RUNBOOK.md) | Service down, failed migration, image rollback, database restore |
 
 ## Connect an app
 
@@ -38,5 +39,6 @@ Start with the [project README](../README.md) for the Docker quickstart. Then pi
 
 | Document | What it covers |
 |---|---|
-| [DESIGN.md](DESIGN.md) | The full design |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | What runs and what it is made of today |
+| [DESIGN.md](DESIGN.md) | The original v1 design (history) |
 | [EMBEDDING.md](EMBEDDING.md) | Using the Python code in-process (not published, not a supported way) |

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { h, mount, field, message, fmt, actionsHead } from "../dom.js";
 import { api, setToken } from "../api.js";
-import { action, loadMe, navigate, state, withStepUp } from "../shell.js";
+import { action, confirmDialog, loadMe, navigate, state, withStepUp } from "../shell.js";
 
 const v = (id) => document.getElementById(id).value;
 
@@ -36,7 +36,7 @@ export async function userDetail(body, box, id) {
     h("div", { class: "card" }, h("h2", {}, "Roles"),
       assignments.length ? h("div", { class: "table-wrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Role"), h("th", {}, "Where"), actionsHead())),
         h("tbody", {}, assignments.map((a) => h("tr", {}, h("td", {}, a.role), h("td", {}, a.scope_type === "instance" ? "everywhere" : `${a.scope_type} ${a.scope_id}`),
-          h("td", {}, h("button", { type: "button", class: "danger", onclick: action(out, async () => { await withStepUp(() => api("/admin/roles/assignments", { method: "DELETE", body: a })); await reload(); }) }, "Remove"))))))) : h("p", {}, "No roles."),
+          h("td", {}, h("button", { type: "button", class: "danger", onclick: action(out, async () => { if (!(await confirmDialog(`Remove the role “${a.role}”?`, "They lose what it allows at once.", "Remove"))) return; await withStepUp(() => api("/admin/roles/assignments", { method: "DELETE", body: a })); await reload(); }) }, "Remove"))))))) : h("p", {}, "No roles."),
       h("form", { onsubmit: action(out, async () => {
         await withStepUp(() => api("/admin/roles/assignments", { method: "POST", body: { user_id: id, role: v("ar-role"), scope_type: v("ar-type"), scope_id: v("ar-scope") } }));
         await reload();
@@ -57,7 +57,7 @@ export async function userDetail(body, box, id) {
       h("p", { class: "hint" }, "For helping someone. They are told by email, it ends after 30 minutes, and changing their password or security settings is blocked."),
       h("form", { onsubmit: action(out, async () => {
         const r = await withStepUp(() => api(`/admin/users/${id}/impersonate`, { method: "POST", body: { reason: v("why") } }));
-        setToken(r.access_token); await loadMe(); navigate("/account");
+        setToken(r.access_token, { impersonated: true }); await loadMe(); navigate("/account");
       }) }, field("why", "Reason (kept in the security log)", { required: true, minlength: "8", placeholder: "Support ticket 1234" }),
       h("p", {}, h("button", { type: "submit" }, "Sign in as this person")))),
 

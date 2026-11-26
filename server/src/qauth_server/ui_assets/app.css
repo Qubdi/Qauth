@@ -46,7 +46,7 @@ a:hover { color: var(--accent-hover); }
 
 /* ---- top bar ---- */
 header.bar {
-  box-sizing: border-box; min-height: 64px;
+  box-sizing: border-box; min-height: 4rem;
   position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
   padding: 10px 24px;
   background: color-mix(in srgb, var(--surface) 82%, transparent); backdrop-filter: blur(10px);
@@ -99,6 +99,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
   outline: 2px solid currentColor; outline-offset: 1px; box-shadow: none; border-color: color-mix(in srgb, var(--text) 60%, var(--border-strong));
 }
 input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="true"], input:user-invalid { border-color: var(--danger, #b3261e); border-width: 2px; }
+.show-sm { display: none; }  /* the hidden columns of a narrow screen, repeated under the first cell */
 .table-wrap:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 @media (pointer: coarse) {
   button, .button, input, select, summary, .copy, .reveal { min-height: 44px; }
@@ -124,7 +125,7 @@ button.primary { background: var(--accent); color: var(--accent-text); border-co
 button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--accent-text); }
 button.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, var(--border)); }
 button.danger:hover { background: var(--danger-bg); border-color: var(--danger); color: var(--danger); }
-button[disabled] { opacity: .55; cursor: not-allowed; box-shadow: none; }
+button[disabled], button[aria-disabled="true"] { opacity: .55; cursor: not-allowed; box-shadow: none; }
 form > p:has(> button) { margin-top: 18px; }
 td button, td .button { min-height: 32px; padding: 5px 11px; font-size: .85rem; }
 
@@ -172,7 +173,7 @@ pre.mono { white-space: pre-wrap; max-height: 24rem; overflow: auto; background:
 /* ---- app shell: sidebar + content ---- */
 .app { display: grid; grid-template-columns: 252px minmax(0, 1fr); max-width: 1360px; margin: 0 auto; align-items: start; }
 .app > main { max-width: 980px; margin: 0; padding: 28px 32px 72px; width: 100%; }
-.sidebar { position: sticky; top: 64px; max-height: calc(100dvh - 64px); overflow-y: auto; padding: 22px 14px 32px 24px; display: grid; gap: 22px; align-content: start; }
+.sidebar { position: sticky; top: 4rem; max-height: calc(100dvh - 4rem); overflow-y: auto; padding: 22px 14px 32px 24px; display: grid; gap: 22px; align-content: start; }
 .side-label { margin: 0 0 6px 10px; font-size: .7rem; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }
 /* the pages of one chapter */
 .tabs { margin: 0 0 20px; border-bottom: 1px solid var(--border); }
@@ -272,7 +273,7 @@ dialog h2 { margin-bottom: 8px; }
   dialog[open] { animation: pop .16s ease-out; }
   @keyframes pop { from { opacity: 0; transform: translateY(6px) scale(.98); } }
 }
-@media (max-width: 900px) {
+@media (max-width: 56.25em) {
   .app { display: block; }
   .app > main { padding: 20px 16px 64px; }
   .sidebar { position: static; max-height: none; display: flex; gap: 6px; overflow-x: auto; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--surface); }
@@ -281,13 +282,14 @@ dialog h2 { margin-bottom: 8px; }
   .sidebar ul { display: flex; gap: 4px; }
   .sidebar a { white-space: nowrap; }
 }
-@media (max-width: 640px) {
+@media (max-width: 40em) {
   .grid-2 { grid-template-columns: 1fr; }
   .addr-label { flex-basis: 100%; }
   main { padding-top: 22px; }
   main.narrow { padding-top: 24px; }
   .auth-card { padding: 20px; }
   th.hide-sm, td.hide-sm { display: none; }
+  .show-sm { display: block; }
   th[scope="row"] { width: auto; }
   header.bar { padding-inline: 14px; }
   .row > div { min-width: 0; flex: 1 1 100%; }
@@ -331,7 +333,7 @@ td .hint.mono { font-size: .76rem; }
 
 /* ---- layering: nothing may show through or sit under something else ---- */
 header.bar { background: color-mix(in srgb, var(--surface) 96%, transparent); }
-:target, main :is(h1, h2, .msg, .card) { scroll-margin-top: 84px; }
+:target, main :is(h1, h2, .msg, .card) { scroll-margin-top: 5.25rem; }
 body:has(dialog[open]) { overflow: hidden; }           /* the page behind a popup does not scroll */
 dialog { max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain; margin: auto; }
 dialog form > .row, dialog .row:last-child { margin-top: 18px; }
@@ -381,7 +383,7 @@ select option, select optgroup { background: var(--surface); color: var(--text);
   select option:disabled { opacity: .5; cursor: not-allowed; }
 }
 @media (forced-colors: active) { select { background-image: none; } }
-@media (max-width: 640px) {
+@media (max-width: 40em) {
   dialog { padding: 20px; }
   dialog .row button { flex: 1 1 100%; }              /* full-width buttons that never wrap under each other */
 }
@@ -392,7 +394,7 @@ select option, select optgroup { background: var(--surface); color: var(--text);
 .app-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
 .app-main { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
 .app-actions { flex: 0 1 auto; flex-wrap: wrap; }
-@media (max-width: 900px) {
+@media (max-width: 56.25em) {
   .sidebar { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }  /* the strip scrolls sideways */
 }
 .card > .hint + form > :first-child, .card > .hint + label { margin-top: 12px; }
@@ -423,7 +425,7 @@ select option, select optgroup { background: var(--surface); color: var(--text);
 .divider { display: flex; align-items: center; gap: 12px; margin: 18px 0 12px; color: var(--muted); font-size: .85rem; }
 .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 .alt { margin-top: 18px; text-align: center; }
-@media (max-width: 860px) {
+@media (max-width: 53.75em) {
   .hero { grid-template-columns: 1fr; min-height: 0; }
   .hero-panel { padding: 22px 24px; gap: 0; }
   .hero-copy { display: none; }

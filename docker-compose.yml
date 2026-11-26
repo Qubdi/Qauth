@@ -20,7 +20,8 @@ services:
         condition: service_healthy
     environment:
       QAUTH_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-qauth}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@${POSTGRES_HOST:-db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-qauth}
-      QAUTH_SECRET_KEY: ${QAUTH_SECRET_KEY:?set QAUTH_SECRET_KEY in .env}
+      # empty is fine when QAUTH_SECRET_KEY_FILE is set (docker secret); the server refuses to start with no usable key
+      QAUTH_SECRET_KEY: ${QAUTH_SECRET_KEY:-}
       QAUTH_PUBLIC_URL: ${QAUTH_PUBLIC_URL:-http://localhost:8080}
       QAUTH_SETUP_TOKEN: ${QAUTH_SETUP_TOKEN:-}
       QAUTH_AUTO_MIGRATE: "true"  # one instance: it creates the tables itself (with replicas, run `qauth migrate` at deploy instead)
