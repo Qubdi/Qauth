@@ -43,7 +43,7 @@ The TypeScript client is in `clients/typescript` (`npm ci && npm test`).
 - Add a test with the change. A fix starts with a test that fails.
 - Keep both ways of integrating in step. If a change touches tokens, claims, events or errors, change the redirect (OpenID Connect) and REST paths together, and update both sets of docs.
 - Use the project's words in the interface and docs: *app*, *group*, *person*. Do not reintroduce *product* or *pool* (the existing `product` setting and `pool` metric label stay for compatibility).
-- A schema change needs an Alembic migration that works on SQLite and Postgres. See [docs/UPGRADING.md](docs/UPGRADING.md).
+- A schema change needs an Alembic migration that works on SQLite and Postgres. See [docs/UPGRADING.md](docs/UPGRADING.md). An index on a table that can be large (the audit log, sessions, tokens, the outbox) is built `CONCURRENTLY` on Postgres, which cannot run inside the migration's transaction: add it in its own step after the migration (as `validate_constraints` does for constraints), not with `op.create_index` in the middle of a boot-time migration. Small or new tables may use `op.create_index` directly.
 
 ## Propose a change
 
