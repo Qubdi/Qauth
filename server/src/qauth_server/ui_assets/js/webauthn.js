@@ -6,7 +6,13 @@ const toB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace
 
 export const supported = () => !!(window.PublicKeyCredential && navigator.credentials);
 
-function prepare(options) {
+// CLI-078: the browser's own JSON helpers do the base64url work where they exist; the hand-written
+// conversion below stays as the fallback for older browsers.
+function prepare(options, kind) {
+  const parse = window.PublicKeyCredential?.[kind === "create" ? "parseCreationOptionsFromJSON" : "parseRequestOptionsFromJSON"];
+  if (typeof parse === "function") {
+    try { return parse.call(PublicKeyCredential, options); } catch { /* fall through to the manual conversion */ }
+  }
   const o = structuredClone(options);
   o.challenge = toBuf(o.challenge);
   if (o.user) o.user.id = toBuf(o.user.id);
@@ -21,7 +27,7 @@ async function ask(call) {
   }
 }
 export async function create(options) {
-  const cred = await ask(() => navigator.credentials.create({ publicKey: prepare(options) }));
+  const cred = await ask(() => navigator.credentials.create({ publicKey: prepare(options, "create") }));
   return {
     id: cred.id, rawId: toB64(cred.rawId), type: cred.type,
     response: { clientDataJSON: toB64(cred.response.clientDataJSON), attestationObject: toB64(cred.response.attestationObject), transports: cred.response.getTransports?.() || [] },
@@ -33,7 +39,7 @@ export async function conditionalAvailable() {
 }
 /** `conditional`: wait quietly until the person picks a passkey from the autofill list; `signal` ends the wait. */
 export async function get(options, { conditional = false, signal } = {}) {
-  const cred = await ask(() => navigator.credentials.get({ publicKey: prepare(options), ...(conditional ? { mediation: "conditional" } : {}), ...(signal ? { signal } : {}) }));
+  const cred = await ask(() => navigator.credentials.get({ publicKey: prepare(options, "get"), ...(conditional ? { mediation: "conditional" } : {}), ...(signal ? { signal } : {}) }));
   const r = cred.response;
   return {
     id: cred.id, rawId: toB64(cred.rawId), type: cred.type,
