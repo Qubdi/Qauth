@@ -33,6 +33,7 @@ from .identity.sessions import Sessions
 from .identity.signup import SignupService
 from .invalidation import KEYS, ORIGINS, ROLES, Invalidation
 from .keys import KeyStore
+from .operations.audit_partitions import AuditPartitions
 from .operations.audit_retention import AuditRetention
 from .operations.ops import Ops
 from .operations.privacy import Privacy
@@ -134,6 +135,7 @@ class Qauth:
         self.secret_rotation = SecretRotation(self)
         self.app_events = AppEvents(self)
         self.audit_retention = AuditRetention(self)
+        self.audit_partitions = AuditPartitions(self)
         self.audit = AuditWriter(config.product, self.keyed, self.clock)
         self.email = EmailService(self)
         self.accounts = Accounts(self)

@@ -33,6 +33,9 @@ async def test_models_and_migration_have_no_drift(raw_engine: AsyncEngine) -> No
                 "version_table": "qauth_alembic_version",
                 "include_object": lambda o, n, t, r, c: (
                     not (t == "table" and not (n or "").startswith("qauth_"))
+                    # DB-073: the monthly partitions of the audit log (and their indexes) are not models
+                    and not (n or "").endswith("_trgm")  # 0022's GIN indexes are made by hand, not by a model
+                    and not (getattr(o if t == "table" else getattr(o, "table", None), "name", "") or "").startswith("qauth_audit_log_")
                 ),
             },
         )
@@ -350,7 +353,7 @@ async def test_downgrade_through_a_destructive_migration_needs_consent(raw_engin
             await conn.run_sync(downgrade, "0009")
     async with raw_engine.connect() as conn:  # nothing happened
         version = (await conn.exec_driver_sql("SELECT version_num FROM qauth_alembic_version")).scalar_one()
-    assert version == "0023"
+    assert version == "0024"
 
 
 async def test_foreign_keys_of_0002_are_validated_after_the_migration(raw_engine: AsyncEngine) -> None:

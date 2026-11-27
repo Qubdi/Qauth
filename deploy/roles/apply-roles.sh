@@ -19,4 +19,12 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO qauth_app
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO qauth_app, qauth_maint;
 -- the audit log is append-only for the server
 REVOKE UPDATE, DELETE, TRUNCATE ON qauth_audit_log FROM qauth_app;
+-- and on each monthly partition of it (the table is partitioned by month since migration 0024)
+DO $$
+DECLARE part regclass;
+BEGIN
+  FOR part IN SELECT inhrelid::regclass FROM pg_inherits WHERE inhparent = 'qauth_audit_log'::regclass LOOP
+    EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON %s FROM qauth_app', part);
+  END LOOP;
+END $$;
 SQL

@@ -127,6 +127,7 @@ async def run_maintenance(q: Qauth, session: AsyncSession) -> dict[str, int]:
             removed[name] = result
 
     await step("audit_rows", lambda: q.audit_retention.purge(session))
+    await step("audit_partitions", lambda: q.audit_partitions.maintain(session))  # DB-073
     await step("expired_marks", lambda: DbEphemeralStore().purge(session, now))
     await step(
         "expired_refresh_tokens",

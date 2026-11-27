@@ -13,6 +13,6 @@ docker run -d --rm --name qauth-redis --network qauth-net redis:8@sha256:1f88291
 for _ in $(seq 1 30); do docker exec qauth-pg pg_isready -U postgres >/dev/null 2>&1 && break; sleep 1; done
 sleep 2
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp --network qauth-net -v "$PWD":/app -w /app \
-  -e QAUTH_TEST_POSTGRES_URL=postgresql+asyncpg://postgres:qauth@qauth-pg:5432/qauth \
+  -e QAUTH_TEST_POSTGRES_URL=postgresql+asyncpg://postgres:qauth@qauth-pg:5432/qauth_test \
   -e QAUTH_TEST_REDIS_URL=redis://qauth-redis:6379/0 \
   qauth-dev sh -c 'ruff check src tests server scripts && pytest "$@"' sh "$@"

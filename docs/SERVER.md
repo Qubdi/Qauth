@@ -135,6 +135,13 @@ By default one database role owns the tables and the server runs as it. Better: 
 - **Docker Compose:** `docker compose -f docker-compose.yml -f deploy/docker-compose.roles.yml up --build -d` runs `migrate`, then the script, then the server with the two limited roles. Put `QAUTH_APP_DB_PASSWORD` and `QAUTH_MAINT_DB_PASSWORD` in `.env`.
 - **Kubernetes:** run the script once (and after releases that add tables) as the owner, put the `qauth_app` and `qauth_maint` URLs in the `qauth` Secret, and the owner's URL in the `qauth-owner` Secret that only the migrate Job reads (`deploy/kubernetes/qauth-config.yaml`).
 
+## Audit log partitions (Postgres)
+
+Since migration 0024 `qauth_audit_log` is partitioned by month (`qauth_audit_log_pYYYYMM`, plus `qauth_audit_log_default` for anything outside them). `qauth maintenance` (and the server's background job) adds the coming three months, and drops a month once it is older than the longest audit retention in use, which is instant because the row purge has emptied it first. Queries and the application are unchanged. SQLite keeps one plain table.
+
+- **Upgrading:** the migration copies the log into the partitioned table in one statement, so run `qauth migrate` in a quiet period if the log is very large. It re-creates the table, so it drops that table's grants: with separate database roles, run `deploy/roles/apply-roles.sh` again afterwards.
+- **Separate roles:** making and dropping partitions needs the role that owns the table. If `qauth maintenance` runs as a limited role it logs `audit partitions: this database role does not own the table` and leaves them alone; nothing is lost, because the default partition takes any row, and the next run as the owner makes the months and moves the rows in. Run `qauth maintenance` as the owner about once a month.
+
 ## Append-only audit table
 
 By default one database role does everything, so it can also update and delete audit rows. To make the table append-only for the application:
