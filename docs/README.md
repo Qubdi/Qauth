@@ -55,4 +55,4 @@ Two pages are generated from files in this folder, so they cannot drift from the
 | `site/openapi.html` (API reference) | `openapi.json`, which `tests/fastapi/test_api_conventions.py` keeps equal to the real routes | `python3 site/build-openapi.py` |
 | `site/settings.html` (the `.env` page) | `CONFIGURATION.md` | `python3 site/build-settings.py` |
 
-Rebuild them in the same change that alters a route or a setting. The shared design (`site/docs.css`, `site/docs.js`) is kept in step with the hub in the Q-Projects repository, whose `publish-docs.sh` copies `site/` into it.
+Rebuild them in the same change that alters a route or a setting. To put the site on a web server, copy the `site/` folder to the folder the server serves (the Q-Projects repository has a small `publish-docs.sh <repo> <destination>` that does this and leaves the build scripts behind). The design (`site/docs.css`, `site/docs.js`) is shared by all products' docs: keep one copy in step with the others.
