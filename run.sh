@@ -251,7 +251,7 @@ push() {
             warn "latest would then be for this platform only too: other platforms could no longer pull it."
         fi
         confirm "Push $what to ghcr.io?" || return 1
-        report "${BASE[@]}" push qauth || return 1
+        report "${BASE[@]}" push api || return 1
     fi
     if $latest; then
         promote_latest "$version" "$previous"
@@ -287,14 +287,14 @@ run() {
         build)
             step "Build the image from this checkout"
             set_version "${1:-}"
-            report "${BASE[@]}" build qauth
+            report "${BASE[@]}" build api
             ;;
         rebuild)
             parse_flags "$@"; set -- ${REST[@]+"${REST[@]}"}
             step "Rebuild from scratch and start"
             set_version "${1:-}"
             # chained with &&: the menu runs commands without set -e
-            "${BASE[@]}" build --no-cache --pull qauth &&
+            "${BASE[@]}" build --no-cache --pull api &&
                 "${BASE[@]}" up -d --wait --wait-timeout 300 &&
                 report "${BASE[@]}" ps --format "$PS_FORMAT" ||
                 { err "Failed."; return 1; }
@@ -340,7 +340,7 @@ run() {
             read -r -p "${MAGENTA}${BOLD}?${RESET} Email: " email
             [[ -n "$email" ]] || { err "An email is needed."; return 1; }
             read -r -p "${MAGENTA}${BOLD}?${RESET} Name ${DIM}[optional]${RESET}: " name
-            "${BASE[@]}" exec qauth qauth create-admin --email "$email" ${name:+--name "$name"}
+            "${BASE[@]}" exec api qauth create-admin --email "$email" ${name:+--name "$name"}
             ;;
         ps)
             step "Status"
@@ -349,7 +349,7 @@ run() {
             ;;
         logs)
             step "Server log ${DIM}(Ctrl+C to stop)${RESET}"
-            "${BASE[@]}" logs -f qauth
+            "${BASE[@]}" logs -f api
             ;;
         -h|--help|help) usage ;;
         *) usage; return 1 ;;
@@ -367,7 +367,7 @@ ask_version() {
 # Whether QAuth is running, and which image, for the menu header
 state() {
     local image
-    image=$("${BASE[@]}" ps --status running --format '{{.Image}}' qauth 2>/dev/null || true)
+    image=$("${BASE[@]}" ps --status running --format '{{.Image}}' api 2>/dev/null || true)
     if [[ -n "$image" ]]; then
         echo "${GREEN}● running${RESET} ${CYAN}$image${RESET}"
     else

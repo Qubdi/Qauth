@@ -96,6 +96,29 @@ Give each copy a few connections more for the replica (it keeps its own pool of 
 
 When a copy gets SIGTERM it first answers `/auth/ready` with 503 for `QAUTH_SHUTDOWN_DELAY` seconds (5 when replicated, 0 otherwise) while still serving, so the balancer takes it out of rotation; then it stops accepting, lets requests in flight finish for up to `QAUTH_SHUTDOWN_TIMEOUT` seconds (25), stops its jobs and closes its connections. A second SIGTERM during the wait stops it at once. Give the container a grace period longer than both (45 s in the examples), and probe often enough that the balancer notices in under the delay (every 2 s in the examples).
 
+## Several `api` copies behind the `web` service
+
+The default `docker-compose.yml` runs the image twice: `api` (`QAUTH_ROLE=api`) and `web` (`QAUTH_ROLE=web`, the pages; see [SERVER.md](SERVER.md), "One image, two services"). To add `api` copies, put a balancer between the two and switch on replicated mode:
+
+```
+browser -> web (published on HOST_PORT) -> lb (haproxy, not published) -> api x N -> db, redis
+```
+
+| Step | What |
+|---|---|
+| Overlay | `docker compose -f docker-compose.yml -f deploy/docker-compose.split-replicas.yml --profile redis up --build -d --scale api=3` |
+| `migrate` | runs once and exits before any `api` copy starts; the copies keep `QAUTH_AUTO_MIGRATE=false` |
+| `redis` | needed: `--profile redis` starts it, the overlay sets `QAUTH_REDIS_URL` and `QAUTH_REPLICATED=true` on every `api` copy |
+| `lb` | [`deploy/haproxy-split.cfg`](../deploy/haproxy-split.cfg): asks every copy `GET /auth/ready` every 2 s and sends requests only to the ones that answer 200 (room for 12 copies) |
+| `web` | `QAUTH_API_URL` points at `http://lb:8080`, not at one copy; it holds no state and no secret key |
+
+- **Client address.** `web` sends the API one `X-Forwarded-For` value: the caller as `web` sees it. A forged header from a client is dropped. A reverse proxy in front of `web` goes in `QAUTH_TRUSTED_PROXIES` in `.env`, which `web` reads; the `api` copies trust only Docker's `172.16.0.0/12`, so they believe `web` and nobody else. `haproxy-split.cfg` leaves the header as it arrives (unlike `haproxy.cfg`, which replaces it), because only `web` can reach it.
+- **Scaling `web`.** It can run as several copies too, but `HOST_PORT` can be published by one container only: put your own balancer in front of the copies and publish nothing from `web`.
+- **Pool size.** Each `api` copy keeps up to `QAUTH_DB_POOL_SIZE` + `QAUTH_DB_MAX_OVERFLOW` connections (15 by default): copies x 15 must stay under Postgres `max_connections` (the Compose `db` default is 100).
+- **Stopping a copy.** The same as above: it answers `/auth/ready` with 503 for `QAUTH_SHUTDOWN_DELAY` seconds, the balancer drops it, then it finishes its requests. `web` itself answers `/_ui/live` (the process) and `/_ui/ready` (also asks `/auth/ready` through the balancer).
+- **Checked.** Brought up with two `api` copies and Redis: both ran healthy, requests went through `web` and `lb`, and with one copy stopped 20 of 20 requests still succeeded, and again after it came back. No script in `scripts/` covers this setup yet; `replicas-live.sh` still tests the single-service example above.
+- **Kubernetes.** The manifests in [`deploy/kubernetes/`](../deploy/kubernetes/) still run one Deployment with `QAUTH_ROLE=all`; they were not changed.
+
 ## Check it yourself
 
 - `scripts/replicas-live.sh` starts the Compose example with three copies, signs people in continuously from six threads, stops one copy with SIGTERM and kills another with SIGKILL. In the last run (three copies, 12 s per phase): with all copies up, 322 sign-ins succeeded and none failed; while one copy was stopped with SIGTERM, 223 succeeded and **none failed**; after another was killed with SIGKILL, 229 succeeded and 3 failed (`502`: the requests that copy was holding).

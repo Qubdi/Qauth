@@ -47,11 +47,17 @@ SERVER_ONLY = {
     "SHUTDOWN_DELAY",
     "SHUTDOWN_TIMEOUT",
     "MAX_CONCURRENCY",
+    "ROLE",
+    "API_URL",
 }
 # variables docker compose and run.sh read from the same .env (REPO-033); the container gets them through
 # env_file but the server has nothing to do with them, so they are not "unknown settings"
 COMPOSE_ONLY = {"IMAGE", "VERSION", "MEM_LIMIT", "CPUS"}
 SKIP = {"clock"}
+ROLES = {"all", "api", "web"}  # all: one process does both (the default); api: no pages; web: pages only, forwards the rest
+# the web role needs neither a key nor a database; these stand in so the shared settings check passes
+_WEB_KEY = "web-role-holds-no-key-" + "0" * 32
+_WEB_DB = "postgresql+asyncpg://web-role-holds-no-database/none"
 LOG_LEVELS = {"critical", "error", "warning", "info", "debug"}
 TRUE, FALSE = {"1", "true", "yes", "on"}, {"0", "false", "no", "off"}
 
@@ -134,6 +140,10 @@ class Settings:
     log_level: str = "info"
     log_format: str = "text"  # "json": one JSON object per log line, for log collectors
     ui: bool = True
+    # all: one process serves the API and the pages; api: the API only (the pages come from a `web` copy);
+    # web: the pages only, every other request is forwarded to `api_url` (no database, no secret key)
+    role: str = "all"
+    api_url: str | None = None  # web role: where the API service listens, e.g. http://api:8080
     prefix: str = "/auth"
     ui_name: str = "QAuth"  # shown in the page title and header
     ui_theme: str | None = None  # extra CSS (theme variables) served at /_ui/custom.css
@@ -157,6 +167,10 @@ class Settings:
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
         env = os.environ if env is None else env
+        role = (_read(env, "ROLE") or "all").strip().lower()
+        if role not in ROLES:
+            raise SettingsError(f"QAUTH_ROLE: expected one of {', '.join(sorted(ROLES))}, got {role!r}")
+        web = role == "web"
         hints = typing.get_type_hints(QauthConfig)
         values: dict[str, object] = {}
         for field in dataclasses.fields(QauthConfig):
@@ -173,9 +187,14 @@ class Settings:
                 name = key[6:].removesuffix("_FILE")
                 if name not in known:
                     raise SettingsError(f"{key}: unknown setting (a typo?)")
-        if "secret_key" not in values:
+        if web:
+            # the pages hold no secret: whatever a shared .env says is ignored, so the key never has to reach this service
+            for name in ("secret_key", "setup_token", "introspection_secret"):
+                values.pop(name, None)
+            values["secret_key"] = _WEB_KEY
+        elif "secret_key" not in values:
             raise SettingsError("QAUTH_SECRET_KEY (or QAUTH_SECRET_KEY_FILE) is required")
-        database_url = _read(env, "DATABASE_URL")
+        database_url = _read(env, "DATABASE_URL") or (_WEB_DB if web else None)
         if not database_url:
             raise SettingsError("QAUTH_DATABASE_URL (or QAUTH_DATABASE_URL_FILE) is required")
         for name in ("secret_key", "setup_token", "introspection_secret"):
@@ -187,7 +206,14 @@ class Settings:
             config = QauthConfig(**values)  # type: ignore[arg-type]
         except ValueError as exc:
             raise SettingsError(str(exc)) from exc
-        extra: dict[str, object] = {}
+        extra: dict[str, object] = {"role": role}
+        api_url = (_read(env, "API_URL") or "").strip().rstrip("/")
+        if web:
+            if not api_url.startswith(("http://", "https://")):
+                raise SettingsError("QAUTH_API_URL: the web role needs the API's address, e.g. http://api:8080")
+            extra["api_url"] = api_url
+        elif api_url:
+            raise SettingsError("QAUTH_API_URL: only the web role forwards to an API")
         metrics_token = _read(env, "METRICS_TOKEN")
         if metrics_token:
             if len(metrics_token) < 32:
@@ -275,7 +301,7 @@ class Settings:
         for name in ("shutdown_delay", "shutdown_timeout"):
             if name in extra and int(extra[name]) < 0:  # type: ignore[call-overload]
                 raise SettingsError(f"QAUTH_{name.upper()}: must not be negative")
-        if extra.get("replicated"):
+        if extra.get("replicated") and not web:
             if not config.redis_url:
                 raise SettingsError(
                     "QAUTH_REPLICATED=true needs QAUTH_REDIS_URL: several copies share their fast "

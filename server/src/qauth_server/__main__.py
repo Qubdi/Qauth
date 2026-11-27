@@ -44,10 +44,17 @@ def main() -> int:
     except SettingsError as exc:
         print(f"qauth-server: {exc}", file=sys.stderr)
         return 2
-    app = create_app(settings)
+    if settings.role == "web":
+        from .web import create_web_app
+
+        app = create_web_app(settings)
+    else:
+        app = create_app(settings)
     # SRV-077: unset, a process takes about four requests per database connection it may open;
     # the rest get an immediate 503 instead of waiting out the pool timeout
-    limit = settings.max_concurrency or 4 * (settings.db_pool_size + settings.db_max_overflow)
+    limit = settings.max_concurrency or (
+        1000 if settings.role == "web" else 4 * (settings.db_pool_size + settings.db_max_overflow)
+    )
     # qauth reads X-Forwarded-For itself, and only from QAUTH_TRUSTED_PROXIES
     config = uvicorn.Config(
         app,

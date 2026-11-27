@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+# Several `api` copies behind a balancer, with the `web` front end in front (docs/SCALING.md). An overlay on docker-compose.yml:
+#   cp .env.example .env     # fill in POSTGRES_PASSWORD, QAUTH_SECRET_KEY, QAUTH_SETUP_TOKEN
+#   docker compose -f docker-compose.yml -f deploy/docker-compose.split-replicas.yml --profile redis up --build -d --scale api=3
+# browser -> web (published on HOST_PORT) -> lb (haproxy, not published) -> api x N -> db and redis.
+# `migrate` runs once before any copy; the copies share one database, one Redis and one QAUTH_SECRET_KEY.
+# `web` holds no state: it can be scaled too if something else spreads the traffic over its copies.
+services:
+  migrate:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    image: ${QAUTH_IMAGE:-ghcr.io/qubdi/qauth-server}:${QAUTH_VERSION:-local}
+    command: ["qauth", "migrate"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      QAUTH_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-qauth}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@${POSTGRES_HOST:-db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-qauth}
+      QAUTH_SECRET_KEY: ${QAUTH_SECRET_KEY:-}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  redis:
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  api:
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    environment:
+      QAUTH_REPLICATED: "true"
+      QAUTH_REDIS_URL: redis://redis:6379/0
+      QAUTH_AUTO_MIGRATE: "false"  # `migrate` did it; several copies must not race to
+    # a stopping copy answers /auth/ready with 503 for QAUTH_SHUTDOWN_DELAY seconds (5), then finishes its requests
+    # for up to QAUTH_SHUTDOWN_TIMEOUT seconds (25): stop_grace_period (40 s in docker-compose.yml) covers both
+  lb:
+    image: haproxy:3.2-alpine@sha256:7816a9801a6846b912bc37e48529808e2fa87c3c47992441940f68e393ebcfeb
+    restart: unless-stopped
+    depends_on: [api]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes: ["./deploy/haproxy-split.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"]
+  web:
+    depends_on:
+      lb:
+        condition: service_started
+    environment:
+      QAUTH_API_URL: http://lb:8080

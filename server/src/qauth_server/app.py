@@ -298,7 +298,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     if settings.metrics_token:
         _install_metrics(app, q, (lambda: monitor.factory()()) if monitor is not None else factory, settings.metrics_token)
-    if settings.ui:
+    if settings.role == "api":
+        from .ui import install_qr
+
+        install_qr(app, kit)  # the pages come from the web service; this one route needs the database
+    elif settings.ui:
         from .ui import install_ui
 
         install_ui(app, kit, settings)

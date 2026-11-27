@@ -43,7 +43,7 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-  qauth:
+  api:
     environment:
       QAUTH_DATABASE_URL: postgresql+asyncpg://qauth_app:${QAUTH_APP_DB_PASSWORD:?set QAUTH_APP_DB_PASSWORD in .env}@${POSTGRES_HOST:-db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-qauth}
       QAUTH_MAINTENANCE_DATABASE_URL: postgresql+asyncpg://qauth_maint:${QAUTH_MAINT_DB_PASSWORD:?set QAUTH_MAINT_DB_PASSWORD in .env}@${POSTGRES_HOST:-db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-qauth}

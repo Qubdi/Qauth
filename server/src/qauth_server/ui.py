@@ -115,7 +115,8 @@ def _shell(settings: Any, custom_css: bool) -> str:
 """
 
 
-def install_ui(app: FastAPI, kit: Any, settings: Any) -> None:
+def install_ui(app: FastAPI, kit: Any | None, settings: Any) -> None:
+    """The pages and assets; with a `kit` (this process also runs the API) the QR route too."""
     custom = Path(settings.ui_theme) if settings.ui_theme else None
     page = _shell(settings, custom is not None)
 
@@ -172,6 +173,12 @@ def install_ui(app: FastAPI, kit: Any, settings: Any) -> None:
             return Response(status_code=404)
         return FileResponse(target, media_type=media, headers=cache)
 
+    if kit is not None:
+        install_qr(app, kit)
+
+
+def install_qr(app: FastAPI, kit: Any) -> None:
+    """The one UI route that needs the database (a signed-in person): the API service keeps it when the pages are served elsewhere."""
     @app.post("/_ui/qr", include_in_schema=False)
     async def qr_code(body: QrIn, principal: kit.UserSession, session: kit.SessionDep) -> Response:
         """A QR code for an authenticator-app link, drawn here so no third party sees the secret."""

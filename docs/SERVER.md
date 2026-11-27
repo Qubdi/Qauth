@@ -56,12 +56,18 @@ Server-only settings:
 | `QAUTH_UI_THEME` | none | Path to a CSS file that overrides the theme variables (`--accent`, `--bg`, ...) |
 | `QAUTH_METRICS_TOKEN` | none | At least 32 characters. When set, `GET /metrics` answers (Prometheus text) to this bearer token only; unset, there is no such page. Also accepts `QAUTH_METRICS_TOKEN_FILE` |
 | `QAUTH_PREFIX` | `/auth` | Where the API is mounted |
+| `QAUTH_ROLE` | `all` | `all`: one process serves the API and the pages. `api`: the API only (JSON API, OIDC, SCIM, background jobs, the QR route). `web`: the pages only; no database and no secret key, every other request is forwarded to `QAUTH_API_URL` |
+| `QAUTH_API_URL` | none | `web` role only (required): where the `api` copy listens, for example `http://api:8080` |
 | `QAUTH_LOG_LEVEL` | `info` | |
 | `QAUTH_LOG_FORMAT` | `text` | `json` writes one JSON object per line (time, level, logger, message, exception), uvicorn's own lines included |
 
 ## The container
 
 Based on `python:3.15-slim`, runs as a non-root user, works with a read-only filesystem and no capabilities (the compose file does both), and has a health check on `/auth/health`. It has no extra ports: put your TLS-terminating proxy in front of port 8080 and set `QAUTH_TRUSTED_PROXIES` to that proxy.
+
+## One image, two services
+
+`docker-compose.yml` starts the same image twice: `api` as `QAUTH_ROLE=api` and `web` as `QAUTH_ROLE=web`. Only `web` is published, so the browser still sees one address and cookies, CSRF and the content security policy work as before. `web` answers the pages and `/_ui/*` files itself and forwards the rest (`/auth/*`, OIDC, SCIM, `/metrics`, the QR route) to `api`, replacing `X-Forwarded-For` with the caller's address (a forged header is dropped); the API believes it because compose lists Docker's `172.16.0.0/12` as its trusted proxies. A reverse proxy in front of `web` goes in `QAUTH_TRUSTED_PROXIES` in `.env`, which `web` reads (the `api` service keeps its own value). Scale or restart them apart: `docker compose up -d --scale web=2`. `web` needs no database, secret key or setup token (whatever a shared `.env` says is ignored). Probes: `/_ui/live` (the process) and `/_ui/ready` (also asks the API's `/auth/ready`); the image's own healthcheck picks the right one from `QAUTH_ROLE`. Run `qauth` commands (`create-admin`, `migrate`) in the `api` service. One process doing both stays the default outside compose (`QAUTH_ROLE=all`). More than one `api` copy: [SCALING.md](SCALING.md), "Several `api` copies behind the `web` service".
 
 ## The web UI
 
