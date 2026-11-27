@@ -304,6 +304,7 @@ test("the administrator sees the new account and can disable it", async ({ page,
   const row = page.getByRole("row", { name: /ann@example.com/ });
   await expect(row).toBeVisible();
   await row.getByRole("button", { name: "Disable" }).click();
+  await confirmIfAsked(page); // disabling a person asks the administrator to confirm
   await expect(row.getByText("disabled")).toBeVisible();
   const guest = await browser.newContext();
   const gp = await guest.newPage();
@@ -612,6 +613,7 @@ test("registration is chosen from the screen; projects are members-only with the
   await dp.getByRole("link", { name: "My two-step" }).click();
   const shop = dp.locator(".card", { has: dp.getByRole("heading", { name: "Shop", exact: true }) });
   await shop.getByRole("button", { name: "Set up for Shop" }).click();
+  if (await dialogAppears(dp, 1500)) await confirmWithPassword(dp); // setting up asks the member to confirm
   const qr = shop.getByRole("img", { name: /QR code for Shop/ });
   await expect(qr).toBeVisible();
   expect(await qr.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
@@ -635,14 +637,22 @@ test("registration is chosen from the screen; projects are members-only with the
     expect(await axeProblems(bp), name).toEqual([]);
   }
 
-  // a lost password: QAuth's administrator resets it without seeing anyone, and it is on the record
+  // a lost password: QAuth's administrator resets the app's own administrator without seeing anyone (SEC-142:
+  // never someone else's while the app has an administrator), and it is on the record
   await page.goto(`${shopPath}/connection`);
   await page.locator("#rp-email").fill("dana@shop.example.org");
   await page.getByRole("button", { name: "Reset password" }).click();
   await confirmIfAsked(page);
+  await expect(page.getByRole("alert")).toBeVisible(); // Dana is a member: that is her app administrator's to do
+  await page.locator("#rp-email").fill("boss@shop.example.org");
+  await page.getByRole("button", { name: "Reset password" }).click();
+  await confirmIfAsked(page);
   const temporary = (await page.locator(".msg.ok .secret").innerText()).trim();
-  await signInAt(dp, "dana@shop.example.org", shopId, temporary);
-  await expect(dp).toHaveURL(/\/account\/security\?notice=password/); // she must choose her own at once
+  const bossAgain = await browser.newContext();
+  const ba = await bossAgain.newPage();
+  await signInAt(ba, "boss@shop.example.org", shopId, temporary);
+  await expect(ba).toHaveURL(/\/account\/security\?notice=password/); // she must choose her own at once
+  await bossAgain.close();
   await page.goto("/admin/audit");
   await expect(page.getByText(ADMIN).first()).toBeVisible();
   await expect(page.getByText("boss@shop.example.org")).toHaveCount(0); // QAuth's log is about QAuth's people

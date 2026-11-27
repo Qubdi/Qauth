@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // One app's own choices. Each of two-step verification, single sign-on and email either follows
 // the instance setting (the default) or is decided for this app alone.
-import { h, mount, field, message, pill, copyButton } from "../dom.js";
+import { h, mount, field, message, pill, copyButton, actionsHead } from "../dom.js";
 import { riskCard } from "./risk.js";
 import { api, ApiError } from "../api.js";
 import { explain } from "../strings.js";

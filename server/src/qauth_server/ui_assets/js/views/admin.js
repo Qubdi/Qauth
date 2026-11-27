@@ -55,9 +55,9 @@ async function users(body, box) {
           h("td", { class: "hide-sm" }, fmt(u.last_login_at)),
           h("td", {}, h("div", { class: "row" },
             u.status === "active"
-              ? h("button", { type: "button", onclick: action(box, async () => { await api(`/admin/users/${u.id}/disable`, { method: "POST" }); await load(); }) }, "Disable")
+              ? h("button", { type: "button", onclick: action(box, async () => { await withStepUp(() => api(`/admin/users/${u.id}/disable`, { method: "POST" })); await load(); }) }, "Disable")
               : h("button", { type: "button", onclick: action(box, async () => { await api(`/admin/users/${u.id}/enable`, { method: "POST" }); await load(); }) }, "Enable"),
-            h("button", { type: "button", onclick: action(box, async () => { await api(`/admin/users/${u.id}/force-signout`, { method: "POST" }); mount(box, message("ok", "Signed out everywhere.")); }) }, "Sign out"),
+            h("button", { type: "button", onclick: action(box, async () => { await withStepUp(() => api(`/admin/users/${u.id}/force-signout`, { method: "POST" })); mount(box, message("ok", "Signed out everywhere.")); }) }, "Sign out"),
             h("button", { type: "button", onclick: action(box, async () => {
               const r = await withStepUp(() => api(`/admin/users/${u.id}/temporary-password`, { method: "POST" }));
               mount(box, h("div", { class: "msg ok" }, h("p", {}, `Temporary password for ${u.email} (shown once; they must change it):`), h("p", { class: "secret mono" }, r.temporary_password)));
