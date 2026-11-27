@@ -111,6 +111,7 @@ label:has(> input[type="checkbox"]), label:has(> input[type="radio"]) { display:
 fieldset { border: 1px solid var(--border); border-radius: var(--radius); margin: 14px 0; padding: 6px 14px 10px; background: var(--surface-2); }
 legend { font-weight: 600; font-size: .88rem; padding: 0 6px; }
 .hint { color: var(--muted); font-size: .85rem; margin: 5px 0 0; }
+.card > .hint:not(:last-child):not(label + .hint) { margin-bottom: 10px; }  /* a hint above a paragraph, a row of buttons or a list: not touching it */
 
 /* ---- buttons ---- */
 button, .button {
@@ -132,7 +133,8 @@ td button, td .button { min-height: 32px; padding: 5px 11px; font-size: .85rem; 
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .row > * { flex: 0 0 auto; }
 .row.end { align-items: flex-end; }
-.row > p { margin: 0; }  /* a button wrapped in <p> must line up with the field beside it, not float above it */
+.row > p { margin: 0; }
+.pager { margin: 0 0 16px; }  /* Previous / Next sit under a table and above the next card */  /* a button wrapped in <p> must line up with the field beside it, not float above it */
 .row > div { min-width: 12rem; }
 
 /* ---- messages ---- */
@@ -481,6 +483,13 @@ details.more { margin: 1rem 0; }
 details.more > summary { cursor: pointer; font-weight: 600; padding: 0.5rem 0; }
 details.more > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 details.more[open] > summary { margin-bottom: 0.5rem; }
-.checklist ul, ul.checklist { list-style: none; margin: 0; padding: 0; }
-.checklist li { padding: 0.35rem 0; }
 label + .hint { margin: -2px 0 6px; }  /* a hint written above its input */
+
+/* ---- spacing and alignment fixes ---- */
+.row > div:has(> .hint) { flex: 1 1 24rem; min-width: 0; }              /* a field with a hint wraps its text instead of running past the card */
+.row > div:has(> input[placeholder]) { min-width: min(20rem, 100%); }   /* long enough to read the placeholder */
+.subform { margin-bottom: 14px; }                                      /* a dashed box does not touch what follows it */
+.card > .hint:first-child { margin-top: 0; }                           /* a card that opens with a hint is padded evenly */
+.app-actions > form.row { flex-wrap: nowrap; }                         /* the rename field and its button stay on one line */
+.app-actions > form.row > input { width: 12rem; }
+.checklist li > .badge { min-width: 3.6rem; justify-content: center; text-align: center; }  /* "to do" and "done" line the rows up */

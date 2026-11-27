@@ -44,7 +44,7 @@ async function users(body, box) {
     const page = await api(`/admin/users?${params}`);
     const [active, disabled] = await Promise.all(["active", "disabled"].map((s) => api(`/admin/users?limit=1&status=${s}`)));
     mount(stats, stat("Accounts", active.total + disabled.total), stat("Active", active.total), stat("Disabled", disabled.total));
-    const pager = h("div", { class: "row" },
+    const pager = h("div", { class: "row pager" },
       h("button", { type: "button", disabled: offset === 0, onclick: action(box, async () => { offset = Math.max(0, offset - PAGE); await load(); }) }, "Previous"),
       h("span", { class: "hint" }, page.total ? `${offset + 1} to ${Math.min(offset + PAGE, page.total)} of ${page.total}` : "None"),
       h("button", { type: "button", disabled: offset + PAGE >= page.total, onclick: action(box, async () => { offset += PAGE; await load(); }) }, "Next"));

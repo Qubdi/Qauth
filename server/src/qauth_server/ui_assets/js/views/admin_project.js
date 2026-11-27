@@ -216,7 +216,7 @@ export async function projectView(body, box, clientId, notice, part = "sign-in")
   const drawPeople = async () => {
     const rows = await api(`/admin/projects/${clientId}/members?limit=${MEMBERS_PAGE}&offset=${memberOffset}`);
     if (!rows.length && memberOffset > 0) { memberOffset = Math.max(0, memberOffset - MEMBERS_PAGE); return drawPeople(); } // the last page emptied out
-    const pager = memberOffset === 0 && rows.length < MEMBERS_PAGE ? null : h("div", { class: "row" },
+    const pager = memberOffset === 0 && rows.length < MEMBERS_PAGE ? null : h("div", { class: "row pager" },
       h("button", { type: "button", disabled: memberOffset === 0, onclick: action(out, async () => { memberOffset = Math.max(0, memberOffset - MEMBERS_PAGE); await drawPeople(); }) }, "Previous"),
       h("span", { class: "hint" }, `${memberOffset + 1} to ${memberOffset + rows.length}`),
       h("button", { type: "button", disabled: rows.length < MEMBERS_PAGE, onclick: action(out, async () => { memberOffset += MEMBERS_PAGE; await drawPeople(); }) }, "Next"));
