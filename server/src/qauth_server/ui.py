@@ -7,6 +7,7 @@ JSON API on the same origin.
 """
 
 import asyncio
+import hashlib
 import html
 import posixpath
 import re
@@ -42,6 +43,23 @@ TYPES = {
 }
 
 
+IMMUTABLE = {"Cache-Control": "public, max-age=31536000, immutable"}
+_VERSION = re.compile(r"^v-([0-9a-f]{12})/(.+)$")
+
+
+def _build_id() -> str:
+    """CLI-098: a hash of every asset file. The page names its files under /_ui/v-<hash>/, and the
+    modules' relative imports stay under that prefix, so each version is cached for a year and a new
+    build is a new set of URLs."""
+    digest = hashlib.sha256()
+    for file in sorted(p for p in ASSETS.rglob("*") if p.is_file()):
+        digest.update(file.relative_to(ASSETS).as_posix().encode() + b"\0" + file.read_bytes() + b"\0")
+    return digest.hexdigest()[:12]
+
+
+BUILD = _build_id()
+
+
 _STATIC_IMPORT = re.compile(r'^import\s[^;]*?from\s+"(\./[^"]+|\.\./[^"]+)"', re.MULTILINE)
 
 
@@ -72,7 +90,8 @@ def _shell(settings: Any, custom_css: bool) -> str:
     name = html.escape(settings.ui_name)
     prefix = html.escape(settings.prefix, quote=True)
     css = '<link rel="stylesheet" href="/_ui/custom.css">' if custom_css else ""
-    preload = "".join(f'<link rel="modulepreload" href="/_ui/{n}">\n' for n in _preload())
+    v = f"/_ui/v-{BUILD}"
+    preload = "".join(f'<link rel="modulepreload" href="{v}/{n}">\n' for n in _preload())
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -84,9 +103,9 @@ def _shell(settings: Any, custom_css: bool) -> str:
 <meta name="qauth-name" content="{name}">
 <title>{name}</title>
 <link rel="icon" type="image/svg+xml" href="/_ui/logo.svg">
-<link rel="stylesheet" href="/_ui/app.css">
+<link rel="stylesheet" href="{v}/app.css">
 {css}
-{preload}<script type="module" src="/_ui/js/main.js"></script>
+{preload}<script type="module" src="{v}/js/main.js"></script>
 </head>
 <body>
 <noscript><p class="noscript">This page needs JavaScript to sign you in.</p></noscript>
@@ -134,6 +153,12 @@ def install_ui(app: FastAPI, kit: Any, settings: Any) -> None:
 
     @app.get("/_ui/{path:path}", include_in_schema=False)
     async def asset(path: str) -> Response:
+        cache = {"Cache-Control": "no-cache"}
+        versioned = _VERSION.match(path)
+        if versioned is not None:
+            if versioned.group(1) != BUILD:
+                return Response(status_code=404)  # a page from an older build: it reloads
+            path, cache = versioned.group(2), IMMUTABLE
         if "\x00" in path:
             return Response(status_code=404)  # resolve() would raise on it
         try:
@@ -145,7 +170,7 @@ def install_ui(app: FastAPI, kit: Any, settings: Any) -> None:
         media = TYPES.get(target.suffix)
         if media is None:
             return Response(status_code=404)
-        return FileResponse(target, media_type=media, headers={"Cache-Control": "no-cache"})
+        return FileResponse(target, media_type=media, headers=cache)
 
     @app.post("/_ui/qr", include_in_schema=False)
     async def qr_code(body: QrIn, principal: kit.UserSession, session: kit.SessionDep) -> Response:

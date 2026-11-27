@@ -6,6 +6,7 @@ import httpx
 import pytest
 from qauth_server.app import create_app
 from qauth_server.settings import Settings
+from qauth_server.ui import BUILD
 
 PW = "Correct-horse-battery-9"
 ASSETS = Path(__file__).parent.parent / "src" / "qauth_server" / "ui_assets"
@@ -73,7 +74,7 @@ async def test_every_screen_serves_the_same_shell(client, path: str) -> None:
     r = await client.get(path)
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
     assert r.headers["cache-control"] == "no-store"
-    assert '<div id="app"></div>' in r.text and 'src="/_ui/js/main.js"' in r.text
+    assert '<div id="app"></div>' in r.text and f'src="/_ui/v-{BUILD}/js/main.js"' in r.text
 
 
 async def test_the_shell_has_no_inline_script_or_style(client) -> None:
@@ -103,6 +104,18 @@ async def test_assets_are_served_with_the_right_types(client) -> None:
     assert (await client.get("/_ui/js/views/account.js")).status_code == 200
     assert (await client.get("/_ui/js/does-not-exist.js")).status_code == 404
     assert (await client.get("/_ui/js/")).status_code == 404
+
+
+async def test_versioned_assets_are_cached_for_a_year_and_old_builds_are_gone(client) -> None:
+    """CLI-098: the page names files under /_ui/v-<hash>/; plain paths keep revalidating."""
+    new = await client.get(f"/_ui/v-{BUILD}/js/views/account.js")
+    assert new.status_code == 200
+    assert new.headers["cache-control"] == "public, max-age=31536000, immutable"
+    assert (await client.get("/_ui/js/main.js")).headers["cache-control"] == "no-cache"
+    assert (await client.get("/_ui/v-000000000000/js/main.js")).status_code == 404
+    assert (await client.get(f"/_ui/v-{BUILD}/js/does-not-exist.js")).status_code == 404
+    page = (await client.get("/login")).text
+    assert f"/_ui/v-{BUILD}/app.css" in page and f'href="/_ui/v-{BUILD}/js/' in page
 
 
 @pytest.mark.parametrize(
@@ -239,8 +252,9 @@ def test_the_scripts_follow_the_configured_prefix_and_use_no_half_made_menu() ->
 async def test_the_shell_preloads_the_sign_in_modules_but_not_the_admin_screens(client) -> None:
     html = (await client.get("/login")).text
     links = re.findall(r'<link rel="modulepreload" href="([^"]+)"', html)
-    assert "/_ui/js/shell.js" in links and "/_ui/js/views/public.js" in links
-    assert "/_ui/js/views/admin.js" not in links and "/_ui/js/views/account.js" not in links
+    v = f"/_ui/v-{BUILD}"
+    assert f"{v}/js/shell.js" in links and f"{v}/js/views/public.js" in links
+    assert f"{v}/js/views/admin.js" not in links and f"{v}/js/views/account.js" not in links
     for href in links:  # every hint points at a real asset
         assert (await client.get(href)).status_code == 200, href
     main = (ASSETS / "js" / "main.js").read_text()
