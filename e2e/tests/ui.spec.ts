@@ -1,24 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
-import { PASSWORD, SETUP_TOKEN, signIn, signInAt, totp, watchCsp } from "./helpers";
+import { expect, test, type Browser, type Page } from "@playwright/test";
+import { PASSWORD, SETUP_TOKEN, loadState, nextRecovery, saveState, signIn, signInAt, totp, watchCsp } from "./helpers";
 
-test.describe.configure({ mode: "serial" });
+// TEST-310: no serial mode. A failed test no longer makes Playwright skip every test after it; what the tests hand
+// on lives in a file (helpers.ts), and a test that needs an earlier one fails with its own message.
 
 const ADMIN = "root@example.com";
 /** Accessibility problems of every weight but "minor" (serious, critical and moderate). */
 const axeProblems = async (page: Page) =>
   (await new AxeBuilder({ page }).analyze()).violations.filter((v) => v.impact === "serious" || v.impact === "critical" || v.impact === "moderate").map((v) => `${v.id}: ${v.help}`);
-let inviteLink = "";
-let totpSecret = "";
-let recovery: string[] = []; // single-use codes from the enrollment screen, used for the later sign-ins
-const nextRecovery = () => {
-  const code = recovery.shift();
-  if (!code) throw new Error("out of recovery codes");
-  return code;
-};
 
 test("the first administrator is created from the sign-in page, and then anonymous visitors get the sign-in form", async ({ page, request }) => {
+  saveState({ recovery: [] }); // a new run starts with no codes
   const denied = await request.post("/auth/bootstrap", { data: { email: ADMIN, password: PASSWORD } });
   expect(denied.status()).toBe(403); // the setup token is required
   // nobody has an account yet: the sign-in page offers to create the first administrator
@@ -208,13 +202,14 @@ test("two-step verification: set up an authenticator app, then sign in with a co
   const qr = page.getByRole("img", { name: /QR code/ });
   await expect(qr).toBeVisible();
   expect(await qr.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true); // it is really drawn, not a broken picture
-  totpSecret = (await page.locator("#totp-secret").innerText()).trim();
+  const totpSecret = (await page.locator("#totp-secret").innerText()).trim();
   expect(totpSecret).toMatch(/^[A-Z2-7]{16,}$/);
   await page.getByLabel("Code from the app").fill(totp(totpSecret));
   await page.getByRole("button", { name: "Turn it on" }).click();
   await expect(page.getByText(/recovery codes now/i)).toBeVisible();
-  recovery = (await page.locator("ul.mono li").allInnerTexts()).map((c) => c.trim());
-  expect(recovery).toHaveLength(10);
+  const codes = (await page.locator("ul.mono li").allInnerTexts()).map((c) => c.trim());
+  expect(codes).toHaveLength(10);
+  saveState({ recovery: codes });
   await page.getByRole("button", { name: "Sign out" }).click();
 
   await signIn(page, ADMIN);
@@ -266,7 +261,7 @@ test("an administrator invites someone, who registers and signs in", async ({ pa
   await page.getByRole("button", { name: "Create invitation" }).click();
   const link = page.locator(".secret").first();
   await expect(link).toContainText("/register?invite=");
-  inviteLink = (await link.innerText()).trim();
+  const inviteLink = (await link.innerText()).trim();
   expect(csp).toEqual([]);
 
   const guest = await browser.newContext();
@@ -754,14 +749,15 @@ test("roles, a person's page, administrator rights, support sign-in and deleting
 
 /** Single-use recovery codes run out: make ten new ones when few are left. */
 async function refillRecoveryIfLow(page: Page, atLeast = 5) {
-  if (recovery.length >= atLeast) return;
+  if (loadState().recovery.length >= atLeast) return;
   await page.goto("/account/two-step");
   await page.getByRole("button", { name: "New recovery codes" }).click();
   await page.locator("#rc-code").fill(nextRecovery());
   await page.getByRole("button", { name: "Make new recovery codes" }).click();
   await expect(page.getByText(/recovery codes now/i)).toBeVisible();
-  recovery = (await page.locator("ul.mono li").allInnerTexts()).map((c) => c.trim());
-  expect(recovery).toHaveLength(10);
+  const fresh = (await page.locator("ul.mono li").allInnerTexts()).map((c) => c.trim());
+  expect(fresh).toHaveLength(10);
+  saveState({ recovery: fresh });
   await page.goto("/account"); // back where the caller was
 }
 
@@ -997,6 +993,119 @@ test("signing keys: one key signs, rotating makes a new one, and the automatic s
   await confirmIfAsked(page);
   await expect(page.getByText("Saved.")).toBeVisible();
   await expect(card.getByText(/Rotates by itself every 90 days/)).toBeVisible();
+});
+
+/** The administrator (signed in on `page`) makes a one-use invitation; a visitor registers with it and signs in. */
+async function invitedPerson(page: Page, browser: Browser, email: string, name: string) {
+  await page.goto("/admin/invitations");
+  await page.getByRole("button", { name: "Create invitation" }).click();
+  const link = page.locator(".secret").first();
+  await expect(link).toContainText("/register?invite=");
+  const path = (await link.innerText()).trim().replace(/^https?:\/\/[^/]+/, "");
+  const ctx = await browser.newContext();
+  const gp = await ctx.newPage();
+  await gp.goto(path);
+  await gp.getByLabel("Email").fill(email);
+  await gp.getByLabel("Your name").fill(name);
+  await gp.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await gp.getByRole("button", { name: "Create account" }).click();
+  await expect(gp.getByText(/account is ready/i)).toBeVisible();
+  await signIn(gp, email);
+  await expect(gp).toHaveURL(/\/account$/);
+  return { ctx, gp };
+}
+
+/** A person without two-step verification confirms with the password, if the page asks. */
+async function confirmAs(page: Page, password: string) {
+  if (!(await dialogAppears(page, 2000))) return;
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Password", { exact: true }).fill(password);
+  await dialog.getByRole("button", { name: "Confirm" }).click();
+  await expect(dialog).toBeHidden();
+}
+
+const pwned = (page: Page) => page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned);
+
+test("names from people are shown as text, never as markup", async ({ page, browser }) => {
+  // TEST-009: a name that is a script and an image with an event handler
+  const HOSTILE = '<img src=x onerror="window.__pwned=1"> <script>window.__pwned=2</script>';
+  const csp = await watchCsp(page);
+  await adminSignIn(page);
+  await refillRecoveryIfLow(page);
+  const { ctx, gp } = await invitedPerson(page, browser, "markup@example.com", HOSTILE);
+  await expect(gp.getByText(HOSTILE).first()).toBeVisible(); // the characters themselves are on the page
+  expect(await pwned(gp)).toBeUndefined();
+  expect(await gp.locator('img[src="x"]').count()).toBe(0);
+  await page.goto("/admin");
+  await page.getByLabel("Search").fill("markup");
+  await page.getByRole("button", { name: "Search" }).click();
+  const row = page.getByRole("row", { name: /markup@example.com/ });
+  await expect(row.getByText(HOSTILE)).toBeVisible(); // the administrator's list shows them the same way
+  expect(await pwned(page)).toBeUndefined();
+  expect(await page.locator('img[src="x"]').count()).toBe(0);
+  await ctx.close();
+  expect(csp).toEqual([]);
+});
+
+test("a person uses the account pages: password, API token, data download, delete; a temporary password must be replaced", async ({ page, browser }) => {
+  // TEST-008 (the links in emails need a mail server, which the suite does not have)
+  const NEW = "Another-long-passphrase-7";
+  const LAST = "Yet-another-long-passphrase-3";
+  await adminSignIn(page);
+  await refillRecoveryIfLow(page);
+  const { ctx, gp } = await invitedPerson(page, browser, "eli@example.com", "Eli Park");
+
+  await gp.goto("/account/security");
+  await gp.getByLabel("Current password").fill(PASSWORD);
+  await gp.getByLabel("New password").first().fill(NEW);
+  await gp.getByRole("button", { name: "Change password" }).click();
+  await confirmAs(gp, PASSWORD);
+  await expect(gp.getByText(/password was changed/i)).toBeVisible();
+
+  await gp.goto("/account/tokens");
+  await gp.getByLabel("Name").fill("CI");
+  await gp.getByLabel(/Permissions/).fill("*");
+  await gp.getByRole("button", { name: "Create token" }).click();
+  await confirmAs(gp, NEW);
+  await expect(gp.getByText("Copy this token now")).toBeVisible();
+  const row = gp.getByRole("row", { name: /CI/ });
+  await expect(row).toBeVisible();
+  await row.getByRole("button", { name: "Revoke" }).click();
+  await gp.getByRole("dialog").getByRole("button", { name: "Revoke" }).click();
+  await expect(gp.getByRole("row", { name: /CI/ })).toHaveCount(0);
+
+  await gp.goto("/account/data");
+  const download = gp.waitForEvent("download");
+  await gp.getByRole("button", { name: "Download" }).click();
+  await confirmAs(gp, NEW);
+  expect((await download).suggestedFilename()).toBe("my-data.json");
+  await ctx.close();
+
+  // the administrator resets the password; the person must choose their own at once, then deletes the account
+  await page.goto("/admin");
+  await page.getByLabel("Search").fill("eli@");
+  await page.getByRole("button", { name: "Search" }).click();
+  await page.getByRole("row", { name: /eli@example.com/ }).getByRole("button", { name: "Reset password" }).click();
+  await confirmIfAsked(page);
+  const temporary = (await page.locator(".msg.ok .secret").innerText()).trim();
+  const again = await browser.newContext();
+  const ep = await again.newPage();
+  await signIn(ep, "eli@example.com", temporary);
+  await expect(ep).toHaveURL(/\/account\/security\?notice=password/);
+  await ep.getByLabel("Current password").fill(temporary);
+  await ep.getByLabel("New password").first().fill(LAST);
+  await ep.getByRole("button", { name: "Change password" }).click();
+  await confirmAs(ep, temporary);
+  await expect(ep.getByText(/password was changed/i)).toBeVisible();
+  await ep.goto("/account/data");
+  await ep.getByLabel("Password", { exact: true }).fill(LAST);
+  await ep.getByLabel(/I understand/).check();
+  await ep.getByRole("button", { name: "Delete my account" }).click();
+  await confirmAs(ep, LAST);
+  await expect(ep).toHaveURL(/\/login/);
+  await signIn(ep, "eli@example.com", LAST);
+  await expect(ep.getByRole("alert")).toBeVisible(); // the account is gone
+  await again.close();
 });
 
 test("forgot password explains when email is not set up", async ({ page }) => {

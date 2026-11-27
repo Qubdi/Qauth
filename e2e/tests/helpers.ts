@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHmac } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 
 export const PASSWORD = "Correct-horse-battery-9"; // meets the default rules: 12+ characters, a capital, a number, a symbol
@@ -42,4 +43,21 @@ export async function signInAt(page: Page, email: string, clientId: string, pass
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
+}
+
+// TEST-310: what the tests hand on to each other (the authenticator's recovery codes) lives in a file, not in
+// module variables, so a failed test (Playwright then starts a new worker) does not wipe it for the tests after it.
+const STATE_FILE = process.env.E2E_STATE ?? ".e2e-state.json";
+export type State = { recovery: string[] };
+export function loadState(): State {
+  try { return JSON.parse(readFileSync(STATE_FILE, "utf8")) as State; } catch { return { recovery: [] }; }
+}
+export function saveState(next: Partial<State>) { writeFileSync(STATE_FILE, JSON.stringify({ ...loadState(), ...next })); }
+/** The next single-use recovery code of the administrator. */
+export function nextRecovery(): string {
+  const { recovery } = loadState();
+  const code = recovery.shift();
+  if (!code) throw new Error("out of recovery codes");
+  saveState({ recovery });
+  return code;
 }
