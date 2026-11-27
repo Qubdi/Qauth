@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Builds the image from this checkout. Use it together with docker-compose.yaml, which has no build step and pulls qubdi/qauth:
+#   docker compose -f docker-compose.yaml -f docker-compose-build.yaml up --build -d
+# `api` and `web` are the same image: both name the build, so whichever starts first finds the image (or builds it) if it is not here yet.
+# The image is tagged qubdi/qauth:${QAUTH_VERSION:-local}, so a build never replaces the published `latest`.
+services:
+  api:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    image: ${QAUTH_IMAGE:-qubdi/qauth}:${QAUTH_VERSION:-local}
+  web:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    image: ${QAUTH_IMAGE:-qubdi/qauth}:${QAUTH_VERSION:-local}

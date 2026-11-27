@@ -98,7 +98,7 @@ When a copy gets SIGTERM it first answers `/auth/ready` with 503 for `QAUTH_SHUT
 
 ## Several `api` copies behind the `web` service
 
-The default `docker-compose.yml` runs the image twice: `api` (`QAUTH_ROLE=api`) and `web` (`QAUTH_ROLE=web`, the pages; see [SERVER.md](SERVER.md), "One image, two services"). To add `api` copies, put a balancer between the two and switch on replicated mode:
+The default `docker-compose.yaml` runs the image twice: `api` (`QAUTH_ROLE=api`) and `web` (`QAUTH_ROLE=web`, the pages; see [SERVER.md](SERVER.md), "One image, two services"). To add `api` copies, put a balancer between the two and switch on replicated mode:
 
 ```
 browser -> web (published on HOST_PORT) -> lb (haproxy, not published) -> api x N -> db, redis
@@ -106,7 +106,7 @@ browser -> web (published on HOST_PORT) -> lb (haproxy, not published) -> api x 
 
 | Step | What |
 |---|---|
-| Overlay | `docker compose -f docker-compose.yml -f deploy/docker-compose.split-replicas.yml --profile redis up --build -d --scale api=3` |
+| Overlay (add `-f docker-compose-build.yaml` and `--build` to build from this checkout) | `docker compose -f docker-compose.yaml -f deploy/docker-compose.split-replicas.yml --profile redis up -d --scale api=3` |
 | `migrate` | runs once and exits before any `api` copy starts; the copies keep `QAUTH_AUTO_MIGRATE=false` |
 | `redis` | needed: `--profile redis` starts it, the overlay sets `QAUTH_REDIS_URL` and `QAUTH_REPLICATED=true` on every `api` copy |
 | `lb` | [`deploy/haproxy-split.cfg`](../deploy/haproxy-split.cfg): asks every copy `GET /auth/ready` every 2 s and sends requests only to the ones that answer 200 (room for 12 copies) |

@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
-# The same setup as docker-compose.yml, but the server does not run as the database owner (SEC-196):
+# The same setup as docker-compose.yaml, but the server does not run as the database owner (SEC-196):
 #   cp .env.example .env     # and add QAUTH_APP_DB_PASSWORD and QAUTH_MAINT_DB_PASSWORD (two long random passwords)
-#   docker compose -f docker-compose.yml -f deploy/docker-compose.roles.yml up --build -d
+#   docker compose -f docker-compose.yaml -f docker-compose-build.yaml -f deploy/docker-compose.roles.yml up --build -d
 # `migrate` runs once as the owner and creates the tables, `roles` then creates the two limited roles and their
 # grants (deploy/roles/apply-roles.sh), and the server starts as `qauth_app` with `qauth_maint` for erasure and the
 # audit purge. Both steps run again at every `up`, so a release that adds tables is covered.
 # An install that already has data keeps working: the first `up` only adds the roles and switches the server to them.
 services:
   migrate:
-    image: ${QAUTH_IMAGE:-ghcr.io/qubdi/qauth-server}:${QAUTH_VERSION:-local}
+    image: ${QAUTH_IMAGE:-qubdi/qauth}:${QAUTH_VERSION:-latest}
     command: ["qauth", "migrate"]
     restart: "no"
     read_only: true

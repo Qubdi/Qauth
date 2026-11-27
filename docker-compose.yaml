@@ -2,14 +2,13 @@
 # One image, two services: `api` is the API (QAUTH_ROLE=api: JSON API, OIDC, SCIM, background jobs) and `web` is the
 # front end (QAUTH_ROLE=web: the pages and their files; it forwards every other request to the API; no database, no key).
 # Only `web` is published, so the browser still sees one address.
-# A complete local setup:  bash run.sh start     (or: cp .env.example .env  &&  docker compose up --build)
+# Runs the published image (no build): the image must exist on Docker Hub (qubdi/qauth) or locally. To build it from this checkout add
+# docker-compose-build.yaml:  docker compose -f docker-compose.yaml -f docker-compose-build.yaml up --build
+# A complete local setup:  bash run.sh start     (or: cp .env.example .env  &&  docker compose up)
 # Add Redis (optional):    bash run.sh start --redis   (or: docker compose --profile redis up --build, with QAUTH_REDIS_URL=redis://redis:6379/0 in .env)
 services:
   api:
-    build:
-      context: .
-      dockerfile: server/Dockerfile
-    image: ${QAUTH_IMAGE:-ghcr.io/qubdi/qauth-server}:${QAUTH_VERSION:-local}  # run.sh builds, runs and pushes this name
+    image: ${QAUTH_IMAGE:-qubdi/qauth}:${QAUTH_VERSION:-latest}  # pulled from Docker Hub; docker-compose-build.yaml builds it from this checkout instead
     restart: unless-stopped
     mem_limit: ${QAUTH_MEM_LIMIT:-512m}
     cpus: ${QAUTH_CPUS:-2}
@@ -40,7 +39,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
   web:
-    image: ${QAUTH_IMAGE:-ghcr.io/qubdi/qauth-server}:${QAUTH_VERSION:-local}  # the same image as `api`, started as the front end
+    image: ${QAUTH_IMAGE:-qubdi/qauth}:${QAUTH_VERSION:-latest}  # the same image as `api`, started as the front end
     restart: unless-stopped
     mem_limit: ${QAUTH_WEB_MEM_LIMIT:-128m}
     cpus: ${QAUTH_WEB_CPUS:-1}

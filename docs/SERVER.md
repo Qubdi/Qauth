@@ -11,7 +11,10 @@ The built-in web UI is in English only. For another language, build your own scr
 bash run.sh start               # makes .env with random secrets, builds the image, starts it (--redis adds Redis)
 # or by hand:
 cp .env.example .env            # fill in POSTGRES_PASSWORD, QAUTH_SECRET_KEY, QAUTH_SETUP_TOKEN
-docker compose up --build       # add --profile redis, and QAUTH_REDIS_URL=redis://redis:6379/0 in .env, for the optional Redis
+docker compose up -d            # runs the published image (qubdi/qauth, docker-compose.yaml, no build)
+# or build it from this checkout instead (docker-compose-build.yaml adds the build step):
+docker compose -f docker-compose.yaml -f docker-compose-build.yaml up --build -d
+# add --profile redis, and QAUTH_REDIS_URL=redis://redis:6379/0 in .env, for the optional Redis
 ```
 
 Open <http://localhost:8080>. The sign-in page shows a **Set up** form while nobody has an account: enter the setup token (`QAUTH_SETUP_TOKEN`), your email and a password that meets the rules, and you are the first administrator. The same step from a terminal:
@@ -21,7 +24,7 @@ curl -X POST localhost:8080/auth/bootstrap -H 'content-type: application/json' \
   -d '{"email":"you@example.com","password":"A-long-passphrase-1!","setup_token":"<your token>"}'
 ```
 
-then sign in. Over HTTPS (production), set `QAUTH_COOKIE_SECURE=true` (the image defaults to `true`; the bundled `docker-compose.yml` and `.env.example` default to `false` so that `http://localhost` works).
+then sign in. Over HTTPS (production), set `QAUTH_COOKIE_SECURE=true` (the image defaults to `true`; the bundled `docker-compose.yaml` and `.env.example` default to `false` so that `http://localhost` works).
 
 ## Settings (environment)
 
@@ -67,7 +70,7 @@ Based on `python:3.15-slim`, runs as a non-root user, works with a read-only fil
 
 ## One image, two services
 
-`docker-compose.yml` starts the same image twice: `api` as `QAUTH_ROLE=api` and `web` as `QAUTH_ROLE=web`. Only `web` is published, so the browser still sees one address and cookies, CSRF and the content security policy work as before. `web` answers the pages and `/_ui/*` files itself and forwards the rest (`/auth/*`, OIDC, SCIM, `/metrics`, the QR route) to `api`, replacing `X-Forwarded-For` with the caller's address (a forged header is dropped); the API believes it because compose lists Docker's `172.16.0.0/12` as its trusted proxies. A reverse proxy in front of `web` goes in `QAUTH_TRUSTED_PROXIES` in `.env`, which `web` reads (the `api` service keeps its own value). Scale or restart them apart: `docker compose up -d --scale web=2`. `web` needs no database, secret key or setup token (whatever a shared `.env` says is ignored). Probes: `/_ui/live` (the process) and `/_ui/ready` (also asks the API's `/auth/ready`); the image's own healthcheck picks the right one from `QAUTH_ROLE`. Run `qauth` commands (`create-admin`, `migrate`) in the `api` service. One process doing both stays the default outside compose (`QAUTH_ROLE=all`). More than one `api` copy: [SCALING.md](SCALING.md), "Several `api` copies behind the `web` service".
+`docker-compose.yaml` starts the same image twice: `api` as `QAUTH_ROLE=api` and `web` as `QAUTH_ROLE=web`. Only `web` is published, so the browser still sees one address and cookies, CSRF and the content security policy work as before. `web` answers the pages and `/_ui/*` files itself and forwards the rest (`/auth/*`, OIDC, SCIM, `/metrics`, the QR route) to `api`, replacing `X-Forwarded-For` with the caller's address (a forged header is dropped); the API believes it because compose lists Docker's `172.16.0.0/12` as its trusted proxies. A reverse proxy in front of `web` goes in `QAUTH_TRUSTED_PROXIES` in `.env`, which `web` reads (the `api` service keeps its own value). Scale or restart them apart: `docker compose up -d --scale web=2`. `web` needs no database, secret key or setup token (whatever a shared `.env` says is ignored). Probes: `/_ui/live` (the process) and `/_ui/ready` (also asks the API's `/auth/ready`); the image's own healthcheck picks the right one from `QAUTH_ROLE`. Run `qauth` commands (`create-admin`, `migrate`) in the `api` service. One process doing both stays the default outside compose (`QAUTH_ROLE=all`). More than one `api` copy: [SCALING.md](SCALING.md), "Several `api` copies behind the `web` service".
 
 ## The web UI
 
@@ -138,7 +141,7 @@ By default one database role owns the tables and the server runs as it. Better: 
 
 `deploy/roles/apply-roles.sh` creates the two roles and their grants. Run it as the owner after every `qauth migrate`, because a release can add tables; it is safe to run again.
 
-- **Docker Compose:** `docker compose -f docker-compose.yml -f deploy/docker-compose.roles.yml up --build -d` runs `migrate`, then the script, then the server with the two limited roles. Put `QAUTH_APP_DB_PASSWORD` and `QAUTH_MAINT_DB_PASSWORD` in `.env`.
+- **Docker Compose:** `docker compose -f docker-compose.yaml -f docker-compose-build.yaml -f deploy/docker-compose.roles.yml up --build -d` runs `migrate`, then the script, then the server with the two limited roles. Put `QAUTH_APP_DB_PASSWORD` and `QAUTH_MAINT_DB_PASSWORD` in `.env`.
 - **Kubernetes:** run the script once (and after releases that add tables) as the owner, put the `qauth_app` and `qauth_maint` URLs in the `qauth` Secret, and the owner's URL in the `qauth-owner` Secret that only the migrate Job reads (`deploy/kubernetes/qauth-config.yaml`).
 
 ## Audit log partitions (Postgres)

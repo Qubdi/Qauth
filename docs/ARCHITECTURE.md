@@ -76,4 +76,4 @@ The jobs are safe on several copies at once. When `QAUTH_REPLICATED=true` the co
 
 ## Packaging
 
-`server/Dockerfile` builds two wheels from this repository (`qubdi-auth` and `qauth-server`) in a build stage, then installs third-party packages from the hash-pinned `server/requirements.txt` and the two wheels by path, and runs as a non-root user on port 8080. `docker-compose.yml` runs the image with Postgres (and Redis under a profile); `deploy/` holds the replicated Compose and Kubernetes examples.
+`server/Dockerfile` builds two wheels from this repository (`qubdi-auth` and `qauth-server`) in a build stage, then installs third-party packages from the hash-pinned `server/requirements.txt` and the two wheels by path, and runs as a non-root user on port 8080. `docker-compose.yaml` runs the image with Postgres (and Redis under a profile); `deploy/` holds the replicated Compose and Kubernetes examples.
