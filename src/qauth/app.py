@@ -22,11 +22,12 @@ from .federation.introspection import Introspection
 from .federation.oidc_provider import OidcProvider
 from .federation.scim import Scim
 from .federation.sso import SsoService
-from .identity.accounts import Accounts, Invitations
+from .identity.accounts import Accounts
 from .identity.apitokens import ApiTokens
 from .identity.breach import BreachChecker, HibpChecker
 from .identity.credentials import Credentials
 from .identity.impersonation import Impersonation
+from .identity.invitations import Invitations
 from .identity.passwords import PasswordHasher, PasswordPolicy
 from .identity.recovery import Recovery
 from .identity.sessions import Sessions

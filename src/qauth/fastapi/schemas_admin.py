@@ -1,0 +1,561 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Request and response shapes of the HTTP API: roles, keys, single sign-on, reports, directory sync (REPO-031: schemas.py re-exports them)."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from .schemas_core import (
+    Body,
+    PasswordRulesOut,
+    SmtpSettingsOut,
+)
+
+
+class RoleIn(Body):
+    name: str = Field(min_length=1, max_length=64, pattern=r"^[a-z][a-z0-9_]*$")
+    description: str = Field(default="", max_length=300)
+    permissions: list[str] = Field(default_factory=list, max_length=500)
+
+
+class RolePatchIn(Body):
+    description: str | None = Field(default=None, max_length=300)
+    permissions: list[str] | None = Field(default=None, max_length=500)
+
+
+class RoleOut(BaseModel):
+    name: str
+    builtin: bool
+    description: str
+    permissions: list[str]
+
+
+class WebhookIn(Body):
+    url: str = Field(max_length=1000)
+    secret: str | None = Field(default=None, max_length=512)  # omit to keep the saved one
+    enabled: bool = True
+    replay_history: bool = False  # a new webhook gets the retained log from the start, on request
+
+
+class SigningKeyOut(BaseModel):
+    kid: str
+    active: bool
+    created_at: datetime
+
+
+class KeysOut(BaseModel):
+    rotate_every_days: int | None = None
+    next_rotation: datetime | None = None
+    grace_seconds: int
+    keys: list[SigningKeyOut]
+
+
+class KeyScheduleIn(Body):
+    rotate_every_days: int | None = Field(default=None, ge=7, le=730)  # none: by hand only
+
+
+class WebhookOut(BaseModel):
+    url: str | None = None
+    enabled: bool = False
+    secret_set: bool = False
+
+
+class DeleteAccountIn(Body):
+    password: str = Field(default="", max_length=2048)  # empty for a single sign-on only account
+    mfa_code: str | None = Field(default=None, max_length=64)
+
+
+class ImpersonateIn(Body):
+    reason: str = Field(max_length=300)
+
+
+class ImpersonationOut(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int
+    session_id: uuid.UUID
+
+
+class SsoProviderIn(Body):
+    slug: str = Field(min_length=2, max_length=48, pattern=r"^[a-z][a-z0-9-]*$")
+    label: str = Field(max_length=100)
+    issuer: str = Field(max_length=500)
+    client_id: str = Field(max_length=255)
+    client_secret: str = Field(max_length=512)
+    scopes: str = Field(default="openid email profile", max_length=300)
+    allowed_domains: list[str] = Field(default_factory=list, max_length=100)
+    enabled: bool = True
+    auto_create: bool = False  # create accounts on first sign-in for the allowed domains
+
+
+class SsoProviderPatchIn(Body):
+    label: str | None = Field(default=None, max_length=100)
+    client_secret: str | None = Field(default=None, max_length=512)
+    scopes: str | None = Field(default=None, max_length=300)
+    allowed_domains: list[str] | None = Field(default=None, max_length=100)
+    enabled: bool | None = None
+    auto_create: bool | None = None
+
+
+class SsoProviderOut(BaseModel):
+    slug: str
+    label: str
+    issuer: str
+    client_id: str
+    scopes: str
+    allowed_domains: list[str]
+    enabled: bool
+    auto_create: bool = False
+    secret_set: bool = True
+
+
+class RiskIn(Body):
+    mode: str = Field(pattern="^(off|notify|challenge)$")
+
+
+class RiskOut(BaseModel):
+    mode: str  # off | notify | challenge
+    country_known: bool  # the server can see a country (QAUTH_COUNTRY_HEADER is set)
+
+
+class RetentionIn(Body):
+    days: int | None = Field(default=None, ge=30, le=3650)  # none: follow the default again
+
+
+class RetentionOut(BaseModel):
+    days: int  # how long this pool's log is kept now
+    custom: bool  # chosen by the pool, rather than the default
+    default_days: int
+
+
+class PasswordLoginIn(Body):
+    enabled: bool
+
+
+class PoolPasswordLoginOut(BaseModel):
+    enabled: bool
+    providers: int  # enabled single sign-on providers of the pool
+
+
+class ProjectOut(BaseModel):
+    client_id: str
+    name: str
+    member: bool
+    two_step_required: bool
+    two_step: bool
+    can_manage: bool
+    administrator: bool = False  # an administrator of this app
+    in_group: bool = False  # the app shares its people with the other apps of a group
+    same_pool: bool = (
+        True  # false for QAuth's administrator: they set the app up but are not its people
+    )
+
+
+class WebAuthnStateOut(BaseModel):
+    options: dict[str, Any]
+    state: str
+
+
+class WebAuthnRegisterIn(Body):
+    state: str = Field(max_length=4096)
+    credential: dict[str, Any]
+    name: str = Field(default="Security key", max_length=120)
+    passkey: bool = False  # it was made as a passkey (the options asked for one)
+
+
+class PasskeyOptionsIn(Body):
+    client_id: str | None = Field(
+        default=None, max_length=64
+    )  # the app the person is signing in to
+
+
+class PasskeyLoginIn(Body):
+    state: str = Field(max_length=4096)
+    credential: dict[str, Any]
+    client_id: str | None = Field(default=None, max_length=64)
+
+
+class WebAuthnRegisterOut(BaseModel):
+    id: uuid.UUID
+    recovery_codes: list[str] | None = None  # only when this key is the first second factor
+
+
+class WebAuthnKeyOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    passkey: bool = False  # can sign in on its own, without a password
+    created_at: datetime
+    last_used_at: datetime | None
+
+
+class IntrospectIn(Body):
+    token: str = Field(max_length=4096)
+
+
+class OidcClientIn(Body):
+    name: str = Field(max_length=120)
+    realm_id: uuid.UUID | None = None  # a group to put the app in; none: it gets its own people
+    redirect_uris: list[str] = Field(min_length=1, max_length=10)
+    scopes: list[str] = Field(default_factory=lambda: ["openid", "profile", "email"], max_length=8)
+    public: bool = False
+    backchannel_logout_uri: str | None = Field(default=None, max_length=500)
+    post_logout_redirect_uris: list[str] = Field(default_factory=list, max_length=10)
+    lifecycle_uri: str | None = Field(default=None, max_length=500)
+
+
+class OidcClientPatchIn(Body):
+    redirect_uris: list[str] | None = Field(default=None, max_length=10)
+    post_logout_redirect_uris: list[str] | None = Field(default=None, max_length=10)
+    scopes: list[str] | None = Field(default=None, max_length=8)
+    lifecycle_uri: str | None = Field(default=None, max_length=500)  # "": stop sending events
+    enabled: bool | None = None
+    rotate_secret: bool = False
+
+
+class OidcClientOut(BaseModel):
+    client_id: str
+    name: str
+    redirect_uris: list[str]
+    scopes: list[str]
+    public: bool
+    enabled: bool
+    backchannel_logout_uri: str | None
+    post_logout_redirect_uris: list[str] = Field(default_factory=list)
+    lifecycle_uri: str | None = None
+    realm_id: uuid.UUID
+    client_secret: str | None = None  # shown once, when created or rotated
+
+
+class InstancePasswordRulesOut(BaseModel):
+    rules: PasswordRulesOut  # what applies to QAuth's own people now
+    defaults: PasswordRulesOut  # the server settings (`.env`)
+    customised: bool  # true when saved here, so the server settings are not in use
+
+
+class RealmAppOut(BaseModel):
+    client_id: str
+    name: str
+
+
+class RealmOut(BaseModel):
+    """A pool of people: how many, never who."""
+
+    id: uuid.UUID
+    slug: str
+    name: str
+    kind: str  # group | standalone
+    users: int
+    apps: list[RealmAppOut]
+    # a group's key settings (sso, sso_only, sign_up, two_step), for its badges; none for an app's own people
+    settings: dict[str, Any] | None = None
+
+
+class RealmIn(Body):
+    name: str = Field(min_length=1, max_length=120)
+
+
+class RealmMoveIn(Body):
+    realm_id: uuid.UUID | None = None  # a group; none: the app gets a pool of its own
+
+
+class SsoChoiceIn(Body):
+    mode: str = Field(pattern="^(inherit|selected|none)$")
+    providers: list[str] = Field(default_factory=list, max_length=50)
+
+
+class PasswordChoiceIn(Body):
+    """A pool's whole set of password rules. Each may be looser or stricter than the instance's."""
+
+    min_length: int = Field(ge=8, le=200)
+    capital: bool
+    number: bool
+    symbol: bool
+    common: bool
+    max_age_days: int | None = Field(default=None, ge=1, le=3650)
+    history: int = Field(default=0, ge=0, le=24)
+
+
+class ProjectInvitationIn(Body):
+    email: str | None = Field(default=None, max_length=320)
+    administrator: bool = False  # the person becomes an administrator of the app
+    ttl_days: int = Field(default=7, ge=1, le=365)
+    max_uses: int = Field(default=1, ge=1, le=1000)
+    send_email: bool = False
+
+
+class FirstAdminIn(Body):
+    """Break-glass: invite the first administrator of an app's pool."""
+
+    email: str = Field(max_length=320)
+    ttl_days: int = Field(default=7, ge=1, le=30)
+    send_email: bool = False
+
+
+class PoolPasswordResetIn(Body):
+    email: str = Field(max_length=320)
+
+
+class MemberIn(Body):
+    email: str = Field(max_length=320)
+    administrator: bool | None = None  # also set or clear their flag as an administrator of the app
+
+
+class AdministratorIn(Body):
+    administrator: bool
+
+
+class MailLinksIO(Body):
+    """Where the links in an app's mail lead: a template holding `{token}`, or nothing for QAuth's page."""
+
+    verify: str | None = Field(default=None, max_length=500)
+    reset: str | None = Field(default=None, max_length=500)
+    invite: str | None = Field(default=None, max_length=500)
+    email_change: str | None = Field(default=None, max_length=500)
+
+
+class OriginsIO(Body):
+    origins: list[str] = Field(default_factory=list, max_length=20)
+
+
+class ProjectPolicyIn(Body):
+    access: str | None = Field(default=None, pattern="^(members|everyone)$")
+    mfa: str | None = Field(default=None, pattern="^(inherit|required|off)$")
+    sso: SsoChoiceIn | None = None
+    email: str | None = Field(default=None, pattern="^(inherit|own|off)$")
+    password: PasswordChoiceIn | None = None
+    # an app in a group, for this app only and on top of its group (never lower than the group)
+    extra_mfa: bool | None = None
+    extra_members_only: bool | None = None
+
+
+class SignupIO(Body):
+    mode: str = Field(pattern="^(invite_only|open|closed)$")
+    domains: list[str] = Field(default_factory=list, max_length=100)
+    require_verified: bool = False
+
+
+class AppDefaultsIO(Body):
+    mfa: str = Field(pattern="^(required|off)$")
+
+
+# ---- administration answers (typed, so nothing but these fields can leave) ----
+
+
+class ExportProfile(BaseModel):
+    id: str
+    email: str
+    display_name: str
+    status: str
+    is_admin: bool
+    email_verified: bool
+    mfa_enabled: bool
+    created_at: str
+    last_login_at: str | None
+    password_changed_at: str | None
+
+
+class ExportRole(BaseModel):
+    role: str
+    scope_type: str
+    scope_id: str
+
+
+class ExportSession(BaseModel):
+    id: str
+    created_at: str
+    last_seen_at: str
+    ip: str | None
+    user_agent: str | None
+    revoked_at: str | None
+
+
+class ExportApiToken(BaseModel):
+    id: str
+    name: str
+    scopes: list[str]
+    created_at: str
+    revoked: bool
+
+
+class ExportKey(BaseModel):
+    name: str
+    created_at: str
+
+
+class ExportProvider(BaseModel):
+    provider_id: str
+    email: str | None
+
+
+class ExportMembership(BaseModel):
+    client_id: str
+    since: str
+    administrator: bool = False
+
+
+class ExportAuthenticator(BaseModel):
+    client_id: str
+    enabled: bool
+
+
+class ExportRedeemed(BaseModel):
+    invitation_id: str
+    at: str
+
+
+class ExportInvitation(BaseModel):
+    id: str
+    role: str | None
+    created_at: str
+
+
+class ExportAuditEvent(BaseModel):
+    id: int
+    occurred_at: str
+    event: str
+    outcome: str
+    as_: str = Field(alias="as")
+    ip: str | None
+    user_agent: str | None
+
+    model_config = {"populate_by_name": True}
+
+
+class UserExportOut(BaseModel):
+    """Everything held about one person (never a secret)."""
+
+    exported_at: str
+    profile: ExportProfile
+    roles: list[ExportRole]
+    sessions: list[ExportSession]
+    api_tokens: list[ExportApiToken]
+    security_keys: list[ExportKey]
+    sign_in_providers: list[ExportProvider]
+    project_memberships: list[ExportMembership]
+    project_authenticators: list[ExportAuthenticator]
+    invitations_redeemed: list[ExportRedeemed]
+    invitations_created: list[ExportInvitation]
+    # more of what is held about the person (PRIV-018); the lists are free-form, so they can grow
+    queued_mail: list[dict[str, Any]] = Field(default_factory=list)
+    email_change_requests: list[dict[str, Any]] = Field(default_factory=list)
+    app_events: list[dict[str, Any]] = Field(default_factory=list)
+    app_grants: list[dict[str, Any]] = Field(default_factory=list)
+    invitations_addressed: list[dict[str, Any]] = Field(default_factory=list)
+    audit_events: list[ExportAuditEvent]
+
+
+class SignupSettingsOut(BaseModel):
+    mode: str
+    domains: list[str]
+    require_verified: bool
+
+
+class PoolSignupIn(Body):
+    mode: str = Field(pattern="^(invite_only|open)$")
+    domains: list[str] = Field(default_factory=list, max_length=100)
+
+
+class PoolSignupOut(BaseModel):
+    mode: str
+    domains: list[str]
+    email_ready: bool  # sign-up can only be opened when email works for this app
+
+
+class DomainOut(BaseModel):
+    """A company email domain the pool lists, and whether its ownership is proved."""
+
+    domain: str
+    verified: bool
+    verified_at: str | None
+    checked_at: str | None
+    used_for: list[str]  # "sign-up" and/or "provider:<slug>"
+    record_name: str  # publish a TXT record here ...
+    record_value: str  # ... with this value
+
+
+class SsoTestOut(BaseModel):
+    issuer: str
+    keys: int
+    redirect_uri: str | None
+
+
+class ProjectInvitationOut(BaseModel):
+    id: str
+    token: str | None  # shown once; none when the link was emailed (only the mailbox gets it)
+    email: str | None
+    administrator: bool = False
+
+
+class MemberOut(BaseModel):
+    user_id: str
+    email: str
+    display_name: str
+    status: str
+    administrator: bool
+    two_step: bool
+    since: str
+    member: bool
+
+
+class UserProjectOut(BaseModel):
+    client_id: str
+    name: str
+    member: bool
+    two_step_required: bool
+    two_step: bool
+
+
+class ProjectProviderOut(BaseModel):
+    slug: str
+    label: str
+
+
+class ProjectSsoOut(BaseModel):
+    mode: str
+    providers: list[str]
+
+
+class ProjectViewOut(BaseModel):
+    client_id: str
+    name: str
+    redirect_uris: list[str]
+    post_logout_redirect_uris: list[str] = Field(default_factory=list)
+    mail_links: dict[str, str] = Field(default_factory=dict)
+    allowed_origins: list[str] = Field(default_factory=list)
+    scopes: list[str] = Field(default_factory=list)
+    public: bool
+    enabled: bool
+    access: str
+    members: int
+    mfa: str
+    mfa_required: bool
+    mfa_default: str
+    extra: dict[str, bool] = Field(default_factory=dict)  # this app only: mfa, members_only
+    group_asks_mfa: bool = False  # the group (or the app's own choice) already requires it
+    group_asks_members_only: bool = False
+    providers: list[ProjectProviderOut]
+    sso: ProjectSsoOut
+    sso_effective: list[str]
+    email: str
+    realm: RealmOut  # the pool of people this app belongs to
+    password: PasswordRulesOut  # the rules of this app's pool (a group's apps share them)
+    password_instance: PasswordRulesOut  # QAuth's own, which new pools start from
+    email_settings: SmtpSettingsOut
+    lifecycle_uri: str | None = None  # where the app is told about changes to its people
+    events: dict[str, int] = Field(
+        default_factory=dict
+    )  # those events by state: pending, done, failed
+    policy_scope: str = "app"
+
+
+class ProjectMfaStatusOut(BaseModel):
+    client_id: str
+    name: str
+    required: bool
+    enabled: bool
+    verified_in_this_session: bool
+    recovery_left: int

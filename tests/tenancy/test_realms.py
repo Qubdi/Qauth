@@ -417,10 +417,10 @@ async def test_the_extras_are_set_by_the_app_administrators_over_http(idp) -> No
 
 async def test_a_big_pool_is_erased_by_housekeeping_in_batches(idp, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     """SRV-119: past the inline limit the request only queues the erasure."""
-    from qauth.federation import oidc_provider
+    from qauth.federation import oidc_provider_clients
     from qauth.models import InstanceSetting
 
-    monkeypatch.setattr(oidc_provider, "INLINE_ERASE_LIMIT", 1)
+    monkeypatch.setattr(oidc_provider_clients, "INLINE_ERASE_LIMIT", 1)
     own = await app_in(idp, "Own")
     users = [await person(idp, f"u{i}@example.com", own.realm_id) for i in range(3)]
     async with idp.factory() as s:
