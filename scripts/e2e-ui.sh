@@ -12,7 +12,7 @@ cleanup() {
   for i in $(seq 1 12); do docker rm -f "$APP-$i" >/dev/null 2>&1 || true; done
   docker rm -f "$APP" "$DB" "$REDIS" "$LB" >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; rm -rf "${WORK:-/nonexistent}" 2>/dev/null || true; }
 trap cleanup EXIT; cleanup
-docker build -q -f server/Dockerfile -t qauth-server:e2e . >/dev/null
+scripts/docker-build.sh -f server/Dockerfile -t qauth-server:e2e .
 docker network create "$NET" >/dev/null
 docker run -d --name "$DB" --network "$NET" -e POSTGRES_USER=qauth -e POSTGRES_PASSWORD=e2e -e POSTGRES_DB=qauth postgres:19@sha256:766ddae4967301b9802b341bb596905f11dd5c558149690a7a4d80c2f61bbcf9 >/dev/null
 for _ in $(seq 1 40); do docker exec "$DB" pg_isready -U qauth -d qauth >/dev/null 2>&1 && break; sleep 1; done; sleep 2

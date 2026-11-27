@@ -15,7 +15,14 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          path: /tmp/qauth-buildx
+          key: buildx-smoke-${{ hashFiles('server/Dockerfile', 'server/requirements.txt', 'server/pyproject.toml', 'pyproject.toml') }}
+          restore-keys: buildx-smoke-
       - run: scripts/smoke-docker.sh
+        env: { QAUTH_BUILD_CACHE_DIR: /tmp/qauth-buildx }
   browser:
     # TEST-002: one copy of the server, and two behind a load balancer with Redis (docs/SCALING.md)
     strategy:
@@ -26,7 +33,14 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          path: /tmp/qauth-buildx
+          key: buildx-e2e-${{ hashFiles('server/Dockerfile', 'server/requirements.txt', 'server/pyproject.toml', 'pyproject.toml') }}
+          restore-keys: buildx-e2e-
       - run: REPLICAS=${{ matrix.replicas }} scripts/e2e-ui.sh
+        env: { QAUTH_BUILD_CACHE_DIR: /tmp/qauth-buildx }
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

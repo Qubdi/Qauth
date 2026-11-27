@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 NET=qauth-smoke-net; DB=qauth-smoke-db; APP=qauth-smoke-app; PORT=${PORT:-18080}
 cleanup() { docker rm -f "$APP" "$DB" >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true; }
 trap cleanup EXIT; cleanup
-docker build -q -f server/Dockerfile -t qauth-server:smoke . >/dev/null
+scripts/docker-build.sh -f server/Dockerfile -t qauth-server:smoke .
 docker network create "$NET" >/dev/null
 docker run -d --name "$DB" --network "$NET" -e POSTGRES_USER=qauth -e POSTGRES_PASSWORD=smoke -e POSTGRES_DB=qauth postgres:19@sha256:766ddae4967301b9802b341bb596905f11dd5c558149690a7a4d80c2f61bbcf9 >/dev/null
 for _ in $(seq 1 40); do docker exec "$DB" pg_isready -U qauth -d qauth >/dev/null 2>&1 && break; sleep 1; done; sleep 2
