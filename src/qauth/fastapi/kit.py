@@ -564,6 +564,7 @@ class AuthKit:
                 setup_token=body.setup_token,
                 ctx=ctx,
             )
+            kit._config_cache.clear()  # the sign-in page must stop offering "Set up" at once
             return _user_out(user)
 
         async def register_open(

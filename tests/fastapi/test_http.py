@@ -625,6 +625,18 @@ async def test_public_config_is_kept_for_a_few_seconds(make_qauth, session_facto
         assert second.json() == first.json() and seen == []
 
 
+async def test_the_first_administrator_ends_the_cached_setup_offer(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    """SRV-072 kept /config for a few seconds, so the sign-in page offered "Set up" after the first
+    administrator existed; creating one now drops the cached answer."""
+    q = make_qauth(public_config_cache_seconds=30)
+    app, _ = build(q, session_factory)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        assert (await c.get("/auth/config")).json()["setup"] is True
+        made = await c.post("/auth/bootstrap", json={"email": "root@example.com", "password": PW})
+        assert made.status_code == 201, made.text
+        assert (await c.get("/auth/config")).json()["setup"] is False
+
+
 async def test_role_invitations_need_an_address_or_one_use_and_die_with_their_creator(web) -> None:  # type: ignore[no-untyped-def]
     """SEC-141, SEC-116."""
     await bootstrap(web)
