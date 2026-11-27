@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: Apache-2.0
+# The same setup as docker-compose.yml, but the server does not run as the database owner (SEC-196):
+#   cp .env.example .env     # and add QAUTH_APP_DB_PASSWORD and QAUTH_MAINT_DB_PASSWORD (two long random passwords)
+#   docker compose -f docker-compose.yml -f deploy/docker-compose.roles.yml up --build -d
+# `migrate` runs once as the owner and creates the tables, `roles` then creates the two limited roles and their
+# grants (deploy/roles/apply-roles.sh), and the server starts as `qauth_app` with `qauth_maint` for erasure and the
+# audit purge. Both steps run again at every `up`, so a release that adds tables is covered.
+# An install that already has data keeps working: the first `up` only adds the roles and switches the server to them.
+services:
+  migrate:
+    image: ${QAUTH_IMAGE:-ghcr.io/qubdi/qauth-server}:${QAUTH_VERSION:-local}
+    command: ["qauth", "migrate"]
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      QAUTH_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-qauth}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@${POSTGRES_HOST:-db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-qauth}
+      QAUTH_SECRET_KEY: ${QAUTH_SECRET_KEY:-}
+      QAUTH_PUBLIC_URL: ${QAUTH_PUBLIC_URL:-http://localhost:8080}
+    depends_on:
+      db:
+        condition: service_healthy
+  roles:
+    image: postgres:19@sha256:766ddae4967301b9802b341bb596905f11dd5c558149690a7a4d80c2f61bbcf9
+    entrypoint: ["sh", "/roles/apply-roles.sh"]
+    restart: "no"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./deploy/roles:/roles:ro
+    environment:
+      PGHOST: ${POSTGRES_HOST:-db}
+      PGPORT: ${POSTGRES_PORT:-5432}
+      PGUSER: ${POSTGRES_USER:-qauth}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      PGDATABASE: ${POSTGRES_DB:-qauth}
+      QAUTH_APP_PASSWORD: ${QAUTH_APP_DB_PASSWORD:?set QAUTH_APP_DB_PASSWORD in .env}
+      QAUTH_MAINT_PASSWORD: ${QAUTH_MAINT_DB_PASSWORD:?set QAUTH_MAINT_DB_PASSWORD in .env}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+  qauth:
+    environment:
+      QAUTH_DATABASE_URL: postgresql+asyncpg://qauth_app:${QAUTH_APP_DB_PASSWORD:?set QAUTH_APP_DB_PASSWORD in .env}@${POSTGRES_HOST:-db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-qauth}
+      QAUTH_MAINTENANCE_DATABASE_URL: postgresql+asyncpg://qauth_maint:${QAUTH_MAINT_DB_PASSWORD:?set QAUTH_MAINT_DB_PASSWORD in .env}@${POSTGRES_HOST:-db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-qauth}
+      QAUTH_AUTO_MIGRATE: "false"
+    depends_on:
+      roles:
+        condition: service_completed_successfully

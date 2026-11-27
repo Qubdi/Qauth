@@ -1,15 +1,27 @@
 # SPDX-License-Identifier: Apache-2.0
 # Settings and secrets for QAuth (step 1 of 3, see qauth.yaml). Postgres and Redis are expected to exist already;
-# put their addresses and the secrets in the Secret below.
+# put their addresses and the secrets in the Secrets below.
+# SEC-196: the copies do not run as the database owner. Create the roles once and after each release that adds tables
+# (deploy/roles/apply-roles.sh, run as the owner, see docs/SERVER.md "Database roles"): `qauth_app` for the copies,
+# `qauth_maint` for erasure and the audit purge, and the owner only for the migrate Job (the second Secret).
 apiVersion: v1
 kind: Secret
 metadata: { name: qauth }
 type: Opaque
 stringData:
-  QAUTH_DATABASE_URL: postgresql+asyncpg://qauth:CHANGE_ME@postgres.example.internal:5432/qauth
+  QAUTH_DATABASE_URL: postgresql+asyncpg://qauth_app:CHANGE_ME@postgres.example.internal:5432/qauth
+  QAUTH_MAINTENANCE_DATABASE_URL: postgresql+asyncpg://qauth_maint:CHANGE_ME@postgres.example.internal:5432/qauth
   QAUTH_REDIS_URL: redis://redis.example.internal:6379/0
   QAUTH_SECRET_KEY: CHANGE_ME_at_least_48_random_characters_shared_by_every_copy
   QAUTH_SETUP_TOKEN: CHANGE_ME
+---
+# Read by the migrate Job only: it replaces QAUTH_DATABASE_URL with the role that owns the tables.
+apiVersion: v1
+kind: Secret
+metadata: { name: qauth-owner }
+type: Opaque
+stringData:
+  QAUTH_DATABASE_URL: postgresql+asyncpg://qauth:CHANGE_ME@postgres.example.internal:5432/qauth
 ---
 apiVersion: v1
 kind: ConfigMap

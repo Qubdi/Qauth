@@ -120,6 +120,21 @@ Each session row keeps the sign-in address and the first 400 characters of the b
 
 The web UI needs a browser from about 2023 on: it uses `light-dark()`, `<dialog>`, top-level `await` and ES modules (Chrome and Edge 123, Safari 17.5, Firefox 120 or newer). Older browsers show a blank page.
 
+## Database roles
+
+By default one database role owns the tables and the server runs as it. Better: the server runs as a role that cannot change the schema or rewrite the audit log, and only `qauth migrate` runs as the owner.
+
+| Role | Used by | May |
+|---|---|---|
+| the owner (`POSTGRES_USER`) | `qauth migrate` only | create and change tables |
+| `qauth_app` | the server (`QAUTH_DATABASE_URL`) | read and write rows; INSERT and SELECT only on `qauth_audit_log` |
+| `qauth_maint` | erasure and the audit purge (`QAUTH_MAINTENANCE_DATABASE_URL`), `qauth maintenance` | the same, and UPDATE and DELETE on `qauth_audit_log` |
+
+`deploy/roles/apply-roles.sh` creates the two roles and their grants. Run it as the owner after every `qauth migrate`, because a release can add tables; it is safe to run again.
+
+- **Docker Compose:** `docker compose -f docker-compose.yml -f deploy/docker-compose.roles.yml up --build -d` runs `migrate`, then the script, then the server with the two limited roles. Put `QAUTH_APP_DB_PASSWORD` and `QAUTH_MAINT_DB_PASSWORD` in `.env`.
+- **Kubernetes:** run the script once (and after releases that add tables) as the owner, put the `qauth_app` and `qauth_maint` URLs in the `qauth` Secret, and the owner's URL in the `qauth-owner` Secret that only the migrate Job reads (`deploy/kubernetes/qauth-config.yaml`).
+
 ## Append-only audit table
 
 By default one database role does everything, so it can also update and delete audit rows. To make the table append-only for the application:
