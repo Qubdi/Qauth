@@ -463,6 +463,41 @@ async def test_reuse_after_the_grace_window_revokes_the_whole_session(  # type: 
     assert seen[0]["reason"] == "refresh_reuse" and seen[0]["session_ids"] == [first.session_id]
 
 
+async def test_a_copied_token_is_still_reuse_days_after_it_was_rotated(  # type: ignore[no-untyped-def]
+    q, session_factory: Factory, clock
+) -> None:
+    """SEC-227: used tokens were forgotten after a day, so a late replay was only an unknown token."""
+    async with session_factory() as s:
+        await seed(q, s)
+        first = (await login(q, s)).tokens
+        second = await q.sessions.refresh(s, first.refresh_token)
+        clock.advance(days=5)
+        with pytest.raises(InvalidToken):
+            await q.sessions.refresh(s, first.refresh_token)  # the copy, long after
+        assert len(await events(s, "session.refresh_reuse_detected")) == 1
+        with pytest.raises(InvalidToken):  # and the session is gone for the legitimate holder too
+            await q.sessions.refresh(s, second.refresh_token)
+
+
+async def test_only_the_most_recent_used_tokens_are_kept(make_qauth, session_factory: Factory, clock) -> None:  # type: ignore[no-untyped-def]
+    """SEC-227: `refresh_used_history` bounds the rows a busy sign-in leaves behind."""
+    from sqlalchemy import func
+
+    from qauth.models import RefreshToken
+
+    q = make_qauth(refresh_used_history=2)
+    async with session_factory() as s:
+        await seed(q, s)
+        pair = (await login(q, s)).tokens
+        for _ in range(5):
+            clock.advance(seconds=30)
+            pair = await q.sessions.refresh(s, pair.refresh_token)
+        used = await s.scalar(
+            select(func.count()).select_from(RefreshToken).where(RefreshToken.used_at.is_not(None))
+        )
+        assert used == 2
+
+
 async def test_unknown_or_expired_refresh_tokens(q, session_factory: Factory, clock) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
         await seed(q, s)
@@ -486,7 +521,8 @@ async def test_idle_sessions_end(make_qauth, session_factory: Factory, clock) ->
         assert sess.revoked_at is not None and sess.revoke_reason == "idle"
 
 
-async def test_old_used_refresh_tokens_are_forgotten(q, session_factory: Factory, clock) -> None:  # type: ignore[no-untyped-def]
+async def test_used_refresh_tokens_are_kept_for_reuse_detection(q, session_factory: Factory, clock) -> None:  # type: ignore[no-untyped-def]
+    """SEC-227: they used to be forgotten after a day; now they stay (`refresh_used_history`)."""
     async with session_factory() as s:
         await seed(q, s)
         first = (await login(q, s)).tokens
@@ -496,12 +532,10 @@ async def test_old_used_refresh_tokens_are_forgotten(q, session_factory: Factory
         clock.advance(days=2)
         pair = await q.sessions.refresh(s, pair.refresh_token)
         count = (await s.execute(select(func.count()).select_from(RefreshToken))).scalar_one()
-        assert count == 2  # only the token just used and its successor are left
-        with pytest.raises(InvalidToken):  # a long-forgotten token is simply unknown
+        assert count == 5  # the four used ones and the live one
+        with pytest.raises(InvalidToken):  # an old copy is reuse, and ends the session
             await q.sessions.refresh(s, first.refresh_token)
-
-
-# ---- revocation ----
+        assert len(await events(s, "session.refresh_reuse_detected")) == 1
 
 
 async def test_disabling_a_user_ends_sessions_at_once(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]

@@ -853,18 +853,34 @@ class OidcProvider:
                 await session.commit()
                 raise OidcError("invalid_grant")
             row.replays += 1  # a retry after a lost answer: hand out a successor again
+            # SEC-033: the successor handed out earlier must not stay a second, unwatched chain. Mark
+            # it used: it still works inside the grace window, and is reuse after it.
+            await session.execute(
+                update(OidcRefreshToken)
+                .where(
+                    OidcRefreshToken.session_id == sess.id,
+                    OidcRefreshToken.client_id == client.client_id,
+                    OidcRefreshToken.used_at.is_(None),
+                )
+                .values(used_at=now)
+            )
         else:
             row.used_at = now
         # SEC-232: using an app's refresh token is not the person being there, so it does not
         # slide the sign-in's idle window (last_seen_at). The app's refresh stops when the
         # sign-in's own idle or absolute limit passes (checked above), like the browser's.
-        await session.execute(
-            delete(OidcRefreshToken).where(
+        # SEC-227: used tokens stay (up to `refresh_used_history`), so reuse is caught long after the rotation
+        stale = (
+            select(OidcRefreshToken.id)
+            .where(
                 OidcRefreshToken.session_id == sess.id,
                 OidcRefreshToken.client_id == client.client_id,
-                OidcRefreshToken.used_at < now - timedelta(seconds=cfg.refresh_grace * 2),
+                OidcRefreshToken.used_at.is_not(None),
             )
+            .order_by(OidcRefreshToken.used_at.desc(), OidcRefreshToken.id.desc())
+            .offset(cfg.refresh_used_history)
         )
+        await session.execute(delete(OidcRefreshToken).where(OidcRefreshToken.id.in_(stale)))
         proofs = sess.proofs or []
         return await self._respond(
             session,

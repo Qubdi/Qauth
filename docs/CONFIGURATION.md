@@ -35,6 +35,7 @@ QauthConfig(secret_key="...", product="myapp", setup_token="...", trusted_proxie
 | `session_max_age` | 90 days | A session ends this long after sign-in, however active it is (`None` = no limit) |
 | `refresh_grace` | `10` s | A just-rotated refresh token may be replayed this long (tabs restored together) |
 | `refresh_grace_max_replays` | `3` | How many replays inside the grace window before it counts as theft |
+| `refresh_used_history` | `1000` | How many already-used refresh tokens are kept per sign-in (and per app, for an app's own), so a copy replayed days later is still caught and ends the sign-in. Older ones are dropped; every row also goes when its own expiry passes. `0` keeps none, which turns late reuse detection off |
 | `last_seen_interval` | `300` s | How often `last_seen` is written at most |
 | `max_sessions` | `None` | Limit of concurrent sessions per person; the oldest is ended. `None` is unlimited, `1` allows one device |
 

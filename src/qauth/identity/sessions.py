@@ -33,7 +33,6 @@ if TYPE_CHECKING:
     from ..app import Qauth
 
 REFRESH_PREFIX = "qr_"
-USED_TOKEN_MEMORY = timedelta(days=1)  # used refresh tokens are remembered (for reuse detection)
 
 
 @dataclass(frozen=True)
@@ -678,13 +677,17 @@ class Sessions:
     async def _forget_old_tokens(
         self, session: AsyncSession, sid: uuid.UUID, now: datetime
     ) -> None:
+        """SEC-227: used tokens stay (up to `refresh_used_history` of them) so that a copy replayed
+        after any length of time is still reuse, not just an unknown token."""
         from sqlalchemy import delete
 
-        await session.execute(
-            delete(RefreshToken).where(
-                RefreshToken.session_id == sid, RefreshToken.used_at < now - USED_TOKEN_MEMORY
-            )
+        stale = (
+            select(RefreshToken.id)
+            .where(RefreshToken.session_id == sid, RefreshToken.used_at.is_not(None))
+            .order_by(RefreshToken.used_at.desc(), RefreshToken.id.desc())
+            .offset(self.q.config.refresh_used_history)
         )
+        await session.execute(delete(RefreshToken).where(RefreshToken.id.in_(stale)))
 
     def _session_problem(self, sess: AuthSession, user: User, now: datetime) -> str | None:
         cfg = self.q.config

@@ -129,6 +129,33 @@ async def test_a_token_used_twice_withdraws_everything_the_app_holds(idp) -> Non
     assert "oidc.refresh_reuse" in events
 
 
+async def test_a_replay_in_the_grace_window_does_not_leave_a_second_live_chain(idp) -> None:  # type: ignore[no-untyped-def]
+    """SEC-033: the successor handed out first is marked used when the same token is replayed."""
+    client, secret, _ = await signed_in_app(idp)
+    first = await first_tokens(idp, client, secret)
+    second = await refresh(idp, client, secret, first["refresh_token"])
+    replay = await refresh(idp, client, secret, first["refresh_token"])  # a lost answer, retried at once
+    assert second.status_code == 200 and replay.status_code == 200
+    idp.q.clock = lambda c=idp.q.clock: c() + timedelta(seconds=60)  # past the grace window
+    late = await refresh(idp, client, secret, second.json()["refresh_token"])  # the earlier successor
+    assert late.status_code == 400  # caught as reuse, not a second chain
+    assert (await refresh(idp, client, secret, replay.json()["refresh_token"])).status_code == 400
+    async with idp.factory() as s:
+        assert "oidc.refresh_reuse" in (await s.execute(select(AuditLog.event))).scalars().all()
+
+
+async def test_a_copy_is_reuse_even_days_later(idp) -> None:  # type: ignore[no-untyped-def]
+    """SEC-227: used tokens are kept, so a late replay withdraws the sign-in instead of being unknown."""
+    client, secret, _ = await signed_in_app(idp)
+    first = await first_tokens(idp, client, secret)
+    second = await refresh(idp, client, secret, first["refresh_token"])
+    idp.q.clock = lambda c=idp.q.clock: c() + timedelta(days=3)
+    assert (await refresh(idp, client, secret, first["refresh_token"])).status_code == 400
+    async with idp.factory() as s:
+        assert "oidc.refresh_reuse" in (await s.execute(select(AuditLog.event))).scalars().all()
+    assert (await refresh(idp, client, secret, second.json()["refresh_token"])).status_code == 400
+
+
 async def test_a_quick_retry_inside_the_grace_window_is_forgiven(idp) -> None:  # type: ignore[no-untyped-def]
     client, secret, _ = await signed_in_app(idp)
     first = await first_tokens(idp, client, secret)

@@ -93,6 +93,7 @@ _NOT_NEGATIVE = (
     "public_config_cache_seconds",
     "refresh_grace",
     "refresh_grace_max_replays",
+    "refresh_used_history",
     "last_seen_interval",
     "mfa_grace_days",
     "revocation_cache_ttl",
@@ -125,6 +126,10 @@ class QauthConfig:
     session_max_age: int | None = 90 * 86400  # absolute: a session ends this long after sign-in
     refresh_grace: int = 10  # seconds a just-rotated refresh token may be replayed
     refresh_grace_max_replays: int = 3
+    # SEC-227: used refresh tokens are kept (per sign-in, and per app for an app's own) so that a copy
+    # replayed long after it was rotated is still recognised and withdraws the sign-in; this many of
+    # the most recent ones stay, the older are dropped. Rows past their own expiry go in maintenance.
+    refresh_used_history: int = 1000
     last_seen_interval: int = 300
     max_sessions: int | None = None  # None = unlimited
 
