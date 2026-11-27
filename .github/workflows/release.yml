@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Releases are made by pushing a tag:  server-v0.1.0 (the Docker image)  client-v0.1.0 (the npm package). The Python code is not published.
 # Run it by hand (workflow_dispatch) with dry_run=true to build everything without publishing. Only a tag ref can publish.
-# A tag only publishes if its commit is on main. The server job runs in the "ghcr" environment (add required reviewers).
+# A tag only publishes if its commit is on main. The server job runs in the "dockerhub" environment (add required reviewers and the secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN, a Docker Hub access token with write access to qubdi/qauth).
 # Before the first client release: register this workflow as a trusted publisher for the package on npmjs.com and create the "npm" environment.
 name: release
 on:
@@ -50,8 +50,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/server-v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment: ghcr  # protected environment: add required reviewers in repo settings
-    permissions: { contents: read, packages: write }
+    environment: dockerhub  # protected environment: add required reviewers and the Docker Hub secrets in repo settings
+    permissions: { contents: read }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { fetch-depth: 0, persist-credentials: false }  # all server tags, to tell whether this is the highest stable one
@@ -67,12 +67,12 @@ jobs:
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         if: env.DRY_RUN != 'true' && startsWith(github.ref, 'refs/tags/server-v')
-        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+        with: { username: "${{ secrets.DOCKERHUB_USERNAME }}", password: "${{ secrets.DOCKERHUB_TOKEN }}" }
       - id: meta
         run: |
           # a branch name (feat/x) is not a valid image tag: only a tag ref gives a version
           if [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#server-v}"; else version=""; fi
-          image="ghcr.io/${{ github.repository_owner }}/qauth-server"
+          image="qubdi/qauth"  # Docker Hub
           tags="${image}:${version:-dry-run}"
           # "latest" only for a stable version (no pre-release suffix such as -rc.1)
           # and only when no higher stable server tag exists (a backport must not move it back)

@@ -8,7 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 COPIES="${COPIES:-3}"; SECONDS_EACH="${SECONDS_EACH:-12}"; PORT="${PORT:-18095}"
 secret() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
-export POSTGRES_PASSWORD="$(secret 12)" QAUTH_SECRET_KEY="$(secret 32)" QAUTH_SETUP_TOKEN="$(secret 12)" HOST_PORT="$PORT"
+export POSTGRES_PASSWORD="$(secret 12)" QAUTH_SECRET_KEY="$(secret 32)" QAUTH_SETUP_TOKEN="$(secret 20)" HOST_PORT="$PORT"
 PW="Live-$(secret 8)-Pass9"
 # every sign-in comes from this one address, so the per-address limits are raised for the check
 OVERRIDE="$(mktemp --suffix=.yml)"

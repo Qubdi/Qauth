@@ -30,9 +30,9 @@ services:
       QAUTH_COOKIE_SECURE: ${QAUTH_COOKIE_SECURE:-false}  # true behind HTTPS (the default inside the image)
       QAUTH_REDIS_URL: ${QAUTH_REDIS_URL:-}
       QAUTH_ROLE: api
-      # `web` forwards each request with the caller's address in X-Forwarded-For (one value, never a client's own); only Docker's networks may
-      # say so. Your own proxy's range goes in QAUTH_TRUSTED_PROXIES in .env, which `web` reads.
-      QAUTH_TRUSTED_PROXIES: 172.16.0.0/12
+      # `web` (or Caddy, deploy/docker-compose.caddy.yml) forwards each request with the caller's address in X-Forwarded-For; only this
+      # compose network may say so (fixed subnet below). A proxy in front of `web` goes in QAUTH_TRUSTED_PROXIES in .env, which `web` reads.
+      QAUTH_TRUSTED_PROXIES: ${QAUTH_SUBNET:-172.30.77.0/24}
     expose:
       - "8080"  # reached by `web` on the compose network; not published
     read_only: true
@@ -44,9 +44,7 @@ services:
     mem_limit: ${QAUTH_WEB_MEM_LIMIT:-128m}
     cpus: ${QAUTH_WEB_CPUS:-1}
     stop_grace_period: 40s
-    env_file:
-      - path: .env
-        required: false
+    # no env_file on purpose: `web` holds no secret, so it is given only what it needs (values come from .env or the defaults here)
     depends_on:
       api:
         condition: service_healthy
@@ -55,6 +53,12 @@ services:
       QAUTH_API_URL: http://api:8080
       QAUTH_PUBLIC_URL: ${QAUTH_PUBLIC_URL:-http://localhost:8080}
       QAUTH_COOKIE_SECURE: ${QAUTH_COOKIE_SECURE:-false}  # true behind HTTPS (the default inside the image)
+      QAUTH_PREFIX: ${QAUTH_PREFIX:-/auth}
+      QAUTH_UI_NAME: ${QAUTH_UI_NAME:-QAuth}
+      QAUTH_UI_THEME: ${QAUTH_UI_THEME:-}
+      QAUTH_TRUSTED_PROXIES: ${QAUTH_TRUSTED_PROXIES:-}  # a reverse proxy in front of `web`; whose X-Forwarded-For it may believe
+      QAUTH_LOG_LEVEL: ${QAUTH_LOG_LEVEL:-info}
+      QAUTH_LOG_FORMAT: ${QAUTH_LOG_FORMAT:-text}
     ports:
       - "${HOST_BIND_ADDRESS:-127.0.0.1}:${HOST_PORT:-8080}:8080"
     read_only: true
@@ -96,5 +100,10 @@ services:
     cap_drop: [ALL]
     cap_add: [SETGID, SETUID, SETPCAP]  # the image entrypoint drops to the redis user
     security_opt: ["no-new-privileges:true"]
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${QAUTH_SUBNET:-172.30.77.0/24}  # fixed, so `api` can trust exactly this network's proxies; change it if it clashes with yours
 volumes:
   qauth-db:

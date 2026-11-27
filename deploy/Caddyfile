@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: Apache-2.0
+# Caddy in front of QAuth (deploy/docker-compose.caddy.yml, docs/SCALING.md): one address for the browser, the API paths to the
+# `api` copies, everything else to `web`. Docker's DNS lists the copies, and Caddy looks the names up again every 2 seconds, so a copy
+# that starts or stops joins or leaves without a restart. A request that cannot reach a copy is tried on the next one for up to 3 s;
+# a copy that answers 502, 503 or 504 is left out for 10 s.
+# QAUTH_SITE is the address Caddy serves: ":8080" (the default) is plain HTTP, a host name such as "auth.example.com" makes Caddy
+# get and renew a certificate (then publish ports 80 and 443 and keep /data; see docs/SCALING.md).
+# Caddy does not believe an X-Forwarded-For sent by a client: it sets one of its own from the connection.
+{
+	admin off
+}
+
+(api) {
+	reverse_proxy {
+		dynamic a api 8080 {
+			refresh 2s
+		}
+		lb_policy least_conn
+		lb_try_duration 3s
+		lb_try_interval 250ms
+		fail_duration 10s
+		max_fails 1
+		unhealthy_status 502 503 504
+	}
+}
+
+{$QAUTH_SITE::8080} {
+	# the API: everything under the prefix (sign-in, OIDC, SCIM), the metrics page, and the QR route that needs a signed-in person
+	@qr {
+		method POST
+		path /_ui/qr
+	}
+	@api path {$QAUTH_PREFIX:/auth}/* /metrics
+
+	handle @qr {
+		import api
+	}
+	handle @api {
+		import api
+	}
+	# the pages and their files
+	handle {
+		reverse_proxy {
+			dynamic a web 8080 {
+				refresh 2s
+			}
+			lb_try_duration 3s
+			lb_try_interval 250ms
+			fail_duration 10s
+			max_fails 1
+			unhealthy_status 502 503 504
+		}
+	}
+}

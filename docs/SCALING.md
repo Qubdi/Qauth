@@ -96,31 +96,38 @@ Give each copy a few connections more for the replica (it keeps its own pool of 
 
 When a copy gets SIGTERM it first answers `/auth/ready` with 503 for `QAUTH_SHUTDOWN_DELAY` seconds (5 when replicated, 0 otherwise) while still serving, so the balancer takes it out of rotation; then it stops accepting, lets requests in flight finish for up to `QAUTH_SHUTDOWN_TIMEOUT` seconds (25), stops its jobs and closes its connections. A second SIGTERM during the wait stops it at once. Give the container a grace period longer than both (45 s in the examples), and probe often enough that the balancer notices in under the delay (every 2 s in the examples).
 
-## Several `api` copies behind the `web` service
+## Several `api` copies, with Caddy in front
 
-The default `docker-compose.yaml` runs the image twice: `api` (`QAUTH_ROLE=api`) and `web` (`QAUTH_ROLE=web`, the pages; see [SERVER.md](SERVER.md), "One image, two services"). To add `api` copies, put a balancer between the two and switch on replicated mode:
+The default `docker-compose.yaml` runs the image twice: `api` (`QAUTH_ROLE=api`) and `web` (`QAUTH_ROLE=web`, the pages; see [SERVER.md](SERVER.md), "One image, two services"). Out of the box `web` is the published address and forwards the API paths to the one `api` copy: fine for one machine and one copy. For more copies, or for HTTPS, put a reverse proxy in front instead: [Caddy](https://caddyserver.com/), set up in [`deploy/Caddyfile`](../deploy/Caddyfile).
 
 ```
-browser -> web (published on HOST_PORT) -> lb (haproxy, not published) -> api x N -> db, redis
+browser -> caddy (TLS, HOST_PORT) -+-> api x N : /auth/*, /metrics, POST /_ui/qr   -> db, redis
+                                   +-> web x N : everything else
 ```
 
-| Step | What |
+```bash
+docker compose -f docker-compose.yaml -f deploy/docker-compose.caddy.yml -f deploy/docker-compose.split-replicas.yml \
+  --profile redis up -d --scale api=3
+```
+
+Add `-f docker-compose-build.yaml` and `--build` to build the image from this checkout. Without `split-replicas.yml` the same layout runs one `api` copy.
+
+| Piece | What it does |
 |---|---|
-| Overlay (add `-f docker-compose-build.yaml` and `--build` to build from this checkout) | `docker compose -f docker-compose.yaml -f deploy/docker-compose.split-replicas.yml --profile redis up -d --scale api=3` |
-| `migrate` | runs once and exits before any `api` copy starts; the copies keep `QAUTH_AUTO_MIGRATE=false` |
-| `redis` | needed: `--profile redis` starts it, the overlay sets `QAUTH_REDIS_URL` and `QAUTH_REPLICATED=true` on every `api` copy |
-| `lb` | [`deploy/haproxy-split.cfg`](../deploy/haproxy-split.cfg): asks every copy `GET /auth/ready` every 2 s and sends requests only to the ones that answer 200 (room for 12 copies) |
-| `web` | `QAUTH_API_URL` points at `http://lb:8080`, not at one copy; it holds no state and no secret key |
+| `deploy/docker-compose.caddy.yml` | adds `caddy` on `HOST_PORT` and stops publishing `web`; neither `api` nor `web` is reachable from outside |
+| `deploy/Caddyfile` | sends the API paths (`QAUTH_PREFIX`, default `/auth`, plus `/metrics` and `POST /_ui/qr`) to `api` and the rest to `web`; Docker's DNS lists the copies and Caddy looks the names up again every 2 s, so `--scale` up or down needs no restart; a request that cannot reach a copy is tried on the next one for up to 3 s, and a copy that answers 502, 503 or 504 is left out for 10 s |
+| `deploy/docker-compose.split-replicas.yml` | `migrate` runs once and exits before any `api` copy starts (copies keep `QAUTH_AUTO_MIGRATE=false`); sets `QAUTH_REPLICATED=true` and `QAUTH_REDIS_URL` on the copies; Redis comes from `--profile redis` |
 
-- **Client address.** `web` sends the API one `X-Forwarded-For` value: the caller as `web` sees it. A forged header from a client is dropped. A reverse proxy in front of `web` goes in `QAUTH_TRUSTED_PROXIES` in `.env`, which `web` reads; the `api` copies trust only Docker's `172.16.0.0/12`, so they believe `web` and nobody else. `haproxy-split.cfg` leaves the header as it arrives (unlike `haproxy.cfg`, which replaces it), because only `web` can reach it.
-- **Scaling `web`.** It can run as several copies too, but `HOST_PORT` can be published by one container only: put your own balancer in front of the copies and publish nothing from `web`.
-- **Pool size.** Each `api` copy keeps up to `QAUTH_DB_POOL_SIZE` + `QAUTH_DB_MAX_OVERFLOW` connections (15 by default): copies x 15 must stay under Postgres `max_connections` (the Compose `db` default is 100).
-- **Stopping a copy.** The same as above: it answers `/auth/ready` with 503 for `QAUTH_SHUTDOWN_DELAY` seconds, the balancer drops it, then it finishes its requests. `web` itself answers `/_ui/live` (the process) and `/_ui/ready` (also asks `/auth/ready` through the balancer).
-- **Checked.** Brought up with two `api` copies and Redis: both ran healthy, requests went through `web` and `lb`, and with one copy stopped 20 of 20 requests still succeeded, and again after it came back. No script in `scripts/` covers this setup yet; `replicas-live.sh` still tests the single-service example above.
-- **Kubernetes.** The manifests in [`deploy/kubernetes/`](../deploy/kubernetes/) still run one Deployment with `QAUTH_ROLE=all`; they were not changed.
+- **Client address.** Caddy does not believe an `X-Forwarded-For` a client sends; it sets one from the connection. `api` trusts the compose network only: it has a fixed subnet, `QAUTH_SUBNET` (default `172.30.77.0/24`, change it if it clashes), and `QAUTH_TRUSTED_PROXIES` on `api` is that subnet. Your own proxy or load balancer in front of Caddy is a different matter: Caddy would then see its address, not the person's (set `trusted_proxies` in the Caddyfile's global block).
+- **HTTPS.** Set `QAUTH_SITE=auth.example.com` (default `:8080`, plain HTTP), `QAUTH_PUBLIC_URL=https://auth.example.com` and `QAUTH_COOKIE_SECURE=true`, publish ports 80 and 443 on `caddy`, and keep Caddy's `/data` in a volume instead of the `tmpfs`, so certificates survive a restart. The name must point at the machine and port 80 must be reachable for the certificate challenge. This part has not been run here.
+- **`web` copies.** It holds no state and no secret key (compose gives it only the few settings it needs, not your `.env`), so it scales with `--scale web=2`; Caddy spreads requests over its copies the same way.
+- **Pool size.** Each `api` copy keeps up to `QAUTH_DB_POOL_SIZE` + `QAUTH_DB_MAX_OVERFLOW` connections (15 by default): copies x 15 must stay under Postgres `max_connections` (100 in the Compose `db`, check yours).
+- **Stopping a copy.** As above: it answers `/auth/ready` with 503 for `QAUTH_SHUTDOWN_DELAY` seconds, finishes its requests, then exits. Caddy has no health probe of its own here: it drops a stopped copy when Docker's DNS stops listing it (within about 2 s) and retries the request elsewhere meanwhile.
+- **Kubernetes.** Use an Ingress with the same path rules instead of Caddy (API paths to an `api` Service, the rest to a `web` Service). The manifests in [`deploy/kubernetes/`](../deploy/kubernetes/) still run one Deployment with `QAUTH_ROLE=all` and were not changed.
 
 ## Check it yourself
 
+- `scripts/split-live.sh` starts the Caddy layout above with three `api` copies, signs people in from six threads, stops one copy with SIGTERM and kills another with SIGKILL, and sends a sign-in with a forged `X-Forwarded-For` to check the audit log did not take it. It exits 1 if a graceful stop lost a sign-in or the forged address was believed. In the last run (three copies, 10 s per phase): all copies up, 329 sign-ins succeeded and none failed; one copy stopped, 306 succeeded and none failed; one copy killed, 309 succeeded and 3 failed (HTTP 502); the forged address was not believed. `NO_BUILD=1` uses the image `qubdi/qauth:local` that is already built.
 - `scripts/replicas-live.sh` starts the Compose example with three copies, signs people in continuously from six threads, stops one copy with SIGTERM and kills another with SIGKILL. In the last run (three copies, 12 s per phase): with all copies up, 322 sign-ins succeeded and none failed; while one copy was stopped with SIGTERM, 223 succeeded and **none failed**; after another was killed with SIGKILL, 229 succeeded and 3 failed (`502`: the requests that copy was holding).
 - `REPLICAS=2 scripts/e2e-ui.sh` runs the whole browser suite (28 tests) against two copies behind the balancer, with Redis, the copies migrating at the same moment.
 - `server/tests/test_replicas.py`: Redis is required, jobs take turns, a stopping copy drains, `/auth/ready` and `/auth/health` differ while draining. `server/tests/test_replica.py`: the replica is used only while its heartbeat is fresh.

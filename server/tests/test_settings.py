@@ -188,4 +188,4 @@ def test_the_placeholder_secrets_of_env_example_are_refused() -> None:  # SEC-11
 
 
 def test_compose_only_variables_from_the_shared_env_file_are_not_unknown_settings() -> None:  # REPO-033
-    load(QAUTH_VERSION="0.2.0", QAUTH_IMAGE="ghcr.io/me/qauth-server")
+    load(QAUTH_VERSION="0.2.0", QAUTH_IMAGE="me/qauth", QAUTH_SITE="auth.example.com", QAUTH_SUBNET="172.30.77.0/24", QAUTH_WEB_MEM_LIMIT="128m")
