@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Most visible wording lives here (error messages, password rules); some page text is still written in the views.
+// The built-in UI is English only and is not set up for translation: this file holds the error messages and password rules,
+// and the rest of the page text is written in the views. To show another language, build your own screens on the REST API (docs/SERVER.md).
 /** Filled in from /config once it is loaded. */
 export const policy = {
   minLength: 12,

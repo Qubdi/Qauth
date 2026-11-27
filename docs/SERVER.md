@@ -3,6 +3,8 @@
 
 QAuth as a container, with a web UI and the background jobs. Apps in any language connect to it with OpenID Connect or the REST API, and check the signed tokens it issues. By default each app runs **its own** server with **its own** database, so nothing is shared. Several apps share one only if you point them at it ([FEDERATION.md](FEDERATION.md)).
 
+The built-in web UI is in English only. For another language, build your own screens on the REST API (see [the own-screens example](../examples/own-screens)).
+
 ## Quick start
 
 ```bash
