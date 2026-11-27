@@ -47,9 +47,68 @@ send people to it, or call its API from their own sign-in screens.
 
 ## Quick start
 
-Release images are published to Docker Hub as `qubdi/qauth`; the tag of a release is its version, and `latest` is the newest stable one. To pull one instead of building: `docker pull qubdi/qauth:<version>`, or `docker compose up -d` with `docker-compose.yaml`, which pulls it.
+You only need [Docker](https://docs.docker.com/get-docker/) with Compose v2. Pick one way:
 
-You only need [Docker](https://docs.docker.com/get-docker/) with Compose v2 and `git`. There is nothing to install besides that; QAuth is built from the clone, and Compose starts a PostgreSQL for it.
+- **Option 1, run the published image.** Nothing to clone or build: Compose pulls `qubdi/qauth` from Docker Hub and a PostgreSQL for it.
+- **Option 2, clone the repository and build it.** For trying the newest code or working on QAuth; also needs `git`.
+
+### Option 1: run the published image
+
+1. **Make a folder and download the compose file.**
+
+   ```bash
+   # a folder for QAuth's files
+   mkdir qauth && cd qauth
+
+   # download the compose file into it
+   curl -fsSLO https://raw.githubusercontent.com/Qubdi/Qauth/main/docker-compose.yaml
+   ```
+
+2. **Download the settings file and replace the placeholder secrets.** The example file is a complete `.env`, with every setting and a comment on each. Its three secrets hold a `CHANGE_ME` placeholder, and the server refuses to start while any of them is still there.
+
+   ```bash
+   # save the example settings as your own .env
+   curl -fsSL https://raw.githubusercontent.com/Qubdi/Qauth/main/.env.example -o .env
+   ```
+
+   Open `.env` in an editor and give these three your own values (make each with `openssl rand -hex 24`, or choose your own):
+
+   ```bash
+   # the password of QAuth's own database (letters and digits only)
+   POSTGRES_PASSWORD=CHANGE_ME_dummy-postgres-password
+   # encrypts the signing keys and the secrets you store (at least 32 characters)
+   QAUTH_SECRET_KEY=CHANGE_ME_dummy-secret-key-at-least-48-random-characters
+   # the first administrator asks for this (at least 32 characters)
+   QAUTH_SETUP_TOKEN=CHANGE_ME_dummy-setup-token
+   ```
+
+   Keep this file private and back it up with your database: if `QAUTH_SECRET_KEY` is lost or changed, the stored signing keys and secrets can no longer be read. Everything else has a default that suits one machine, so change it only if you need to: `HOST_PORT` (8080), `HOST_BIND_ADDRESS` to reach QAuth from other machines, or `QAUTH_VERSION` to pin a release. On Windows run these commands in Git Bash or WSL, or download the two files from the repository in your browser and save them as `docker-compose.yaml` and `.env`.
+
+3. **Start QAuth.**
+
+   ```bash
+   docker compose up -d     # pulls QAuth and PostgreSQL, then starts them
+   docker compose ps        # optional: db should say healthy, api and web running
+   ```
+
+4. **Create the first administrator.** Open <http://localhost:8080>. While nobody has an account, the sign-in page shows a **Set up** form: enter the setup token from your `.env`, your email and a password, and you are the administrator.
+
+5. **Add your first app.** Open **Apps and groups**, add an app, and connect it (see below).
+
+Day to day, in the same folder:
+
+```bash
+docker compose down                           # stop; your data stays in a Docker volume
+docker compose up -d                          # start again
+docker compose logs -f api                    # follow the server's log
+docker compose pull && docker compose up -d   # update to the newest release
+```
+
+QAuth listens on `127.0.0.1` only; [Run the server](docs/SERVER.md) shows how to reach it from other machines, put it behind HTTPS and a proxy, and run it for real.
+
+### Option 2: clone the repository and build it
+
+QAuth is built from your copy of the code, and Compose starts a PostgreSQL for it. Nothing else is installed besides Docker and `git`.
 
 1. **Get the code.**
 
@@ -64,22 +123,9 @@ You only need [Docker](https://docs.docker.com/get-docker/) with Compose v2 and 
    bash run.sh start        # add --redis for the optional Redis layer
    ```
 
-   This makes a `.env` with random secrets (it never changes a value you have set), builds the image, starts QAuth and Postgres, waits until they are healthy, and prints the **setup token** for the next step. Three values matter in `.env`:
+   This makes a `.env` with random secrets (it never changes a value you have set), builds the image, starts QAuth and Postgres, waits until they are healthy, and prints the **setup token** for the next step. The same three values matter as in Option 1: `POSTGRES_PASSWORD`, `QAUTH_SECRET_KEY` and `QAUTH_SETUP_TOKEN`. Keep `.env` private and back it up with your database. On Windows run the commands in Git Bash or WSL.
 
-   ```bash
-   # the password of QAuth's own database
-   POSTGRES_PASSWORD=...
-   # encrypts the signing keys and the secrets you store (at least 32 characters)
-   QAUTH_SECRET_KEY=...
-   # the first administrator asks for this
-   QAUTH_SETUP_TOKEN=...
-   ```
-
-   Keep `.env` private and back it up with your database: if `QAUTH_SECRET_KEY` is lost or changed, the stored signing keys and secrets can no longer be read. Everything else has a default that suits one machine; the comments in `.env.example` explain each setting. On Windows run the commands in Git Bash or WSL.
-
-3. **Create the first administrator.** Open <http://localhost:8080>. While nobody has an account, the sign-in page shows a **Set up** form: enter the setup token, your email and a password, and you are the administrator.
-
-4. **Add your first app.** Open **Apps and groups**, add an app, and connect it (see below).
+3. **Create the first administrator and add your first app.** Open <http://localhost:8080>, enter the setup token, your email and a password in the **Set up** form, then add an app under **Apps and groups**.
 
 Day to day, in the same folder:
 
@@ -90,7 +136,7 @@ bash run.sh logs                  # follow the server's log
 git pull && bash run.sh rebuild   # update to the newest code
 ```
 
-`bash run.sh` alone opens a menu with the same commands, and `make help` lists the shortcuts. QAuth listens on `127.0.0.1` only; [Run the server](docs/SERVER.md) shows how to reach it from other machines, put it behind HTTPS and a proxy, and run it for real.
+`bash run.sh` alone opens a menu with the same commands, and `make help` lists the shortcuts.
 
 ## Connect your first app
 
@@ -104,6 +150,7 @@ git pull && bash run.sh rebuild   # update to the newest code
 | --- | --- |
 | [Run the server](docs/SERVER.md) | The image, the first administrator, HTTPS and proxies, backups, health checks |
 | [Configuration](docs/CONFIGURATION.md) | Every setting and what it defaults to |
+| [HTTP API](docs/openapi.json) | The OpenAPI 3.1 description of every route (also as a page in the documentation site) |
 | [Your own sign-in screens](docs/OWN-SCREENS.md) | Build the sign-in on the REST API |
 | [One login for several apps](docs/FEDERATION.md) | OpenID Connect, single sign-on across apps |
 | [Per-app choices](docs/APPS.md) | Two-step, single sign-on, email, allowed websites, groups |
