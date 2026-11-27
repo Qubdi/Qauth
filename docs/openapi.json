@@ -831,6 +831,148 @@
     "title": "DisableMfaIn",
     "type": "object"
    },
+   "DiscoveryOut": {
+    "description": "OpenID Connect discovery document (API-019).",
+    "properties": {
+     "acr_values_supported": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Acr Values Supported",
+      "type": "array"
+     },
+     "authorization_endpoint": {
+      "title": "Authorization Endpoint",
+      "type": "string"
+     },
+     "backchannel_logout_session_supported": {
+      "title": "Backchannel Logout Session Supported",
+      "type": "boolean"
+     },
+     "backchannel_logout_supported": {
+      "title": "Backchannel Logout Supported",
+      "type": "boolean"
+     },
+     "claims_supported": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Claims Supported",
+      "type": "array"
+     },
+     "code_challenge_methods_supported": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Code Challenge Methods Supported",
+      "type": "array"
+     },
+     "end_session_endpoint": {
+      "title": "End Session Endpoint",
+      "type": "string"
+     },
+     "grant_types_supported": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Grant Types Supported",
+      "type": "array"
+     },
+     "id_token_signing_alg_values_supported": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Id Token Signing Alg Values Supported",
+      "type": "array"
+     },
+     "issuer": {
+      "title": "Issuer",
+      "type": "string"
+     },
+     "jwks_uri": {
+      "title": "Jwks Uri",
+      "type": "string"
+     },
+     "response_modes_supported": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Response Modes Supported",
+      "type": "array"
+     },
+     "response_types_supported": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Response Types Supported",
+      "type": "array"
+     },
+     "revocation_endpoint": {
+      "title": "Revocation Endpoint",
+      "type": "string"
+     },
+     "revocation_endpoint_auth_methods_supported": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Revocation Endpoint Auth Methods Supported",
+      "type": "array"
+     },
+     "scopes_supported": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Scopes Supported",
+      "type": "array"
+     },
+     "subject_types_supported": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Subject Types Supported",
+      "type": "array"
+     },
+     "token_endpoint": {
+      "title": "Token Endpoint",
+      "type": "string"
+     },
+     "token_endpoint_auth_methods_supported": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Token Endpoint Auth Methods Supported",
+      "type": "array"
+     },
+     "userinfo_endpoint": {
+      "title": "Userinfo Endpoint",
+      "type": "string"
+     }
+    },
+    "required": [
+     "issuer",
+     "authorization_endpoint",
+     "token_endpoint",
+     "userinfo_endpoint",
+     "revocation_endpoint",
+     "end_session_endpoint",
+     "jwks_uri",
+     "response_types_supported",
+     "grant_types_supported",
+     "subject_types_supported",
+     "id_token_signing_alg_values_supported",
+     "scopes_supported",
+     "response_modes_supported",
+     "code_challenge_methods_supported",
+     "acr_values_supported",
+     "token_endpoint_auth_methods_supported",
+     "claims_supported",
+     "backchannel_logout_supported",
+     "backchannel_logout_session_supported",
+     "revocation_endpoint_auth_methods_supported"
+    ],
+    "title": "DiscoveryOut",
+    "type": "object"
+   },
    "DomainOut": {
     "description": "A company email domain the pool lists, and whether its ownership is proved.",
     "properties": {
@@ -1518,6 +1660,24 @@
     "title": "InstancePasswordRulesOut",
     "type": "object"
    },
+   "IntrospectBoundScopeOut": {
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "type": {
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "id"
+    ],
+    "title": "IntrospectBoundScopeOut",
+    "type": "object"
+   },
    "IntrospectIn": {
     "properties": {
      "token": {
@@ -1530,6 +1690,175 @@
      "token"
     ],
     "title": "IntrospectIn",
+    "type": "object"
+   },
+   "IntrospectOut": {
+    "description": "The answer of /introspect: `{\"active\": false}` and nothing else for a token that is not valid\n(sent with response_model_exclude_unset, so a field the answer did not set is not shown).",
+    "properties": {
+     "active": {
+      "title": "Active",
+      "type": "boolean"
+     },
+     "bound_scope": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/IntrospectBoundScopeOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "email": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Email"
+     },
+     "imp": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Imp"
+     },
+     "is_admin": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Is Admin"
+     },
+     "restricted": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Restricted"
+     },
+     "roles": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/IntrospectRoleOut"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Roles"
+     },
+     "scopes": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scopes"
+     },
+     "sid": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sid"
+     },
+     "sub": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sub"
+     },
+     "token_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Token Id"
+     },
+     "token_type": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Token Type"
+     }
+    },
+    "required": [
+     "active"
+    ],
+    "title": "IntrospectOut",
+    "type": "object"
+   },
+   "IntrospectRoleOut": {
+    "properties": {
+     "role": {
+      "title": "Role",
+      "type": "string"
+     },
+     "scope_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scope Id"
+     },
+     "scope_type": {
+      "title": "Scope Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "role",
+     "scope_type"
+    ],
+    "title": "IntrospectRoleOut",
     "type": "object"
    },
    "InvitationIn": {
@@ -1716,6 +2045,61 @@
      "revoked"
     ],
     "title": "InvitationOut",
+    "type": "object"
+   },
+   "JwkOut": {
+    "properties": {
+     "alg": {
+      "title": "Alg",
+      "type": "string"
+     },
+     "crv": {
+      "title": "Crv",
+      "type": "string"
+     },
+     "kid": {
+      "title": "Kid",
+      "type": "string"
+     },
+     "kty": {
+      "title": "Kty",
+      "type": "string"
+     },
+     "use": {
+      "title": "Use",
+      "type": "string"
+     },
+     "x": {
+      "title": "X",
+      "type": "string"
+     }
+    },
+    "required": [
+     "kty",
+     "crv",
+     "alg",
+     "use",
+     "kid",
+     "x"
+    ],
+    "title": "JwkOut",
+    "type": "object"
+   },
+   "JwksOut": {
+    "description": "A pool's public keys (API-019).",
+    "properties": {
+     "keys": {
+      "items": {
+       "$ref": "#/components/schemas/JwkOut"
+      },
+      "title": "Keys",
+      "type": "array"
+     }
+    },
+    "required": [
+     "keys"
+    ],
+    "title": "JwksOut",
     "type": "object"
    },
    "KeyScheduleIn": {
@@ -10747,9 +11131,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "additionalProperties": true,
-         "title": "Response Introspect Auth Introspect Post",
-         "type": "object"
+         "$ref": "#/components/schemas/IntrospectOut"
         }
        }
       },
@@ -10987,9 +11369,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "additionalProperties": true,
-         "title": "Response Get Jwks Auth Jwks Get",
-         "type": "object"
+         "$ref": "#/components/schemas/JwksOut"
         }
        }
       },
@@ -11023,9 +11403,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "additionalProperties": true,
-         "title": "Response Get Realm Jwks Auth Jwks  Realm Id  Get",
-         "type": "object"
+         "$ref": "#/components/schemas/JwksOut"
         }
        }
       },
@@ -11544,9 +11922,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "additionalProperties": true,
-         "title": "Response Oidc Discovery Auth Oidc  Well Known Openid Configuration Get",
-         "type": "object"
+         "$ref": "#/components/schemas/DiscoveryOut"
         }
        }
       },
@@ -11656,9 +12032,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "additionalProperties": true,
-         "title": "Response Oidc Realm Discovery Auth Oidc Realms  Realm Id   Well Known Openid Configuration Get",
-         "type": "object"
+         "$ref": "#/components/schemas/DiscoveryOut"
         }
        }
       },

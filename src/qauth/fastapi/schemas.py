@@ -467,6 +467,75 @@ class StatusOut(BaseModel):
     status: str = "ok"
 
 
+class JwkOut(BaseModel):
+    kty: str
+    crv: str
+    alg: str
+    use: str
+    kid: str
+    x: str
+
+
+class JwksOut(BaseModel):
+    """A pool's public keys (API-019)."""
+
+    keys: list[JwkOut]
+
+
+class IntrospectRoleOut(BaseModel):
+    role: str
+    scope_type: str
+    scope_id: str | None = None
+
+
+class IntrospectBoundScopeOut(BaseModel):
+    type: str
+    id: str
+
+
+class IntrospectOut(BaseModel):
+    """The answer of /introspect: `{"active": false}` and nothing else for a token that is not valid
+    (sent with response_model_exclude_unset, so a field the answer did not set is not shown)."""
+
+    active: bool
+    sub: str | None = None
+    token_type: str | None = None
+    email: str | None = None
+    is_admin: bool | None = None
+    restricted: bool | None = None
+    roles: list[IntrospectRoleOut] | None = None
+    sid: str | None = None
+    imp: str | None = None
+    token_id: str | None = None
+    scopes: list[str] | None = None
+    bound_scope: IntrospectBoundScopeOut | None = None
+
+
+class DiscoveryOut(BaseModel):
+    """OpenID Connect discovery document (API-019)."""
+
+    issuer: str
+    authorization_endpoint: str
+    token_endpoint: str
+    userinfo_endpoint: str
+    revocation_endpoint: str
+    end_session_endpoint: str
+    jwks_uri: str
+    response_types_supported: list[str]
+    grant_types_supported: list[str]
+    subject_types_supported: list[str]
+    id_token_signing_alg_values_supported: list[str]
+    scopes_supported: list[str]
+    response_modes_supported: list[str]
+    code_challenge_methods_supported: list[str]
+    acr_values_supported: list[str]
+    token_endpoint_auth_methods_supported: list[str]
+    claims_supported: list[str]
+    backchannel_logout_supported: bool
+    backchannel_logout_session_supported: bool
+    revocation_endpoint_auth_methods_supported: list[str]
+
+
 class RoleIn(Body):
     name: str = Field(min_length=1, max_length=64, pattern=r"^[a-z][a-z0-9_]*$")
     description: str = Field(default="", max_length=300)

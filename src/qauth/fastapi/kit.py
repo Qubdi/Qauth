@@ -508,7 +508,9 @@ class AuthKit:
                 return sc.StatusOut(status="down")
             return sc.StatusOut()  # degraded detail is for admins (/admin/health)
 
-        @router.post("/introspect")
+        @router.post(
+            "/introspect", response_model=sc.IntrospectOut, response_model_exclude_unset=True
+        )
         async def introspect(
             body: sc.IntrospectIn, request: Request, session: SessionDep, ctx: CtxDep
         ) -> dict[str, Any]:
@@ -536,12 +538,12 @@ class AuthKit:
             fetches the set again (API-300)."""
             response.headers["Cache-Control"] = "public, max-age=60"
 
-        @router.get("/jwks")
+        @router.get("/jwks", response_model=sc.JwksOut)
         async def get_jwks(session: SessionDep, response: Response) -> dict[str, Any]:
             public_cache(response)
             return await q.keys.jwks(session)
 
-        @router.get("/jwks/{realm_id}")
+        @router.get("/jwks/{realm_id}", response_model=sc.JwksOut)
         async def get_realm_jwks(
             realm_id: uuid.UUID, session: SessionDep, response: Response
         ) -> dict[str, Any]:
@@ -845,7 +847,7 @@ class AuthKit:
                 body["error_description"] = exc.description
             return JSONResponse(body, status_code=exc.status, headers=headers)
 
-        @router.get("/oidc/.well-known/openid-configuration")
+        @router.get("/oidc/.well-known/openid-configuration", response_model=sc.DiscoveryOut)
         async def oidc_discovery(response: Response) -> dict[str, Any]:
             public_cache(response)
             base = site("") + kit.prefix
@@ -861,7 +863,9 @@ class AuthKit:
                 },
             )
 
-        @router.get("/oidc/realms/{realm_id}/.well-known/openid-configuration")
+        @router.get(
+            "/oidc/realms/{realm_id}/.well-known/openid-configuration", response_model=sc.DiscoveryOut
+        )
         async def oidc_realm_discovery(
             realm_id: uuid.UUID, session: SessionDep, response: Response
         ) -> dict[str, Any]:
