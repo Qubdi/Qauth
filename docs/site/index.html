@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>QAuth documentation · QAuth docs</title>
+<meta name="description" content="Sign-in for your apps, on your own server. Guides for the people who use it, the administrators who run an organisation on it, and the developers who connect apps to it.">
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <a class="brand" href="index.html"><img src="logo.svg" alt="" width="28" height="28">QAuth <small>docs</small></a>
+  <span class="spacer"></span>
+  <a class="toplink" href="/">All products</a>
+  <button class="theme-btn" id="theme-btn" type="button" aria-label="Switch between light and dark">Theme</button>
+</header>
+<div class="frame">
+  <nav class="sidenav" aria-label="Documentation">
+    <button class="navtoggle" type="button" aria-expanded="false">Menu: all pages</button>
+    <div class="navbody">
+<h2>Start</h2><ul>
+<li><a href="index.html" aria-current="page">Overview</a></li>
+<li><a href="getting-started.html">Getting started</a></li>
+</ul>
+<h2>Using QAuth</h2><ul>
+<li><a href="signing-in.html">Signing in and your account</a></li>
+<li><a href="administrators.html">Running your organisation</a></li>
+</ul>
+<h2>Apps</h2><ul>
+<li><a href="apps-and-groups.html">Apps and groups</a></li>
+<li><a href="connect-an-app.html">Connect an app</a></li>
+</ul>
+<h2>Operate</h2><ul>
+<li><a href="running-it.html">Run it yourself</a></li>
+<li><a href="settings.html">Settings (.env)</a></li>
+<li><a href="troubleshooting.html">Troubleshooting</a></li>
+</ul>
+<h2>Reference</h2><ul>
+<li><a href="openapi.html">API reference</a></li>
+<li><a href="style-guide.html">Docs style guide</a></li>
+</ul>
+    </div>
+  </nav>
+  <main class="doc" id="main">
+    
+    <h1 class="hero">QAuth documentation</h1>
+    <p class="lead">Sign-in for your apps, on your own server. Guides for the people who use it, the administrators who run an organisation on it, and the developers who connect apps to it.</p>
+    
+
+    <div class="cards">
+      <a class="card" href="getting-started.html"><span class="tag">Start here</span><h3>Getting started</h3><p>Start QAuth on your machine, create the first administrator, add your first app.</p></a>
+      <a class="card" href="signing-in.html"><span class="tag">Everyone</span><h3>Signing in and your account</h3><p>Passwords, passkeys, two-step verification, devices, and your own data.</p></a>
+      <a class="card" href="administrators.html"><span class="tag">Administrators</span><h3>Running your organisation</h3><p>People, invitations, roles, sign-in rules, reports and the security log.</p></a>
+      <a class="card" href="apps-and-groups.html"><span class="tag">Administrators</span><h3>Apps and groups</h3><p>Give each app its own people, or let several apps share them.</p></a>
+      <a class="card" href="connect-an-app.html"><span class="tag">Developers</span><h3>Connect an app</h3><p>OpenID Connect, your own sign-in screens, and checking tokens in any language.</p></a>
+      <a class="card" href="running-it.html"><span class="tag">Operators</span><h3>Run it yourself</h3><p>HTTPS, several copies, backups, upgrades and the settings that matter.</p></a>
+    </div>
+
+    <h2 id="what">What QAuth is</h2>
+    <p>QAuth is an open source sign-in service. You run it as a container next to a Postgres database. Your apps either send people to QAuth's sign-in pages, or call its API from their own sign-in screens. It keeps accounts, passwords, passkeys, two-step verification, sessions and a security log, and it tells your app who the person is. What that person may do inside your app stays your app's own business.</p>
+    <ul>
+      <li><strong>Many apps, each with its own people.</strong> An app has its own users, keys and security log, or apps share their people by joining a group.</li>
+      <li><strong>Sign in the way people expect.</strong> Password, passkey, or the company login (Google, Microsoft, Okta, Keycloak or any OpenID Connect provider).</li>
+      <li><strong>Nothing leaves your server.</strong> No analytics and no calls home.</li>
+    </ul>
+
+    <h2 id="who">Who should read what</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>You are</th><th>Start with</th></tr></thead>
+      <tbody>
+        <tr><td>Setting QAuth up for the first time</td><td><a href="getting-started.html">Getting started</a>, then <a href="running-it.html">Run it yourself</a></td></tr>
+        <tr><td>Someone with an account</td><td><a href="signing-in.html">Signing in and your account</a></td></tr>
+        <tr><td>An administrator of an organisation or an app</td><td><a href="administrators.html">Running your organisation</a> and <a href="apps-and-groups.html">Apps and groups</a></td></tr>
+        <tr><td>A developer connecting an app</td><td><a href="connect-an-app.html">Connect an app</a></td></tr>
+        <tr><td>Something is not working</td><td><a href="troubleshooting.html">Troubleshooting</a></td></tr>
+      </tbody>
+    </table></div>
+
+    <div class="callout note"><span class="label">Pre-release</span><p>QAuth is at version 0.1.0. It is built and tested, but it has not had an external security review, and the database schema may still change before the first tagged release.</p></div>
+
+    <nav class="pager" aria-label="Previous and next page"><a class="next" href="getting-started.html"><small>Next</small>Getting started</a></nav>
+  </main>
+  
+</div>
+<footer class="sitefoot">QAuth documentation · pre-release 0.1.0 · Apache-2.0</footer>
+<script src="docs.js" defer></script>
+</body>
+</html>

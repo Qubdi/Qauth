@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Docs style guide · QAuth docs</title>
+<meta name="description" content="The design behind these pages, written so any product can reuse it: one stylesheet, one script, a page skeleton and a handful of components.">
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <a class="brand" href="index.html"><img src="logo.svg" alt="" width="28" height="28">QAuth <small>docs</small></a>
+  <span class="spacer"></span>
+  <a class="toplink" href="/">All products</a>
+  <button class="theme-btn" id="theme-btn" type="button" aria-label="Switch between light and dark">Theme</button>
+</header>
+<div class="frame has-toc">
+  <nav class="sidenav" aria-label="Documentation">
+    <button class="navtoggle" type="button" aria-expanded="false">Menu: all pages</button>
+    <div class="navbody">
+<h2>Start</h2><ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="getting-started.html">Getting started</a></li>
+</ul>
+<h2>Using QAuth</h2><ul>
+<li><a href="signing-in.html">Signing in and your account</a></li>
+<li><a href="administrators.html">Running your organisation</a></li>
+</ul>
+<h2>Apps</h2><ul>
+<li><a href="apps-and-groups.html">Apps and groups</a></li>
+<li><a href="connect-an-app.html">Connect an app</a></li>
+</ul>
+<h2>Operate</h2><ul>
+<li><a href="running-it.html">Run it yourself</a></li>
+<li><a href="settings.html">Settings (.env)</a></li>
+<li><a href="troubleshooting.html">Troubleshooting</a></li>
+</ul>
+<h2>Reference</h2><ul>
+<li><a href="openapi.html">API reference</a></li>
+<li><a href="style-guide.html" aria-current="page">Docs style guide</a></li>
+</ul>
+    </div>
+  </nav>
+  <main class="doc" id="main">
+    <p class="crumbs"><a href="index.html">QAuth docs</a> / Docs style guide</p>
+    <h1>Docs style guide</h1>
+    <p class="lead">The design behind these pages, written so any product can reuse it: one stylesheet, one script, a page skeleton and a handful of components.</p>
+    
+
+    <h2 id="use">Use it for another product</h2>
+    <ol class="steps">
+      <li><strong>Copy three files</strong> into the new product's docs folder: <code>docs.css</code>, <code>docs.js</code> and a <code>logo.svg</code> of your own.</li>
+      <li><strong>Set the brand.</strong> Override the four <code>--brand*</code> values (below) in a small stylesheet loaded after <code>docs.css</code>. Nothing else needs to change.</li>
+      <li><strong>Copy a page</strong> as the skeleton, change the product name in the top bar and footer, and write the content with the components on this page.</li>
+      <li><strong>Point the top bar's "All products" link</strong> at the home page of your documentation site.</li>
+    </ol>
+    <p>There is no build step and nothing is loaded from another site: no fonts, no scripts, no analytics. The pages work from a folder on disk and on any static host. <code>docs.js</code> only adds conveniences (theme button, "On this page", copy buttons, the small-screen menu); every page reads fine without it.</p>
+
+    <h2 id="brand">Brand tokens</h2>
+    <pre><code>/* brand.css — load after docs.css */
+:root {
+  --brand: light-dark(#0f766e, #5eead4);        /* links, current page, step numbers */
+  --brand-hover: light-dark(#115e59, #99f6e4);
+  --brand-soft: light-dark(#e6f6f4, #10302d);   /* quiet background behind brand elements */
+  --brand-text: light-dark(#ffffff, #042f2e);   /* text on a --brand background */
+}</code></pre>
+    <p>Each colour is a <code>light-dark(light, dark)</code> pair, so the page follows the reader's system setting. The <span class="ui">Theme</span> button forces one and remembers it in that browser only. Keep text on <code>--brand-soft</code> and on the page background at a contrast ratio of at least 4.5 to 1.</p>
+
+    <h3 id="tokens">Other tokens</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Token</th><th>Use</th></tr></thead>
+      <tbody>
+        <tr><td><code>--bg</code>, <code>--surface</code>, <code>--surface-2</code></td><td>Page, cards and tables, and quiet fills such as table headers.</td></tr>
+        <tr><td><code>--text</code>, <code>--muted</code></td><td>Body text, and secondary text (leads, hints, meta).</td></tr>
+        <tr><td><code>--border</code>, <code>--border-strong</code></td><td>Hairlines; and controls, which need 3 to 1 against what is behind them.</td></tr>
+        <tr><td><code>--note</code>, <code>--tip</code>, <code>--warn</code>, <code>--danger</code> (and <code>-bg</code>)</td><td>The four callout kinds.</td></tr>
+        <tr><td><code>--font</code>, <code>--mono</code>, <code>--radius</code>, <code>--measure</code></td><td>Type stacks (system fonts), corner radius, and the width of a line of text (46rem).</td></tr>
+      </tbody>
+    </table></div>
+
+    <h2 id="skeleton">Page skeleton</h2>
+    <pre><code>&lt;body&gt;
+  &lt;a class="skip" href="#main"&gt;Skip to content&lt;/a&gt;
+  &lt;header class="topbar"&gt;…brand link, spacer, "All products", theme button…&lt;/header&gt;
+  &lt;div class="frame has-toc"&gt;
+    &lt;nav class="sidenav"&gt;…grouped list of pages, aria-current="page" on this one…&lt;/nav&gt;
+    &lt;main class="doc" id="main"&gt;
+      &lt;p class="crumbs"&gt;…&lt;/p&gt;
+      &lt;h1&gt;Title&lt;/h1&gt;
+      &lt;p class="lead"&gt;One or two sentences: who this is for and what they get.&lt;/p&gt;
+      &lt;h2 id="section"&gt;…&lt;/h2&gt;     &lt;!-- every h2 and h3 needs an id --&gt;
+      &lt;nav class="pager"&gt;…previous / next…&lt;/nav&gt;
+    &lt;/main&gt;
+    &lt;aside class="toc" id="toc"&gt;&lt;h2&gt;On this page&lt;/h2&gt;&lt;/aside&gt;
+  &lt;/div&gt;
+  &lt;script src="docs.js" defer&gt;&lt;/script&gt;
+&lt;/body&gt;</code></pre>
+    <p>Use <code>class="frame"</code> (without <code>has-toc</code>) and omit the <code>&lt;aside&gt;</code> on short pages. <code>docs.js</code> builds "On this page" and the <span class="ui">#</span> links from the <code>id</code>s on <code>h2</code> and <code>h3</code>.</p>
+
+    <h2 id="components">Components</h2>
+    <h3 id="c-callouts">Callouts</h3>
+    <div class="callout note"><span class="label">Note</span><p>Extra context that is useful but not needed to finish the task.</p></div>
+    <div class="callout tip"><span class="label">Tip</span><p>A shortcut or a better way to do the same thing.</p></div>
+    <div class="callout warn"><span class="label">Warning</span><p>Something that costs time or data if missed. Say what to do instead.</p></div>
+    <div class="callout danger"><span class="label">Danger</span><p>Something that cannot be undone or that exposes a secret.</p></div>
+    <pre><code>&lt;div class="callout warn"&gt;&lt;span class="label"&gt;Warning&lt;/span&gt;&lt;p&gt;…&lt;/p&gt;&lt;/div&gt;   &lt;!-- note · tip · warn · danger --&gt;</code></pre>
+
+    <h3 id="c-steps">Steps</h3>
+    <ol class="steps">
+      <li><strong>Do the first thing</strong><p>One action per step, in the order a person does them. Put the result a person should see at the end of the step.</p></li>
+      <li><strong>Do the second thing</strong><pre><code>a command, kept to one idea</code></pre></li>
+      <li><strong>Check it worked</strong><p>Say what success looks like.</p></li>
+    </ol>
+    <pre><code>&lt;ol class="steps"&gt;&lt;li&gt;&lt;strong&gt;Title&lt;/strong&gt;&lt;p&gt;…&lt;/p&gt;&lt;/li&gt;…&lt;/ol&gt;</code></pre>
+
+    <h3 id="c-ui">Names on screen, code and keys</h3>
+    <p>Write a button, tab or menu as it appears, in <code>&lt;span class="ui"&gt;</code>: choose <span class="ui">Create a token</span>. Write values, commands and file names in <code>&lt;code&gt;</code>: set <code>QAUTH_SECRET_KEY</code>. Keys use <code>&lt;kbd&gt;</code>: press <kbd>Ctrl</kbd> + <kbd>F5</kbd>. Code blocks get a <span class="ui">Copy</span> button from <code>docs.js</code>.</p>
+
+    <h3 id="c-tables">Tables</h3>
+    <p>Wrap every table in <code>&lt;div class="table-wrap"&gt;</code>; it scrolls sideways on a phone instead of breaking the page.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Setting</th><th>Default</th><th>What it does</th></tr></thead>
+      <tbody>
+        <tr><td><code>PORT</code></td><td><code>8080</code></td><td>Where it listens.</td></tr>
+        <tr><td><code>MODE</code></td><td><span class="badge ok">safe</span></td><td>The recommended choice carries a badge.</td></tr>
+        <tr><td><code>LEGACY</code></td><td><span class="badge warn">avoid</span></td><td>Kept for older installs.</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3 id="c-cards">Cards</h3>
+    <p>For an index or a "where next" row. Give each a one-word tag for the reader, a title, and one line.</p>
+    <div class="cards">
+      <a class="card" href="style-guide.html#c-cards"><span class="tag">Everyone</span><h3>A card</h3><p>One short line that says what is behind the link.</p></a>
+      <a class="card" href="style-guide.html#c-cards"><span class="tag">Developers</span><h3>Another card</h3><p>Cards sit in as many columns as fit.</p></a>
+    </div>
+
+    <h3 id="c-qa">Questions and answers</h3>
+    <details class="qa"><summary>A question the way a person would ask it</summary><div><p>The answer, short, with the exact command or button.</p></div></details>
+    <details class="qa"><summary>Another question</summary><div><p>Group these under a heading such as "People problems" or "Server problems".</p></div></details>
+
+    <h2 id="writing">Writing rules</h2>
+    <ul>
+      <li><strong>Start with the task.</strong> Headings say what a person wants to do (<em>Reset a password</em>), not what the feature is called.</li>
+      <li><strong>Name things as the screen does.</strong> If the button says <em>Create token</em>, so does the page.</li>
+      <li><strong>One idea per paragraph, one action per step.</strong> Put warnings before the step they apply to.</li>
+      <li><strong>Say who it is for</strong> in the lead, and link to the next page rather than repeating it.</li>
+      <li><strong>Show real values</strong> in examples, and mark secrets so nobody pastes them into a chat.</li>
+      <li><strong>Plain words.</strong> Explain a term the first time it appears, and keep the same word for the same thing throughout.</li>
+    </ul>
+
+    <h2 id="a11y">Accessibility</h2>
+    <ul>
+      <li>One <code>h1</code> per page, headings in order, a skip link, and a visible focus ring on every control.</li>
+      <li>Colour is never the only signal: callouts have a label word, badges have text.</li>
+      <li>Layout follows the reader's text size (everything is in <code>rem</code>) and works from a phone to a wide screen.</li>
+      <li>Reduced-motion settings turn the small hover animation off, and print hides the navigation.</li>
+    </ul>
+
+    
+  </main>
+  <aside class="toc" id="toc" aria-label="On this page"><h2>On this page</h2></aside>
+</div>
+<footer class="sitefoot">QAuth documentation · pre-release 0.1.0 · Apache-2.0</footer>
+<script src="docs.js" defer></script>
+</body>
+</html>

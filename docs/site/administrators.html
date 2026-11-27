@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Running your organisation · QAuth docs</title>
+<meta name="description" content="For administrators: who is here, how people get in, what they may do, how strong their sign-in is, and what happened.">
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <a class="brand" href="index.html"><img src="logo.svg" alt="" width="28" height="28">QAuth <small>docs</small></a>
+  <span class="spacer"></span>
+  <a class="toplink" href="/">All products</a>
+  <button class="theme-btn" id="theme-btn" type="button" aria-label="Switch between light and dark">Theme</button>
+</header>
+<div class="frame has-toc">
+  <nav class="sidenav" aria-label="Documentation">
+    <button class="navtoggle" type="button" aria-expanded="false">Menu: all pages</button>
+    <div class="navbody">
+<h2>Start</h2><ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="getting-started.html">Getting started</a></li>
+</ul>
+<h2>Using QAuth</h2><ul>
+<li><a href="signing-in.html">Signing in and your account</a></li>
+<li><a href="administrators.html" aria-current="page">Running your organisation</a></li>
+</ul>
+<h2>Apps</h2><ul>
+<li><a href="apps-and-groups.html">Apps and groups</a></li>
+<li><a href="connect-an-app.html">Connect an app</a></li>
+</ul>
+<h2>Operate</h2><ul>
+<li><a href="running-it.html">Run it yourself</a></li>
+<li><a href="settings.html">Settings (.env)</a></li>
+<li><a href="troubleshooting.html">Troubleshooting</a></li>
+</ul>
+<h2>Reference</h2><ul>
+<li><a href="openapi.html">API reference</a></li>
+<li><a href="style-guide.html">Docs style guide</a></li>
+</ul>
+    </div>
+  </nav>
+  <main class="doc" id="main">
+    <p class="crumbs"><a href="index.html">QAuth docs</a> / Running your organisation</p>
+    <h1>Running your organisation</h1>
+    <p class="lead">For administrators: who is here, how people get in, what they may do, how strong their sign-in is, and what happened.</p>
+    
+
+    <p>Administrators of QAuth itself see the side menu sections <span class="ui">QAuth</span> and <span class="ui">Apps and groups</span>. An app's own administrators run that app's people from inside the app (see <a href="apps-and-groups.html">Apps and groups</a>); QAuth's administrators can never see who they are.</p>
+    <div class="callout note"><span class="label">Sensitive changes ask again</span><p>Changes such as roles, invitations that make administrators, identity providers and settings ask you to enter your password (and a code, if you use two-step) again, even though you are signed in. That is called a step-up, and it lasts a short time.</p></div>
+
+    <h2 id="map">Where things are</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Menu</th><th>Pages</th></tr></thead>
+      <tbody>
+        <tr><td><span class="ui">People</span></td><td>Users · Invitations · Roles</td></tr>
+        <tr><td><span class="ui">Sign-in policy</span></td><td>Registration · Password rules · Password sign-in · Single sign-on</td></tr>
+        <tr><td><span class="ui">Reports and logs</span></td><td>Reports · Security log · Log delivery</td></tr>
+        <tr><td><span class="ui">System</span></td><td>Email · Signing keys · Health</td></tr>
+        <tr><td><span class="ui">Apps and groups</span></td><td>Apps · Groups · Defaults for new apps</td></tr>
+      </tbody>
+    </table></div>
+
+    <h2 id="people">People</h2>
+    <h3 id="users">Users</h3>
+    <p><span class="ui">People → Users</span> shows how many accounts exist, how many are active and how many are disabled. Search by name or email, filter by status, then act on a row:</p>
+    <dl class="defs">
+      <dt>Disable / Enable</dt><dd>A disabled person cannot sign in. Their data is kept. The last active administrator cannot be disabled.</dd>
+      <dt>Sign out</dt><dd>Ends every sign-in the person has, on every device.</dd>
+      <dt>Reset password</dt><dd>Makes a temporary password, shown to you once. Give it to the person; they must choose their own the next time they sign in. This is not offered for someone who signs in only through single sign-on.</dd>
+      <dt>Reset MFA</dt><dd>Removes a person's two-step verification when they lose their device, so they can set it up again.</dd>
+    </dl>
+    <p><span class="ui">Add an account</span> at the bottom creates an account directly: email, name and, optionally, a password. Only administrators of QAuth can act on other administrators.</p>
+
+    <h3 id="invitations">Invitations</h3>
+    <p><span class="ui">People → Invitations</span> has two forms.</p>
+    <ul>
+      <li><strong>Invite someone.</strong> Email (optional; if set, only that address can use the link), a role, the app it is for (optional), whether to send it by email, how many times it can be used and for how many days. The link is shown once.</li>
+      <li><strong>Invite many people.</strong> Paste addresses one per line, or load a CSV with an <code>email</code> column (the first column is used when there is no header). Up to 500 at a time. Each person gets their own single-use link, tied to their address and valid for the days you choose (7 by default). Tick <span class="ui">Send each link by email</span> to mail them; otherwise the links are shown once and can be downloaded as a file.</li>
+    </ul>
+    <p>You cannot give someone more rights than you hold yourself, and an invitation that makes an administrator needs a fresh step-up.</p>
+
+    <h3 id="roles">Roles</h3>
+    <p><span class="ui">People → Roles</span> lists what each role may do. Four are built in and cannot be edited: <code>owner</code>, <code>admin</code>, <code>member</code> and <code>viewer</code>. <span class="ui">Create a role</span> makes your own from the available permissions. A role that still has holders cannot be removed without removing their assignments.</p>
+
+    <h2 id="policy">Sign-in policy</h2>
+    <h3 id="registration">Registration</h3>
+    <p>Who may create an account is your choice, under <span class="ui">Sign-in policy → Registration</span>:</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Choice</th><th>What happens</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Invitation only</strong> <span class="badge ok">default, safest</span></td><td>Only people with an invitation link can create an account.</td></tr>
+        <tr><td><strong>Anyone can sign up</strong></td><td>Anyone who can reach the sign-in page can create an account with an email and a password. Invitations still work.</td></tr>
+        <tr><td><strong>Closed</strong></td><td>Nobody can sign up, not even with an invitation. Administrators create every account.</td></tr>
+      </tbody>
+    </table></div>
+    <p>When sign-up is open you can also:</p>
+    <ul>
+      <li><strong>Limit it to email domains</strong> (for example <code>example.com</code>, one per line). For an app or group, a domain only counts once you have proved you own it.</li>
+      <li><strong>Require a verified email</strong> before people can sign in. This needs email to be set up first. People you invite, and accounts an administrator creates, are not held back.</li>
+    </ul>
+    <p>Open sign-up gives nobody a role. QAuth only says who the person is; an app decides what they may do.</p>
+
+    <h3 id="password-rules">Password rules</h3>
+    <p>By default a password needs at least 12 characters, with a capital letter, a number and a symbol, and common passwords are refused. Under <span class="ui">Sign-in policy → Password rules</span> an instance administrator can change the minimum length, the capital, number and symbol rules, whether common passwords are blocked, how many earlier passwords cannot be reused, and how many days a password may live. Each app or group can set its own; a new app or group starts from these values. The rules apply when someone sets a password, not to passwords that already exist.</p>
+
+    <h3 id="password-signin">Password sign-in</h3>
+    <p>You can turn password sign-in off once a single sign-on provider works, so everyone signs in through the company login. If that provider ever breaks, run <code>qauth enable-password-login</code> on the server to turn passwords back on.</p>
+
+    <h3 id="sso">Single sign-on</h3>
+    <p>Add Google, Microsoft, Okta, Keycloak or any OpenID Connect provider as a sign-in button. People whose email is on a domain you own can get an account the first time they sign in. You must sign in through a provider once yourself before you can make it required.</p>
+
+    <h2 id="reports">Reports and logs</h2>
+    <ul>
+      <li><strong>Reports</strong> shows, for the last 7, 30 or 90 days: active and disabled accounts, sign-ins and failed sign-ins per day, how strongly people are signed in, how many use two-step verification, registration, apps and people by role. <span class="ui">Download</span> gives the same as spreadsheets (CSV).</li>
+      <li><strong>Security log</strong> records every sign-in and every change, with who did it and when. Filter it by event, person and time, and export it.</li>
+      <li><strong>Log delivery</strong> sends every event, in order and signed, to an address you give, so a receiver can check it came from QAuth. A receiver should ignore an event id it has already seen.</li>
+    </ul>
+    <p>How long the log is kept is a setting (365 days by default).</p>
+
+    <h2 id="system">System</h2>
+    <h3 id="email">Email</h3>
+    <p>Enter your mail server (server, port, connection type, send-from address, username and password) under <span class="ui">System → Email</span>. Email turns on only after a real test message has been delivered with the saved settings. QAuth needs email for password resets, verification links and security alerts; without it, links are shown on screen to copy instead.</p>
+    <h3 id="keys">Signing keys</h3>
+    <p>Sign-in tokens are signed with the newest key. <span class="ui">Rotate now</span> makes a new one; the old one stays published for a while so tokens already issued keep working, then it is retired. You can rotate by hand or choose <span class="ui">Rotate by itself</span> every so many days.</p>
+    <h3 id="health">Health</h3>
+    <p>Live numbers about the service, such as the signed-in devices and the failed sign-ins and lockouts of the last hour.</p>
+
+    <h2 id="risk">Sign-ins from somewhere new</h2>
+    <p>QAuth remembers where each person has signed in from, using only keyed hashes of the last 30 days. A sign-in from a new address, device or country is treated as unusual. Each group of people chooses what happens: <strong>tell the person</strong> (the default: an email says a sign-in came from somewhere new, and nothing is blocked; it needs email set up), <strong>ask for a code</strong> (a person without two-step verification must also enter a 6-digit code emailed to them), or <strong>do nothing</strong>. A person's first sign-in is never flagged, and passkey and single sign-on sign-ins only get the notice.</p>
+
+    <h2 id="scale">Bringing people in at scale</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>You have</th><th>Use</th></tr></thead>
+      <tbody>
+        <tr><td>A list of people (a spreadsheet, an export)</td><td><strong>Bulk invite</strong>: paste addresses or load a CSV (above).</td></tr>
+        <tr><td>A company directory (Microsoft Entra ID, Okta, Google Workspace…)</td><td><strong>Directory sync (SCIM 2.0)</strong>: the directory creates, updates and turns off people by itself.</td></tr>
+      </tbody>
+    </table></div>
+
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="signing-in.html"><small>Previous</small>Signing in and your account</a><a class="next" href="apps-and-groups.html"><small>Next</small>Apps and groups</a></nav>
+  </main>
+  <aside class="toc" id="toc" aria-label="On this page"><h2>On this page</h2></aside>
+</div>
+<footer class="sitefoot">QAuth documentation · pre-release 0.1.0 · Apache-2.0</footer>
+<script src="docs.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Getting started · QAuth docs</title>
+<meta name="description" content="Start QAuth on your own machine in a few minutes, create the first administrator, and add your first app.">
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <a class="brand" href="index.html"><img src="logo.svg" alt="" width="28" height="28">QAuth <small>docs</small></a>
+  <span class="spacer"></span>
+  <a class="toplink" href="/">All products</a>
+  <button class="theme-btn" id="theme-btn" type="button" aria-label="Switch between light and dark">Theme</button>
+</header>
+<div class="frame has-toc">
+  <nav class="sidenav" aria-label="Documentation">
+    <button class="navtoggle" type="button" aria-expanded="false">Menu: all pages</button>
+    <div class="navbody">
+<h2>Start</h2><ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="getting-started.html" aria-current="page">Getting started</a></li>
+</ul>
+<h2>Using QAuth</h2><ul>
+<li><a href="signing-in.html">Signing in and your account</a></li>
+<li><a href="administrators.html">Running your organisation</a></li>
+</ul>
+<h2>Apps</h2><ul>
+<li><a href="apps-and-groups.html">Apps and groups</a></li>
+<li><a href="connect-an-app.html">Connect an app</a></li>
+</ul>
+<h2>Operate</h2><ul>
+<li><a href="running-it.html">Run it yourself</a></li>
+<li><a href="settings.html">Settings (.env)</a></li>
+<li><a href="troubleshooting.html">Troubleshooting</a></li>
+</ul>
+<h2>Reference</h2><ul>
+<li><a href="openapi.html">API reference</a></li>
+<li><a href="style-guide.html">Docs style guide</a></li>
+</ul>
+    </div>
+  </nav>
+  <main class="doc" id="main">
+    <p class="crumbs"><a href="index.html">QAuth docs</a> / Getting started</p>
+    <h1>Getting started</h1>
+    <p class="lead">Start QAuth on your own machine in a few minutes, create the first administrator, and add your first app.</p>
+    
+
+    <h2 id="need">What you need</h2>
+    <ul>
+      <li><a href="https://docs.docker.com/get-docker/">Docker</a> with Compose v2, and <code>git</code> if you choose Option 2. Nothing else is installed on your machine. Compose starts a PostgreSQL for QAuth.</li>
+      <li>Enough memory for the containers: the compose file limits the server to 512&nbsp;MB, the database to 1&nbsp;GB and the pages to 128&nbsp;MB (Redis, if you add it, 256&nbsp;MB).</li>
+    </ul>
+    <p>On Windows, run the commands in Git Bash or WSL, or download the two files in your browser and save them as <code>docker-compose.yaml</code> and <code>.env</code>.</p>
+
+    <h2 id="start">Option 1: run the published image</h2>
+    <p>Nothing to clone or build. <a href="#clone">Option 2</a> builds QAuth from a clone of the repository instead.</p>
+    <ol class="steps">
+      <li><strong>Make a folder and download the compose file</strong>
+        <pre><code>mkdir qauth &amp;&amp; cd qauth
+curl -fsSLO https://raw.githubusercontent.com/Qubdi/Qauth/main/docker-compose.yaml</code></pre></li>
+      <li><strong>Download the settings file</strong>
+        <pre><code>curl -fsSL https://raw.githubusercontent.com/Qubdi/Qauth/main/.env.example -o .env</code></pre>
+        <p>It is a complete <code>.env</code> with a comment on every setting. Open it in an editor and replace the three secrets described <a href="#env">below</a>. Make each with <code>openssl rand -hex 24</code>, or choose your own. The server refuses to start while any of them still holds a <code>CHANGE_ME</code> placeholder.</p></li>
+      <li><strong>Start QAuth</strong>
+        <pre><code>docker compose up -d     # pulls QAuth and PostgreSQL, then starts them
+docker compose ps        # optional: db should say healthy, api and web running</code></pre></li>
+      <li><strong>Open it</strong>
+        <p>Go to <a href="http://localhost:8080"><code>http://localhost:8080</code></a>. The sign-in page asks you to set up the first administrator.</p></li>
+    </ol>
+    <p>Three containers run, four with Redis: <code>api</code> (the server), <code>web</code> (the pages and their files, and the only one you reach from outside), <code>db</code> (Postgres) and, if you add it, <code>redis</code>.</p>
+
+    <h2 id="clone">Option 2: clone the repository and build it</h2>
+    <p>For the newest code, or to work on QAuth. QAuth is built from your copy and Compose starts a PostgreSQL for it. You need Docker with Compose v2 and <code>git</code>.</p>
+    <ol class="steps">
+      <li><strong>Get the code</strong>
+        <pre><code>git clone https://github.com/Qubdi/Qauth.git
+cd Qauth</code></pre></li>
+      <li><strong>Start QAuth</strong>
+        <pre><code>bash run.sh start        # add --redis for the optional Redis layer</code></pre>
+        <p>This makes a <code>.env</code> file with random secrets (it never changes a value you have set), builds the image, starts everything, waits until it is healthy, and prints the setup token. The same <a href="#env">three values</a> matter as in Option 1.</p></li>
+      <li><strong>Open it</strong>
+        <p>Go to <a href="http://localhost:8080"><code>http://localhost:8080</code></a>.</p></li>
+    </ol>
+    <p>Day to day, in the same folder:</p>
+    <pre><code>bash run.sh down                  # stop; your data stays in a Docker volume
+bash run.sh up                    # start again
+bash run.sh logs                  # follow the server's log
+git pull &amp;&amp; bash run.sh rebuild   # update to the newest code</code></pre>
+    <p><code>bash run.sh</code> on its own opens a menu with the same commands.</p>
+    <div class="callout note"><span class="label">First release</span>
+      <p>The first release is not published yet, so Option 1 works only once <code>qubdi/qauth</code> is on Docker Hub. Until then use Option 2.</p></div>
+
+    <h2 id="env">The three values in <code>.env</code></h2>
+    <p>Both options use these. Option 2 fills them in for you; in Option 1 you set them yourself. Every other setting, with its default, is on <a href="settings.html">Settings (.env)</a>.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Setting</th><th>What it is</th></tr></thead>
+      <tbody>
+        <tr><td><code>POSTGRES_PASSWORD</code></td><td>The password of QAuth's own database. Letters and digits only.</td></tr>
+        <tr><td><code>QAUTH_SECRET_KEY</code></td><td>Encrypts the signing keys and the secrets you store. At least 32 characters.</td></tr>
+        <tr><td><code>QAUTH_SETUP_TOKEN</code></td><td>The first administrator asks for this once. At least 32 characters.</td></tr>
+      </tbody>
+    </table></div>
+    <div class="callout warn"><span class="label">Keep it safe</span>
+      <p>Keep <code>.env</code> private and never commit it. Back up <code>QAUTH_SECRET_KEY</code> together with your database backups: if it is lost or changed, the stored signing keys and secrets can no longer be read.</p></div>
+
+    <h2 id="admin">Create the first administrator</h2>
+    <ol class="steps">
+      <li>Open QAuth. While nobody has an account, the sign-in page shows <span class="ui">Nobody has an account yet. Create the first administrator.</span></li>
+      <li>Enter the <strong>setup token</strong> (the <code>QAUTH_SETUP_TOKEN</code> line in <code>.env</code>), your email and a password, then choose <span class="ui">Create administrator</span>.</li>
+      <li>You are signed in as the administrator. The setup form disappears; it only works while nobody has an account.</li>
+    </ol>
+
+    <h2 id="app">Add your first app</h2>
+    <p>Open <span class="ui">Apps and groups</span> in the side menu and choose <span class="ui">Add an app</span>. Give it a name and the address people return to after signing in (its redirect address). <a href="apps-and-groups.html">Apps and groups</a> explains each field, and <a href="connect-an-app.html">Connect an app</a> shows what your app does next.</p>
+
+    <h2 id="daily">Day to day (Option 1)</h2>
+    <p>In the same folder:</p>
+    <pre><code>docker compose down                           # stop; your data stays in a Docker volume
+docker compose up -d                          # start again
+docker compose logs -f api                    # follow the server's log
+docker compose pull &amp;&amp; docker compose up -d   # update to the newest release</code></pre>
+    <p>QAuth listens on <code>127.0.0.1</code> only, so other machines cannot reach it yet; <a href="running-it.html">Run it yourself</a> shows how to put it behind HTTPS and reach it from other machines.</p>
+
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="index.html"><small>Previous</small>Overview</a><a class="next" href="signing-in.html"><small>Next</small>Signing in and your account</a></nav>
+  </main>
+  <aside class="toc" id="toc" aria-label="On this page"><h2>On this page</h2></aside>
+</div>
+<footer class="sitefoot">QAuth documentation · pre-release 0.1.0 · Apache-2.0</footer>
+<script src="docs.js" defer></script>
+</body>
+</html>

@@ -43,3 +43,16 @@ Start with the [project README](../README.md) for the Docker quickstart. Then pi
 | [ARCHITECTURE.md](ARCHITECTURE.md) | What runs and what it is made of today |
 | [DESIGN.md](DESIGN.md) | The original v1 design (history) |
 | [EMBEDDING.md](EMBEDDING.md) | Using the Python code in-process (not published, not a supported way) |
+
+## The documentation website
+
+[`site/`](site/) holds the people guide as plain HTML and CSS (no build step to read it): getting started, signing in, running an organisation, apps and groups, connecting an app, running it yourself, troubleshooting, the API reference and the settings page. Open `site/index.html` in a browser, or host the folder on any static server. `site/style-guide.html` explains the design so other products can reuse it.
+
+Two pages are generated from files in this folder, so they cannot drift from the code:
+
+| Page | Built from | Rebuild |
+|---|---|---|
+| `site/openapi.html` (API reference) | `openapi.json`, which `tests/fastapi/test_api_conventions.py` keeps equal to the real routes | `python3 site/build-openapi.py` |
+| `site/settings.html` (the `.env` page) | `CONFIGURATION.md` | `python3 site/build-settings.py` |
+
+Rebuild them in the same change that alters a route or a setting. The shared design (`site/docs.css`, `site/docs.js`) is kept in step with the hub in the Q-Projects repository, whose `publish-docs.sh` copies `site/` into it.

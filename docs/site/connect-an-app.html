@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Connect an app · QAuth docs</title>
+<meta name="description" content="For developers: send people to QAuth with OpenID Connect, or build your own sign-in screens, and check the tokens your app receives.">
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <a class="brand" href="index.html"><img src="logo.svg" alt="" width="28" height="28">QAuth <small>docs</small></a>
+  <span class="spacer"></span>
+  <a class="toplink" href="/">All products</a>
+  <button class="theme-btn" id="theme-btn" type="button" aria-label="Switch between light and dark">Theme</button>
+</header>
+<div class="frame has-toc">
+  <nav class="sidenav" aria-label="Documentation">
+    <button class="navtoggle" type="button" aria-expanded="false">Menu: all pages</button>
+    <div class="navbody">
+<h2>Start</h2><ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="getting-started.html">Getting started</a></li>
+</ul>
+<h2>Using QAuth</h2><ul>
+<li><a href="signing-in.html">Signing in and your account</a></li>
+<li><a href="administrators.html">Running your organisation</a></li>
+</ul>
+<h2>Apps</h2><ul>
+<li><a href="apps-and-groups.html">Apps and groups</a></li>
+<li><a href="connect-an-app.html" aria-current="page">Connect an app</a></li>
+</ul>
+<h2>Operate</h2><ul>
+<li><a href="running-it.html">Run it yourself</a></li>
+<li><a href="settings.html">Settings (.env)</a></li>
+<li><a href="troubleshooting.html">Troubleshooting</a></li>
+</ul>
+<h2>Reference</h2><ul>
+<li><a href="openapi.html">API reference</a></li>
+<li><a href="style-guide.html">Docs style guide</a></li>
+</ul>
+    </div>
+  </nav>
+  <main class="doc" id="main">
+    <p class="crumbs"><a href="index.html">QAuth docs</a> / Connect an app</p>
+    <h1>Connect an app</h1>
+    <p class="lead">For developers: send people to QAuth with OpenID Connect, or build your own sign-in screens, and check the tokens your app receives.</p>
+    
+
+    <h2 id="choose">Two ways to connect</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Way</th><th>You get</th><th>You do</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Send people to QAuth</strong> (OpenID Connect)</td><td>Single sign-on across your apps. Passwords never reach your app.</td><td>Use a standard OpenID Connect library and the values on the app's <em>Connection</em> page.</td></tr>
+        <tr><td><strong>Your own sign-in screens</strong> (REST API)</td><td>Full control of how sign-in looks.</td><td>Call QAuth's API from your own pages; the repository's <code>docs/OWN-SCREENS.md</code> and <code>examples/own-screens</code> walk through it.</td></tr>
+      </tbody>
+    </table></div>
+    <p>Either way, QAuth tells your app <strong>who the person is</strong>. What they may do inside it stays your app's own business, keyed on the person's id (<code>sub</code>).</p>
+
+    <h2 id="oidc">Connect with OpenID Connect</h2>
+    <ol class="steps">
+      <li><strong>Turn the provider on</strong>
+        <p>On the QAuth server set these and restart:</p>
+        <pre><code>QAUTH_OIDC_PROVIDER_ENABLED=true
+QAUTH_PUBLIC_URL=https://id.example.com</code></pre></li>
+      <li><strong>Add the app</strong>
+        <p>Under <span class="ui">Apps and groups → Apps</span> choose <span class="ui">Add an app</span> (see <a href="apps-and-groups.html#add">Apps and groups</a>), or register it with the API. This needs a fresh step-up, and the secret is shown once:</p>
+        <pre><code>curl -X POST https://id.example.com/auth/admin/oidc-clients \
+  -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"name": "Shop",
+       "redirect_uris": ["https://shop.example.com/auth/callback"],
+       "scopes": ["openid", "profile", "email"]}'</code></pre></li>
+      <li><strong>Configure your library</strong>
+        <p>Point a standard OpenID Connect library at the discovery address and give it the client id and secret:</p>
+        <pre><code>https://id.example.com/auth/oidc/.well-known/openid-configuration</code></pre></li>
+      <li><strong>Verify the ID token, then open your own session</strong>
+        <p>Your app checks the ID token and then starts its own session for the person.</p></li>
+    </ol>
+    <div class="callout warn"><span class="label">Two things libraries trip on</span>
+      <ul>
+        <li><strong>PKCE (S256) is required</strong> for every client. A public client (<span class="ui">This app cannot keep a secret</span>) has no secret and relies on PKCE alone.</li>
+        <li><strong>ID tokens are signed with EdDSA</strong> (Ed25519), so the library must support it. Authlib, <code>openid-client</code> 5+ and <code>jose</code> do.</li>
+      </ul></div>
+    <p>Redirect addresses must match <strong>exactly</strong> and use <code>https</code> (or <code>http://localhost</code> for development).</p>
+
+    <h2 id="claims">What the app receives</h2>
+    <p>The ID token has <code>iss</code>, <code>sub</code> (the person's id), <code>aud</code>, <code>iat</code>, <code>exp</code>, <code>auth_time</code>, <code>nonce</code> and <code>sid</code>. With the <code>email</code> scope it also has <code>email</code> and <code>email_verified</code>; with <code>profile</code>, <code>name</code>. There is no <code>roles</code> claim. <code>GET /auth/oidc/userinfo</code> returns the same claims for an access token.</p>
+
+    <h2 id="refresh">Staying signed in</h2>
+    <p>An app that has <span class="ui">stay signed in</span> (the <code>offline_access</code> scope) ticked, and asks for it, gets a refresh token next to the access token. Trade it at the token endpoint:</p>
+    <pre><code>POST /auth/oidc/token
+  grant_type=refresh_token&amp;refresh_token=qor_…&amp;client_id=…&amp;client_secret=…</code></pre>
+    <p>The answer carries a new access token, a new ID token and a <strong>new refresh token</strong>. Keep the new one; the old one is spent. If a spent token is shown again after a short grace window, QAuth withdraws everything the app holds for that sign-in, because it assumes a copy was stolen. A refresh stops when the person signs out, changes or resets their password, or is disabled, and the app's own rules (members only, required two-step) apply again each time.</p>
+
+    <h2 id="logout">Signing out</h2>
+    <ul>
+      <li><strong>From your app:</strong> send the browser to <code>/auth/oidc/logout</code> with <code>id_token_hint</code> (required), and optionally <code>post_logout_redirect_uri</code> (it must be one registered for the app) and <code>state</code>.</li>
+      <li><strong>From QAuth:</strong> when someone signs out, QAuth sends an OpenID Connect <em>back-channel logout</em> to every app that signed them in and gave a logout notification address. Delivery is best effort, so keep your own sessions short.</li>
+      <li><strong>Withdraw a token:</strong> <code>POST /auth/oidc/revoke</code> with the refresh token and the app's credentials. An access token cannot be revoked alone; it expires in ten minutes and stops working at once when the session ends.</li>
+    </ul>
+
+    <h2 id="events">Telling your app about its people</h2>
+    <p>If your app keeps its own data about a person, give it a <strong>people events address</strong>. QAuth then sends a signed message (a Security Event Token) when a person is created, can no longer sign in, can sign in again, or is deleted. The body is the token with <code>Content-Type: application/secevent+jwt</code>, and any <code>2xx</code> answer means received. Verify it like an ID token, and ignore a <code>jti</code> you have already seen.</p>
+
+    <h2 id="tokens">Check the tokens your app receives</h2>
+    <p>The access token is a JWT signed with <strong>EdDSA</strong>, sent as <code>Authorization: Bearer &lt;token&gt;</code>. Two ways to check it, and you can use both:</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Way</th><th>Good for</th><th>Cost</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Verify it yourself</strong> with QAuth's public keys</td><td>Speed; works offline.</td><td>A revoked token keeps working until it expires (10 minutes by default).</td></tr>
+        <tr><td><strong>Ask QAuth</strong> (<code>POST /auth/introspect</code>)</td><td>Seeing revocation at once, and who the person is.</td><td>One extra request.</td></tr>
+      </tbody>
+    </table></div>
+    <h3 id="verify">If you verify it yourself</h3>
+    <ul>
+      <li>Fetch the keys from <code>GET /auth/jwks</code>. For an app whose people live in their own people or group, use <code>GET /auth/jwks/&lt;realm id&gt;</code>: the address is on the app's <em>Connection</em> page.</li>
+      <li>Accept only <code>alg: EdDSA</code>. Reject <code>none</code> and every <code>HS*</code>, <code>RS*</code> and <code>ES*</code> algorithm.</li>
+      <li>Check <code>iss</code>, <code>exp</code>, and that the claim <code>typ</code> is <code>access</code>. Other token types, such as a two-step ticket, are not access tokens.</li>
+      <li><code>sub</code> is the person's id. There are no roles, email or permissions in the token, because they change while the token lives; call <code>GET /auth/me</code> with the token, or introspect it.</li>
+      <li>If the token carries <code>imp</code>, an administrator is acting as this person for support: show a banner.</li>
+    </ul>
+    <p>A TypeScript client that does this is included (<code>@qubdi/qauth-client</code>).</p>
+
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="apps-and-groups.html"><small>Previous</small>Apps and groups</a><a class="next" href="running-it.html"><small>Next</small>Run it yourself</a></nav>
+  </main>
+  <aside class="toc" id="toc" aria-label="On this page"><h2>On this page</h2></aside>
+</div>
+<footer class="sitefoot">QAuth documentation · pre-release 0.1.0 · Apache-2.0</footer>
+<script src="docs.js" defer></script>
+</body>
+</html>

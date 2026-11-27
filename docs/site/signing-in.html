@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Signing in and your account · QAuth docs</title>
+<meta name="description" content="Everything a person with an account needs: signing in, two-step verification, passkeys, devices, API tokens, and your own data.">
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <a class="brand" href="index.html"><img src="logo.svg" alt="" width="28" height="28">QAuth <small>docs</small></a>
+  <span class="spacer"></span>
+  <a class="toplink" href="/">All products</a>
+  <button class="theme-btn" id="theme-btn" type="button" aria-label="Switch between light and dark">Theme</button>
+</header>
+<div class="frame has-toc">
+  <nav class="sidenav" aria-label="Documentation">
+    <button class="navtoggle" type="button" aria-expanded="false">Menu: all pages</button>
+    <div class="navbody">
+<h2>Start</h2><ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="getting-started.html">Getting started</a></li>
+</ul>
+<h2>Using QAuth</h2><ul>
+<li><a href="signing-in.html" aria-current="page">Signing in and your account</a></li>
+<li><a href="administrators.html">Running your organisation</a></li>
+</ul>
+<h2>Apps</h2><ul>
+<li><a href="apps-and-groups.html">Apps and groups</a></li>
+<li><a href="connect-an-app.html">Connect an app</a></li>
+</ul>
+<h2>Operate</h2><ul>
+<li><a href="running-it.html">Run it yourself</a></li>
+<li><a href="settings.html">Settings (.env)</a></li>
+<li><a href="troubleshooting.html">Troubleshooting</a></li>
+</ul>
+<h2>Reference</h2><ul>
+<li><a href="openapi.html">API reference</a></li>
+<li><a href="style-guide.html">Docs style guide</a></li>
+</ul>
+    </div>
+  </nav>
+  <main class="doc" id="main">
+    <p class="crumbs"><a href="index.html">QAuth docs</a> / Signing in and your account</p>
+    <h1>Signing in and your account</h1>
+    <p class="lead">Everything a person with an account needs: signing in, two-step verification, passkeys, devices, API tokens, and your own data.</p>
+    
+
+    <h2 id="sign-in">Sign in</h2>
+    <p>Open the sign-in page your organisation or app gave you. Depending on how it is set up you can:</p>
+    <ul>
+      <li>enter your <strong>email and password</strong>;</li>
+      <li>choose <span class="ui">Sign in with a passkey</span> (your browser may also offer it when you click the email box);</li>
+      <li>use the <strong>company login</strong> button (Google, Microsoft, Okta or another provider), if your administrator turned it on.</li>
+    </ul>
+    <h3 id="second-step">If it asks for a second step</h3>
+    <ul>
+      <li><em>Enter the 6-digit code from your authenticator app, or a recovery code.</em> Open the app you set up for two-step verification, or use one of your saved recovery codes (each works once).</li>
+      <li><em>Use a security key.</em> Touch or insert the key when your browser asks.</li>
+      <li><em>You are signing in from somewhere new. Enter the 6-digit code we emailed you.</em> QAuth noticed a new address, device or country and sent a code to your email. See <a href="administrators.html#risk">Sign-ins from somewhere new</a>.</li>
+    </ul>
+
+    <h2 id="create">Create an account</h2>
+    <p>There are three ways, and your administrator chooses which are open:</p>
+    <ul>
+      <li><strong>An invitation link.</strong> Open it, choose how you will sign in, and your account is ready. A link can be tied to one address, and it lasts only a limited time.</li>
+      <li><strong>Open sign-up.</strong> If sign-up is open, the sign-in page shows <span class="ui">Create an account</span>. You may be asked to open a link we email you to verify your address before you can sign in.</li>
+      <li><strong>Closed.</strong> If you see <em>Creating accounts is closed here</em>, ask the person who runs the service. With an invitation-only service you will see <em>You need an invitation link to create an account</em>.</li>
+    </ul>
+
+    <h2 id="forgot">Forgot your password</h2>
+    <ol class="steps">
+      <li>On the sign-in page choose <span class="ui">Forgot your password?</span>, enter your email and choose <span class="ui">Send the link</span>.</li>
+      <li>Open the link in the email and choose a new password. The page always says a link is on its way, whether or not the address has an account, so nobody can use it to find out who has one.</li>
+    </ol>
+    <div class="callout note"><span class="label">No email set up?</span><p>If the page says <em>Email is not set up here</em>, ask an administrator to reset your password. They give you a temporary password, shown to them once, and you must choose your own the next time you sign in.</p></div>
+
+    <h2 id="account">Your account pages</h2>
+    <p>The side menu has three pages under <span class="ui">Your account</span>: <span class="ui">Overview</span>, <span class="ui">Security</span> and <span class="ui">Activity and data</span>.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Page</th><th>What you do there</th></tr></thead>
+      <tbody>
+        <tr><td><span class="ui">Overview</span></td><td>See your profile and a short list of what is still worth setting up, such as two-step verification.</td></tr>
+        <tr><td><span class="ui">Security → Password and email</span></td><td>Change your password or your email address.</td></tr>
+        <tr><td><span class="ui">Security → Two-step (2FA)</span></td><td>Authenticator app, passkeys and security keys, recovery codes.</td></tr>
+        <tr><td><span class="ui">Security → Devices</span></td><td>See where you are signed in, and end any you do not recognise.</td></tr>
+        <tr><td><span class="ui">Security → API tokens</span></td><td>Make keys that let a script act as you.</td></tr>
+        <tr><td><span class="ui">Activity and data</span></td><td>Recent security events on your account, a download of your data, and deleting your account.</td></tr>
+      </tbody>
+    </table></div>
+
+    <h2 id="password">Change your password</h2>
+    <p>Under <span class="ui">Security → Password and email</span>, enter your current password and a new one. By default a password needs at least 12 characters, with a capital letter, a number and a symbol; your administrator can change these rules, and the page shows the ones that apply to you. Passwords that are very common, or that have appeared in a known breach where that check is on, are refused. Changing your password ends your other sign-ins.</p>
+    <p>To change your email address, enter the new one; we send a link to it, and the address changes only when you open that link.</p>
+
+    <h2 id="two-step">Set up two-step verification</h2>
+    <p>A second step means a stolen password is not enough to get in. Under <span class="ui">Security → Two-step (2FA)</span>:</p>
+    <h3 id="authenticator">An authenticator app</h3>
+    <ol class="steps">
+      <li>Choose <span class="ui">Set up an authenticator app</span>.</li>
+      <li>Scan the QR code with an app such as Google Authenticator, 1Password or Authy. QAuth draws the code itself, so no outside service ever sees your secret.</li>
+      <li>Enter the 6-digit code the app shows to confirm.</li>
+      <li><strong>Save your recovery codes</strong> somewhere safe. Each one works once if you lose your phone. <span class="ui">Make new recovery codes</span> replaces them.</li>
+    </ol>
+    <h3 id="keys">Passkeys and security keys</h3>
+    <ul>
+      <li><span class="ui">Add a passkey</span> signs you in on its own, without a password, using your device's fingerprint, face or PIN.</li>
+      <li><span class="ui">Add a security key</span> adds a hardware key as a second step after your password.</li>
+      <li>Give each one a name you will recognise, such as <em>Laptop</em>. You can have up to ten security keys.</li>
+    </ul>
+    <div class="callout tip"><span class="label">An app can need its own</span><p>If an app asks for two-step verification of its own, its page under <span class="ui">Two-step</span> sets up an authenticator for that app only, with its own QR code.</p></div>
+
+    <h2 id="devices">Devices</h2>
+    <p><span class="ui">Security → Devices</span> lists where you are signed in. End any sign-in you do not recognise.</p>
+
+    <h2 id="tokens">API tokens</h2>
+    <p>Under <span class="ui">Security → API tokens</span> choose <span class="ui">Create a token</span>, give it a name, list the permissions it may use (comma separated, or <code>*</code> for everything you may do) and how many days it lasts (365 by default). The token is shown once. A token can never make another token, and cannot be used to confirm a sensitive action.</p>
+
+    <h2 id="data">Your data</h2>
+    <ul>
+      <li><span class="ui">Download</span> gives you everything the service holds about you as a file. It never includes passwords or secrets.</li>
+      <li><span class="ui">Delete my account</span> cannot be undone. Your sign-ins and devices are removed; the security log keeps an anonymous record. Tick the box to confirm.</li>
+    </ul>
+    <p>For sensitive actions such as these, QAuth may ask you to enter your password (and a code, if you use two-step) again first.</p>
+
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="getting-started.html"><small>Previous</small>Getting started</a><a class="next" href="administrators.html"><small>Next</small>Running your organisation</a></nav>
+  </main>
+  <aside class="toc" id="toc" aria-label="On this page"><h2>On this page</h2></aside>
+</div>
+<footer class="sitefoot">QAuth documentation · pre-release 0.1.0 · Apache-2.0</footer>
+<script src="docs.js" defer></script>
+</body>
+</html>

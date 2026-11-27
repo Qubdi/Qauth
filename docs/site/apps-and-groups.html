@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Apps and groups · QAuth docs</title>
+<meta name="description" content="An app is anything that signs people in through QAuth. Give each app its own people, or put several in a group that shares them.">
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <a class="brand" href="index.html"><img src="logo.svg" alt="" width="28" height="28">QAuth <small>docs</small></a>
+  <span class="spacer"></span>
+  <a class="toplink" href="/">All products</a>
+  <button class="theme-btn" id="theme-btn" type="button" aria-label="Switch between light and dark">Theme</button>
+</header>
+<div class="frame has-toc">
+  <nav class="sidenav" aria-label="Documentation">
+    <button class="navtoggle" type="button" aria-expanded="false">Menu: all pages</button>
+    <div class="navbody">
+<h2>Start</h2><ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="getting-started.html">Getting started</a></li>
+</ul>
+<h2>Using QAuth</h2><ul>
+<li><a href="signing-in.html">Signing in and your account</a></li>
+<li><a href="administrators.html">Running your organisation</a></li>
+</ul>
+<h2>Apps</h2><ul>
+<li><a href="apps-and-groups.html" aria-current="page">Apps and groups</a></li>
+<li><a href="connect-an-app.html">Connect an app</a></li>
+</ul>
+<h2>Operate</h2><ul>
+<li><a href="running-it.html">Run it yourself</a></li>
+<li><a href="settings.html">Settings (.env)</a></li>
+<li><a href="troubleshooting.html">Troubleshooting</a></li>
+</ul>
+<h2>Reference</h2><ul>
+<li><a href="openapi.html">API reference</a></li>
+<li><a href="style-guide.html">Docs style guide</a></li>
+</ul>
+    </div>
+  </nav>
+  <main class="doc" id="main">
+    <p class="crumbs"><a href="index.html">QAuth docs</a> / Apps and groups</p>
+    <h1>Apps and groups</h1>
+    <p class="lead">An app is anything that signs people in through QAuth. Give each app its own people, or put several in a group that shares them.</p>
+    
+
+    <h2 id="idea">The idea</h2>
+    <p>Each app either has <strong>its own people</strong>, whom no other app can see, or belongs to a <strong>group</strong> that shares its people and one sign-in with the group's other apps. Whatever one app asks of its people (two-step, single sign-on, password rules) it asks for itself, or for its whole group.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th></th><th>Its own people</th><th>In a group</th></tr></thead>
+      <tbody>
+        <tr><td>Who has accounts</td><td>Only this app's people</td><td>One set of people shared by every app in the group</td></tr>
+        <tr><td>Sign-in</td><td>This app's own</td><td>One sign-in for all the group's apps</td></tr>
+        <tr><td>Rules (two-step, passwords, single sign-on)</td><td>This app's</td><td>The group's, shared by its apps</td></tr>
+        <tr><td>Who can see the people</td><td>Only the app's own administrators; QAuth's administrators cannot</td><td>Only the group's administrators</td></tr>
+      </tbody>
+    </table></div>
+    <div class="callout note"><span class="label">One-way door</span><p>People never move between groups. An app can join or leave a group only while it has no people, and a group can be deleted only when it has no apps and no people.</p></div>
+
+    <h2 id="add">Add an app</h2>
+    <p>Open <span class="ui">Apps and groups → Apps</span>. If the page says <em>Shared login … is off</em>, turn it on first by setting <code>QAUTH_OIDC_PROVIDER_ENABLED=true</code> and restarting (see <a href="running-it.html#settings">Run it yourself</a>). Then fill in <span class="ui">Add an app</span>:</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Field</th><th>What to enter</th></tr></thead>
+      <tbody>
+        <tr><td><span class="ui">Name</span></td><td>What people see, and what the app is called in its authenticator entry.</td></tr>
+        <tr><td><span class="ui">Redirect addresses</span></td><td>One per line: exactly where the app receives people after sign-in. They must match exactly and use <code>https</code> (or <code>http://localhost</code> for development).</td></tr>
+        <tr><td><span class="ui">What it may learn</span></td><td><em>profile</em> (name), <em>email</em>, and <em>stay signed in</em> (refresh tokens). It is always told who the person is, and never what they may do: each app keeps its own roles.</td></tr>
+        <tr><td><span class="ui">Its people</span></td><td><em>Its own people (recommended)</em>, or a group to share one sign-in with that group's other apps.</td></tr>
+        <tr><td><span class="ui">Logout notification address</span></td><td>Optional. Where QAuth tells the app a person signed out.</td></tr>
+        <tr><td><span class="ui">Addresses to return to after it signs a person out</span></td><td>Optional, one per line. Anything else is refused, never redirected to.</td></tr>
+        <tr><td><span class="ui">People events address</span></td><td>Optional. Where the app is told when a person is created, disabled, enabled or deleted.</td></tr>
+        <tr><td><span class="ui">This app cannot keep a secret</span></td><td>Tick for a mobile or browser app. It then has no client secret and relies on PKCE alone.</td></tr>
+      </tbody>
+    </table></div>
+    <p>When you add the app, its <strong>client secret is shown once</strong>. Copy it now; an instance administrator can issue a new one later with <span class="ui">New secret</span>.</p>
+
+    <h2 id="inside">Inside an app</h2>
+    <p>Choose <span class="ui">Open</span> on an app to enter it. Its side menu has <span class="ui">Overview</span>, <span class="ui">Settings</span> and <span class="ui">Connection</span>. A new app starts with a short checklist on its Overview page:</p>
+    <ol>
+      <li><strong>Someone runs it.</strong> Invite its first administrator under <span class="ui">Connection</span>: enter their email and choose <span class="ui">Invite</span>. They choose their own password and then manage the app's people. A new app has nobody to run it until you do this.</li>
+      <li><strong>Email works.</strong> Invitations, password resets and verification need it. Without it, links are shown on screen to copy.</li>
+      <li><strong>Two-step is decided.</strong> Choose whether people need a second step.</li>
+      <li><strong>People can reach it.</strong> The app needs at least one redirect address.</li>
+    </ol>
+
+    <h3 id="settings">Settings</h3>
+    <p>Four tabs: <span class="ui">Sign-in</span>, <span class="ui">People</span>, <span class="ui">Email</span> and <span class="ui">Advanced</span>. The choices an app (or its group) makes:</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Choice</th><th>Values</th><th>What it controls</th></tr></thead>
+      <tbody>
+        <tr><td>Access (<span class="ui">Who can open this app</span>)</td><td>Only people I add · Everyone on this instance</td><td>Whether only people added to the app can open it, or every person on the instance. Two-step still applies either way.</td></tr>
+        <tr><td>Two-step verification</td><td>Inherit · Required · Off</td><td>Whether a person must pass the app's own second step before it lets them in.</td></tr>
+        <tr><td>Single sign-on</td><td>Inherit · Selected providers · None</td><td>Which company logins can sign people in to the app, and which buttons its sign-in page shows.</td></tr>
+        <tr><td>Email</td><td>Inherit · Own · Off</td><td>The instance's mail server, the app's own, or no email for that app.</td></tr>
+      </tbody>
+    </table></div>
+    <p>A new app starts from <span class="ui">Defaults for new apps</span>, copied when the app is made; changing the defaults later does not touch apps that already exist.</p>
+    <div class="callout tip"><span class="label">Its own authenticator</span><p>Two-step verification for an app is the person's own authenticator entry <em>for that app</em>: its own secret, QR code and recovery codes. A code for one app never works for another.</p></div>
+
+    <h3 id="connection">Connection</h3>
+    <p>Everything a developer needs to connect the app: client id, sign-in, token, logout and revocation addresses, the discovery address, the key set, the redirect addresses, and the status. It also holds the first-administrator invitation, a temporary-password reset for someone who cannot get in, the people-events address, and <span class="ui">New secret</span>, <span class="ui">Turn off</span> and <span class="ui">Delete app</span>. Deleting an app deletes its own email settings. <a href="connect-an-app.html">Connect an app</a> shows how a developer uses these.</p>
+
+    <h2 id="groups">Groups</h2>
+    <p><span class="ui">Apps and groups → Groups</span> lists groups. <span class="ui">Create group</span> makes one; <span class="ui">Rename</span> changes its name; <span class="ui">Delete</span> works only for a group with no apps and no people. To put an app in a group, choose the group in <span class="ui">Its people</span> when you add the app, or under <span class="ui">Connection → Move to</span> while the app has no people yet. Apps in a group share their people, so they share the rules: changing them from one app changes them for the group.</p>
+    <p>What applies to every app of a group (its single sign-on providers, directory keys, the password sign-in switch, how long its log is kept) is changed by someone who administers all of the group's apps.</p>
+
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="administrators.html"><small>Previous</small>Running your organisation</a><a class="next" href="connect-an-app.html"><small>Next</small>Connect an app</a></nav>
+  </main>
+  <aside class="toc" id="toc" aria-label="On this page"><h2>On this page</h2></aside>
+</div>
+<footer class="sitefoot">QAuth documentation · pre-release 0.1.0 · Apache-2.0</footer>
+<script src="docs.js" defer></script>
+</body>
+</html>

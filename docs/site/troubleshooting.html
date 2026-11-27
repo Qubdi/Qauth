@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Troubleshooting · QAuth docs</title>
+<meta name="description" content="What to do when QAuth is down, when someone is locked out, and when an upgrade does not go to plan.">
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <a class="brand" href="index.html"><img src="logo.svg" alt="" width="28" height="28">QAuth <small>docs</small></a>
+  <span class="spacer"></span>
+  <a class="toplink" href="/">All products</a>
+  <button class="theme-btn" id="theme-btn" type="button" aria-label="Switch between light and dark">Theme</button>
+</header>
+<div class="frame has-toc">
+  <nav class="sidenav" aria-label="Documentation">
+    <button class="navtoggle" type="button" aria-expanded="false">Menu: all pages</button>
+    <div class="navbody">
+<h2>Start</h2><ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="getting-started.html">Getting started</a></li>
+</ul>
+<h2>Using QAuth</h2><ul>
+<li><a href="signing-in.html">Signing in and your account</a></li>
+<li><a href="administrators.html">Running your organisation</a></li>
+</ul>
+<h2>Apps</h2><ul>
+<li><a href="apps-and-groups.html">Apps and groups</a></li>
+<li><a href="connect-an-app.html">Connect an app</a></li>
+</ul>
+<h2>Operate</h2><ul>
+<li><a href="running-it.html">Run it yourself</a></li>
+<li><a href="settings.html">Settings (.env)</a></li>
+<li><a href="troubleshooting.html" aria-current="page">Troubleshooting</a></li>
+</ul>
+<h2>Reference</h2><ul>
+<li><a href="openapi.html">API reference</a></li>
+<li><a href="style-guide.html">Docs style guide</a></li>
+</ul>
+    </div>
+  </nav>
+  <main class="doc" id="main">
+    <p class="crumbs"><a href="index.html">QAuth docs</a> / Troubleshooting</p>
+    <h1>Troubleshooting</h1>
+    <p class="lead">What to do when QAuth is down, when someone is locked out, and when an upgrade does not go to plan.</p>
+    
+
+    <p>Commands run on the machine that hosts QAuth. In the Compose setup run <code>qauth</code> commands inside the <code>api</code> service, for example <code>docker compose exec api qauth reset-password --email you@example.com</code>. With Kubernetes use <code>kubectl exec</code>.</p>
+
+    <h2 id="people">People problems</h2>
+    <details class="qa"><summary>I am locked out of the administrator account</summary><div>
+      <p>Run one of these on the server:</p>
+      <ul>
+        <li><code>qauth reset-password --email you@example.com</code> prints a temporary password and ends all sessions.</li>
+        <li><code>qauth mfa-reset --email you@example.com</code> removes two-step verification when the device is lost.</li>
+        <li><code>qauth enable-password-login</code> turns passwords back on when single sign-on broke and passwords were switched off.</li>
+      </ul></div></details>
+    <details class="qa"><summary>Someone forgot their password and email is not set up</summary><div>
+      <p>An administrator opens <span class="ui">People → Users</span> and chooses <span class="ui">Reset password</span> on their row. The temporary password is shown once; the person must choose their own at the next sign-in.</p></div></details>
+    <details class="qa"><summary>Someone lost their phone</summary><div>
+      <p>They can use a saved recovery code. If they have none, an administrator chooses <span class="ui">Reset MFA</span> on their row so they can set up two-step verification again.</p></div></details>
+    <details class="qa"><summary>A person cannot create an account</summary><div>
+      <p>Check <span class="ui">Sign-in policy → Registration</span>. With <em>Invitation only</em> they need a link; with <em>Closed</em> nobody can sign up; with <em>Anyone can sign up</em> and a domain list, only those domains are accepted.</p></div></details>
+    <details class="qa"><summary>Someone cannot sign in after signing up</summary><div>
+      <p>If <em>Require a verified email</em> is on, people who signed themselves up must open the link in the email we sent before they can sign in.</p></div></details>
+    <details class="qa"><summary>An action says it needs a fresh confirmation</summary><div>
+      <p>That is the step-up: enter your password (and a code, if you use two-step) again and retry. API tokens can never step up, so make such changes in a signed-in session.</p></div></details>
+
+    <h2 id="server">Server problems</h2>
+    <details class="qa"><summary>The service is down</summary><div>
+      <ol>
+        <li><code>docker compose ps</code> (or <code>bash run.sh ps</code>) shows whether <code>api</code>, <code>web</code>, <code>db</code> (and <code>redis</code>) run, and <code>bash run.sh logs</code> follows the server's log.</li>
+        <li>Ask the server itself: <code>/auth/health</code> answers 503 only when the database cannot be reached. A refused connection means the process is not running.</li>
+        <li>If the server refuses to start it prints one line to stderr and exits with status 2. The causes: a missing <code>QAUTH_SECRET_KEY</code> or <code>QAUTH_DATABASE_URL</code>, a misspelled <code>QAUTH_*</code> variable, a bad value, a secret that still holds the <code>CHANGE_ME</code> placeholder, or <code>QAUTH_REPLICATED=true</code> without Redis and Postgres.</li>
+        <li>If the database is down, QAuth is down: restore Postgres first. Redis trouble alone is not fatal; it only degrades the status unless you run several copies.</li>
+      </ol></div></details>
+    <details class="qa"><summary><code>api</code> keeps restarting</summary><div>
+      <p>Read its log with <code>docker compose logs api</code> (or <code>bash run.sh logs</code>). The usual cause is in <code>.env</code>: a value still set to the <code>CHANGE_ME</code> placeholder, or a setup token shorter than 32 characters.</p></div></details>
+    <details class="qa"><summary>Email or log delivery stalls</summary><div>
+      <p>Look at the <code>qauth_outbox_oldest_pending_seconds</code> and <code>qauth_app_events_oldest_pending_seconds</code> metrics. You can run the jobs by hand: <code>qauth send-outbox</code>, <code>qauth deliver-app-events</code>, <code>qauth deliver-audit</code>.</p></div></details>
+    <details class="qa"><summary>A migration failed</summary><div>
+      <p>The upgrade runs in one database transaction, so a failure should leave the schema at its previous revision. Do not start the new image against the half-known state.</p>
+      <ol>
+        <li>Read the error from <code>qauth migrate</code>.</li>
+        <li>Fix the cause (database role permissions, a full disk, a lock held by another session) and run <code>qauth migrate</code> again. It is safe to repeat; when nothing is left it prints <em>schema is up to date</em>.</li>
+        <li>If the revision is neither the old one nor the new one, or data changed, do not edit the version table: restore the backup taken before the upgrade.</li>
+      </ol></div></details>
+    <details class="qa"><summary>I need to roll back to the previous version</summary><div>
+      <p>Start the previous image tag (set <code>QAUTH_VERSION</code> and run <code>docker compose up -d</code>). Releases are meant to keep working on the newer schema; if the changelog says a schema change is not backward compatible, restore the database from before the upgrade instead. Keep <code>QAUTH_SECRET_KEY</code> unchanged.</p></div></details>
+    <details class="qa"><summary>I need to restore the database</summary><div>
+      <p>See <a href="running-it.html#backup">Back up and restore</a>. Restore the dump, start the matching version with the same <code>QAUTH_SECRET_KEY</code>, then sign in as an administrator and check the activity log and the health page.</p></div></details>
+
+    <h2 id="errors">Messages you may see</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Message</th><th>Meaning</th></tr></thead>
+      <tbody>
+        <tr><td><code>invalid_credentials</code></td><td>Wrong password, unknown email, disabled or locked account, or a wrong code. The answer is deliberately the same for all of them.</td></tr>
+        <tr><td><code>step_up_required</code></td><td>Confirm your password (and code) again, then retry.</td></tr>
+        <tr><td><code>signup_disabled</code></td><td>Registration is closed, or sign-up without an invitation is not open.</td></tr>
+        <tr><td><code>email_domain_not_allowed</code></td><td>Open sign-up only accepts the domains an administrator listed.</td></tr>
+        <tr><td><code>email_not_verified</code></td><td>Sign-in needs a verified email; open the link we sent.</td></tr>
+        <tr><td><code>must_change_password</code></td><td>A temporary password must be replaced first.</td></tr>
+        <tr><td><code>last_admin</code></td><td>The last active administrator cannot be disabled or demoted.</td></tr>
+        <tr><td><code>realm_has_users</code>, <code>realm_has_apps</code></td><td>An app cannot leave a group that still has its people, and a group with apps cannot be deleted.</td></tr>
+        <tr><td><code>setup_token_invalid</code></td><td>The first administrator needs the exact <code>QAUTH_SETUP_TOKEN</code>.</td></tr>
+      </tbody>
+    </table></div>
+    <p>The repository's <code>docs/ERRORS.md</code> lists every code.</p>
+
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="running-it.html"><small>Previous</small>Run it yourself</a></nav>
+  </main>
+  <aside class="toc" id="toc" aria-label="On this page"><h2>On this page</h2></aside>
+</div>
+<footer class="sitefoot">QAuth documentation · pre-release 0.1.0 · Apache-2.0</footer>
+<script src="docs.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Run it yourself · QAuth docs</title>
+<meta name="description" content="Put QAuth behind HTTPS, run more than one copy, back it up, upgrade it, and know which settings matter.">
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<link rel="stylesheet" href="docs.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <a class="brand" href="index.html"><img src="logo.svg" alt="" width="28" height="28">QAuth <small>docs</small></a>
+  <span class="spacer"></span>
+  <a class="toplink" href="/">All products</a>
+  <button class="theme-btn" id="theme-btn" type="button" aria-label="Switch between light and dark">Theme</button>
+</header>
+<div class="frame has-toc">
+  <nav class="sidenav" aria-label="Documentation">
+    <button class="navtoggle" type="button" aria-expanded="false">Menu: all pages</button>
+    <div class="navbody">
+<h2>Start</h2><ul>
+<li><a href="index.html">Overview</a></li>
+<li><a href="getting-started.html">Getting started</a></li>
+</ul>
+<h2>Using QAuth</h2><ul>
+<li><a href="signing-in.html">Signing in and your account</a></li>
+<li><a href="administrators.html">Running your organisation</a></li>
+</ul>
+<h2>Apps</h2><ul>
+<li><a href="apps-and-groups.html">Apps and groups</a></li>
+<li><a href="connect-an-app.html">Connect an app</a></li>
+</ul>
+<h2>Operate</h2><ul>
+<li><a href="running-it.html" aria-current="page">Run it yourself</a></li>
+<li><a href="settings.html">Settings (.env)</a></li>
+<li><a href="troubleshooting.html">Troubleshooting</a></li>
+</ul>
+<h2>Reference</h2><ul>
+<li><a href="openapi.html">API reference</a></li>
+<li><a href="style-guide.html">Docs style guide</a></li>
+</ul>
+    </div>
+  </nav>
+  <main class="doc" id="main">
+    <p class="crumbs"><a href="index.html">QAuth docs</a> / Run it yourself</p>
+    <h1>Run it yourself</h1>
+    <p class="lead">Put QAuth behind HTTPS, run more than one copy, back it up, upgrade it, and know which settings matter.</p>
+    
+
+    <h2 id="layout">What runs</h2>
+    <p>One image runs in two roles, so you can scale them apart:</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Service</th><th>Role (<code>QAUTH_ROLE</code>)</th><th>Does</th></tr></thead>
+      <tbody>
+        <tr><td><code>api</code></td><td><code>api</code></td><td>The JSON API, OpenID Connect, SCIM and the background jobs. Needs the database.</td></tr>
+        <tr><td><code>web</code></td><td><code>web</code></td><td>The pages and their files. Needs no database and no secret key. Forwards everything else to <code>api</code>.</td></tr>
+        <tr><td><code>db</code></td><td>—</td><td>Postgres. Everything that matters is stored here.</td></tr>
+        <tr><td><code>redis</code></td><td>—</td><td>Optional. Required only for several <code>api</code> copies.</td></tr>
+      </tbody>
+    </table></div>
+    <p>Outside Compose, <code>QAUTH_ROLE=all</code> (the default) runs both in one process.</p>
+
+    <h2 id="https">HTTPS and reaching it from other machines</h2>
+    <p>By default QAuth listens on <code>127.0.0.1</code> only. For real use put a reverse proxy in front that terminates HTTPS. The repository ships one that works with the compose file, <strong>Caddy</strong>, which also finds several <code>api</code> copies by itself:</p>
+    <pre><code>docker compose -f docker-compose.yaml -f deploy/docker-compose.caddy.yml up -d</code></pre>
+    <ol class="steps">
+      <li>Point a name (for example <code>auth.example.com</code>) at the machine and make ports 80 and 443 reachable.</li>
+      <li>In <code>.env</code> set <code>QAUTH_SITE=auth.example.com</code>, <code>QAUTH_PUBLIC_URL=https://auth.example.com</code> and <code>QAUTH_COOKIE_SECURE=true</code>.</li>
+      <li>In <code>deploy/docker-compose.caddy.yml</code>, add <code>"80:80"</code> and <code>"443:443"</code> to the <code>caddy</code> ports, and replace its <code>tmpfs</code> line with a named volume for <code>/data</code>, so certificates survive a restart.</li>
+    </ol>
+    <div class="callout note"><span class="label">Not covered by the project's tests</span><p>The plain-HTTP Caddy setup is tested. Getting a certificate for a real name is not, so try it on a test name first.</p></div>
+    <p>The browser sees one address, so cookies, CSRF protection and the content security policy keep working. If you use your own proxy or load balancer in front of <code>web</code> or Caddy, list its address range in <code>QAUTH_TRUSTED_PROXIES</code> so QAuth reads each person's real address from it and from nobody else.</p>
+
+    <h2 id="scale">More than one copy</h2>
+    <p>One <code>api</code> process has a limit. To add capacity run several copies against the same database behind Caddy:</p>
+    <pre><code>docker compose -f docker-compose.yaml -f deploy/docker-compose.caddy.yml \
+  -f deploy/docker-compose.split-replicas.yml --profile redis up -d --scale api=3</code></pre>
+    <ul>
+      <li><strong>Redis is required.</strong> The copies share their fast state and take turns on background jobs through it.</li>
+      <li><strong>Migrate once.</strong> A <code>migrate</code> service runs <code>qauth migrate</code> before any copy starts; the copies run with <code>QAUTH_AUTO_MIGRATE=false</code>.</li>
+      <li><strong>Same secret key</strong> on every copy.</li>
+      <li><strong>Connections:</strong> each copy keeps up to 15 database connections by default, so copies × 15 must stay below Postgres <code>max_connections</code>.</li>
+      <li><strong>Stopping a copy</strong> is graceful: it tells the balancer it is leaving, finishes its requests, then exits.</li>
+    </ul>
+    <p>The repository's <code>docs/SCALING.md</code> has the details, including a read replica for heavy reports, and <code>scripts/split-live.sh</code> checks this setup under load.</p>
+
+    <h2 id="backup">Back up and restore</h2>
+    <p>QAuth keeps everything in its database. A backup is complete only with <strong>both</strong> a dump of the database <strong>and</strong> the value of <code>QAUTH_SECRET_KEY</code> (plus <code>QAUTH_SECRET_KEY_PREVIOUS</code> while a rotation is under way). Signing keys, authenticator secrets and mail passwords are encrypted under it.</p>
+    <pre><code>bash scripts/backup.sh            # writes backups/qauth-&lt;UTC time&gt;.dump
+bash scripts/backup.sh --verify   # make a dump and prove it restores into a throwaway Postgres</code></pre>
+    <ol class="steps">
+      <li><strong>Run it on a schedule</strong> (daily is a sensible start), copy the file off the machine, and keep the secret key in your secret store, not next to the dump.</li>
+      <li><strong>Prove it restores</strong> after every change of Postgres version and at least once a quarter.</li>
+      <li><strong>To restore:</strong> stop every QAuth copy, restore the dump into an empty database with <code>pg_restore</code>, and start the same version that made it with the same <code>QAUTH_SECRET_KEY</code>. A newer version migrates the schema at start. Sessions made after the dump are gone, so people sign in again.</li>
+    </ol>
+
+    <h2 id="upgrade">Upgrade</h2>
+    <ol class="steps">
+      <li>Back up first.</li>
+      <li>Pull the new image and restart: <code>docker compose pull &amp;&amp; docker compose up -d</code> (from a clone: <code>git pull &amp;&amp; bash run.sh rebuild</code>).</li>
+      <li>With the Compose setup (one copy), QAuth migrates its database when it starts. With several copies, run <code>qauth migrate</code> once, then replace the copies one by one.</li>
+    </ol>
+    <p>To go back, start the previous image tag. Keep <code>QAUTH_SECRET_KEY</code> unchanged across the rollback, and do not run migration downgrades in production.</p>
+
+    <h2 id="health">Health checks</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Address</th><th>Meaning</th></tr></thead>
+      <tbody>
+        <tr><td><code>/auth/live</code></td><td>The <code>api</code> process answers. No database is asked. Use for liveness.</td></tr>
+        <tr><td><code>/auth/ready</code></td><td>200 while a copy should get requests; 503 while it drains after a stop signal or cannot reach the database. Use for load balancers.</td></tr>
+        <tr><td><code>/auth/health</code></td><td>503 only when the database cannot be reached.</td></tr>
+        <tr><td><code>/_ui/live</code>, <code>/_ui/ready</code></td><td>The same for <code>web</code>; <code>ready</code> also asks the API.</td></tr>
+      </tbody>
+    </table></div>
+
+    <h2 id="settings">Settings that matter</h2>
+    <p>Every setting is an environment variable. Any of them also accepts <code>QAUTH_&lt;NAME&gt;_FILE</code>, the path of a file that holds the value (for Docker secrets). A misspelled <code>QAUTH_*</code> name stops the server with a message, so a typo cannot go unnoticed.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Setting</th><th>Default</th><th>What it does</th></tr></thead>
+      <tbody>
+        <tr><td><code>QAUTH_SECRET_KEY</code></td><td>required</td><td>Encrypts stored keys and secrets. At least 32 characters. Back it up.</td></tr>
+        <tr><td><code>QAUTH_DATABASE_URL</code></td><td>required</td><td>The database. Compose builds it from <code>POSTGRES_*</code>.</td></tr>
+        <tr><td><code>QAUTH_PUBLIC_URL</code></td><td><code>http://localhost:8080</code></td><td>The address people use. Used in email links.</td></tr>
+        <tr><td><code>QAUTH_SETUP_TOKEN</code></td><td>none</td><td>Protects the first administrator until it exists. At least 32 characters.</td></tr>
+        <tr><td><code>QAUTH_COOKIE_SECURE</code></td><td><code>true</code></td><td>Set <code>false</code> only for plain-http development.</td></tr>
+        <tr><td><code>QAUTH_TRUSTED_PROXIES</code></td><td>none</td><td>Address ranges of the proxies in front, whose <code>X-Forwarded-For</code> is believed.</td></tr>
+        <tr><td><code>QAUTH_REDIS_URL</code></td><td>none</td><td>Optional Redis; required for several copies.</td></tr>
+        <tr><td><code>QAUTH_OIDC_PROVIDER_ENABLED</code></td><td><code>false</code></td><td>Lets other apps sign people in through this one.</td></tr>
+        <tr><td><code>QAUTH_ROLE</code></td><td><code>all</code></td><td><code>api</code>, <code>web</code> or <code>all</code>.</td></tr>
+        <tr><td><code>QAUTH_API_URL</code></td><td>none</td><td>For the <code>web</code> role: where the <code>api</code> copy listens.</td></tr>
+        <tr><td><code>QAUTH_PREFIX</code></td><td><code>/auth</code></td><td>Where the API is mounted.</td></tr>
+        <tr><td><code>QAUTH_UI_NAME</code></td><td><code>QAuth</code></td><td>The name in the page title and header.</td></tr>
+        <tr><td><code>QAUTH_UI_THEME</code></td><td>none</td><td>Path to a CSS file that overrides the theme colours.</td></tr>
+      </tbody>
+    </table></div>
+    <p>The comments in <code>.env.example</code> explain the rest, and <code>docs/CONFIGURATION.md</code> in the repository lists every setting.</p>
+
+    <nav class="pager" aria-label="Previous and next page"><a class="prev" href="connect-an-app.html"><small>Previous</small>Connect an app</a><a class="next" href="troubleshooting.html"><small>Next</small>Troubleshooting</a></nav>
+  </main>
+  <aside class="toc" id="toc" aria-label="On this page"><h2>On this page</h2></aside>
+</div>
+<footer class="sitefoot">QAuth documentation · pre-release 0.1.0 · Apache-2.0</footer>
+<script src="docs.js" defer></script>
+</body>
+</html>
