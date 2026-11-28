@@ -37,6 +37,24 @@ def versions() -> dict[str, str]:
     }
 
 
+def mentions() -> list[tuple[str, str, str]]:
+    """Places that name the server version in text: (file, what, version found).
+    The Kubernetes image tags, the documentation site footers and SECURITY.md."""
+    found: list[tuple[str, str, str]] = []
+    for path in sorted((ROOT / "deploy" / "kubernetes").glob("*.yaml")):
+        for tag in re.findall(
+            r"^\s*image:\s*qubdi/qauth:([^\s@]+)", path.read_text(), re.MULTILINE
+        ):
+            found.append((str(path.relative_to(ROOT)), "image tag", tag))
+    for path in sorted((ROOT / "docs" / "site").glob("*.html")):
+        for ver in re.findall(r'class="sitefoot">[^<]*?(\d+\.\d+\.\d+[^\s·<]*)', path.read_text()):
+            found.append((str(path.relative_to(ROOT)), "footer", ver))
+    sec = re.search(r"pre-release \((\d+\.\d+\.\d+)", (ROOT / "SECURITY.md").read_text())
+    if sec:
+        found.append(("SECURITY.md", "pre-release version", sec.group(1)))
+    return found
+
+
 def check(tag: str | None = None) -> list[str]:
     found, problems = versions(), []
     if found["lib"] != found["lib (in code)"]:
@@ -46,6 +64,13 @@ def check(tag: str | None = None) -> list[str]:
     if found["server"] != found["server (in code)"]:
         problems.append(
             f"server: pyproject says {found['server']} but __version__ says {found['server (in code)']}"
+        )
+    for where, what, ver in mentions():
+        if ver != found["server"]:
+            problems.append(f"{where}: {what} is {ver} but the server version is {found['server']}")
+    if not any(w == "footer" for _, w, _ in mentions()):
+        problems.append(
+            "no documentation site footer carries a version (docs/site/*.html changed shape?)"
         )
     if tag:
         match = re.fullmatch(r"(server|client)-v(.+)", tag)

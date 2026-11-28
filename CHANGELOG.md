@@ -194,11 +194,11 @@ QAuth now only says who a person is. What a person may do inside an app (QBase, 
 - Email flows (verification, forgotten password, change of address, security alerts) with an outbox; breached-password check; password history and expiry.
 - Single sign-on with OpenID Connect (code flow, PKCE) and back-channel logout; optional provider mode ("one login for several products").
 - Audit log with signed webhook and syslog sinks, CSV and JSON export; account export and deletion; health and Prometheus metrics; support impersonation (off by default).
-- Per-app choices: two-step verification, single sign-on providers and email each follow the instance or are decided for one app ([docs/PROJECTS.md](docs/PROJECTS.md)).
+- Per-app choices: two-step verification, single sign-on providers and email each follow the instance or are decided for one app ([docs/APPS.md](docs/APPS.md)).
 - Registration mode chosen at runtime by an administrator: invitation only, open to anyone (optional default role, email-domain list, verified-email rule) or closed ([docs/REGISTRATION.md](docs/REGISTRATION.md)).
 - Assurance levels: sessions are aal1 or aal2, `kit.require_aal(2)`, `acr`/`amr` in ID tokens, step-up with a second factor raises a session; per-app required two-step now needs aal2 ([docs/ASSURANCE.md](docs/ASSURANCE.md)).
-- Independent projects: a person opens only the projects they were added to (or invited to), roles are per project and only that project's roles reach its tokens, and each project has its own authenticator and QR code ([docs/PROJECTS.md](docs/PROJECTS.md)).
-- Work inside a project: a switcher at the top left; outside a project everything applies to QAuth, inside one the same screens apply to that project. Project administrators manage their own project only, and the authenticator for a project is set up inside it ([docs/PROJECTS.md](docs/PROJECTS.md)).
+- Independent projects: a person opens only the projects they were added to (or invited to), roles are per project and only that project's roles reach its tokens, and each project has its own authenticator and QR code ([docs/APPS.md](docs/APPS.md)).
+- Work inside a project: a switcher at the top left; outside a project everything applies to QAuth, inside one the same screens apply to that project. Project administrators manage their own project only, and the authenticator for a project is set up inside it ([docs/APPS.md](docs/APPS.md)).
 - Fix: the QR code for authenticator apps was drawn without its SVG namespace, so browsers showed a broken picture.
 - Administrator reports: people, sign-ins, assurance, registration, apps, roles and events, with CSV downloads (`GET /auth/admin/reports`).
 - Optional Redis on top of Postgres, with fallback; Alembic migrations shipped with the package; operator CLI.

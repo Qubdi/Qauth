@@ -37,6 +37,7 @@ Server-only settings:
 | `QAUTH_DATABASE_URL` | required | `postgresql+asyncpg://user:pass@host/db` |
 | `QAUTH_SECRET_KEY` | required | See the configuration reference. Keep it safe and stable |
 | `QAUTH_SECRET_KEY_PREVIOUS` | unset | Only while rotating the secret key: the key being replaced. See "Rotating the secret key" in [CONFIGURATION.md](CONFIGURATION.md) |
+| `QAUTH_OPERATOR` | the operating-system user | Only for the `qauth` command: the name recorded in the audit log as the person who ran it (for example `qauth create-admin`). Set it to a real name when several people share a login or when the user is `root` in a container |
 | `QAUTH_HOST`, `QAUTH_PORT` | `0.0.0.0`, `8080` | Listen address |
 | `QAUTH_AUTO_MIGRATE` | `false` | Create or upgrade the tables when the server starts. Off by default so that replicas do not race; run `qauth migrate` at deploy, or set `true` for a single instance (the first start of a new install needs one or the other) |
 | `QAUTH_MAINTENANCE_DATABASE_URL` (or `_FILE`) | unset | A second database role that may UPDATE and DELETE rows in `qauth_audit_log`. When set, account erasure and the retention purge run on it, so `QAUTH_DATABASE_URL` can be a role with INSERT and SELECT only on that table (see below) |
@@ -66,7 +67,7 @@ Server-only settings:
 
 ## The container
 
-Based on `python:3.15-slim`, runs as a non-root user, works with a read-only filesystem and no capabilities (the compose file does both), and has a health check on `/auth/health`. It has no extra ports: put your TLS-terminating proxy in front of port 8080 and set `QAUTH_TRUSTED_PROXIES` to that proxy.
+Based on `python:3.15-slim`, runs as a non-root user, works with a read-only filesystem and no capabilities (the compose file does both), and has a health check on `/auth/live`. It has no extra ports: put your TLS-terminating proxy in front of port 8080 and set `QAUTH_TRUSTED_PROXIES` to that proxy.
 
 ## One image, two services
 
@@ -83,9 +84,9 @@ Theme it by overriding CSS variables in your own file (`QAUTH_UI_THEME`); the de
 ## Operations
 
 - **Backups:** the Postgres database. Redis, if used, holds nothing that must survive.
-- **Upgrades:** run `qauth migrate` (for example `docker compose run --rm qauth qauth migrate`), then start the new image. `QAUTH_AUTO_MIGRATE` defaults to `false`; with `true` each instance migrates itself at start (fine for one instance, and replicas starting together take a database lock and wait for each other, but a migration should still run once, before the rollout).
-- **CLI:** the image contains the `qauth` command too (`docker compose exec qauth qauth create-admin --email ...`).
-- **Health and metrics:** `GET /auth/health` (public; liveness) and `GET /auth/ready` (public; 503 while the copy is stopping, for a load balancer). For Prometheus set `QAUTH_METRICS_TOKEN` and scrape `GET /metrics` with `authorization: { credentials_file: ... }` (a bearer token); the same text is at `GET /auth/admin/metrics` for an administrator (`qauth.audit.read`). Gauges are read from the database at scrape time: accounts by status, active sessions, queued email, the audit log's size, failed sign-ins and lockouts in the last hour, the age of signing keys, log-delivery lag, the queue of changes waiting to be sent to apps (`qauth_app_events`, `qauth_app_events_oldest_pending_seconds`) and, for each app or group of people (`pool="<slug>"`, QAuth's own is `qauth`), accounts, sign-ins in the last hour and the age of its signing key. Only counts: no name, address or id of a person is ever a label or a value. With more than 500 pools the per-app or group series are left out.
+- **Upgrades:** run `qauth migrate` (for example `docker compose run --rm api qauth migrate`), then start the new image. `QAUTH_AUTO_MIGRATE` defaults to `false`; with `true` each instance migrates itself at start (fine for one instance, and replicas starting together take a database lock and wait for each other, but a migration should still run once, before the rollout).
+- **CLI:** the image contains the `qauth` command too (`docker compose exec api qauth create-admin --email ...`).
+- **Health and metrics:** `GET /auth/live` (public; liveness, what the image's health check calls; `/auth/health` also answers and additionally reports whether the database is reachable) and `GET /auth/ready` (public; 503 while the copy is stopping, for a load balancer). For Prometheus set `QAUTH_METRICS_TOKEN` and scrape `GET /metrics` with `authorization: { credentials_file: ... }` (a bearer token); the same text is at `GET /auth/admin/metrics` for an administrator (`qauth.audit.read`). Gauges are read from the database at scrape time: accounts by status, active sessions, queued email, the audit log's size, failed sign-ins and lockouts in the last hour, the age of signing keys, log-delivery lag, the queue of changes waiting to be sent to apps (`qauth_app_events`, `qauth_app_events_oldest_pending_seconds`) and, for each app or group of people (`pool="<slug>"`, QAuth's own is `qauth`), accounts, sign-ins in the last hour and the age of its signing key. Only counts: no name, address or id of a person is ever a label or a value. With more than 500 pools the per-app or group series are left out.
 - **How long the audit log is kept:** `QAUTH_AUDIT_RETENTION_DAYS` (default 365) for QAuth's own log and for every app and group that has not chosen. A group or an app with its own people can choose its own number, 30 days to 10 years, on its Activity page; the housekeeping job deletes each app or group's rows by its own number (and `qauth purge-audit --days N` leaves such a set of people's choice alone).
 
 ### Sample alerts

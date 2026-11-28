@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Error catalog
 
+This page covers the routes of the library under the API prefix (`/auth`). The server adds `/auth/live`, `/auth/ready` and `/metrics`; they are not in `openapi.json` and answer `200` or `503` with a small body, not this error shape.
+
 Over HTTP every error has this shape, and the HTTP status is the one in the table:
 
 ```json
@@ -28,7 +30,7 @@ In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 | `mfa_enrollment_required` | MFA is mandatory and its grace period is over. Only enrollment endpoints work until it is set up |
 | `must_change_password` | A temporary password must be replaced first (`/auth/change-password`) |
 | `step_up_required` | Re-enter the password (and code) with `/auth/step-up`, then retry. Needed for role and role-definition changes and for invitations that carry a role or make administrators |
-| `group_admin_required` | 403 | What applies to every app of a group (its sign-in providers, directory keys, password sign-in switch, retention) is changed by someone who administers all of the group's apps |
+| `group_admin_required` | What applies to every app of a group (its sign-in providers, directory keys, password sign-in switch, retention) is changed by someone who administers all of the group's apps |
 | `step_up_not_available_for_tokens` | API tokens can never step up |
 | `session_required` | An account endpoint was called with an API token |
 | `tokens_cannot_create_tokens` | Create tokens with a signed-in session |
@@ -115,6 +117,9 @@ An unknown route under the API prefix answers `404 {"error": {"code": "not_found
 | `webauthn_not_configured`, `public_url_required` | 404 / 500 | Security keys or SSO need `public_url` (or explicit WebAuthn settings) |
 | (validation errors) | 422 | FastAPI's standard body for malformed requests, including NUL characters |
 | `rate_limited` | 429 | Too many attempts from this address. Honor `Retry-After` |
+| `server_busy` | 503 | Every password-hashing slot on this copy is in use for longer than the wait. Retry after `Retry-After` (2 s) |
+| `invalid_retention` | 422 | An audit-retention choice outside the allowed range (30 days to 10 years), or set for QAuth's own log, which follows the instance setting |
+| `administrator_invite_needs_email_and_single_use` | 422 | An invitation that makes an administrator must name one email and allow exactly one use |
 
 ## Server (500)
 

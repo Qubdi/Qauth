@@ -30,7 +30,7 @@ Run it after every change of Postgres version and at least once a quarter, and w
 2. Create an empty database (and the role the server uses), then restore:
    `pg_restore --no-owner --exit-on-error -d <database> qauth-….dump`
 3. Start the **same QAuth version** that made the dump with the **same `QAUTH_SECRET_KEY`**. A newer version migrates the schema at start (`QAUTH_AUTO_MIGRATE=true`, or `qauth migrate`).
-4. Check `GET /auth/ready` answers 200, sign in, and look at **Settings → Signing keys**.
+4. Check `GET /auth/ready` answers 200, sign in, and look at **System → Signing keys**.
 5. Sessions made after the dump are gone: people sign in again.
 
 ## Restore test log

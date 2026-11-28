@@ -39,11 +39,30 @@ The TypeScript client is in `clients/typescript` (`npm ci && npm test`).
 ## Code style
 
 - Python 3.12 or newer, linted by `ruff check` (line length 100). `scripts/test.sh` runs it; CI fails on any warning.
-- Every source file starts with `SPDX-License-Identifier: Apache-2.0` (a comment, or an HTML comment in Markdown). A new migration needs it too.
+- Every source file starts with `SPDX-License-Identifier: Apache-2.0` (a comment, or an HTML comment in Markdown). A new migration needs it too. `tests/repo/test_spdx_headers.py` checks every tracked `.py`, `.sh`, `.ts` and `.md` file (the issue templates excepted).
 - Add a test with the change. A fix starts with a test that fails.
 - Keep both ways of integrating in step. If a change touches tokens, claims, events or errors, change the redirect (OpenID Connect) and REST paths together, and update both sets of docs.
 - Use the project's words in the interface and docs: *app*, *group*, *person*. Do not reintroduce *product* or *pool* (the existing `product` setting and `pool` metric label stay for compatibility).
 - A schema change needs an Alembic migration that works on SQLite and Postgres. See [docs/UPGRADING.md](docs/UPGRADING.md). An index on a table that can be large (the audit log, sessions, tokens, the outbox) is built `CONCURRENTLY` on Postgres, which cannot run inside the migration's transaction: add it in its own step after the migration (as `validate_constraints` does for constraints), not with `op.create_index` in the middle of a boot-time migration. Small or new tables may use `op.create_index` directly.
+
+## Add a route
+
+1. Put the handler in the matching `src/qauth/fastapi/` module and call a method of the feature's service; do not put logic in the handler.
+2. Raise `AuthError` with a stable `code`; add each new code to [docs/ERRORS.md](docs/ERRORS.md).
+3. Add a test in `tests/fastapi/` (and one for the logic in the feature's folder).
+4. Regenerate the route reference as `tests/fastapi/test_api_conventions.py` says, then rebuild the site pages: `python3 docs/site/build-openapi.py` and `python3 docs/site/build-settings.py`.
+5. Add a line to [CHANGELOG.md](CHANGELOG.md).
+
+## Add a migration
+
+1. Copy the newest file in `src/qauth/migrations/versions/`, give it the next number and `down_revision`, and keep the SPDX header.
+2. Make it work on SQLite and Postgres; build indexes on large tables as described above.
+3. Update [docs/DATABASE.md](docs/DATABASE.md) (and the migration count in it) in the same commit.
+4. Test it with `scripts/test.sh` and `scripts/test-services.sh`.
+
+## Branches and commits
+
+Name a branch for what it does (`fix/refresh-race`, `docs/runbook-breach`). Write commit subjects in the imperative with a type prefix as in `git log` (`fix:`, `feat:`, `docs:`, `test:`, `chore:`), one change per commit.
 
 ## Propose a change
 

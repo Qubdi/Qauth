@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Build openapi.html (the API reference page) from ../openapi.json (the route reference that the API test keeps up to date).
 
     python3 build-openapi.py [../openapi.json]

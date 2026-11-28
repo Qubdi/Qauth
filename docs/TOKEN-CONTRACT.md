@@ -25,6 +25,7 @@ Claims:
 | `iss` | The issuer. Equals the `issuer` setting of the qauth instance (default `qauth`) |
 | `sub` | The person's id (a UUID) |
 | `typ` | Always `access`. Tokens with another `typ` (for example the MFA ticket) are **not** access tokens and must be rejected |
+| `rlm` | Only on tokens of an app or group of people (not QAuth's own): the id of that pool. It must match the pool of the key that signed the token; reject a token whose `rlm` is not the pool you expect |
 | `sid` | The session id |
 | `sv` | The session version (informational) |
 | `iat`, `exp` | Issue and expiry time, seconds since the epoch |

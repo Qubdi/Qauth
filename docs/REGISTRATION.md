@@ -17,6 +17,10 @@ Who may create an account is an administrator's choice, made in the web UI (**Pe
 
 `GET /auth/config` reports the effective `signup_mode`, so the sign-in page shows or hides "Create an account".
 
+## Minors and age
+
+QAuth has no age gate: the sign-up form asks for no date of birth or age, and `qauth_users` stores none ([DATABASE.md](DATABASE.md)). Whether people under a given age may have an account, and whether a parent or guardian must agree, is a policy the operator of the instance (or of an app or group) sets and enforces outside QAuth, for example by keeping sign-up `invite_only` or `closed`, by limiting open sign-up to `Email domains`, or by showing your own terms in your app. QAuth keeps what a normal account has (email, display name, sign-in address and device, audit rows) and no more for anyone younger. Erasure works the same for everyone (`DELETE /auth/me`, or an administrator).
+
 ## Things to know
 
 - Open sign-up is rate limited per address with the same limit as invitation redemption (`redeem_attempts`), and a weak or breached password is refused.

@@ -11,6 +11,8 @@ One server process has a limit. A larger installation runs several copies of the
 - a load balancer that sends requests only to copies that answer `GET /auth/ready` with 200;
 - the real client address: list the balancer's address range in `QAUTH_TRUSTED_PROXIES`, and the copies read `X-Forwarded-For` from it and from nobody else. Without it every sign-in looks like it comes from the balancer, and the per-address limits and the "new address" notices become useless.
 
+**The prefix and the port are written into these files.** `QAUTH_PREFIX` (default `/auth`) and `QAUTH_PORT` (default `8080`) are the server's settings, but `deploy/haproxy.cfg` (the `/auth/ready` check at line 32 and `qauth:8080` at line 35, and `bind :8080`) and the probes in `deploy/kubernetes/qauth.yaml` (`/auth/health`, `/auth/ready`, `/auth/live` and `containerPort`/`targetPort` 8080) do not read them. If you change either setting, edit those lines to match (and `deploy/Caddyfile` and the Service `targetPort` if you use them), or the load balancer and Kubernetes will mark every copy as down. The image's own `HEALTHCHECK` does follow both settings.
+
 Ready-made examples: [`deploy/docker-compose.replicas.yml`](../deploy/docker-compose.replicas.yml) with [`deploy/haproxy.cfg`](../deploy/haproxy.cfg) (three copies on one machine), and the manifests in [`deploy/kubernetes/`](../deploy/kubernetes/) (apply `qauth-config.yaml`, then `qauth-migrate-job.yaml`, then `qauth.yaml`). The Compose example is run by the checks at the end of this page; the Kubernetes manifests follow the same settings but have not been run on a cluster yet, so read them as a starting point.
 
 ```bash
@@ -91,7 +93,8 @@ Give each copy a few connections more for the replica (it keeps its own pool of 
 
 | Endpoint | Answers 200 when | Use it for |
 |---|---|---|
-| `GET /auth/health` | the copy is alive (503 if it cannot reach Postgres) | liveness; Docker `HEALTHCHECK` |
+| `GET /auth/live` | the process answers; the database is not asked | liveness; Docker `HEALTHCHECK` |
+| `GET /auth/health` | the copy is alive (503 if it cannot reach Postgres) | a check that includes the database |
 | `GET /auth/ready` | the copy should get requests: not draining, and Postgres reachable | the load balancer, Kubernetes `readinessProbe` |
 
 When a copy gets SIGTERM it first answers `/auth/ready` with 503 for `QAUTH_SHUTDOWN_DELAY` seconds (5 when replicated, 0 otherwise) while still serving, so the balancer takes it out of rotation; then it stops accepting, lets requests in flight finish for up to `QAUTH_SHUTDOWN_TIMEOUT` seconds (25), stops its jobs and closes its connections. A second SIGTERM during the wait stops it at once. Give the container a grace period longer than both (45 s in the examples), and probe often enough that the balancer notices in under the delay (every 2 s in the examples).

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Build settings.html (the .env page) from ../CONFIGURATION.md.
 
     python3 build-settings.py [../CONFIGURATION.md]

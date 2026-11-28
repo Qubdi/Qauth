@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # qauth: Shared Identity Module Design
 
 > **Decision, November 2026: QAuth is shipped as a product, not as a library.** The release is the `qauth-server` image and the TypeScript client. The Python code is not published to PyPI and has no stability promise; apps connect to the server with OpenID Connect or the REST API ([SERVER.md](SERVER.md), [FEDERATION.md](FEDERATION.md), [OWN-SCREENS.md](OWN-SCREENS.md)). The sections below that speak of an embedded library, `pip install` and mounting the routers in a product are the original plan and are kept as history; using the code in-process is described in [EMBEDDING.md](EMBEDDING.md).
