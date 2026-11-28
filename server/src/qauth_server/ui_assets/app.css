@@ -80,7 +80,7 @@ p { margin: 0 0 12px; }
 .auth-card > div:empty { display: none; }
 .auth-card > div > .msg:last-child { margin-bottom: 16px; }  /* keep the gap above the form: the rule above would remove it */
 .auth-card .button { width: 100%; margin-top: 4px; }
-.auth-card form > p:has(> button.primary:only-child) button { width: 100%; }
+.auth-card p:has(> button.primary:only-child) button { width: 100%; }  /* the passkey button is outside the form */
 
 /* ---- cards ---- */
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; margin: 0 0 16px; box-shadow: var(--shadow); }
