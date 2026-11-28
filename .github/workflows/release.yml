@@ -79,6 +79,20 @@ jobs:
           highest=$(git tag -l 'server-v*' | sed 's/^server-v//' | grep -v -- '-' | sort -V | tail -n1)
           case "$version" in ""|*-*) ;; *) [ "$highest" = "$version" ] && tags="${tags}"$'\n'"${image}:latest" ;; esac
           { echo "tags<<EOF"; echo "$tags"; echo "EOF"; } >> "$GITHUB_OUTPUT"
+      - name: Build the image for the scan (not pushed)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: server/Dockerfile
+          load: true
+          tags: qauth-server:scan
+      - name: Scan the image before it is pushed (same gate as security.yml)
+        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
+        with:
+          image-ref: qauth-server:scan
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .

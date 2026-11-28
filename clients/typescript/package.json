@@ -24,7 +24,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.test.json --noEmit",
-    "test": "tsc -p tsconfig.test.json && node --test \"build-test/test/*.test.js\""
+    "test": "tsc -p tsconfig.test.json && cd build-test && node --test"
   },
   "dependencies": {
     "jose": "6.2.18"

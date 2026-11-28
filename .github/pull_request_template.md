@@ -3,7 +3,7 @@
 
 
 ## How it was tested
-- [ ] `scripts/test.sh` passes
+- [ ] `scripts/test.sh` passes (ruff, mypy and pytest)
 - [ ] A test covers the change
 
 ## Checklist

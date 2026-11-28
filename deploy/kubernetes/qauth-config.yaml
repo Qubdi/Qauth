@@ -29,6 +29,7 @@ metadata: { name: qauth }
 data:
   QAUTH_PUBLIC_URL: https://id.example.com
   QAUTH_REPLICATED: "true"
+  QAUTH_LOG_FORMAT: json  # one JSON object per line, what log collectors expect
   QAUTH_AUTO_MIGRATE: "false"
   QAUTH_TRUSTED_PROXIES: 10.0.0.0/8  # your ingress controller's pod range: the real client address comes from X-Forwarded-For
   QAUTH_DB_POOL_SIZE: "5"

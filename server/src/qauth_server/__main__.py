@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""`qauth-server`: run the service. Reads the environment (see settings.py)."""
+"""`qauth-server`: run the service. It takes no arguments: every setting is an environment variable
+(QAUTH_SECRET_KEY, QAUTH_DATABASE_URL, QAUTH_PUBLIC_URL, ...; see docs/CONFIGURATION.md and settings.py)."""
 
 from __future__ import annotations
 
@@ -39,6 +40,9 @@ class Server(uvicorn.Server):
 
 
 def main() -> int:
+    if any(a in ("-h", "--help") for a in sys.argv[1:]):  # before the settings load, which needs a secret
+        print(__doc__)
+        return 0
     try:
         settings = Settings.from_env()
     except SettingsError as exc:

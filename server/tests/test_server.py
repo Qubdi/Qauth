@@ -165,10 +165,16 @@ async def test_the_workers_do_their_jobs(tmp_path) -> None:  # type: ignore[no-u
         await engine.dispose()
 
 
-async def test_the_workers_start_and_stop_cleanly(tmp_path) -> None:  # type: ignore[no-untyped-def]
+async def test_the_workers_start_and_stop_cleanly(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    ran = asyncio.Event()
+
+    async def outbox(self) -> None:  # type: ignore[no-untyped-def]
+        ran.set()
+
+    monkeypatch.setattr(Workers, "_outbox", outbox)
     app = create_app(settings(tmp_path, QAUTH_BACKGROUND="true"))
     async with app.router.lifespan_context(app):
-        await asyncio.sleep(0.05)  # the loops are running
+        await asyncio.wait_for(ran.wait(), 5)  # a loop really ran one iteration
     # leaving the context stopped them without hanging or raising
 
 

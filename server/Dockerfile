@@ -27,5 +27,5 @@ USER 10001
 EXPOSE 8080
 # the port, prefix and role follow QAUTH_PORT, QAUTH_PREFIX and QAUTH_ROLE (OPS-301); liveness only, no database
 HEALTHCHECK --interval=15s --timeout=3s --start-period=20s --retries=3 \
-  CMD python -c "import os,urllib.request,sys; p = '/_ui' if os.environ.get('QAUTH_ROLE') == 'web' else os.environ.get('QAUTH_PREFIX', '/auth'); sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:%s%s/live' % (os.environ.get('QAUTH_PORT', '8080'), p), timeout=2).status == 200 else 1)"
+  CMD ["python", "-c", "import os,urllib.request,sys; p = '/_ui' if os.environ.get('QAUTH_ROLE') == 'web' else os.environ.get('QAUTH_PREFIX', '/auth'); sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:%s%s/live' % (os.environ.get('QAUTH_PORT', '8080'), p), timeout=2).status == 200 else 1)"]
 CMD ["qauth-server"]

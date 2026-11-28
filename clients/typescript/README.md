@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # @qubdi/qauth-client
 
 Verify qauth access tokens (EdDSA JWTs) in a Node.js product, and call qauth's introspection endpoint. One runtime dependency: [`jose`](https://github.com/panva/jose). Node >= 20, ES modules.

@@ -22,7 +22,7 @@ NOW = datetime(2030, 1, 1, 12, 0, tzinfo=UTC)
 OUT = Path("clients/typescript/test/fixtures/qauth-tokens.json")
 
 
-async def main() -> None:
+async def build() -> dict:
     engine = create_async_engine("sqlite+aiosqlite://")
     await migrate(engine)
     q = Qauth(
@@ -57,8 +57,13 @@ async def main() -> None:
             ),
             "subject": sub,
         }
-    OUT.write_text(json.dumps(fixtures, indent=2) + "\n")
+    return fixtures
+
+
+async def main() -> None:
+    OUT.write_text(json.dumps(await build(), indent=2) + "\n")
     print("wrote", OUT)
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())

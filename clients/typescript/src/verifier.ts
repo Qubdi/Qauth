@@ -44,7 +44,7 @@ export interface Verifier {
 }
 
 /** At most one forced key-set refetch per this many milliseconds (unknown `kid` flood guard). */
-export const REFETCH_MIN_INTERVAL_MS = 5000;
+const REFETCH_MIN_INTERVAL_MS = 5000;
 const FETCH_TIMEOUT_MS = 10_000;
 /** A key set of a few keys is under 1 KB; refuse an answer that announces more than this. */
 const MAX_JWKS_BYTES = 256 * 1024;
