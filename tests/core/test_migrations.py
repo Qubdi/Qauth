@@ -353,7 +353,7 @@ async def test_downgrade_through_a_destructive_migration_needs_consent(raw_engin
             await conn.run_sync(downgrade, "0009")
     async with raw_engine.connect() as conn:  # nothing happened
         version = (await conn.exec_driver_sql("SELECT version_num FROM qauth_alembic_version")).scalar_one()
-    assert version == "0024"
+    assert version == "0025"
 
 
 async def test_foreign_keys_of_0002_are_validated_after_the_migration(raw_engine: AsyncEngine) -> None:

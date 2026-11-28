@@ -979,6 +979,7 @@
      "checked_at": {
       "anyOf": [
        {
+        "format": "date-time",
         "type": "string"
        },
        {
@@ -1013,6 +1014,7 @@
      "verified_at": {
       "anyOf": [
        {
+        "format": "date-time",
         "type": "string"
        },
        {
@@ -1087,6 +1089,7 @@
    "ExportApiToken": {
     "properties": {
      "created_at": {
+      "format": "date-time",
       "title": "Created At",
       "type": "string"
      },
@@ -1146,6 +1149,7 @@
       "title": "Ip"
      },
      "occurred_at": {
+      "format": "date-time",
       "title": "Occurred At",
       "type": "string"
      },
@@ -1198,6 +1202,7 @@
    "ExportInvitation": {
     "properties": {
      "created_at": {
+      "format": "date-time",
       "title": "Created At",
       "type": "string"
      },
@@ -1228,6 +1233,7 @@
    "ExportKey": {
     "properties": {
      "created_at": {
+      "format": "date-time",
       "title": "Created At",
       "type": "string"
      },
@@ -1255,6 +1261,7 @@
       "type": "string"
      },
      "since": {
+      "format": "date-time",
       "title": "Since",
       "type": "string"
      }
@@ -1269,6 +1276,7 @@
    "ExportProfile": {
     "properties": {
      "created_at": {
+      "format": "date-time",
       "title": "Created At",
       "type": "string"
      },
@@ -1295,6 +1303,7 @@
      "last_login_at": {
       "anyOf": [
        {
+        "format": "date-time",
         "type": "string"
        },
        {
@@ -1310,6 +1319,7 @@
      "password_changed_at": {
       "anyOf": [
        {
+        "format": "date-time",
         "type": "string"
        },
        {
@@ -1354,6 +1364,17 @@
      "provider_id": {
       "title": "Provider Id",
       "type": "string"
+     },
+     "subject": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Subject"
      }
     },
     "required": [
@@ -1366,6 +1387,7 @@
    "ExportRedeemed": {
     "properties": {
      "at": {
+      "format": "date-time",
       "title": "At",
       "type": "string"
      },
@@ -1406,13 +1428,47 @@
    },
    "ExportSession": {
     "properties": {
+     "auth_method": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Auth Method"
+     },
      "created_at": {
+      "format": "date-time",
       "title": "Created At",
       "type": "string"
      },
      "id": {
       "title": "Id",
       "type": "string"
+     },
+     "idp_sid": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Idp Sid"
+     },
+     "impersonator_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Impersonator Id"
      },
      "ip": {
       "anyOf": [
@@ -1426,12 +1482,14 @@
       "title": "Ip"
      },
      "last_seen_at": {
+      "format": "date-time",
       "title": "Last Seen At",
       "type": "string"
      },
      "revoked_at": {
       "anyOf": [
        {
+        "format": "date-time",
         "type": "string"
        },
        {
@@ -2451,6 +2509,7 @@
       "type": "boolean"
      },
      "since": {
+      "format": "date-time",
       "title": "Since",
       "type": "string"
      },
@@ -4301,6 +4360,7 @@
      "tested_at": {
       "anyOf": [
        {
+        "format": "date-time",
         "type": "string"
        },
        {
@@ -4738,6 +4798,7 @@
       "type": "array"
      },
      "exported_at": {
+      "format": "date-time",
       "title": "Exported At",
       "type": "string"
      },
@@ -4762,6 +4823,13 @@
       },
       "title": "Invitations Redeemed",
       "type": "array"
+     },
+     "known_signals": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "title": "Known Signals",
+      "type": "object"
      },
      "profile": {
       "$ref": "#/components/schemas/ExportProfile"

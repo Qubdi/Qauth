@@ -25,6 +25,7 @@ from ..models import (
     AuthIdentity,
     AuthSession,
     EmailToken,
+    EphemeralKey,
     InstanceSetting,
     Invitation,
     InvitationRedemption,
@@ -39,6 +40,7 @@ from ..models import (
     RefreshToken,
     RoleAssignment,
     ScimToken,
+    ThrottleCounter,
     User,
     WebAuthnCredential,
 )
@@ -46,6 +48,11 @@ from ..principal import Principal
 
 log = logging.getLogger(__name__)
 PENDING_PREFIX = "anonymise-pending:"
+# PRIV-307: counters and marks whose key holds the person's id (hex) right after the prefix
+THROTTLE_KEY_PREFIXES = (
+    "pwchange:", "mfa:", "mfa-step:", "stepup:", "selfdelete:", "pmfa:", "pmfa-step:",
+    "resend-verification:", "breach-recheck:",
+)
 
 if TYPE_CHECKING:
     from ..app import Qauth
@@ -107,6 +114,9 @@ class Privacy:
             "sessions": [
                 {
                     "id": str(s.id),
+                    "auth_method": s.auth_method,
+                    "idp_sid": s.idp_sid,
+                    "impersonator_id": str(s.impersonator_id) if s.impersonator_id else None,
                     "created_at": s.created_at.isoformat(),
                     "last_seen_at": s.last_seen_at.isoformat(),
                     "ip": s.ip,
@@ -130,9 +140,19 @@ class Privacy:
                 for w in await rows(WebAuthnCredential, WebAuthnCredential.user_id == user_id)
             ],
             "sign_in_providers": [
-                {"provider_id": str(i.provider_id), "email": i.email}
+                {"provider_id": str(i.provider_id), "subject": i.subject, "email": i.email}
                 for i in await rows(AuthIdentity, AuthIdentity.user_id == user_id)
             ],
+            # PRIV-308: the sign-in signals kept as hashes: only how many of each are listed
+            "known_signals": {
+                "devices": len(
+                    await rows(KnownSignal, KnownSignal.user_id == user_id, KnownSignal.kind == "device")
+                ),
+                "countries": len(
+                    await rows(KnownSignal, KnownSignal.user_id == user_id, KnownSignal.kind == "country")
+                ),
+                "addresses": len(await rows(KnownAddress, KnownAddress.user_id == user_id)),
+            },
             "project_memberships": [
                 {"client_id": m.client_id, "since": m.created_at.isoformat(), "administrator": m.is_admin}
                 for m in await rows(ProjectMember, ProjectMember.user_id == user_id)
@@ -340,6 +360,15 @@ class Privacy:
             ProjectMfa,
         ):
             await session.execute(delete(model).where(model.user_id == user_id))  # type: ignore[attr-defined]
+        # PRIV-307: throttle counters and one-time marks keyed with the person's id
+        hexid = user_id.hex
+        for prefix in THROTTLE_KEY_PREFIXES:
+            await session.execute(
+                delete(ThrottleCounter).where(ThrottleCounter.key.like(f"{prefix}{hexid}%"))
+            )
+            await session.execute(
+                delete(EphemeralKey).where(EphemeralKey.key.like(f"{prefix}{hexid}%"))
+            )
         await session.execute(
             update(ProjectMember).where(ProjectMember.added_by == user_id).values(added_by=None)
         )

@@ -257,13 +257,15 @@ def install(d: Any) -> None:
         if realm is None:
             raise NotFound("not_found")
         user = await q.accounts.get_by_email(session, body.email, realm)
-        if user is None:
-            raise NotFound("user_not_found")
         # SEC-142: the break-glass is for a pool's administrator who is locked out (or a pool with
         # none). In a pool that has administrators, anyone else's lost password is theirs to reset.
+        # SEC-434: an unknown address gets the same answer as a known non-administrator, so the
+        # reply does not tell who belongs to the pool.
         admins = await pool_administrators(session, realm)
-        if admins and user.id not in admins:
+        if admins and (user is None or user.id not in admins):
             raise Conflict("pool_has_administrator")
+        if user is None:
+            raise NotFound("user_not_found")
         password = await q.credentials.admin_reset_password(
             session, user.id, actor=actor_of(admin), ctx=ctx
         )

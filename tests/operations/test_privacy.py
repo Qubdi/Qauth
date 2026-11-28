@@ -495,15 +495,17 @@ async def test_a_failed_audit_rewrite_is_retried_by_maintenance(q, session_facto
         assert (await run_maintenance(q, s))["pending_anonymisations"] == 0
 
 
-async def test_erasure_scrubs_the_id_in_audit_details_and_queued_app_events(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_erasure_scrubs_the_id_in_audit_details_and_queued_app_events(q, session_factory: Factory, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     """PRIV-300, PRIV-001."""
+    monkeypatch.setattr(q.oidc, "enabled", lambda: True)  # only to register an app for the event
     from qauth.audit import Actor, Events
     from qauth.models import AppEvent
 
     async with session_factory() as s:
         ann, _, _ = await lived_in(q, s)
+        app_client, _ = await q.oidc.create_client(s, name="Ev", redirect_uris=["https://ev.example.test/cb"])
         q.audit.write(s, Events.API_TOKEN_REVOKED, actor=Actor("system", "x"), details={"owner": str(ann.id)})
-        s.add(AppEvent(client_id="c_x", realm_id=ann.realm_id, event="user.created", user_id=ann.id,
+        s.add(AppEvent(client_id=app_client.client_id, realm_id=ann.realm_id, event="user.created", user_id=ann.id,
                        data={"email": "ann@example.com", "name": "Ann"}, next_attempt_at=q.clock(), created_at=q.clock()))
         await s.commit()
         await q.privacy.delete_user(s, ann.id)

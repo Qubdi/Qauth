@@ -353,9 +353,9 @@ class ExportProfile(BaseModel):
     is_admin: bool
     email_verified: bool
     mfa_enabled: bool
-    created_at: str
-    last_login_at: str | None
-    password_changed_at: str | None
+    created_at: datetime
+    last_login_at: datetime | None
+    password_changed_at: datetime | None
 
 
 class ExportRole(BaseModel):
@@ -366,34 +366,39 @@ class ExportRole(BaseModel):
 
 class ExportSession(BaseModel):
     id: str
-    created_at: str
-    last_seen_at: str
+    created_at: datetime
+    last_seen_at: datetime
     ip: str | None
     user_agent: str | None
-    revoked_at: str | None
+    revoked_at: datetime | None
+    # PRIV-308
+    auth_method: str | None = None
+    idp_sid: str | None = None
+    impersonator_id: str | None = None
 
 
 class ExportApiToken(BaseModel):
     id: str
     name: str
     scopes: list[str]
-    created_at: str
+    created_at: datetime
     revoked: bool
 
 
 class ExportKey(BaseModel):
     name: str
-    created_at: str
+    created_at: datetime
 
 
 class ExportProvider(BaseModel):
     provider_id: str
+    subject: str | None = None  # PRIV-308
     email: str | None
 
 
 class ExportMembership(BaseModel):
     client_id: str
-    since: str
+    since: datetime
     administrator: bool = False
 
 
@@ -404,18 +409,18 @@ class ExportAuthenticator(BaseModel):
 
 class ExportRedeemed(BaseModel):
     invitation_id: str
-    at: str
+    at: datetime
 
 
 class ExportInvitation(BaseModel):
     id: str
     role: str | None
-    created_at: str
+    created_at: datetime
 
 
 class ExportAuditEvent(BaseModel):
     id: int
-    occurred_at: str
+    occurred_at: datetime
     event: str
     outcome: str
     as_: str = Field(alias="as")
@@ -428,7 +433,7 @@ class ExportAuditEvent(BaseModel):
 class UserExportOut(BaseModel):
     """Everything held about one person (never a secret)."""
 
-    exported_at: str
+    exported_at: datetime
     profile: ExportProfile
     roles: list[ExportRole]
     sessions: list[ExportSession]
@@ -445,6 +450,7 @@ class UserExportOut(BaseModel):
     app_events: list[dict[str, Any]] = Field(default_factory=list)
     app_grants: list[dict[str, Any]] = Field(default_factory=list)
     invitations_addressed: list[dict[str, Any]] = Field(default_factory=list)
+    known_signals: dict[str, int] = Field(default_factory=dict)  # PRIV-308: counts of hashed signals
     audit_events: list[ExportAuditEvent]
 
 
@@ -470,8 +476,8 @@ class DomainOut(BaseModel):
 
     domain: str
     verified: bool
-    verified_at: str | None
-    checked_at: str | None
+    verified_at: datetime | None
+    checked_at: datetime | None
     used_for: list[str]  # "sign-up" and/or "provider:<slug>"
     record_name: str  # publish a TXT record here ...
     record_value: str  # ... with this value
@@ -497,7 +503,7 @@ class MemberOut(BaseModel):
     status: str
     administrator: bool
     two_step: bool
-    since: str
+    since: datetime
     member: bool
 
 

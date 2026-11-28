@@ -13,7 +13,6 @@ expiry. Any failure gives the caller the same generic error, and the reason goes
 
 from __future__ import annotations
 
-import base64
 import re
 import uuid
 from dataclasses import dataclass
@@ -51,10 +50,6 @@ class SsoResult:
     kind: str  # "login" | "step_up" | "link"
     redirect_to: str
     tokens: TokenPair | None = None
-
-
-def _b64(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
 def safe_next(value: str | None) -> str:

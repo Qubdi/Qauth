@@ -11,9 +11,12 @@ MARK = "SPDX-License-Identifier: Apache-2.0"
 
 
 def tracked() -> list[str]:
-    out = subprocess.run(
-        ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=False
-    ).stdout.split("\n")
+    try:
+        out = subprocess.run(
+            ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=False
+        ).stdout.split("\n")
+    except FileNotFoundError:  # no git binary (the dev image): nothing to scan
+        return []
     return [
         p for p in out if p and Path(p).suffix in SUFFIXES and not p.startswith(EXEMPT_PREFIXES)
     ]

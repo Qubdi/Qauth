@@ -175,8 +175,8 @@ class Scim:
         q, cfg = self.q, self.q.config
         now = q.clock()
         key = "scim:" + q.keyed.hash(ctx.ip_key)
-        if await q.stores.throttle.check(session, key, now) is not None:
-            raise ScimError(429, "Too many attempts.")
+        # SEC-435: the lock throttles failures only; a valid key still works from a locked address.
+        locked = await q.stores.throttle.check(session, key, now) is not None
         row = None
         if value.startswith(TOKEN_PREFIX):
             row = (
@@ -186,6 +186,8 @@ class Scim:
             row = None  # the key of a pool that is gone (DB-031)
         stored = row.token_hash if row is not None else hash_token("y")
         if not (hmac.compare_digest(hash_token(value), stored) and row is not None and row.revoked_at is None):
+            if locked:
+                raise ScimError(429, "Too many attempts.")
             await q.stores.throttle.fail(
                 session,
                 key,

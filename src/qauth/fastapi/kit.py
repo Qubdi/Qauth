@@ -28,9 +28,7 @@ from ..identity.sessions import LoginResult
 from ..principal import Principal
 from . import schemas as sc
 from .kit_common import (  # noqa: F401  (the names this module has always offered)
-    _SAFE_EXTRAS,
     CSRF_HEADER,
-    _user_out,
     add_error_handlers,
     log,
     session_dependency,

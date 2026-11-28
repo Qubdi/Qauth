@@ -466,7 +466,7 @@ class SmtpSettingsOut(BaseModel):
     username: str | None = None
     security: str | None = None
     enabled: bool = False
-    tested_at: str | None = None
+    tested_at: datetime | None = None
     password_set: bool = False
 
 

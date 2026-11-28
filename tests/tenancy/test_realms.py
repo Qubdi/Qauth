@@ -138,7 +138,8 @@ async def test_break_glass_starts_a_pool_and_resets_a_password_and_is_audited(id
     assert [m["email"] for m in members.json()] == ["boss@shop.example.com"]
     # a lost password: QAuth's administrator resets it without seeing anyone
     miss = await idp.post(f"{base}/reset-password", headers=bearer(root), json={"email": "no@x.com"})
-    assert miss.status_code == 404
+    # SEC-434: an unknown address is answered like a known non-administrator
+    assert miss.status_code == 409 and miss.json()["error"]["code"] == "pool_has_administrator"
     reset = await idp.post(
         f"{base}/reset-password", headers=bearer(root), json={"email": "boss@shop.example.com"}
     )
@@ -164,6 +165,8 @@ async def test_break_glass_refuses_a_pool_that_already_has_an_administrator(idp)
     assert again.status_code == 409 and again.json()["error"]["code"] == "pool_has_administrator"
     other = await idp.post(f"{base}/reset-password", headers=bearer(root), json={"email": bob.email})
     assert other.status_code == 409
+    ghost = await idp.post(f"{base}/reset-password", headers=bearer(root), json={"email": "ghost@shop.example.com"})
+    assert ghost.status_code == 409 and ghost.json() == other.json()  # SEC-434
     boss = await idp.post(f"{base}/reset-password", headers=bearer(root), json={"email": "boss@shop.example.com"})
     assert boss.status_code == 200
 

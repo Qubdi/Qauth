@@ -305,13 +305,18 @@ async def _command(q: Qauth, session: AsyncSession, args: argparse.Namespace) ->
         print(f"{lost} email domain(s) stopped being verified")
     elif args.command == "maintenance":
         r = await run_maintenance(q, session)
+        # SRV-368: a step that failed has no count of its own, only a `failed:<step>` mark
         print(
-            f"removed {r['sent_messages']} sent message(s), {r['audit_rows']} audit row(s), "
-            f"{r['expired_marks']} expired mark(s), "
-            f"{r['expired_refresh_tokens']} expired refresh token(s), "
-            f"{r['idle_throttle_counters']} idle throttle counter(s), "
-            f"{r['stale_known_addresses']} stale known address(es)"
+            f"removed {r.get('sent_messages', 0)} sent message(s), {r.get('audit_rows', 0)} audit row(s), "
+            f"{r.get('expired_marks', 0)} expired mark(s), "
+            f"{r.get('expired_refresh_tokens', 0)} expired refresh token(s), "
+            f"{r.get('idle_throttle_counters', 0)} idle throttle counter(s), "
+            f"{r.get('stale_known_addresses', 0)} stale known address(es)"
         )
+        failed = sorted(k.removeprefix("failed:") for k in r if k.startswith("failed:"))
+        if failed:
+            print("failed step(s): " + ", ".join(failed), file=sys.stderr)
+            return 1
     return 0
 
 

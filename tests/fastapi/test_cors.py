@@ -75,6 +75,7 @@ async def test_an_origin_an_app_lists_may_call_the_api(idp) -> None:  # type: ig
     r = await idp.get("/auth/config", headers={"origin": APP})
     assert r.headers["access-control-allow-origin"] == APP and r.headers["vary"] == "Origin"
     assert "retry-after" in r.headers.get("access-control-expose-headers", "")
+    assert "x-qauth-api" in r.headers.get("access-control-expose-headers", "")  # API-329
     # another site is still refused, and so is a look-alike
     for other in ("https://evil.example.com", "https://app.example.com.evil.io", "http://app.example.com"):
         r = await idp.get("/auth/config", headers={"origin": other})

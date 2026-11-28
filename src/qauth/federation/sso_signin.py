@@ -30,11 +30,13 @@ from ..audit import NO_CONTEXT, Actor, Events, realm_of
 from ..batching import release_connection
 from ..config import RequestContext
 from ..errors import AuthError, Forbidden, InvalidToken, NotFound
+from ..keys import _b64
 from ..models import (
     INSTANCE_REALM_ID,
     AuthIdentity,
     AuthSession,
     Invitation,
+    RoleAssignment,
     SsoProvider,
     User,
 )
@@ -44,7 +46,6 @@ from .sso_common import (
     SsoFailed,
     SsoNotInvited,
     SsoResult,
-    _b64,
     _origin,
     safe_next,
 )
@@ -367,8 +368,16 @@ class SigninMixin:
                 # SEC-054: an administrator is never linked by email alone (a provider added by
                 # anyone with settings rights could claim any admin's address); link it first from
                 # the account's own page while signed in, or with an invitation
-                if existing.is_admin or await self._is_pool_admin(
-                    session, existing
+                # SEC-436: nor is a person who holds a role (as SCIM provisioning also refuses)
+                holds_role = (
+                    await session.execute(
+                        select(RoleAssignment.id).where(RoleAssignment.user_id == existing.id).limit(1)
+                    )
+                ).first()
+                if (
+                    existing.is_admin
+                    or holds_role is not None
+                    or await self._is_pool_admin(session, existing)
                 ):  # app admins too
                     raise await self._fail(session, slug, "admin_needs_linked_identity", ctx)
                 if existing.status != "active":  # fail before the link is saved, not after

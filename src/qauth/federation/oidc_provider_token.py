@@ -29,6 +29,7 @@ from ..audit import NO_CONTEXT, Actor, Events
 from ..audit import realm_of as _realm_of
 from ..config import RequestContext
 from ..errors import InvalidToken
+from ..keys import _b64
 from ..models import (
     INSTANCE_REALM_ID,
     AuthSession,
@@ -42,7 +43,6 @@ from ..tokens import hash_token, new_opaque_token
 from .oidc_provider_common import (
     _VERIFIER,
     OidcError,
-    _b64,
 )
 
 

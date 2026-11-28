@@ -28,6 +28,8 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..audit import NO_ACTOR, NO_CONTEXT, Actor, Events
@@ -574,13 +576,26 @@ class ProjectService:
             raise Forbidden("cannot_grant_more_than_you_hold")
         added = member is None
         if member is None:
-            member = ProjectMember(
-                user_id=user_id,
-                client_id=client_id,
-                created_at=self.q.clock(),
-                added_by=uuid.UUID(actor.id) if actor.id else None,
+            # SRV-369: two requests adding the same person must not collide on the primary key;
+            # the one that loses finds the row the other made and treats the person as a member
+            insert = pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
+            inserted = await session.execute(
+                insert(ProjectMember)
+                .values(
+                    user_id=user_id,
+                    client_id=client_id,
+                    is_admin=False,
+                    created_at=self.q.clock(),
+                    added_by=uuid.UUID(actor.id) if actor.id else None,
+                )
+                .on_conflict_do_nothing()
             )
-            session.add(member)
+            member = await session.get(
+                ProjectMember, (user_id, client_id), with_for_update=True, populate_existing=True
+            )
+            added = bool(inserted.rowcount)  # type: ignore[attr-defined]
+            if member is None:  # the other request rolled back after all
+                raise AuthError("conflict", status=409)
         changed = administrator is not None and member.is_admin != administrator
         if administrator is not None:
             member.is_admin = administrator

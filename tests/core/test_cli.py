@@ -252,3 +252,16 @@ def test_the_command_line_reads_every_setting_the_server_does(monkeypatch) -> No
     config = _config_from_env()
     assert config.audit_retention_days == 90 and config.public_url == "https://id.example.com"
     assert config.product == "cli" and config.trusted_proxies
+
+
+def test_maintenance_names_a_failed_step_instead_of_a_key_error(env, monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
+    """SRV-368: a failed step leaves only a `failed:<step>` mark; the command reports it."""
+
+    async def partial(q, s):  # type: ignore[no-untyped-def]
+        return {"failed:audit_rows": 1, "expired_marks": 2}
+
+    monkeypatch.setattr("qauth.cli.run_maintenance", partial)
+    assert main(["maintenance"]) == 1
+    cap = capsys.readouterr()
+    assert "2 expired mark(s)" in cap.out and "0 audit row(s)" in cap.out
+    assert "audit_rows" in cap.err

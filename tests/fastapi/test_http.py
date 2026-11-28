@@ -24,7 +24,7 @@ from http_helpers import (
     signed_in,
 )
 from qauth import Scope
-from qauth.models import INSTANCE_REALM_ID, AuditLog
+from qauth.models import INSTANCE_REALM_ID, AuditLog, Realm
 
 
 @pytest.fixture
@@ -197,7 +197,10 @@ async def test_refresh_token_in_body_for_non_browser_clients(q, session_factory:
         assert (await login(c)).json()["refresh_token"] is None
         async with session_factory() as s:
             app_client, _ = await q.oidc.create_client(s, name="Cli", redirect_uris=["https://cli.example.test/cb"])
-            app_client.realm_id = INSTANCE_REALM_ID  # sign in among the instance's own people
+            # sign in among the instance's own people; Postgres needs a realm row for the foreign key
+            s.add(Realm(id=INSTANCE_REALM_ID, slug="instance-test", name="Instance", kind="standalone", created_at=q.clock()))
+            await s.flush()
+            app_client.realm_id = INSTANCE_REALM_ID
             await s.commit()
         body = (await login(c, client_id=app_client.client_id)).json()
         assert body["refresh_token"]

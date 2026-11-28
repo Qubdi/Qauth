@@ -158,11 +158,18 @@ async def test_a_pool_holds_a_few_keys_and_wrong_guesses_are_throttled(c) -> Non
     await bootstrap(c)
     root = await signed_in(c)
     await c.post("/auth/step-up", headers=bearer(root), json={"password": PW})
+    made = []
     for i in range(5):
-        assert (await c.post("/auth/admin/scim-tokens", headers=bearer(root), json={"name": f"k{i}"})).status_code == 201
+        r = await c.post("/auth/admin/scim-tokens", headers=bearer(root), json={"name": f"k{i}"})
+        assert r.status_code == 201
+        made.append(r.json()["token"])
     assert (await c.post("/auth/admin/scim-tokens", headers=bearer(root), json={"name": "k6"})).status_code == 422
     codes = {(await c.get(f"{BASE}/Users", headers=auth("qs_wrong"))).status_code for _ in range(30)}
     assert 429 in codes
+    # SEC-435: the lock is for guesses; a valid key still gets through from the locked address
+    good = made[0]
+    assert (await c.get(f"{BASE}/Users", headers=auth(good))).status_code == 200
+    assert (await c.get(f"{BASE}/Users", headers=auth("qs_wrong"))).status_code == 429
 
 
 async def test_patching_one_name_part_keeps_the_other_and_odd_shapes_are_400(c) -> None:  # type: ignore[no-untyped-def]

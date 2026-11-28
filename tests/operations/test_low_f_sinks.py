@@ -55,16 +55,16 @@ async def test_webhook_tries_the_next_checked_address(monkeypatch: pytest.Monkey
     monkeypatch.setattr(sinks_module, "ensure_public_host", two)
     seen: list[str] = []
 
-    class Client:
-        async def post(self, url: str, **kw):  # type: ignore[no-untyped-def]
-            seen.append(url)
-            if "8.8.8.8" in url:
-                raise httpx.ConnectError("unreachable")
-            return httpx.Response(200, request=httpx.Request("POST", url))
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        if "8.8.8.8" in str(request.url):
+            raise httpx.ConnectError("unreachable")
+        return httpx.Response(200)
 
-        async def aclose(self) -> None:
-            pass
-
-    monkeypatch.setattr(sinks_module.httpx, "AsyncClient", lambda *a, **k: Client())
+    real = httpx.AsyncClient
+    # SRV-371: the sink sends through post_capped (client.stream), so a real client on a mock transport
+    monkeypatch.setattr(
+        sinks_module.httpx, "AsyncClient", lambda *a, **k: real(transport=httpx.MockTransport(handler))
+    )
     await WebhookSink("https://hooks.example.com/x", "s").send([{"event": "x"}])
     assert [u.split("/")[2] for u in seen] == ["8.8.8.8", "1.1.1.1"]

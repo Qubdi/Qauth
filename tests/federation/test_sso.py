@@ -938,6 +938,21 @@ async def test_an_unverified_self_registered_account_is_not_linked_by_email(
         assert (await qs.sessions.authenticate(s, result.tokens.access_token)).user_id == squatter.id
 
 
+async def test_a_role_holder_is_never_linked_by_email(qs, idp, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+    """SEC-436: as SCIM provisioning does, linking by email refuses someone who holds a role."""
+    from qauth.models import RoleAssignment
+
+    async with session_factory() as s:
+        await provider(qs, s)
+        ann = await qs.accounts.create_user(s, email="ann@example.com", password=PW)
+        s.add(RoleAssignment(user_id=ann.id, role="viewer", scope_type="instance", scope_id=""))
+        await s.commit()
+        with pytest.raises(SsoFailed):
+            await sign_in(qs, s, idp)
+        assert await failure_reason(s) == "admin_needs_linked_identity"
+        assert (await s.execute(select(AuthIdentity))).scalars().all() == []
+
+
 async def test_an_administrator_is_never_linked_by_email(qs, idp, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
     """SEC-054: a provider alone must not be able to claim an admin's address."""
     async with session_factory() as s:

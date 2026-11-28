@@ -39,6 +39,7 @@ class Ops:
     def __init__(self, q: Qauth) -> None:
         self.q = q
         self._counts: tuple[float, dict[str, int]] | None = None
+        self._status_counts_cache: tuple[float, dict[str, dict[str, int]]] | None = None  # DB-328
         self._pool_series: tuple[float, list[tuple[str, str, Any]]] | None = None  # SRV-106
 
     async def _table_count(self, session: AsyncSession, model: Any) -> int:
@@ -75,6 +76,31 @@ class Ops:
         self._counts = (time.monotonic(), counts)
         return counts
 
+    async def _status_counts(
+        self, session: AsyncSession, *, cached: bool = False
+    ) -> dict[str, dict[str, int]]:
+        """Rows by status of users, outbox and app events (DB-328: three GROUP BYs). A metrics scrape
+        passes `cached` and gets the answer kept for 30 seconds in this process, like `_big_counts`;
+        the administrator's health view is always fresh."""
+        c = self._status_counts_cache
+        if cached and c is not None and time.monotonic() - c[0] < 30:
+            return c[1]
+        counts = {
+            "users": dict(
+                (await session.execute(select(User.status, func.count()).group_by(User.status))).all()
+            ),
+            "outbox": await self.q.email.stats(session),
+            "events": dict(
+                (
+                    await session.execute(
+                        select(AppEvent.status, func.count()).group_by(AppEvent.status)
+                    )
+                ).all()
+            ),
+        }
+        self._status_counts_cache = (time.monotonic(), counts)
+        return counts
+
     async def status(self, session: AsyncSession) -> str:
         """`ok`, `degraded` (Redis is down but Postgres carries on) or `down` (no database).
         Cheap enough for a load balancer probe, and reveals nothing about the data."""
@@ -87,7 +113,7 @@ class Ops:
             return "degraded"
         return "ok"
 
-    async def health(self, session: AsyncSession) -> dict[str, Any]:
+    async def health(self, session: AsyncSession, *, cached: bool = False) -> dict[str, Any]:
         """The detailed view for administrators."""
         q, now = self.q, self.q.clock()
         status = await self.status(session)
@@ -104,9 +130,8 @@ class Ops:
             select(func.max(SigningKey.created_at)).where(SigningKey.retired_at.is_(None))
         )
         hour = now - timedelta(hours=1)
-        users = dict(
-            (await session.execute(select(User.status, func.count()).group_by(User.status))).all()
-        )
+        counts = await self._status_counts(session, cached=cached)
+        users = counts["users"]
         return {
             "status": status,
             "backend": q.stores.backend,
@@ -116,7 +141,7 @@ class Ops:
             "changes": "local" if q.stores.bus is None else ("listening" if q.invalidation.listening else "not listening"),
             "email": {
                 "enabled": await q.email.enabled(session),
-                "outbox": await q.email.stats(session),
+                "outbox": counts["outbox"],
                 "oldest_pending_seconds": int((now - oldest).total_seconds()) if oldest else 0,
             },
             "users": {"active": users.get("active", 0), "disabled": users.get("disabled", 0)},
@@ -143,7 +168,7 @@ class Ops:
 
     async def metrics(self, session: AsyncSession) -> str:
         """Prometheus text format (gauges read from the database at scrape time)."""
-        h = await self.health(session)
+        h = await self.health(session, cached=True)
         if h["status"] == "down":
             return "# HELP qauth_up 1 if the database answers\n# TYPE qauth_up gauge\nqauth_up 0\n"
         lines: list[str] = []
@@ -197,14 +222,16 @@ class Ops:
                 "Audit events a sink has not received",
                 {f'sink="{k}"': v for k, v in h["audit_sink_lag"].items()},
             )
-        await self._pool_metrics(session, gauge)
+        await self._pool_metrics(session, gauge, (await self._status_counts(session, cached=True))["events"])
         return "\n".join(lines) + "\n"
 
-    async def _pool_metrics(self, session: AsyncSession, gauge: Any) -> None:
+    async def _pool_metrics(
+        self, session: AsyncSession, gauge: Any, events: dict[str, int]
+    ) -> None:
         """Series per pool of people (QAuth's own is `qauth`) and for the apps' event queue.
         Counts only: no name, address or id of a person is ever a label or a value.
         The per-pool part scans users, audit rows and realms, so it is kept for 30 seconds in this
-        process, like the big table counts (SRV-106); the queue gauges are always fresh."""
+        process, like the big table counts (SRV-106); the queue counts by status are kept 30 s too (DB-328), the oldest-pending age is fresh."""
         if self._pool_series is not None and time.monotonic() - self._pool_series[0] < 30:
             for name, text_, value in self._pool_series[1]:
                 gauge(name, text_, value)
@@ -214,7 +241,7 @@ class Ops:
             self._pool_series = (time.monotonic(), series)
             for name, text_, value in series:
                 gauge(name, text_, value)
-        await self._queue_series(session, gauge)
+        await self._queue_series(session, gauge, events)
 
     async def _per_pool_series(self, session: AsyncSession, gauge: Any) -> None:
         now = self.q.clock()
@@ -258,11 +285,10 @@ class Ops:
                 ages[f'pool="{_label(pools.get(realm_id, realm_id))}"'] = (now - newest).days
             gauge("qauth_pool_signing_key_age_days", "Age of each pool's newest signing key", ages)
 
-    async def _queue_series(self, session: AsyncSession, gauge: Any) -> None:
+    async def _queue_series(
+        self, session: AsyncSession, gauge: Any, events: dict[str, int]
+    ) -> None:
         now = self.q.clock()
-        events = dict(
-            (await session.execute(select(AppEvent.status, func.count()).group_by(AppEvent.status))).all()
-        )
         gauge(
             "qauth_app_events",
             "Changes to people queued for apps, by status",

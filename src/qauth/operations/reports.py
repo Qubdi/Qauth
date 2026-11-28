@@ -177,10 +177,15 @@ class ReportService:
             AuthSession.revoked_at.is_(None),
             (AuthSession.expires_at.is_(None)) | (AuthSession.expires_at > now),
         )
+        # SRV-372: only the instance realm's own people; each pool's sessions are its own
         levels = dict(
             (
                 await session.execute(
-                    select(AuthSession.aal, func.count()).where(*live).group_by(AuthSession.aal)
+                    select(AuthSession.aal, func.count())
+                    .select_from(AuthSession)
+                    .join(User, User.id == AuthSession.user_id)
+                    .where(*live, User.realm_id == INSTANCE_REALM_ID)
+                    .group_by(AuthSession.aal)
                 )
             ).all()
         )
@@ -191,7 +196,12 @@ class ReportService:
                 select(func.count(func.distinct(AuthSession.user_id)))
                 .select_from(AuthSession)
                 .join(User, User.id == AuthSession.user_id)
-                .where(*live, AuthSession.aal < 2, User.mfa_enabled.is_(True))
+                .where(
+                    *live,
+                    AuthSession.aal < 2,
+                    User.mfa_enabled.is_(True),
+                    User.realm_id == INSTANCE_REALM_ID,
+                )
             )
         ).scalar_one()
         return {

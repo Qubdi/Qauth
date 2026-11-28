@@ -35,8 +35,9 @@ async def add(q, s, slug, realm_id):  # type: ignore[no-untyped-def]
     # SEC-170: a pool's provider accepts only listed domains whose ownership was proved
     from qauth.models import PoolDomain
 
-    s.add(PoolDomain(realm_id=realm_id, domain="example.com", token="t", verified_at=q.clock(), created_at=q.clock()))
-    await s.flush()
+    if realm_id != INSTANCE_REALM_ID:  # QAuth's own pool has no realm row for a domain to point at
+        s.add(PoolDomain(realm_id=realm_id, domain="example.com", token="t", verified_at=q.clock(), created_at=q.clock()))
+        await s.flush()
     return await q.sso.create_provider(
         s,
         slug=slug,

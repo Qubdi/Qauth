@@ -43,21 +43,15 @@ from ..tokens import hash_token
 if TYPE_CHECKING:
     from ..app import Qauth
 from .oidc_provider_clients import ClientsMixin
-from .oidc_provider_common import (  # noqa: F401  (the names this module has always offered)
-    _VERIFIER,
+from .oidc_provider_common import (
     BACKCHANNEL_EVENT,
-    ERASE_BATCH,
-    ERASE_PREFIX,
     FRESH_SIGN_IN_SECONDS,
     ID_HINT_MAX_AGE,
-    INLINE_ERASE_LIMIT,
     RETIRED_SCOPES,
     SCOPES,
     AuthorizeResult,
     OidcError,
-    _b64,
     log,
-    valid_redirect_uri,
 )
 from .oidc_provider_token import TokenMixin
 

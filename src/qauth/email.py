@@ -14,6 +14,7 @@ import smtplib
 import socket
 import ssl
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import timedelta
 from email.message import EmailMessage
@@ -50,6 +51,16 @@ class Mail:
 class Mailer(Protocol):
     async def send(self, mail: Mail) -> None:
         """Deliver one message or raise."""
+
+
+_SMTP_POOL: ThreadPoolExecutor | None = None
+
+
+def _smtp_pool() -> ThreadPoolExecutor:
+    global _SMTP_POOL
+    if _SMTP_POOL is None:
+        _SMTP_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="qauth-smtp")
+    return _SMTP_POOL
 
 
 class SmtpMailer:
@@ -118,8 +129,18 @@ class SmtpMailer:
                 client.login(self.username, self.password)
             client.send_message(message)
 
+    def _deadline(self) -> float:
+        return self.timeout * 3 + 5  # connect, TLS and login/send each have `timeout` of their own
+
     async def send(self, mail: Mail) -> None:
-        await asyncio.to_thread(self._send_blocking, mail)
+        # SRV-367: its own small pool (argon2 and other to_thread work cannot be starved by slow
+        # SMTP servers) and an overall deadline for connect + TLS + login + send. A send that
+        # times out is abandoned (its thread ends on the socket timeout) and counts as a failure.
+        loop = asyncio.get_running_loop()
+        await asyncio.wait_for(
+            loop.run_in_executor(_smtp_pool(), self._send_blocking, mail),
+            timeout=self._deadline(),
+        )
 
 
 class MemoryMailer:

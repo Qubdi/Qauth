@@ -28,6 +28,7 @@ from ..audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from ..audit import realm_of as _realm_of
 from ..config import RequestContext
 from ..errors import AuthError, Conflict, Forbidden
+from ..federation.domains import clean_domain
 from ..models import (
     INSTANCE_REALM_ID,
     InstanceSetting,
@@ -216,12 +217,12 @@ class SignupService:
     def _domains(values: list[str]) -> list[str]:
         out: set[str] = set()
         for value in values:
-            domain = value.strip().lower().removeprefix("@")
-            if not domain:
+            if not value.strip().removeprefix("@").rstrip("."):
                 continue
-            if "." not in domain or " " in domain or "@" in domain or len(domain) > 253:
-                raise AuthError("invalid_signup_settings", status=422, reason="bad domain")
-            out.add(domain)
+            try:
+                out.add(clean_domain(value))  # SRV-373: no trailing dot, so it can verify
+            except AuthError:
+                raise AuthError("invalid_signup_settings", status=422, reason="bad domain") from None
         return sorted(out)
 
     async def update(

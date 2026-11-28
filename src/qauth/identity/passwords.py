@@ -12,7 +12,7 @@ from __future__ import annotations
 import secrets
 import threading
 import unicodedata
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from importlib import resources
 
 from argon2 import PasswordHasher as _Argon2
@@ -112,26 +112,6 @@ class PasswordPolicy:
         if len(password) > 1 and len(set(password)) == 1:
             broken.append(RULE_ALL_SAME)
         return broken
-
-    def tightened(
-        self,
-        *,
-        min_length: int | None = None,
-        capital: bool = False,
-        number: bool = False,
-        symbol: bool = False,
-        common: bool = False,
-    ) -> PasswordPolicy:
-        """This policy with a project's extra demands added. It can only get stricter: a longer
-        minimum, a switch turned on, never a rule dropped."""
-        return replace(
-            self,
-            min_length=max(self.min_length, min_length or 0),
-            require_capital=self.require_capital or capital,
-            require_number=self.require_number or number,
-            require_symbol=self.require_symbol or symbol,
-            block_common=self.block_common or common,
-        )
 
     def assert_ok(self, password: str, email: str = "") -> None:
         broken = self.check(password, email)

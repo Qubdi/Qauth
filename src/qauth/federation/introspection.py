@@ -44,9 +44,8 @@ class Introspection:
             raise AuthError("not_available", status=404)
         key = "introspect:" + q.keyed.hash(ctx.ip_key)
         now = q.clock()
-        if await q.stores.throttle.check(session, key, now) is not None:
-            await session.commit()
-            raise AuthError("rate_limited", status=429, retry_after=cfg.login_window)
+        # SEC-435: the lock throttles failures only; a valid secret still works from a locked address.
+        locked = await q.stores.throttle.check(session, key, now) is not None
         if client_id is not None:
             client = (
                 await session.execute(select(OidcClient).where(OidcClient.client_id == client_id))
@@ -57,6 +56,9 @@ class Introspection:
         else:
             ok = bool(secret) and hmac.compare_digest(presented.encode(), (secret or "").encode())
         if not ok:
+            if locked:
+                await session.commit()
+                raise AuthError("rate_limited", status=429, retry_after=cfg.login_window)
             await q.stores.throttle.fail(
                 session,
                 key,

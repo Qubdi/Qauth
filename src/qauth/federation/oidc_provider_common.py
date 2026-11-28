@@ -15,7 +15,6 @@ replaced on every use, and is withdrawn if one is used twice. A product can end 
 
 from __future__ import annotations
 
-import base64
 import logging
 import re
 from dataclasses import dataclass
@@ -54,10 +53,6 @@ class AuthorizeResult:
     kind: str  # "redirect" | "login" | "enroll" | "upgrade" | "error"
     url: str = ""
     error: OidcError | None = None
-
-
-def _b64(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
 def valid_redirect_uri(uri: str) -> bool:

@@ -187,5 +187,22 @@ def test_the_placeholder_secrets_of_env_example_are_refused() -> None:  # SEC-11
         load(QAUTH_SECRET_KEY="CHANGE_ME_dummy-secret-key-at-least-48-random-characters")
 
 
+def test_the_placeholder_postgres_password_is_refused() -> None:  # SEC-437
+    with pytest.raises(SettingsError, match="placeholder"):
+        load(QAUTH_DATABASE_URL="postgresql+asyncpg://qauth:CHANGE_ME_dummy-postgres-password@db/qauth")
+    with pytest.raises(SettingsError, match="REPLICA"):
+        load(QAUTH_REPLICA_DATABASE_URL="postgresql+asyncpg://qauth:CHANGE_ME_x@db/qauth")
+    assert load(QAUTH_DATABASE_URL="sqlite+aiosqlite:///x.db").database_url.startswith("sqlite")
+
+
 def test_compose_only_variables_from_the_shared_env_file_are_not_unknown_settings() -> None:  # REPO-033
     load(QAUTH_VERSION="0.2.0", QAUTH_IMAGE="me/qauth", QAUTH_SITE="auth.example.com", QAUTH_SUBNET="172.30.77.0/24", QAUTH_WEB_MEM_LIMIT="128m")
+
+
+def test_help_is_answered_before_the_settings_load(monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
+    from qauth_server.__main__ import main
+
+    monkeypatch.delenv("QAUTH_SECRET_KEY", raising=False)  # OPS-316: no secret needed to read --help
+    monkeypatch.setattr("sys.argv", ["qauth-server", "--help"])
+    assert main() == 0
+    assert "QAUTH_SECRET_KEY" in capsys.readouterr().out

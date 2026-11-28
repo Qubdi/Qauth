@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
 ALLOW_METHODS = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
 ALLOW_HEADERS = "authorization, content-type, x-request-id"
-EXPOSE_HEADERS = "retry-after, www-authenticate, x-request-id"
+EXPOSE_HEADERS = "retry-after, www-authenticate, x-request-id, x-qauth-api"
 MAX_AGE = "600"
 
 

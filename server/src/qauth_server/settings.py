@@ -14,6 +14,7 @@ import types
 import typing
 from collections.abc import Mapping
 from dataclasses import dataclass
+from urllib.parse import unquote, urlsplit
 
 from qauth import QauthConfig
 
@@ -111,6 +112,14 @@ def _coerce(name: str, raw: str, annotation: object) -> object:
     return raw
 
 
+def _url_password(url: str) -> str:
+    """The password part of a database URL, or "" (sqlite and passwordless URLs have none)."""
+    try:
+        return unquote(urlsplit(url).password or "")
+    except ValueError:
+        return ""
+
+
 @dataclass
 class Settings:
     config: QauthConfig
@@ -201,6 +210,15 @@ class Settings:
             if "CHANGE_ME" in str(values.get(name) or ""):  # SEC-110: the value .env.example ships
                 raise SettingsError(
                     f"QAUTH_{name.upper()}: still the placeholder from .env.example; set your own secret"
+                )
+        for name, url in (
+            ("DATABASE_URL", database_url),
+            ("REPLICA_DATABASE_URL", _read(env, "REPLICA_DATABASE_URL")),
+            ("MAINTENANCE_DATABASE_URL", _read(env, "MAINTENANCE_DATABASE_URL")),
+        ):
+            if url and "CHANGE_ME" in _url_password(url):  # SEC-437: the dummy POSTGRES_PASSWORD
+                raise SettingsError(
+                    f"QAUTH_{name}: the password is still the placeholder from .env.example; set your own"
                 )
         try:
             config = QauthConfig(**values)  # type: ignore[arg-type]

@@ -38,6 +38,7 @@ def _id() -> uuid.UUID:
 
 # QAuth's own people (its administrators) live in this pool. It has no row in `qauth_realms`.
 INSTANCE_REALM_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
+_INSTANCE_DEFAULT = text(f"'{INSTANCE_REALM_ID}'")  # DB-329: what the migrations set on realm_id
 
 
 class Realm(Base):
@@ -53,14 +54,18 @@ class Realm(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
     # The password rules of this pool's people: a full set (see realms.py), copied from the
     # instance's when the pool is made. A key that is missing falls back to the instance value.
-    password_rules: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    password_rules: Mapped[dict[str, Any]] = mapped_column(
+        JSON, default=dict, server_default=text("'{}'")
+    )
 
 
 class User(Base):
     __tablename__ = "qauth_users"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
-    realm_id: Mapped[uuid.UUID] = mapped_column(Uuid, default=INSTANCE_REALM_ID)
+    realm_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, default=INSTANCE_REALM_ID, server_default=_INSTANCE_DEFAULT
+    )
     email: Mapped[str] = mapped_column(String(320))  # stored lower-case; unique per realm
     display_name: Mapped[str] = mapped_column(String(200), default="")
     password_hash: Mapped[str | None] = mapped_column(String(255), default=None)
@@ -84,7 +89,9 @@ class User(Base):
         Boolean, default=False, server_default=false()
     )
 
-    __table_args__ = (UniqueConstraint("realm_id", "email", name="uq_qauth_users_realm_email"),)
+    __table_args__ = (
+        UniqueConstraint("realm_id", "email", name="uq_qauth_users_realm_email"),
+    )
 
 
 class AuthSession(Base):
@@ -341,7 +348,9 @@ class AuditLog(Base):
     request_id: Mapped[str] = mapped_column(String(64), default="")
     details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     # the pool the event is about: QAuth's administrators read only rows of QAuth's own pool
-    realm_id: Mapped[uuid.UUID] = mapped_column(Uuid, default=INSTANCE_REALM_ID)
+    realm_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, default=INSTANCE_REALM_ID, server_default=_INSTANCE_DEFAULT
+    )
     # keyed hash of the identifier of a failed sign-in (a copy of details["identifier_hash"]), in
     # a column so an erasure finds the rows by index instead of scanning the table (DB-030)
     identifier_hash: Mapped[str | None] = mapped_column(String(128), default=None)
@@ -364,7 +373,9 @@ class SigningKey(Base):
     __tablename__ = "qauth_signing_keys"
 
     kid: Mapped[str] = mapped_column(String(32), primary_key=True)
-    realm_id: Mapped[uuid.UUID] = mapped_column(Uuid, default=INSTANCE_REALM_ID)  # whose tokens it signs
+    realm_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, default=INSTANCE_REALM_ID, server_default=_INSTANCE_DEFAULT
+    )  # whose tokens it signs
     private_enc: Mapped[str] = mapped_column(String(1024))
     active: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
@@ -432,7 +443,10 @@ class OutboxMessage(Base):
     # 1: a person is waiting for it (a reset link), sent before the rest (SRV-301)
     priority: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
-    __table_args__ = (Index("ix_qauth_outbox_due", "status", "next_attempt_at"),)
+    __table_args__ = (
+        Index("ix_qauth_outbox_due", "status", "next_attempt_at"),
+        Index("ix_qauth_outbox_to_address", "to_address"),  # erasure looks mail up by address (DB-325)
+    )
 
 
 class AppEvent(Base):
@@ -459,6 +473,14 @@ class AppEvent(Base):
     __table_args__ = (
         Index("ix_qauth_app_events_due", "status", "next_attempt_at"),
         Index("ix_qauth_app_events_client", "client_id", "created_at"),
+        Index("ix_qauth_app_events_user", "user_id"),  # erasure and export look events up by person (DB-325)
+        # the dispatcher's claim reads pending rows oldest first (DB-326)
+        Index(
+            "ix_qauth_app_events_claim",
+            "created_at",
+            postgresql_where=text("status = 'pending'"),
+            sqlite_where=text("status = 'pending'"),
+        ),
         # the ordering and lag queries read only undelivered rows (DB-067)
         Index(
             "ix_qauth_app_events_open",
@@ -514,7 +536,7 @@ class WebAuthnCredential(Base):
     # made as a passkey: findable by the device without typing an email, and the person's presence
     # and identity were verified when it was added. Only these can sign someone in by themselves;
     # a plain security key stays a second factor.
-    passkey: Mapped[bool] = mapped_column(Boolean, default=False)
+    passkey: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
     last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
 
@@ -525,7 +547,9 @@ class SsoProvider(Base):
     __tablename__ = "qauth_sso_providers"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
-    realm_id: Mapped[uuid.UUID] = mapped_column(Uuid, default=INSTANCE_REALM_ID)  # whose people sign in through it
+    realm_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, default=INSTANCE_REALM_ID, server_default=_INSTANCE_DEFAULT
+    )  # whose people sign in through it
     slug: Mapped[str] = mapped_column(String(48), unique=True)
     label: Mapped[str] = mapped_column(String(100))
     issuer: Mapped[str] = mapped_column(String(500))
@@ -661,7 +685,15 @@ class ProjectMember(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
     added_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, default=None)
 
-    __table_args__ = (Index("ix_qauth_project_members_client", "client_id"),)
+    __table_args__ = (
+        Index("ix_qauth_project_members_client", "client_id"),
+        Index(  # erasure clears `added_by` (DB-325)
+            "ix_qauth_project_members_added_by",
+            "added_by",
+            postgresql_where=text("added_by IS NOT NULL"),
+            sqlite_where=text("added_by IS NOT NULL"),
+        ),
+    )
 
 
 class PoolDomain(Base):
@@ -702,3 +734,18 @@ class ProjectMfa(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
     __table_args__ = (Index("ix_qauth_project_mfa_client", "client_id"),)
+
+
+# Indexes that sort descending are made here, on the columns, so that alembic can compare them
+# with what the database reports (a text expression cannot be compared on SQLite).
+# DB-326: the sender's claim reads only pending rows, in this order
+Index(
+    "ix_qauth_outbox_claim",
+    OutboxMessage.priority.desc(),
+    OutboxMessage.next_attempt_at,
+    OutboxMessage.created_at,
+    postgresql_where=text("status = 'pending'"),
+    sqlite_where=text("status = 'pending'"),
+)
+# DB-327: the user list, newest first inside one pool
+Index("ix_qauth_users_realm_created", User.realm_id, User.created_at.desc(), User.id)

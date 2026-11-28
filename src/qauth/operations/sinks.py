@@ -15,6 +15,7 @@ import ipaddress
 import json
 import logging
 import socket
+import ssl
 import time
 import uuid
 from dataclasses import dataclass
@@ -215,8 +216,10 @@ class WebhookSink:
                 if self._client is None:
                     url, extra_headers, extensions = pin_address(self.url, remaining)
                 try:
-                    # redirects are not followed: a 302 could point at an internal address
-                    response = await client.post(
+                    # redirects are not followed: a 302 could point at an internal address.
+                    # SRV-371: at most 64 KiB of the answer is read, and `timeout` is a total deadline
+                    status = await post_capped(
+                        client,
                         url,
                         content=body,
                         headers={**headers, **extra_headers},
@@ -228,7 +231,12 @@ class WebhookSink:
                     if n == len(attempts) - 1:
                         raise
                     continue
-                response.raise_for_status()
+                if not 200 <= status < 300:
+                    raise httpx.HTTPStatusError(
+                        f"HTTP {status}",
+                        request=httpx.Request("POST", self.url),
+                        response=httpx.Response(status),
+                    )
                 break
         finally:
             if self._client is None:
@@ -252,9 +260,13 @@ class SyslogSink:
         facility: int = 13,
         hostname: str | None = None,
         name: str = "syslog",
+        tls: bool | ssl.SSLContext = False,  # PRIV-309: TCP only; True uses the system trust store
     ) -> None:
         if protocol not in ("tcp", "udp"):
             raise ValueError("protocol must be 'tcp' or 'udp'")
+        if tls and protocol != "tcp":
+            raise ValueError("TLS needs protocol 'tcp'")
+        self._tls = tls
         self.name, self.host, self.port, self.protocol = name, host, port, protocol
         self.facility, self.hostname = facility, hostname or socket.gethostname()
 
@@ -285,10 +297,19 @@ class SyslogSink:
                 for line in lines:
                     sock.sendto(line.encode()[:UDP_MAX_LINE], addr)
             return
-        with socket.create_connection((self.host, self.port), timeout=10) as sock:
-            for line in lines:
-                data = line.encode()
-                sock.sendall(f"{len(data)} ".encode() + data)
+        with socket.create_connection((self.host, self.port), timeout=10) as raw:
+            sock: socket.socket = raw
+            if self._tls:
+                context = (
+                    self._tls
+                    if isinstance(self._tls, ssl.SSLContext)
+                    else ssl.create_default_context()
+                )
+                sock = context.wrap_socket(raw, server_hostname=self.host)
+            with sock:
+                for line in lines:
+                    data = line.encode()
+                    sock.sendall(f"{len(data)} ".encode() + data)
 
     async def send(self, events: list[dict[str, Any]]) -> None:
         make = self._udp_line if self.protocol == "udp" else self.format
