@@ -79,6 +79,8 @@ def install(d: Any) -> None:
             project=project_name,
             sso=[p["slug"] for p in providers],
             sso_providers=providers,
+            privacy_url=cfg.privacy_url,
+            terms_url=cfg.terms_url,
         )
 
     @router.get("/config")

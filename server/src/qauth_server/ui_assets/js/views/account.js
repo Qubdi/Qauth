@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { h, mount, field, message, fmt, avatar, actionsHead, copyButton, eventName, downloadBlob, passwordInput } from "../dom.js";
 import { api, ApiError, prefix, setToken } from "../api.js";
-import { explain, policy } from "../strings.js";
+import { S, explain, policy } from "../strings.js";
 import { action, confirmDialog, loadMe, navigate, state, stepUpDialog, withStepUp } from "../shell.js";
 import * as webauthn from "../webauthn.js";
 
@@ -50,6 +50,7 @@ function overview(body) {
           catch { e.target.textContent = "Could not send. Try later."; }
         } }, "Send me the verification email")) : null)),
     state.me.impersonator_id ? message("error", "An administrator is signed in as you for support.") : null,
+    state.me.impersonator_id ? null : nameCard(u),
     h("div", { class: "card" }, h("h2", {}, "Account security"),
       h("p", { class: "hint" }, "Two-step verification: ", u.mfa_enabled ? "on" : "off"),
       h("ul", { class: "checklist", role: "list" },
@@ -63,6 +64,19 @@ function overview(body) {
         step((state.config?.sso_providers || []).length > 0, "Single sign-on", "Let people sign in with Google, Microsoft, Okta or another OpenID Connect provider.", "/admin/settings/sso"),
         step(!!state.config?.oidc_provider, "Apps", "Let your other apps sign in here, each with its own two-step, single sign-on and email choices.", "/admin/settings/shared-login"))) : null,
     state.me.roles.length ? h("div", { class: "card" }, h("h2", {}, "Your roles"), h("ul", { class: "plain" }, state.me.roles.map((r) => h("li", {}, h("span", { class: "badge" }, r.role), r.scope_id ? ` in ${r.scope_type} ${r.scope_id}` : "")))) : null);
+}
+
+// PRIV-312: a person corrects their own display name
+function nameCard(u) {
+  const out = h("div", {});
+  return h("div", { class: "card" }, h("h2", {}, "Your name"), out,
+    h("form", { onsubmit: action(out, async () => {
+      await api("/me", { method: "PATCH", body: { display_name: v("profile-name") } });
+      await loadMe();
+      await navigate(location.pathname, { replace: true });
+    }) },
+      field("profile-name", S.profile.name, { autocomplete: "name", maxlength: "200", value: u.display_name || "" }),
+      h("p", {}, h("button", { class: "primary", type: "submit" }, "Save name"))));
 }
 
 function security(body, box) {

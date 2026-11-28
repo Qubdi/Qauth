@@ -88,6 +88,8 @@ class ConfigOut(BaseModel):
     project: str | None = None  # the app named by ?client_id=, if any
     sso: list[str]
     sso_providers: list[dict[str, str]] = Field(default_factory=list)
+    privacy_url: str | None = None  # a link for the sign-in and sign-up pages (PRIV-305)
+    terms_url: str | None = None
 
 
 class BootstrapIn(Body):
@@ -352,6 +354,10 @@ class AdminUserOut(BaseModel):
 class AdminUserPage(BaseModel):
     items: list[AdminUserOut]
     total: int
+
+
+class ProfileIn(Body):
+    display_name: str = Field(max_length=200)
 
 
 class AdminUserCreateIn(Body):

@@ -8,6 +8,7 @@ from fastapi import BackgroundTasks, Request, Response
 
 from ..audit import Actor, Events
 from ..authz import Scope
+from ..errors import AuthError
 from ..identity.impersonation import forbid_impersonated
 from ..tenancy.rbac import matches
 from . import schemas as sc
@@ -174,6 +175,26 @@ def install(d: Any) -> None:
             ctx=ctx,
         )
         return sc.StatusOut()
+
+    @router.patch("/me")
+    async def update_me(
+        body: sc.ProfileIn, principal: UserSession, session: SessionDep, ctx: CtxDep
+    ) -> sc.UserOut:
+        """Correct my own display name (PRIV-312): the same limits as at sign-up. A support
+        session cannot change it, and a person may do it once every few seconds."""
+        forbid_impersonated(principal)
+        if not await q.stores.ephemeral.claim(
+            session, f"profile-edit:{principal.user_id.hex}", ttl=5, now=q.clock()
+        ):
+            raise AuthError("rate_limited", status=429, retry_after=5)
+        user = await q.accounts.update_profile(
+            session,
+            principal.user_id,
+            display_name=body.display_name,
+            actor=Actor.of(principal),
+            ctx=ctx,
+        )
+        return _user_out(user)
 
     @router.get("/me/export")
     async def export_me(

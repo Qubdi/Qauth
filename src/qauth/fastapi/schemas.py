@@ -116,6 +116,7 @@ from .schemas_core import (  # noqa: F401
     MfaRequiredOut,
     MfaVerifyIn,
     PasswordRulesOut,
+    ProfileIn,
     RecoveryCodesOut,
     RefreshIn,
     RegisterIn,

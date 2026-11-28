@@ -62,6 +62,7 @@ if ("mfa_ticket" in result) {
 | "Forgot password" | `POST /auth/forgot-password` `{email, client_id}` | `202`, the same answer whether or not the address exists; `404 not_available` when QAuth has no email (hide the link: `config.password_reset`) |
 | "Choose a new password" page | `POST /auth/reset-password` `{token, new_password}` | `204`; every session of the person ends |
 | Change password (signed in) | `POST /auth/change-password` | needs the current password, and a code when two-step is on |
+| Change my display name | `PATCH /auth/me` `{display_name}` (one change every few seconds; not allowed in a support session) | |
 | New email address | `POST /auth/email-change`, then `POST /auth/confirm-email-change` `{token}` | |
 
 A weak password is `422 weak_password` with `error.rules` listing what failed (`min_length`, `uppercase`, `number`, `symbol`, `too_common`, `breached`). Show them next to the field.

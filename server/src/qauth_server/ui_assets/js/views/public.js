@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 import { h, mount, field, message, icon, passwordInput } from "../dom.js";
 import { api, ApiError, prefix, setToken } from "../api.js";
-import { explain, policy } from "../strings.js";
+import { S, explain, policy } from "../strings.js";
 import { action, loadConfig, loadMe, navigate, state } from "../shell.js";
 import * as webauthn from "../webauthn.js";
 
 // Only a path on this site: no "//host", no backslash, and no control characters (a tab or newline
 // in front of the slashes is dropped by the browser's URL parser, and makes pushState throw).
 const safeNext = (value) => (value && value.startsWith("/") && !value.startsWith("//") && !value.includes("\\") && !/[\u0000-\u001f\u007f]/.test(value) ? value : "/account");
+
+// PRIV-305: the operator's privacy policy and terms, when set. Only an http(s) address becomes a link.
+function legalLinks() {
+  const link = (url, text) => (typeof url === "string" && /^https?:\/\//i.test(url) ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, text) : null);
+  const items = [link(state.config?.privacy_url, S.legal.privacy), link(state.config?.terms_url, S.legal.terms)].filter(Boolean);
+  if (!items.length) return null;
+  return h("p", { class: "legal hint" }, items.flatMap((a, i) => (i ? [" \u00b7 ", a] : [a])));
+}
 
 async function signedIn(result, next) {
   setToken(result.access_token);
@@ -109,7 +117,8 @@ export async function loginView({ query }) {
       passwordsOff ? null : passwordForm(),
       !passwordsOff && sso.length ? h("div", { class: "divider" }, h("span", {}, "or")) : null,
       passwordsOff ? null : ssoButtons,
-      state.config.signup_mode === "open" ? h("p", { class: "alt" }, "New here? ", h("a", { href: clientId ? `/register?client_id=${encodeURIComponent(clientId)}` : "/register", "data-link": true }, "Create an account")) : null);
+      state.config.signup_mode === "open" ? h("p", { class: "alt" }, "New here? ", h("a", { href: clientId ? `/register?client_id=${encodeURIComponent(clientId)}` : "/register", "data-link": true }, "Create an account")) : null,
+      legalLinks());
   }
   function passwordField() {
     const input = h("input", { id: "password", name: "password", type: "password", autocomplete: "current-password", required: true });
@@ -183,7 +192,8 @@ export async function registerView({ query }) {
     field("email", "Email", { type: "email", autocomplete: "username", required: true }),
     field("name", "Your name", { autocomplete: "name" }),
     passwordInput("password", "Password", "new-password", policy.hint()),
-    h("p", {}, h("button", { class: "primary", type: "submit" }, "Create account")));
+    h("p", {}, h("button", { class: "primary", type: "submit" }, "Create account")),
+    legalLinks());
   return { title: "Create your account", lead: invite ? "You were invited. Choose how you will sign in." : "It takes a minute.", narrow: true, nodes: [box, form] };
 }
 

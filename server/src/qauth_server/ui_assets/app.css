@@ -427,6 +427,7 @@ select option, select optgroup { background: var(--surface); color: var(--text);
 .divider { display: flex; align-items: center; gap: 12px; margin: 18px 0 12px; color: var(--muted); font-size: .85rem; }
 .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 .alt { margin-top: 18px; text-align: center; }
+.legal { margin-top: 14px; text-align: center; }
 @media (max-width: 53.75em) {
   .hero { grid-template-columns: 1fr; min-height: 0; }
   .hero-panel { padding: 22px 24px; gap: 0; }
