@@ -17,6 +17,7 @@ from ..models import (
     ApiToken,
     AuthSession,
     EmailToken,
+    IdempotencyKey,
     Invitation,
     KnownAddress,
     KnownSignal,
@@ -126,6 +127,12 @@ async def run_maintenance(q: Qauth, session: AsyncSession) -> dict[str, int]:
 
     await step("audit_rows", lambda: q.audit_retention.purge(session))
     await step("audit_partitions", lambda: q.audit_partitions.maintain(session))  # DB-073
+    await step(  # API-328
+        "idempotency_keys",
+        lambda: delete_batched(
+            session, IdempotencyKey, IdempotencyKey.id, IdempotencyKey.expires_at <= now
+        ),
+    )
     await step("expired_marks", lambda: DbEphemeralStore().purge(session, now))
     await step(
         "expired_refresh_tokens",

@@ -225,3 +225,48 @@ SCIM_PATCH_BODY: dict[str, Any] = {
         },
     }
 }
+
+
+# API-331: the router declares the common errors once, so every route would show all six. This
+# keeps each one only where the route can give it.
+_IDEMPOTENCY_PARAM = {
+    "name": "Idempotency-Key",
+    "in": "header",
+    "required": False,
+    "description": (
+        "Makes a repeated create run once: the first success is returned again for 24 hours with "
+        "`Idempotency-Replayed: true`. The same key with another body is `422 idempotency_key_reused`; "
+        "while the first request still runs, `409 idempotency_in_progress`."
+    ),
+    "schema": {"type": "string", "maxLength": 255},
+}
+
+
+def refine_spec(spec: dict[str, Any], prefix: str, idempotent: Any) -> None:
+    """Edit the generated spec in place: drop the router-wide error answers a route cannot give and
+    add the `Idempotency-Key` header to the creating routes that take it. Only answers still
+    carrying the router-wide description are touched, so a route's own declaration stays."""
+    common = {str(code): body["description"] for code, body in ERROR_RESPONSES.items()}
+    for path, item in spec.get("paths", {}).items():
+        if not path.startswith(prefix + "/"):
+            continue
+        for method, op in item.items():
+            if method not in ("get", "post", "put", "patch", "delete") or "responses" not in op:
+                continue
+            res, read = op["responses"], method == "get"
+            secured = bool(op.get("security"))
+            has_input = bool(op.get("parameters") or op.get("requestBody"))
+            drop = {
+                # a signed-in route, or a POST that checks credentials, can give 401 and 403
+                "401": not secured and read,
+                "403": not secured and read,
+                "404": "{" not in path and not read and not secured,
+                "409": read,
+                "422": not has_input,
+                "429": read and secured,
+            }
+            for code, gone in drop.items():
+                if gone and res.get(code, {}).get("description") == common[code]:
+                    del res[code]
+            if method == "post" and idempotent(path[len(prefix) :]):
+                op.setdefault("parameters", []).append(_IDEMPOTENCY_PARAM)

@@ -4,7 +4,7 @@ from alembic.migration import MigrationContext
 from sqlalchemy import inspect
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from qauth.migrations import downgrade, migrate, upgrade
+from qauth.migrations import downgrade, head_revision, migrate, upgrade
 from qauth.models import Base
 
 EXPECTED = {t.name for t in Base.metadata.sorted_tables}
@@ -393,7 +393,7 @@ async def test_downgrade_through_a_destructive_migration_needs_consent(
         version = (
             await conn.exec_driver_sql("SELECT version_num FROM qauth_alembic_version")
         ).scalar_one()
-    assert version == "0026"
+    assert version == head_revision()
 
 
 async def test_foreign_keys_of_0002_are_validated_after_the_migration(

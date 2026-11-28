@@ -9,7 +9,7 @@ Over HTTP every error has this shape, and the HTTP status is the one in the tabl
 {"error": {"code": "weak_password", "rules": ["min_length"]}}
 ```
 
-Only `rules` (weak passwords), `scope` (an invalid API-token scope), `holders` (how many people still hold the role, sent with `role_in_use`) and `reason` (why a settings change or connection test was refused) ever appear besides `code`. A request whose parameters fail validation answers `422` with `invalid_request` and the offending `fields`. The generated route reference (`openapi.json`) declares this body as `ErrorOut` for the common `401`, `403`, `404`, `409`, `422` and `429` answers of every route; the OpenID Connect endpoints answer in the OAuth shape (`error`, `error_description`) and the SCIM routes in the SCIM shape. A `401` carries `WWW-Authenticate: Bearer`. A lockout adds `Retry-After: <seconds>` to a `401 invalid_credentials`, and a throttled request returns `429 rate_limited` with the same header.
+Only `rules` (weak passwords), `scope` (an invalid API-token scope), `holders` (how many people still hold the role, sent with `role_in_use`) and `reason` (why a settings change or connection test was refused) ever appear besides `code`. A request whose parameters fail validation answers `422` with `invalid_request` and the offending `fields`. The generated route reference (`openapi.json`) declares this body as `ErrorOut` for the common `401`, `403`, `404`, `409`, `422` and `429` answers of the routes that can give them; the OpenID Connect endpoints answer in the OAuth shape (`error`, `error_description`) and the SCIM routes in the SCIM shape. A `401` carries `WWW-Authenticate: Bearer`. A lockout adds `Retry-After: <seconds>` to a `401 invalid_credentials`, and a throttled request returns `429 rate_limited` with the same header.
 
 In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 
@@ -79,6 +79,7 @@ An unknown route under the API prefix answers `404 {"error": {"code": "not_found
 | `too_many_keys` | At most ten security keys per person |
 | `public_client_has_no_secret` | A public OpenID Connect client has no secret to rotate |
 | `no_security_keys` | The person has no security key to step up with |
+| `idempotency_in_progress` | The first request with this `Idempotency-Key` has not finished; try again shortly |
 
 ## Invalid input
 
@@ -98,6 +99,7 @@ An unknown route under the API prefix answers `404 {"error": {"code": "not_found
 | `smtp_test_failed`, `sso_test_failed`, `webhook_test_failed` | 502 | The test connection failed (`reason` is shown to the admin) |
 | `invalid_project_policy` | 422 | A per-app choice is not one of the allowed values, or "only these providers" lists none |
 | `unknown_project` | 422 | An invitation names an app that is not registered |
+| `idempotency_key_reused` | 422 | The `Idempotency-Key` was used before with a different method, path or body |
 | `not_a_member` | — | Given to an app as `access_denied` / `not_a_member` when a members-only app is opened by someone who was not added to it |
 | `invalid_report_period` | 422 | A report covers 1 to 90 days |
 | `unsupported_token_type` | 400 | (OAuth shape) An access token cannot be revoked on its own |
@@ -140,4 +142,5 @@ An unexpected failure under the API prefix answers `500 {"error": {"code": "inte
 - **Scope types** (`scope_type`, `bound_scope_type`) are lower-case words: letters, digits, `_`, `.`, `-`, starting with a letter. The type itself is the product's to choose.
 - **OIDC.** `/auth/oidc/authorize` accepts a form `POST` as well as `GET` (OIDC Core 3.1.2.1); `/auth/oidc/logout` and `/auth/oidc/userinfo` accept both too.
 - **SCIM paging.** `startIndex` below 1 is taken as 1, `count` below 0 as 0 and above 100 is clamped to 100; a value that is not a whole number answers `400` with SCIM `invalidValue`.
+- **Idempotency.** `POST` routes that create people, pools of people, roles and role assignments, and SSO providers (`/auth/admin/users`, `/realms`, `/roles`, `/roles/assignments`, `/sso-providers` and the per-app `/projects/{client_id}/sso-providers`) accept an optional `Idempotency-Key` header (up to 255 characters). A repeat with the same key, from the same caller, runs once: the first success is returned again for 24 hours with `Idempotency-Replayed: true`. A refused request does not keep its key. Routes whose answer shows a secret once (API tokens, SCIM keys, app secrets, invitation links) do not take the header, so no secret is stored.
 - **Route reference.** `docs/openapi.json` is the committed OpenAPI description of every `/auth` route (the server itself does not serve `/openapi.json`). A test fails when it is out of date.
