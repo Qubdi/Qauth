@@ -7,7 +7,7 @@ function is defined, and these functions are built inside a class from per-insta
 
 import logging
 from collections.abc import AsyncIterator, Callable
-from typing import Any
+from typing import Any, cast
 
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -80,7 +80,7 @@ def add_error_handlers(app: FastAPI, prefix: str = "") -> None:
             headers["WWW-Authenticate"] = "Bearer"
         retry = exc.extra.get("retry_after")
         if retry:
-            headers["Retry-After"] = str(int(retry))
+            headers["Retry-After"] = str(int(cast(Any, retry)))
         error: dict[str, Any] = {"code": exc.code}
         error.update({k: v for k, v in exc.extra.items() if k in _SAFE_EXTRAS and v is not None})
         headers["Cache-Control"] = "no-store"

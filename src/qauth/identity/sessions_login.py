@@ -6,8 +6,9 @@ from __future__ import annotations
 import asyncio
 import math
 import uuid
+import weakref
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -24,9 +25,27 @@ from .sessions_common import (
     _user_actor,
 )
 
+if TYPE_CHECKING:
+    from ..app import Qauth
+    from .sessions_common import TokenPair
+
 
 class LoginMixin:
     """Sessions: login (split out of sessions.py, REPO-031)."""
+
+    if TYPE_CHECKING:  # what Sessions (the class this is mixed into) provides
+        q: Qauth
+        _locks: weakref.WeakValueDictionary[str, asyncio.Lock]
+
+        async def start_session(
+            self,
+            session: AsyncSession,
+            user: User,
+            ctx: RequestContext,
+            *,
+            method: str,
+            idp_sid: str | None = None,
+        ) -> TokenPair: ...
 
     # ---- login ----
 

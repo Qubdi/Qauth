@@ -17,7 +17,7 @@ import hashlib
 import hmac
 import secrets
 import uuid
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, urlencode
 
 import httpx
@@ -50,9 +50,36 @@ from .sso_common import (
     safe_next,
 )
 
+if TYPE_CHECKING:
+    from ..app import Qauth
+
 
 class SigninMixin:
     """SsoService: signin (split out of sso.py, REPO-031)."""
+
+    if TYPE_CHECKING:  # what SsoService (the class this is mixed into) provides
+        q: Qauth
+
+        async def _is_pool_admin(self, session: AsyncSession, user: User) -> bool: ...
+        async def _provider(
+            self,
+            session: AsyncSession,
+            slug: str,
+            *,
+            require_enabled: bool = True,
+            lock: bool = False,
+            realm_id: uuid.UUID | None = None,
+        ) -> SsoProvider: ...
+        async def _json_request(
+            self, method: str, url: str, **kwargs: Any
+        ) -> dict[str, Any]: ...
+        async def discovery(
+            self, provider: SsoProvider, *, fresh: bool = False
+        ) -> dict[str, Any]: ...
+        async def _verify_jwt(
+            self, provider: SsoProvider, token: str, *, require: list[str]
+        ) -> dict[str, Any]: ...
+        def _redirect_uri(self, slug: str) -> str: ...
 
     # ---- sign in ----
 

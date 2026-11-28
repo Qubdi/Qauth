@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import secrets
 import uuid
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from sqlalchemy import delete, select, update
@@ -50,9 +51,17 @@ from .oidc_provider_common import (
     valid_redirect_uri,
 )
 
+if TYPE_CHECKING:
+    from ..app import Qauth
+
 
 class ClientsMixin:
     """OidcProvider: clients (split out of oidc_provider.py, REPO-031)."""
+
+    if TYPE_CHECKING:  # what OidcProvider (the class this is mixed into) provides
+        q: Qauth
+
+        def _require_enabled(self) -> None: ...
 
     # ---- clients (admin) ----
 

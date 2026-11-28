@@ -76,7 +76,12 @@ disable_error_code = ["valid-type"]
 [[tool.mypy.overrides]]
 module = [
     "qauth.fastapi.kit",
-    "qauth.fastapi.admin",
+    "qauth.fastapi.kit_person",
+    "qauth.fastapi.kit_public",
+    "qauth.fastapi.admin_users",
+    "qauth.fastapi.admin_signup",
+    "qauth.fastapi.admin_idp",
+    "qauth.fastapi.admin_audit",
     "qauth.fastapi.scim",
     "qauth.migrations.*",
     "qauth.tenancy.app_events",

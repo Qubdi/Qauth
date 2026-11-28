@@ -19,7 +19,7 @@ import hashlib
 import hmac
 import uuid
 from datetime import timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
@@ -45,9 +45,23 @@ from .oidc_provider_common import (
     OidcError,
 )
 
+if TYPE_CHECKING:
+    from ..app import Qauth
+
 
 class TokenMixin:
     """OidcProvider: token (split out of oidc_provider.py, REPO-031)."""
+
+    if TYPE_CHECKING:  # what OidcProvider (the class this is mixed into) provides
+        q: Qauth
+
+        def _require_enabled(self) -> None: ...
+        @staticmethod
+        def issuer_for(base: str, realm_id: uuid.UUID) -> str: ...
+        def _sign(self, ring: Any, claims: dict[str, Any]) -> str: ...
+        async def _client(
+            self, session: AsyncSession, client_id: str, *, lock: bool = False
+        ) -> OidcClient | None: ...
 
     # ---- token ----
 
