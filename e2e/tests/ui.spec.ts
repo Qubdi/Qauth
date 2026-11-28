@@ -71,6 +71,41 @@ test("sign in, stay signed in across a reload, sign out", async ({ page, context
   expect(csp).toEqual([]);
 });
 
+test("the sign-in page links the privacy policy and terms the operator set (PRIV-305)", async ({ page }) => {
+  const csp = await watchCsp(page);
+  await page.goto("/login");
+  const privacy = page.getByRole("link", { name: "Privacy policy" });
+  const terms = page.getByRole("link", { name: "Terms of use" });
+  await expect(privacy).toHaveAttribute("href", "https://example.com/privacy");
+  await expect(terms).toHaveAttribute("href", "https://example.com/terms");
+  await expect(privacy).toHaveAttribute("rel", /noopener/); // the policy page gets no handle on this one
+  expect(await axeProblems(page)).toEqual([]);
+  expect(csp).toEqual([]);
+});
+
+test("a person corrects their own name on the account page (PRIV-312)", async ({ page }) => {
+  const csp = await watchCsp(page);
+  await signIn(page, ADMIN);
+  await expect(page).toHaveURL(/\/account$/);
+  const name = page.getByLabel("Your name");
+  await expect(name).toHaveValue("Root");
+  await name.fill("Root Admin");
+  await page.getByRole("button", { name: "Save name" }).click();
+  await expect(page.getByLabel("Your name")).toHaveValue("Root Admin");
+  await page.reload(); // kept on the server, not only on the screen
+  await expect(page.getByLabel("Your name")).toHaveValue("Root Admin");
+  // a second change straight away is held back (5 s between changes), with a message and no crash
+  await page.getByLabel("Your name").fill("Root");
+  await page.getByRole("button", { name: "Save name" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await page.waitForTimeout(5500);
+  await page.getByRole("button", { name: "Save name" }).click();
+  await expect(page.getByLabel("Your name")).toHaveValue("Root"); // put back for the tests after this one
+  expect(await axeProblems(page)).toEqual([]);
+  expect(csp).toEqual([]);
+  await page.getByRole("button", { name: "Sign out" }).click();
+});
+
 test("pages have no serious accessibility problems", async ({ page }) => {
   for (const path of ["/login", "/forgot-password"]) {
     await page.goto(path);
