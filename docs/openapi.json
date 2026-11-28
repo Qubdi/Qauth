@@ -733,6 +733,17 @@
        }
       ]
      },
+     "privacy_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Privacy Url"
+     },
      "project": {
       "anyOf": [
        {
@@ -774,6 +785,17 @@
       },
       "title": "Sso Providers",
       "type": "array"
+     },
+     "terms_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Terms Url"
      }
     },
     "required": [
@@ -3300,6 +3322,20 @@
     "title": "PoolSignupOut",
     "type": "object"
    },
+   "ProfileIn": {
+    "properties": {
+     "display_name": {
+      "maxLength": 200,
+      "title": "Display Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "display_name"
+    ],
+    "title": "ProfileIn",
+    "type": "object"
+   },
    "ProjectInvitationIn": {
     "properties": {
      "administrator": {
@@ -5648,36 +5684,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -5964,16 +5970,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -5983,16 +5979,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -6053,16 +6039,6 @@
        }
       },
       "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
      },
      "429": {
       "content": {
@@ -6128,36 +6104,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -6314,16 +6260,6 @@
       },
       "description": "The request conflicts with the current state (already exists, in use)."
      },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
      "429": {
       "content": {
        "application/json": {
@@ -6470,16 +6406,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -6489,16 +6415,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -6559,16 +6475,6 @@
        }
       },
       "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
      },
      "429": {
       "content": {
@@ -6634,36 +6540,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -6908,36 +6784,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -6995,36 +6841,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -7085,16 +6901,6 @@
        }
       },
       "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
      },
      "429": {
       "content": {
@@ -7257,36 +7063,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -7348,36 +7124,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -7829,16 +7575,6 @@
       },
       "description": "The request conflicts with the current state (already exists, in use)."
      },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
      "429": {
       "content": {
        "application/json": {
@@ -7903,36 +7639,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -8090,36 +7796,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -8189,16 +7865,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -8208,16 +7874,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -8473,16 +8129,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -8492,16 +8138,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -8571,16 +8207,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -8590,16 +8216,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -8825,16 +8441,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -8844,16 +8450,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -8928,16 +8524,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -8947,16 +8533,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -9471,16 +9047,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -9490,16 +9056,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -9885,16 +9441,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -9904,16 +9450,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -10318,16 +9854,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -10337,16 +9863,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -11006,16 +10522,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -11025,16 +10531,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -11333,16 +10829,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -11352,16 +10838,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -11539,16 +11015,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -11558,16 +11024,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -11747,16 +11203,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -11766,16 +11212,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -12052,16 +11488,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -12071,16 +11497,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -12261,16 +11677,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -12280,16 +11686,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -12312,6 +11708,16 @@
       "required": true,
       "schema": {
        "title": "Client Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Makes a repeated create run once: the first success is returned again for 24 hours with `Idempotency-Replayed: true`. The same key with another body is `422 idempotency_key_reused`; while the first request still runs, `409 idempotency_in_progress`.",
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "maxLength": 255,
        "type": "string"
       }
      }
@@ -12779,36 +12185,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -12824,6 +12200,18 @@
    },
    "post": {
     "operationId": "create_realm_auth_admin_realms_post",
+    "parameters": [
+     {
+      "description": "Makes a repeated create run once: the first success is returned again for 24 hours with `Idempotency-Replayed: true`. The same key with another body is `422 idempotency_key_reused`; while the first request still runs, `409 idempotency_in_progress`.",
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "maxLength": 255,
+       "type": "string"
+      }
+     }
+    ],
     "requestBody": {
      "content": {
       "application/json": {
@@ -13177,16 +12565,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -13196,16 +12574,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -13286,16 +12654,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -13305,16 +12663,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -13372,36 +12720,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -13558,36 +12876,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -13603,6 +12891,18 @@
    },
    "post": {
     "operationId": "create_role_auth_admin_roles_post",
+    "parameters": [
+     {
+      "description": "Makes a repeated create run once: the first success is returned again for 24 hours with `Idempotency-Replayed: true`. The same key with another body is `422 idempotency_key_reused`; while the first request still runs, `409 idempotency_in_progress`.",
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "maxLength": 255,
+       "type": "string"
+      }
+     }
+    ],
     "requestBody": {
      "content": {
       "application/json": {
@@ -13942,16 +13242,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -13961,16 +13251,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -13986,6 +13266,18 @@
    },
    "post": {
     "operationId": "assign_role_auth_admin_roles_assignments_post",
+    "parameters": [
+     {
+      "description": "Makes a repeated create run once: the first success is returned again for 24 hours with `Idempotency-Replayed: true`. The same key with another body is `422 idempotency_key_reused`; while the first request still runs, `409 idempotency_in_progress`.",
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "maxLength": 255,
+       "type": "string"
+      }
+     }
+    ],
     "requestBody": {
      "content": {
       "application/json": {
@@ -14334,36 +13626,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -14608,36 +13870,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -14794,36 +14026,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -14839,6 +14041,18 @@
    },
    "post": {
     "operationId": "create_sso_provider_auth_admin_sso_providers_post",
+    "parameters": [
+     {
+      "description": "Makes a repeated create run once: the first success is returned again for 24 hours with `Idempotency-Replayed: true`. The same key with another body is `422 idempotency_key_reused`; while the first request still runs, `409 idempotency_in_progress`.",
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "maxLength": 255,
+       "type": "string"
+      }
+     }
+    ],
     "requestBody": {
      "content": {
       "application/json": {
@@ -15331,16 +14545,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -15350,16 +14554,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -15375,6 +14569,18 @@
    },
    "post": {
     "operationId": "create_user_auth_admin_users_post",
+    "parameters": [
+     {
+      "description": "Makes a repeated create run once: the first success is returned again for 24 hours with `Idempotency-Replayed: true`. The same key with another body is `422 idempotency_key_reused`; while the first request still runs, `409 idempotency_in_progress`.",
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "maxLength": 255,
+       "type": "string"
+      }
+     }
+    ],
     "requestBody": {
      "content": {
       "application/json": {
@@ -15616,16 +14822,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -15635,16 +14831,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -16006,16 +15192,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -16025,16 +15201,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -16322,16 +15488,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -16341,16 +15497,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -16795,36 +15941,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -17067,16 +16183,6 @@
       },
       "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
      },
-     "404": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not found."
-     },
      "409": {
       "content": {
        "application/json": {
@@ -17237,26 +16343,6 @@
       },
       "description": "Successful Response"
      },
-     "401": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not signed in, or the token is invalid or expired (`WWW-Authenticate: Bearer`)."
-     },
-     "403": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
-     },
      "404": {
       "content": {
        "application/json": {
@@ -17266,16 +16352,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
      },
      "422": {
       "content": {
@@ -17340,16 +16416,6 @@
        }
       },
       "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
-     },
-     "404": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not found."
      },
      "409": {
       "content": {
@@ -17528,16 +16594,6 @@
       },
       "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
      },
-     "404": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not found."
-     },
      "409": {
       "content": {
        "application/json": {
@@ -17590,26 +16646,6 @@
       },
       "description": "Successful Response"
      },
-     "401": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not signed in, or the token is invalid or expired (`WWW-Authenticate: Bearer`)."
-     },
-     "403": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
-     },
      "404": {
       "content": {
        "application/json": {
@@ -17619,26 +16655,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
      },
      "429": {
       "content": {
@@ -17715,16 +16731,6 @@
       },
       "description": "The request conflicts with the current state (already exists, in use)."
      },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
      "429": {
       "content": {
        "application/json": {
@@ -17791,16 +16797,6 @@
        }
       },
       "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
-     },
-     "404": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not found."
      },
      "409": {
       "content": {
@@ -17922,16 +16918,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -17941,16 +16927,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -18260,26 +17236,6 @@
       },
       "description": "Successful Response"
      },
-     "401": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not signed in, or the token is invalid or expired (`WWW-Authenticate: Bearer`)."
-     },
-     "403": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
-     },
      "404": {
       "content": {
        "application/json": {
@@ -18289,26 +17245,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
      },
      "429": {
       "content": {
@@ -18354,26 +17290,6 @@
       },
       "description": "Successful Response"
      },
-     "401": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not signed in, or the token is invalid or expired (`WWW-Authenticate: Bearer`)."
-     },
-     "403": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
-     },
      "404": {
       "content": {
        "application/json": {
@@ -18383,16 +17299,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
      },
      "422": {
       "content": {
@@ -18473,16 +17379,6 @@
       },
       "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
      },
-     "404": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not found."
-     },
      "409": {
       "content": {
        "application/json": {
@@ -18547,16 +17443,6 @@
       },
       "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
      },
-     "404": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not found."
-     },
      "409": {
       "content": {
        "application/json": {
@@ -18566,16 +17452,6 @@
        }
       },
       "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
      },
      "429": {
       "content": {
@@ -18640,16 +17516,6 @@
        }
       },
       "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
      },
      "429": {
       "content": {
@@ -18804,6 +17670,71 @@
        }
       },
       "description": "Not found."
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Me",
+    "tags": [
+     "auth"
+    ]
+   },
+   "patch": {
+    "description": "Correct my own display name (PRIV-312): the same limits as at sign-up. A support\nsession cannot change it, and a person may do it once every few seconds.",
+    "operationId": "update_me_auth_me_patch",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProfileIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UserOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Not signed in, or the token is invalid or expired (`WWW-Authenticate: Bearer`)."
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Not found."
      },
      "409": {
       "content": {
@@ -18841,7 +17772,7 @@
       "HTTPBearer": []
      }
     ],
-    "summary": "Me",
+    "summary": "Update Me",
     "tags": [
      "auth"
     ]
@@ -18981,36 +17912,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -19100,16 +18001,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -19119,16 +18010,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -19382,16 +18263,6 @@
       },
       "description": "The request conflicts with the current state (already exists, in use)."
      },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
      "429": {
       "content": {
        "application/json": {
@@ -19562,16 +18433,6 @@
       },
       "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
      },
-     "404": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not found."
-     },
      "409": {
       "content": {
        "application/json": {
@@ -19623,26 +18484,6 @@
       },
       "description": "Successful Response"
      },
-     "401": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not signed in, or the token is invalid or expired (`WWW-Authenticate: Bearer`)."
-     },
-     "403": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
-     },
      "404": {
       "content": {
        "application/json": {
@@ -19652,26 +18493,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
      },
      "429": {
       "content": {
@@ -19721,26 +18542,6 @@
       },
       "description": "An OAuth error: `error` and `error_description`."
      },
-     "401": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not signed in, or the token is invalid or expired (`WWW-Authenticate: Bearer`)."
-     },
-     "403": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
-     },
      "404": {
       "content": {
        "application/json": {
@@ -19750,26 +18551,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
      },
      "429": {
       "content": {
@@ -19897,16 +18678,6 @@
       },
       "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
      },
-     "404": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not found."
-     },
      "409": {
       "content": {
        "application/json": {
@@ -19975,26 +18746,6 @@
       },
       "description": "An OAuth error: `error` and `error_description`."
      },
-     "401": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not signed in, or the token is invalid or expired (`WWW-Authenticate: Bearer`)."
-     },
-     "403": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
-     },
      "404": {
       "content": {
        "application/json": {
@@ -20004,26 +18755,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
      },
      "429": {
       "content": {
@@ -20119,16 +18850,6 @@
       },
       "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
      },
-     "404": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not found."
-     },
      "409": {
       "content": {
        "application/json": {
@@ -20193,26 +18914,6 @@
       },
       "description": "Successful Response"
      },
-     "401": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not signed in, or the token is invalid or expired (`WWW-Authenticate: Bearer`)."
-     },
-     "403": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
-     },
      "404": {
       "content": {
        "application/json": {
@@ -20222,16 +18923,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
      },
      "422": {
       "content": {
@@ -20333,16 +19024,6 @@
        }
       },
       "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
-     },
-     "404": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not found."
      },
      "409": {
       "content": {
@@ -20468,16 +19149,6 @@
       },
       "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
      },
-     "404": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not found."
-     },
      "409": {
       "content": {
        "application/json": {
@@ -20527,26 +19198,6 @@
       },
       "description": "Successful Response"
      },
-     "401": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not signed in, or the token is invalid or expired (`WWW-Authenticate: Bearer`)."
-     },
-     "403": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
-     },
      "404": {
       "content": {
        "application/json": {
@@ -20556,26 +19207,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
      },
      "429": {
       "content": {
@@ -20624,16 +19255,6 @@
       },
       "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
      },
-     "404": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not found."
-     },
      "409": {
       "content": {
        "application/json": {
@@ -20643,16 +19264,6 @@
        }
       },
       "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
      },
      "429": {
       "content": {
@@ -20723,16 +19334,6 @@
        }
       },
       "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
-     },
-     "404": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not found."
      },
      "409": {
       "content": {
@@ -20815,16 +19416,6 @@
        }
       },
       "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
-     },
-     "404": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not found."
      },
      "409": {
       "content": {
@@ -20910,36 +19501,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -21008,16 +19569,6 @@
       },
       "description": "Not found."
      },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
      "422": {
       "content": {
        "application/json": {
@@ -21027,16 +19578,6 @@
        }
       },
       "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -21505,16 +20046,6 @@
       },
       "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
      },
-     "404": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not found."
-     },
      "409": {
       "content": {
        "application/json": {
@@ -21595,16 +20126,6 @@
        }
       },
       "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
-     },
-     "404": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not found."
      },
      "409": {
       "content": {
@@ -21697,16 +20218,6 @@
       },
       "description": "The request conflicts with the current state (already exists, in use)."
      },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
      "429": {
       "content": {
        "application/json": {
@@ -21765,16 +20276,6 @@
        }
       },
       "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
-     },
-     "404": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not found."
      },
      "409": {
       "content": {
@@ -21875,16 +20376,6 @@
       },
       "description": "A user with this userName already exists."
      },
-     "422": {
-      "content": {
-       "application/scim+json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
      "429": {
       "content": {
        "application/scim+json": {
@@ -21965,16 +20456,6 @@
       },
       "description": "A user with this userName already exists."
      },
-     "422": {
-      "content": {
-       "application/scim+json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
      "429": {
       "content": {
        "application/scim+json": {
@@ -22054,16 +20535,6 @@
        }
       },
       "description": "A user with this userName already exists."
-     },
-     "422": {
-      "content": {
-       "application/scim+json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
      },
      "429": {
       "content": {
@@ -22825,36 +21296,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -23166,26 +21607,6 @@
        }
       }
      },
-     "401": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not signed in, or the token is invalid or expired (`WWW-Authenticate: Bearer`)."
-     },
-     "403": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
-     },
      "404": {
       "content": {
        "application/json": {
@@ -23195,16 +21616,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
      },
      "422": {
       "content": {
@@ -23411,26 +21822,6 @@
        }
       }
      },
-     "401": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not signed in, or the token is invalid or expired (`WWW-Authenticate: Bearer`)."
-     },
-     "403": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
-     },
      "404": {
       "content": {
        "application/json": {
@@ -23440,16 +21831,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
      },
      "422": {
       "content": {
@@ -23723,16 +22104,6 @@
       },
       "description": "Signed in but not allowed (permission, CSRF, step-up or MFA required)."
      },
-     "404": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Not found."
-     },
      "409": {
       "content": {
        "application/json": {
@@ -23817,36 +22188,6 @@
        }
       },
       "description": "Not found."
-     },
-     "409": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
-     },
-     "429": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "Too many attempts; `Retry-After` says when to try again."
      }
     },
     "security": [
@@ -23914,16 +22255,6 @@
        }
       },
       "description": "The request conflicts with the current state (already exists, in use)."
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ErrorOut"
-        }
-       }
-      },
-      "description": "A parameter or body field failed validation; `fields` names them."
      },
      "429": {
       "content": {

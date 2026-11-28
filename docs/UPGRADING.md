@@ -26,7 +26,7 @@ Before 1.0, minor releases may include breaking changes, and [CHANGELOG.md](../C
   qauth migrate                       # from the CLI
   ```
   ```python
-  await migrate(engine)               # or from your own startup code
+  await migrate(engine)  # or from your own startup code
   ```
   A product that runs its own Alembic flow can call `qauth.migrations.upgrade(connection)` from one of its revisions.
 - Migrations only touch tables whose names start with `qauth_`.

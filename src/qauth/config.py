@@ -53,6 +53,22 @@ def _check_public_url(url: str) -> None:
         raise ValueError("public_url must use https (http is allowed only for localhost)")
 
 
+def _check_link_url(name: str, url: str) -> None:
+    """A page link shown to people (privacy policy, terms): an absolute https URL, no credentials
+    (plain http only for a machine's own loopback address, for development)."""
+    parts = urlsplit(url)
+    try:
+        host = parts.hostname
+    except ValueError:
+        host = None
+    if parts.scheme not in {"http", "https"} or not host or parts.username or parts.password:
+        raise ValueError(f"{name} must be an absolute URL such as https://example.com/privacy")
+    if parts.scheme == "http" and host not in {"localhost", "127.0.0.1", "::1"}:
+        raise ValueError(f"{name} must use https (http is allowed only for localhost)")
+    if len(url) > 500:
+        raise ValueError(f"{name} must be at most 500 characters")
+
+
 # numbers that make no sense at zero or below (a zero lifetime or limit locks everyone out)
 _POSITIVE = (
     "max_body_bytes",
@@ -193,6 +209,9 @@ class QauthConfig:
 
     # Email (all optional; without SMTP the email flows are simply unavailable)
     public_url: str | None = None  # base of links in emails, e.g. https://app.example.com
+    # PRIV-305: shown as links on the sign-in and sign-up pages when set
+    privacy_url: str | None = None
+    terms_url: str | None = None
     require_verified_email: bool = False  # off by default so enabling SMTP later locks nobody out
     send_alerts: bool = True  # "password changed", "MFA removed", "new sign-in address"
     verify_token_hours: int = 24
@@ -281,6 +300,10 @@ class QauthConfig:
             raise ValueError("password_min_length must be at least 8")
         if self.public_url is not None:
             _check_public_url(self.public_url)
+        if self.privacy_url is not None:
+            _check_link_url("privacy_url", self.privacy_url)
+        if self.terms_url is not None:
+            _check_link_url("terms_url", self.terms_url)
         if self.oidc_provider_enabled and self.public_url is None:
             # SRV-361: the issuer and discovery URLs are built from public_url
             raise ValueError("oidc_provider_enabled requires public_url")

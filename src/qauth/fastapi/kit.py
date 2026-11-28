@@ -27,6 +27,8 @@ from ..errors import AuthError, Forbidden, InvalidToken
 from ..identity.sessions import LoginResult
 from ..principal import Principal
 from . import schemas as sc
+from .idempotency import Idempotency
+from .idempotency import covers as idempotency_covers
 from .kit_common import (  # noqa: F401  (the names this module has always offered)
     CSRF_HEADER,
     add_error_handlers,
@@ -37,7 +39,7 @@ from .kit_oidc import install as install_oidc
 from .kit_person import install as install_person
 from .kit_public import install as install_public
 from .net import BodyLimit, NoStore, parse_networks, request_context
-from .openapi_docs import ERROR_RESPONSES
+from .openapi_docs import ERROR_RESPONSES, refine_spec
 
 
 class AuthKit:
@@ -189,9 +191,25 @@ class AuthKit:
 
     def install(self, app: FastAPI) -> None:
         add_error_handlers(app, self.prefix)
+        app.add_middleware(  # API-328; added first, so it is inside the body limit and reads a bounded body
+            Idempotency,
+            prefix=self.prefix,
+            session_factory=self.q.session_factory,
+            clock=self.q.clock,
+        )
         app.add_middleware(BodyLimit, limit=self.q.config.max_body_bytes, prefix=self.prefix)
         app.add_middleware(NoStore, prefix=self.prefix)
         app.include_router(self.router)
+        original = app.openapi
+
+        def openapi() -> dict[str, Any]:
+            fresh = app.openapi_schema is None
+            spec = original()
+            if fresh:  # API-331, API-328: the generated spec is cached, so this runs once
+                refine_spec(spec, self.prefix.rstrip("/"), idempotency_covers)
+            return spec
+
+        app.openapi = openapi  # type: ignore[method-assign]
 
     # ---- cookies ----
 

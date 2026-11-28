@@ -16,6 +16,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
     Uuid,
     false,
@@ -553,6 +554,23 @@ class SinkState(Base):
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
 
+class SinkErasureNotice(Base):
+    """PRIV-303: a `privacy.erasure` notice a sink did not take, kept until it is delivered or too
+    old. The row holds the notice body (the erased person's raw id and the pseudonym) and is deleted
+    on delivery or when it is given up."""
+
+    __tablename__ = "qauth_sink_erasure_notices"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
+    sink_name: Mapped[str] = mapped_column(String(64))
+    body: Mapped[str] = mapped_column(Text)
+    attempts: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    next_attempt_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+    __table_args__ = (Index("ix_qauth_sink_erasure_next", "next_attempt_at"),)
+
+
 class WebAuthnCredential(Base):
     __tablename__ = "qauth_webauthn_credentials"
 
@@ -766,6 +784,29 @@ class ProjectMfa(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
     __table_args__ = (Index("ix_qauth_project_mfa_client", "client_id"),)
+
+
+class IdempotencyKey(Base):
+    """An `Idempotency-Key` a creating request used (API-328): who sent it (a hash of the credential),
+    the key, a hash of what was asked, and, once the request succeeded, its answer for 24 hours. No
+    route that shows a secret is covered, so no secret is kept here."""
+
+    __tablename__ = "qauth_idempotency_keys"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
+    scope: Mapped[str] = mapped_column(String(64))
+    key: Mapped[str] = mapped_column(String(255))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    status: Mapped[int | None] = mapped_column(Integer, default=None)  # none while it runs
+    content_type: Mapped[str | None] = mapped_column(String(128), default=None)
+    body: Mapped[str | None] = mapped_column(Text, default=None)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+    __table_args__ = (
+        UniqueConstraint("scope", "key", name="uq_qauth_idempotency_scope_key"),
+        Index("ix_qauth_idempotency_expires", "expires_at"),
+    )
 
 
 # Indexes that sort descending are made here, on the columns, so that alembic can compare them

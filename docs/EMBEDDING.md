@@ -27,7 +27,8 @@ qauth commits inside its operations, so the session must be created with `expire
 
 ```python
 from qauth.fastapi import session_dependency
-get_session = session_dependency(engine)        # a FastAPI dependency yielding AsyncSession
+
+get_session = session_dependency(engine)  # a FastAPI dependency yielding AsyncSession
 ```
 
 If you pass a session of your own that expires on commit, qauth refuses with a clear message instead of failing later in a confusing way. Share the same `engine` with your app if you like; the tables are all prefixed `qauth_`.
@@ -37,14 +38,17 @@ If you pass a session of your own that expires on commit, qauth refuses with a c
 Permissions are names `product.resource.action`. Roles are bundles of permissions, shared across apps (`owner`, `admin`, `member`, `viewer` exist already; add your own).
 
 ```python
-q.registry.register("myapp", {
-    "myapp.note.read": "Read notes",
-    "myapp.note.create": "Create notes",
-    "myapp.note.delete": "Delete notes",
-})
+q.registry.register(
+    "myapp",
+    {
+        "myapp.note.read": "Read notes",
+        "myapp.note.create": "Create notes",
+        "myapp.note.delete": "Delete notes",
+    },
+)
 q.registry.set_role("viewer", ["myapp.note.read"])
 q.registry.set_role("member", ["myapp.note.read", "myapp.note.create"])
-q.registry.set_role("admin",  ["myapp.*"])              # patterns: "*", "myapp.*", "myapp.note.*"
+q.registry.set_role("admin", ["myapp.*"])  # patterns: "*", "myapp.*", "myapp.note.*"
 ```
 
 `set_role` adds, so each app contributes its part of a shared role. A permission or role name with a typo raises immediately.
@@ -56,8 +60,8 @@ Built-in permissions (granted to `admin` as `qauth.*`, and to everyone by being 
 A role is assigned at a scope: the whole instance, or one resource.
 
 ```python
-Scope("workspace", "w1")             # a workspace
-Scope("project", "p9")               # a project inside it
+Scope("workspace", "w1")  # a workspace
+Scope("project", "p9")  # a project inside it
 ```
 
 A workspace role covers its apps when you name the parent: `kit.require("myapp.note.read", scope=project_scope, parents=lambda r: [Scope("workspace", workspace_of(r))])`. An instance-level role applies everywhere. Role changes take effect on the very next request, because permissions are read from the database on every check.
@@ -65,9 +69,9 @@ A workspace role covers its apps when you name the parent: `kit.require("myapp.n
 ## 5. Mount the router
 
 ```python
-kit = AuthKit(q, get_session)           # cookie_secure=True by default
-app = FastAPI(lifespan=lifespan)        # lifespan runs: await migrate(engine)
-kit.install(app)                        # /auth/* and the error handlers
+kit = AuthKit(q, get_session)  # cookie_secure=True by default
+app = FastAPI(lifespan=lifespan)  # lifespan runs: await migrate(engine)
+kit.install(app)  # /auth/* and the error handlers
 ```
 
 Create or upgrade the tables at deploy time with `qauth migrate` or `await migrate(engine)`.
@@ -76,14 +80,17 @@ Create or upgrade the tables at deploy time with `qauth migrate` or `await migra
 
 ```python
 @app.get("/me")
-async def me(principal: kit.Principal): ...               # signed in (person or API token)
+async def me(principal: kit.Principal): ...  # signed in (person or API token)
 
-def workspace(request): return Scope("workspace", request.path_params["wid"])
+
+def workspace(request):
+    return Scope("workspace", request.path_params["wid"])
+
 
 @app.delete("/w/{wid}/notes/{nid}")
 async def remove(
     principal: Annotated[Principal, Depends(kit.require("myapp.note.delete", scope=workspace))],
-    fresh: Annotated[Principal, Depends(kit.require_step_up())],       # optional: recent password + MFA
+    fresh: Annotated[Principal, Depends(kit.require_step_up())],  # optional: recent password + MFA
 ): ...
 ```
 
@@ -202,8 +209,11 @@ Give qauth a fixed clock and a cheap password hasher so tests are fast and can m
 
 ```python
 from qauth.passwords import PasswordHasher
-q = Qauth(QauthConfig(secret_key="k" * 32, clock=my_fake_clock),
-          hasher=PasswordHasher(time_cost=1, memory_cost=8, parallelism=1))
+
+q = Qauth(
+    QauthConfig(secret_key="k" * 32, clock=my_fake_clock),
+    hasher=PasswordHasher(time_cost=1, memory_cost=8, parallelism=1),
+)
 ```
 
 Create users with `await q.accounts.create_user(session, email=..., password=..., must_change_password=False)`, sign them in with `await q.sessions.login(...)`, and grant roles with `await q.rbac.assign(...)`. Use SQLite (`sqlite+aiosqlite://`) for quick tests and run a Postgres pass in CI. This repository's own `tests/` show the patterns.
