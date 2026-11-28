@@ -11,6 +11,7 @@ from typing import Any
 import uvicorn
 
 from .app import create_app
+from .limiter import ConcurrencyLimit
 from .settings import Settings, SettingsError
 
 
@@ -63,7 +64,7 @@ def main() -> int:
     )
     # qauth reads X-Forwarded-For itself, and only from QAUTH_TRUSTED_PROXIES
     config = uvicorn.Config(
-        app,
+        ConcurrencyLimit(app, limit),  # SRV-077, SRV-370: probes are exempt
         host=settings.host,
         port=settings.port,
         proxy_headers=False,
@@ -73,7 +74,6 @@ def main() -> int:
         log_config=None if settings.log_format == "json" else uvicorn.config.LOGGING_CONFIG,
         access_log=False,  # request lines carry reset and SSO tokens in the query string
         timeout_graceful_shutdown=settings.shutdown_timeout,
-        limit_concurrency=limit,  # SRV-077
     )
     Server(config, app, settings.shutdown_delay or 0).run()
     return 0
