@@ -289,9 +289,13 @@ export async function projectView(body, box, clientId, notice, part = "sign-in")
         const editable = await signupCard(signBox, out, clientId, p, inGroup, onGroupPage, groupHref);
         if (editable !== false) await domainsCard(domBox, out, clientId);
       }
-    }).catch(() => providersAreDeniedNote(inGroup
-      ? `Single sign-on for the group “${p.realm.name}” is set up by the administrators of its people. QAuth's own providers sign in QAuth's own people only.`
-      : "Single sign-on for this app's people is set up by the app's own administrators. QAuth's own providers sign in QAuth's own people only."));
+    }).catch((err) => {
+      // only a refusal means "not yours to set up"; any other failure is shown as what it is
+      if (!(err instanceof ApiError && err.status === 403)) { mount(ssoBox, message("error", err instanceof ApiError ? explain(err) : "Could not load single sign-on.")); return; }
+      providersAreDeniedNote(inGroup
+        ? `Single sign-on for the group “${p.realm.name}” is set up by the administrators of its people. QAuth's own providers sign in QAuth's own people only.`
+        : "Single sign-on for this app's people is set up by the app's own administrators. QAuth's own providers sign in QAuth's own people only.");
+    });
   }
   const wantsAdvanced = part === "advanced" || part === "group";
   const keys = wantsAdvanced ? keysCard(`/admin/projects/${clientId}/keys`) : null;

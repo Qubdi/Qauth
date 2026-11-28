@@ -23,8 +23,9 @@ export async function loadConfig(clientId, { reuse = false } = {}) {
   if (policy.rules && Number.isInteger(policy.rules.min_length)) policy.minLength = policy.rules.min_length;
   return state.config;
 }
-export async function loadMe() {
-  try { state.me = await api("/me"); } catch { state.me = null; }
+/** `strict`: a failing /me is thrown, not read as "signed out" (right after a sign-in it is not). */
+export async function loadMe({ strict = false } = {}) {
+  try { state.me = await api("/me"); } catch (err) { state.me = null; if (strict) throw err; }
   // the hints on the password pages follow the rules of this person's own pool
   if (state.me?.password_rules) { policy.rules = state.me.password_rules; policy.minLength = state.me.password_rules.min_length; }
   await Promise.all([loadApps(), loadGroups()]);
@@ -252,7 +253,14 @@ export async function render() {
   for (const { pattern, handler } of state.routes) {
     const match = typeof pattern === "string" ? (pattern === path ? [] : null) : path.match(pattern);
     if (match) {
-      const view = await handler({ path, query, match });
+      let view;
+      try { view = await handler({ path, query, match }); }
+      catch (err) {
+        if (seq !== renderSeq) return;
+        console.error(err);
+        layout({ title: "Something went wrong", narrow: true, nodes: [message("error", err instanceof ApiError ? explain(err) : "This page could not be loaded. Reload the page and try again.")] });
+        return;
+      }
       if (seq !== renderSeq) return; // a newer navigation started while this view loaded: do not overwrite it
       if (view) layout(view);
       return;

@@ -11,7 +11,7 @@ const safeNext = (value) => (value && value.startsWith("/") && !value.startsWith
 
 async function signedIn(result, next) {
   setToken(result.access_token);
-  await loadMe();
+  try { await loadMe({ strict: true }); } catch (err) { setToken(null); throw err; }  // not a silent bounce to the form
   if (result.must_change_password) return navigate("/account/security?notice=password", { replace: true });
   if (result.mfa_enrollment_required) return navigate("/account/two-step?notice=mfa", { replace: true });
   const dest = safeNext(next);

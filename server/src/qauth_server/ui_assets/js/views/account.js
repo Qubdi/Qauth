@@ -82,7 +82,7 @@ function security(body, box) {
     state.config?.email ? h("div", { class: "card" }, h("h2", {}, "Email address"), emailBox(u)) : null);
 }
 
-function twoStep(body, box, query) {
+async function twoStep(body, box, query) {
   const mfaBox = h("div", {});
   const keyBox = h("div", {});
   const next = query?.get("next") || "";
@@ -107,7 +107,8 @@ function twoStep(body, box, query) {
     h("div", { class: "card" }, h("h2", {}, "Authenticator app"), h("p", { class: "hint" }, "For your account: signing in here and to the administration area. A 6-digit code from an app such as Google Authenticator, 1Password or Authy. Apps have their own, below."), mfaBox),
     h("div", { class: "card" }, h("h2", {}, "Security keys"), h("p", { class: "hint" }, "A hardware key or your device's passkey (fingerprint, face or PIN)."), keyBox),
     );
-  drawMfa(mfaBox); drawKeys(keyBox);
+  drawMfa(mfaBox);
+  await drawKeys(keyBox);
 }
 
 /** One authenticator per project: its own QR code, its own codes. Used inside the app. */
@@ -191,7 +192,8 @@ function drawMfa(box) {
           h("p", { class: "secret mono", id: "totp-secret" }, secret),
           h("form", { onsubmit: action(out, async () => {
             const r = await withStepUp(() => api("/mfa/confirm", { method: "POST", body: { code: v("confirm-code").trim() } }));
-            await loadMe(); mount(setup, recoveryCodes(r.recovery_codes)); mount(out, message("ok", "Two-step verification is on."));
+            await loadMe(); drawMfa(box);  // the card now says "on" and offers Turn off
+            box.prepend(recoveryCodes(r.recovery_codes));
           }) }, field("confirm-code", "Code from the app", { autocomplete: "one-time-code", inputmode: "numeric", required: true }),
           h("p", {}, h("button", { class: "primary", type: "submit" }, "Turn it on")))));
       }) }, "Set up an authenticator app"),
@@ -208,7 +210,9 @@ function drawMfa(box) {
 
 async function drawKeys(box) {
   const out = h("div", {});
-  const list = await api("/webauthn");
+  let list;
+  try { list = await api("/webauthn"); }
+  catch (err) { mount(box, message("error", err instanceof ApiError ? explain(err) : "Could not load your security keys. Reload and try again.")); return; }
   // `passkey`: made to sign in on its own (the device checks who is holding it); else a second step
   const add = (e, passkey) => action(out, async () => {
     const result = await withStepUp(async () => {
@@ -268,7 +272,7 @@ async function tokens(body, box) {
       h("p", {}, h("button", { class: "primary", type: "submit" }, "Create token")))));
 }
 
-async function history(body) {
+async function history(body, box) {
   const table = h("tbody", {});
   const more = h("p", {});
   async function load(before) {

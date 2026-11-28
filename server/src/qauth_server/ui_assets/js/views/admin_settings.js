@@ -17,7 +17,7 @@ export async function settingsView(body, box, section) {
   const out = h("div", {});
   const content = h("div", {});
   mount(body, out, content);
-  const draw = { "sign-up": signUp, "password-rules": passwordRules, email, sso, "shared-login": sharedLogin, groups: groupsPage, defaults: defaultsPage, "audit-webhook": webhook, keys: (c, o) => mount(c, keysCard("/admin/keys")), "sign-in": signIn, health }[section] || email;
+  const draw = { "sign-up": signUp, "password-rules": passwordRules, email, sso, "shared-login": sharedLogin, groups: groupsPage, defaults: defaultsPage, "audit-webhook": webhook, keys: (c) => mount(c, keysCard("/admin/keys")), "sign-in": signIn, health }[section] || email;
   try { await draw(content, out); } catch (err) { mount(out, message("error", err instanceof ApiError ? explain(err) : "Could not load this page.")); }
 }
 
@@ -38,7 +38,7 @@ async function passwordRules(c, out) {
       await withStepUp(() => api("/admin/password-rules", { method: "PUT", body: {
         min_length: Number(v("pr-min")), max_age_days: num("pr-age"), history: num("pr-history") || 0,
         capital: on("pr-capital"), number: on("pr-number"), symbol: on("pr-symbol"), common: on("pr-common") } }));
-      redraw("Password rules saved. They apply the next time someone sets a password.");
+      await redraw("Password rules saved. They apply the next time someone sets a password.");
     }) },
       h("div", { class: "grid-2" },
         field("pr-min", "Minimum length", { type: "number", min: 8, max: 200, value: r.min_length, required: true }, `Server setting: ${d.min_length}.`),
@@ -53,7 +53,7 @@ async function passwordRules(c, out) {
         s.customised ? h("button", { type: "button", onclick: action(out, async () => {
           if (!(await confirmDialog("Use the server settings again?", "The rules you saved here are dropped. QAuth goes back to the values in .env.", "Reset"))) return;
           await withStepUp(() => api("/admin/password-rules", { method: "DELETE" }));
-          redraw("Back to the server settings.");
+          await redraw("Back to the server settings.");
         }) }, "Reset to the server settings") : null))));
 }
 
@@ -65,7 +65,7 @@ async function email(c, out) {
       " Email turns on only after a real test message is delivered with the saved settings."),
     h("form", { onsubmit: action(out, async () => {
       await withStepUp(() => api("/admin/email", { method: "PUT", body: { host: v("smtp-host"), port: Number(v("smtp-port")), sender: v("smtp-from"), username: v("smtp-user"), password: v("smtp-pass") || null, security: v("smtp-sec") } }));
-      mount(out, message("ok", "Saved. Send a test message to turn email on.")); redraw();
+      mount(out, message("ok", "Saved. Send a test message to turn email on.")); await redraw();
     }) },
       field("smtp-host", "Mail server", { value: s.host || "", required: true, placeholder: "smtp.example.com" }),
       field("smtp-port", "Port", { type: "number", value: String(s.port || 587), required: true }),
@@ -76,10 +76,10 @@ async function email(c, out) {
       h("p", {}, h("button", { class: "primary", type: "submit" }, "Save settings"))),
     s.host ? h("form", { onsubmit: action(out, async () => {
       await withStepUp(() => api("/admin/email/test", { method: "POST", body: { to: v("smtp-to") } }));
-      await loadConfig(); mount(out, message("ok", "Delivered. Email is on.")); redraw();
+      await loadConfig(); mount(out, message("ok", "Delivered. Email is on.")); await redraw();
     }) }, h("h2", {}, "Send a test message"), field("smtp-to", "To", { type: "email", required: true }),
     h("p", { class: "row" }, h("button", { type: "submit" }, "Send test message"),
-      s.enabled ? h("button", { type: "button", class: "danger", onclick: action(out, async () => { if (!(await confirmDialog("Turn email off?", "No mail will be sent until it is set up again.", "Turn off"))) return; await withStepUp(() => api("/admin/email", { method: "DELETE" })); await loadConfig(); redraw(); }) }, "Turn email off") : null)) : null));
+      s.enabled ? h("button", { type: "button", class: "danger", onclick: action(out, async () => { if (!(await confirmDialog("Turn email off?", "No mail will be sent until it is set up again.", "Turn off"))) return; await withStepUp(() => api("/admin/email", { method: "DELETE" })); await loadConfig(); await redraw(); }) }, "Turn email off") : null)) : null));
 }
 
 const sso = (c, out) => ssoProviders(c, out, "/admin/sso-providers", { instance: true });
@@ -118,11 +118,11 @@ async function groupsPage(c, out) {
         h("div", { class: "chips" }, groupBadges(g))),
       h("div", { class: "row app-actions" },
         g.apps.length ? h("a", { class: "button", href: `/p/${g.apps[0].client_id}/group`, "data-link": true }, "Open") : h("span", { class: "hint" }, "Add an app to set it up"),
-        h("form", { class: "row", onsubmit: action(out, async (e) => { await withStepUp(() => api(`/admin/realms/${g.id}`, { method: "PATCH", body: { name: e.target.elements.name.value.trim() } })); redraw(); }) },
+        h("form", { class: "row", onsubmit: action(out, async (e) => { await withStepUp(() => api(`/admin/realms/${g.id}`, { method: "PATCH", body: { name: e.target.elements.name.value.trim() } })); await redraw(); }) },
           h("input", { name: "name", value: g.name, required: true, maxlength: 120, "aria-label": `Name of ${g.name}` }),
           h("button", { type: "submit" }, "Rename")),
-        h("button", { type: "button", class: "danger", onclick: action(out, async () => { if (!(await confirmDialog(`Delete ${g.name}?`, "Only a group with no apps and no people can be deleted.", "Delete group"))) return; await withStepUp(() => api(`/admin/realms/${g.id}`, { method: "DELETE" })); await loadGroups(); redraw(); }) }, "Delete"))))) : h("p", { class: "empty" }, "No groups. Every app has its own people."),
-    h("form", { class: "row end", onsubmit: action(out, async () => { await withStepUp(() => api("/admin/realms", { method: "POST", body: { name: v("rg-name") } })); await loadGroups(); redraw(); }) },
+        h("button", { type: "button", class: "danger", onclick: action(out, async () => { if (!(await confirmDialog(`Delete ${g.name}?`, "Only a group with no apps and no people can be deleted.", "Delete group"))) return; await withStepUp(() => api(`/admin/realms/${g.id}`, { method: "DELETE" })); await loadGroups(); await redraw(); }) }, "Delete"))))) : h("p", { class: "empty" }, "No groups. Every app has its own people."),
+    h("form", { class: "row end", onsubmit: action(out, async () => { await withStepUp(() => api("/admin/realms", { method: "POST", body: { name: v("rg-name") } })); await loadGroups(); await redraw(); }) },
       field("rg-name", "New group", { required: true, maxlength: 120, placeholder: "For example: Company suite" }),
       h("p", {}, h("button", { type: "submit" }, "Create group")))),
     h("p", { class: "hint" }, "Add an app to a group, or give it its own people, when you ", h("a", { href: "/admin/settings/shared-login", "data-link": true }, "add the app"), ". An app moves between a group and its own people on its page, under Connection."));
@@ -152,12 +152,12 @@ async function sharedLogin(c, out) {
       h("div", { class: "row app-actions" },
         h("a", { class: "button", href: `/p/${k.client_id}`, "data-link": true }, "Open"),
         k.public ? null : h("button", { type: "button", onclick: action(out, async () => { const r = await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "PATCH", body: { rotate_secret: true } })); secretBox("New secret.", r); }) }, "New secret"),
-        h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "PATCH", body: { enabled: !k.enabled } })); redraw(); }) }, k.enabled ? "Turn off" : "Turn on"),
-        h("button", { type: "button", class: "danger", onclick: action(out, async () => { if (!(await confirmDialog(`Delete ${k.name}?`, "Its people, settings and sign-in connection are removed. This cannot be undone.", "Delete app"))) return; await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "DELETE" })); redraw(); }) }, "Delete"))))) : h("p", { class: "empty" }, "None yet. Add an app below."),
+        h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "PATCH", body: { enabled: !k.enabled } })); await redraw(); }) }, k.enabled ? "Turn off" : "Turn on"),
+        h("button", { type: "button", class: "danger", onclick: action(out, async () => { if (!(await confirmDialog(`Delete ${k.name}?`, "Its people, settings and sign-in connection are removed. This cannot be undone.", "Delete app"))) return; await withStepUp(() => api(`/admin/oidc-clients/${k.client_id}`, { method: "DELETE" })); await redraw(); }) }, "Delete"))))) : h("p", { class: "empty" }, "None yet. Add an app below."),
     h("form", { onsubmit: action(out, async () => {
       const scopes = ["openid", ...["profile", "email", "offline_access"].filter((s2) => document.getElementById(`sc-${s2}`).checked)];
       const r = await withStepUp(() => api("/admin/oidc-clients", { method: "POST", body: { name: v("oc-name"), redirect_uris: lines("oc-uris"), post_logout_redirect_uris: lines("oc-logout-to"), scopes, public: document.getElementById("oc-public").checked, backchannel_logout_uri: v("oc-logout") || null, lifecycle_uri: v("oc-events") || null, realm_id: document.getElementById("oc-realm")?.value || null } }));
-      secretBox("App added.", r); redraw();
+      secretBox("App added.", r); await redraw();
     }) }, h("h2", {}, "Add an app"),
     field("oc-name", "Name", { required: true }),
     h("div", {}, h("label", { for: "oc-uris" }, "Redirect addresses (one per line)"), h("textarea", { id: "oc-uris", rows: "3", required: true, class: "mono" }), h("p", { class: "hint" }, "Exact addresses, https (or http://localhost for development).")),
@@ -219,14 +219,14 @@ async function webhook(c, out) {
     h("p", {}, s.url ? `Sending to ${s.url}${s.enabled ? "" : " (paused)"}` : "Not set up."),
     h("form", { onsubmit: action(out, async () => {
       await withStepUp(() => api("/admin/audit-webhook", { method: "PUT", body: { url: v("wh-url"), secret: v("wh-secret") || null, enabled: document.getElementById("wh-on").checked } }));
-      mount(out, message("ok", "Saved.")); redraw();
+      mount(out, message("ok", "Saved.")); await redraw();
     }) },
       field("wh-url", "Address", { type: "url", value: s.url || "", required: true, placeholder: "https://logs.example.com/qauth" }),
       field("wh-secret", "Signing secret", { type: "password", autocomplete: "off" }, s.secret_set ? "A secret is saved. Leave blank to keep it." : "Choose a long random string."),
       h("p", {}, h("label", {}, h("input", { type: "checkbox", id: "wh-on", checked: s.url ? s.enabled : true }), " Send events")),
       h("p", { class: "row" }, h("button", { class: "primary", type: "submit" }, "Save"),
         s.url ? h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api("/admin/audit-webhook/test", { method: "POST" })); mount(out, message("ok", "The receiver accepted a test event.")); }) }, "Send a test event") : null,
-        s.url ? h("button", { type: "button", class: "danger", onclick: action(out, async () => { if (!(await confirmDialog("Remove log delivery?", "Events stop being sent to the receiver.", "Remove"))) return; await withStepUp(() => api("/admin/audit-webhook", { method: "DELETE" })); redraw(); }) }, "Remove") : null))));
+        s.url ? h("button", { type: "button", class: "danger", onclick: action(out, async () => { if (!(await confirmDialog("Remove log delivery?", "Events stop being sent to the receiver.", "Remove"))) return; await withStepUp(() => api("/admin/audit-webhook", { method: "DELETE" })); await redraw(); }) }, "Remove") : null))));
 }
 
 async function signUp(c, out) {
@@ -245,7 +245,7 @@ async function signUp(c, out) {
         await withStepUp(() => api("/admin/signup", { method: "PUT", body: { mode: mode.value(), domains, require_verified: document.getElementById("su-verified").checked } }));
         await loadConfig();
         mount(out, message("ok", "Registration settings saved."));
-        redraw();
+        await redraw();
       }) },
         mode.box,
         h("div", { class: "subform" },
@@ -269,7 +269,7 @@ async function signIn(c, out) {
       : "Turn it back on from here, or run `qauth enable-password-login` on the server."),
     h("button", { type: "button", class: on ? "danger" : "primary", onclick: action(out, async () => {
       await withStepUp(() => api("/admin/password-login", { method: "PUT", body: { enabled: !on } }));
-      await loadConfig(); signIn(c, out);
+      await loadConfig(); await signIn(c, out);
     }) }, on ? "Turn password sign-in off" : "Turn password sign-in on")),
     riskCard("/admin/risk"));
 }
@@ -289,7 +289,7 @@ async function health(c, out) {
       row("Security log rows", d.audit_rows), row("Storage", `${d.backend}, Redis ${d.redis}`),
       row("Changes from other copies", d.changes === "local" ? "this copy only (no Redis)" : d.changes),
       row("Read replica", !d.replica || d.replica.state === "disabled" ? "none" : d.replica.lag_seconds === null ? d.replica.state : `${d.replica.state}, ${d.replica.lag_seconds} s behind (limit ${d.replica.max_lag_seconds} s)`)))),
-    h("p", { class: "row" }, h("button", { type: "button", onclick: () => health(c, out) }, "Refresh"),
+    h("p", { class: "row" }, h("button", { type: "button", onclick: action(out, () => health(c, out)) }, "Refresh"),
       h("button", { type: "button", onclick: action(out, async () => { const r = await api("/admin/metrics", { raw: true }); text.textContent = await r.text(); }) }, "Show metrics")),
     text));
 }

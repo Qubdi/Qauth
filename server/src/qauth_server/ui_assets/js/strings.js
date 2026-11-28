@@ -68,7 +68,6 @@ export const S = {
     network: "The network did not answer. Check your connection and try again.",
     setup_token_invalid: "That setup token is not right. Copy it again from the server's settings.",
     setup_token_required: "Enter the setup token from the server's settings.",
-    setup_token_missing: "Enter the setup token from the server's settings.",
     invalid_origin: "That address is not allowed as an origin. Use the scheme, host and optional port only, such as https://app.example.com.",
     smtp_test_failed: "The test message could not be sent. Check the mail server details and try again.",
     auto_create_needs_domains: "Creating accounts automatically needs at least one verified domain.",

@@ -82,7 +82,6 @@ test("pages have no serious accessibility problems", async ({ page }) => {
   for (const path of ["/account", "/account/security", "/account/two-step", "/account/sessions", "/admin", "/admin/invitations", "/admin/audit", "/admin/reports", "/admin/settings/sign-up", "/admin/settings/password-rules", "/admin/settings/shared-login", "/admin/settings/groups", "/account/data", "/account/history", "/account/tokens", "/admin/users", "/admin/settings/sign-in", "/admin/settings/defaults", "/admin/settings/sso", "/admin/settings/email", "/admin/settings/keys", "/admin/settings/audit-webhook", "/admin/settings/health"]) {
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     expect(await axeProblems(page), path).toEqual([]);
   }
 });
@@ -1139,4 +1138,45 @@ test("responses carry the security headers", async ({ request }) => {
   expect(h["x-frame-options"]).toBe("DENY");
   expect(h["referrer-policy"]).toBe("no-referrer");
   expect(h["cache-control"]).toBe("no-store");
+});
+
+// A failing request is shown where it happened, instead of a blank card, a blank page or a bounce to the form.
+test("a security-keys list that fails to load is shown in its card, and the rest of the page stays", async ({ page }) => {
+  await adminSignIn(page);
+  await refillRecoveryIfLow(page);
+  await page.route("**/auth/webauthn", (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "internal_error" } }) }));
+  await page.goto("/account/two-step");
+  await expect(page.getByRole("heading", { name: "Security keys" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Authenticator app" })).toBeVisible();
+  await expect(page.locator(".card", { has: page.getByRole("heading", { name: "Security keys" }) }).getByRole("alert")).toBeVisible();
+});
+
+test("a screen that cannot load shows an error instead of a blank page", async ({ page }) => {
+  await page.route("**/js/views/account.js*", (route) => route.abort());
+  await adminSignIn(page);
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Something went wrong" })).toBeVisible();
+});
+
+test("the Activity page loads older events without an error", async ({ page }) => {
+  await adminSignIn(page);
+  await refillRecoveryIfLow(page);
+  const row = (n: number) => ({ occurred_at: "2026-01-01T10:00:00Z", event: `login.success`, outcome: "success", ip: `10.0.0.${n}` });
+  await page.route("**/auth/me/history*", (route) => {
+    const older = new URL(route.request().url()).searchParams.has("before_id");
+    return route.fulfill({ json: older ? { items: [row(2)], next_before_id: null } : { items: [row(1)], next_before_id: 7 } });
+  });
+  await page.goto("/account/history");
+  await expect(page.getByText("10.0.0.1")).toBeVisible();
+  await page.getByRole("button", { name: "Show older" }).click();
+  await expect(page.getByText("10.0.0.2")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("a sign-in whose /me fails says so instead of showing the sign-in form again", async ({ page }) => {
+  await page.route("**/auth/me", (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "internal_error" } }) }));
+  await signIn(page, ADMIN);
+  await page.getByLabel("Code").fill(nextRecovery());
+  await page.getByRole("button", { name: "Verify" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
 });

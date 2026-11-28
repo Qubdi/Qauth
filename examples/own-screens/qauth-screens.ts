@@ -67,15 +67,21 @@ export function createScreens(options: { baseUrl: string; clientId: string; fetc
   const doFetch = options.fetch ?? fetch;
 
   async function call<T>(method: string, path: string, body?: unknown, bearer?: string): Promise<T> {
-    const response = await doFetch(base + path, {
-      method,
-      headers: {
-        accept: "application/json",
-        ...(body === undefined ? {} : { "content-type": "application/json" }),
-        ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    let response: Response;
+    try {
+      response = await doFetch(base + path, {
+        method,
+        headers: {
+          accept: "application/json",
+          ...(body === undefined ? {} : { "content-type": "application/json" }),
+          ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch {
+      // The browser's own wording ("Failed to fetch") means nothing to a person: say it was the network.
+      throw new QauthError(0, "network");
+    }
     if (response.status === 204) return undefined as T;
     const text = await response.text();
     let data: Record<string, unknown> = {};
