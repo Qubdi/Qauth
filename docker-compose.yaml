@@ -8,7 +8,7 @@
 # Add Redis (optional):    bash run.sh start --redis   (or: docker compose --profile redis up --build, with QAUTH_REDIS_URL=redis://redis:6379/0 in .env)
 services:
   api:
-    image: ${QAUTH_IMAGE:-qubdi/qauth}:${QAUTH_VERSION:-latest}  # pulled from Docker Hub; docker-compose-build.yaml builds it from this checkout instead
+    image: ${QAUTH_IMAGE:-qubdi/qauth}:${QAUTH_VERSION:-0.1.0}  # pulled from Docker Hub; docker-compose-build.yaml builds it from this checkout instead
     restart: unless-stopped
     mem_limit: ${QAUTH_MEM_LIMIT:-512m}
     cpus: ${QAUTH_CPUS:-2}
@@ -39,7 +39,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
   web:
-    image: ${QAUTH_IMAGE:-qubdi/qauth}:${QAUTH_VERSION:-latest}  # the same image as `api`, started as the front end
+    image: ${QAUTH_IMAGE:-qubdi/qauth}:${QAUTH_VERSION:-0.1.0}  # the same image as `api`, started as the front end
     restart: unless-stopped
     mem_limit: ${QAUTH_WEB_MEM_LIMIT:-128m}
     cpus: ${QAUTH_WEB_CPUS:-1}

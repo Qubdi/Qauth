@@ -46,6 +46,10 @@ def mentions() -> list[tuple[str, str, str]]:
             r"^\s*image:\s*qubdi/qauth:([^\s@]+)", path.read_text(), re.MULTILINE
         ):
             found.append((str(path.relative_to(ROOT)), "image tag", tag))
+    for tag in re.findall(  # OPS-315: the compose default is a version, never `latest`
+        r"QAUTH_VERSION:-([^}\s]+)\}", (ROOT / "docker-compose.yaml").read_text()
+    ):
+        found.append(("docker-compose.yaml", "image tag", tag))
     for path in sorted((ROOT / "docs" / "site").glob("*.html")):
         for ver in re.findall(r'class="sitefoot">[^<]*?(\d+\.\d+\.\d+[^\s·<]*)', path.read_text()):
             found.append((str(path.relative_to(ROOT)), "footer", ver))
