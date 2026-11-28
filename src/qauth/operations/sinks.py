@@ -31,7 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from ..config import RequestContext
 from ..errors import AuthError
-from ..models import INSTANCE_REALM_ID, AuditLog, InstanceSetting, SinkState
+from ..models import INSTANCE_REALM_ID, AuditLog, InstanceSetting, SinkErasureNotice, SinkState
 from ..stores.db import DbEphemeralStore
 from ..upsert import insert_if_absent
 
@@ -330,6 +330,10 @@ class MemorySink:
 
 SINK_BACKOFF_BASE = 5  # seconds; doubles per consecutive failure after the first
 SINK_BACKOFF_MAX = 300
+ERASURE_NOTICE_MAX_ATTEMPTS = 30  # PRIV-303: then given up (logged), whichever comes first
+ERASURE_NOTICE_MAX_AGE = timedelta(days=7)
+ERASURE_NOTICE_BACKOFF_BASE = 60  # seconds; doubles per attempt
+ERASURE_NOTICE_BACKOFF_MAX = 3600
 SINK_LEASE_SECONDS = 120  # a crashed copy's claim on a sink ends after this long
 _LEASES = DbEphemeralStore()  # in the database whatever the configured stores: copies share it
 
@@ -515,6 +519,7 @@ class AuditSinks:
             finally:
                 await _LEASES.release(session, lease)
                 await session.commit()
+        await self.retry_erasure_notices(session)
         return results
 
     async def _deliver_one(
@@ -628,13 +633,15 @@ class AuditSinks:
         """PRIV-002: tell every sink that a person was erased, so a receiver that already holds
         their audit rows can remove or anonymise them. One event, `privacy.erasure`, with the raw
         id (`target_id`; the receiver's rows carry it as `actor_id` or `target_id`) and the
-        `pseudonym` the log now uses. The raw id is sent once and stored nowhere here. Best effort:
-        a sink that is down misses it (logged, by class name only), and the erasure stands.
-        Returns how many sinks took it."""
+        `pseudonym` the log now uses. A sink that is down is retried (PRIV-303): the notice is kept
+        in `qauth_sink_erasure_notices` and `retry_erasure_notices` resends it with a growing wait
+        until the sink takes it or it is a week old; the row is deleted then, and the raw id with
+        it. The erasure stands either way. Returns how many sinks took it at once."""
+        now = self.q.clock()
         event = {
             "id": 0,
             "event": "privacy.erasure",
-            "occurred_at": self.q.clock().isoformat(),
+            "occurred_at": now.isoformat(),
             "outcome": "success",
             "target_type": "user",
             "target_id": str(user_id),
@@ -646,8 +653,98 @@ class AuditSinks:
                 await sink.send([event])
                 taken += 1
             except Exception as exc:  # noqa: BLE001  (an erasure must not fail on a sink)
-                log.warning("erasure notice not delivered to %s (%s)", sink.name, failure_text(exc))
+                log.warning(
+                    "erasure notice not delivered to %s (%s); will retry",
+                    sink.name,
+                    failure_text(exc),
+                )
+                session.add(
+                    SinkErasureNotice(
+                        sink_name=sink.name,
+                        body=json.dumps(event),
+                        attempts=1,
+                        created_at=now,
+                        next_attempt_at=now + timedelta(seconds=ERASURE_NOTICE_BACKOFF_BASE),
+                    )
+                )
+        await session.commit()  # keeps the queued notices
         return taken
+
+    async def retry_erasure_notices(self, session: AsyncSession, *, batch: int = 50) -> int:
+        """PRIV-303: resend the notices that are due. Returns how many were delivered. A notice for
+        a sink that no longer exists, or that is too old or has failed too often, is dropped with a
+        log line (the sink name and age only)."""
+        now = self.q.clock()
+        lease = "sink-lease:erasure-notices"
+        if not await _LEASES.claim(session, lease, ttl=SINK_LEASE_SECONDS, now=now):
+            await session.commit()
+            return 0
+        await session.commit()
+        delivered = 0
+        try:
+            due = (
+                (
+                    await session.execute(
+                        select(SinkErasureNotice)
+                        .where(SinkErasureNotice.next_attempt_at <= now)
+                        .order_by(SinkErasureNotice.next_attempt_at)
+                        .limit(batch)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if not due:
+                return 0
+            sinks = {s.name: s for s in await self._configured(session)}
+            await session.commit()  # the connection goes back to the pool while sinks are called
+            for notice in due:
+                nid, name, body = notice.id, notice.sink_name, json.loads(notice.body)
+                attempts, created = notice.attempts, notice.created_at
+                sink = sinks.get(name)
+                if sink is None:
+                    log.warning("erasure notice for removed sink %s dropped", name)
+                    await session.execute(
+                        delete(SinkErasureNotice).where(SinkErasureNotice.id == nid)
+                    )
+                    await session.commit()
+                    continue
+                try:
+                    await sink.send([body])
+                except Exception as exc:  # noqa: BLE001  (try again later, or give up when old)
+                    attempts += 1
+                    if (
+                        attempts > ERASURE_NOTICE_MAX_ATTEMPTS
+                        or now - created > ERASURE_NOTICE_MAX_AGE
+                    ):
+                        log.error(
+                            "erasure notice for sink %s given up after %d attempts (%s)",
+                            name,
+                            attempts - 1,
+                            failure_text(exc),
+                        )
+                        await session.execute(
+                            delete(SinkErasureNotice).where(SinkErasureNotice.id == nid)
+                        )
+                    else:
+                        wait = min(
+                            ERASURE_NOTICE_BACKOFF_MAX,
+                            ERASURE_NOTICE_BACKOFF_BASE * 2 ** (attempts - 1),
+                        )
+                        row = await session.get(SinkErasureNotice, nid)
+                        if row is not None:
+                            row.attempts = attempts
+                            row.next_attempt_at = now + timedelta(seconds=wait)
+                else:
+                    delivered += 1
+                    await session.execute(
+                        delete(SinkErasureNotice).where(SinkErasureNotice.id == nid)
+                    )
+                await session.commit()
+        finally:
+            await _LEASES.release(session, lease)
+            await session.commit()
+        return delivered
 
     async def lag(self, session: AsyncSession) -> dict[str, int]:
         """How many events each sink still has to receive (for monitoring)."""

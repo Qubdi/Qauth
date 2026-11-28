@@ -56,7 +56,7 @@ A person can see what is held about them with `GET /auth/me/export` and can eras
 | Attempt counters | a little longer than the lockout and sign-in windows | `login_window`, `lockout_seconds` |
 | Password history | the last N passwords per person, while the account exists | `password_history` (0: none kept) |
 | Audit log | whole months are dropped once older than this | `audit_retention_days` (365) |
-| Audit sinks (webhook, syslog, receivers) | **not controlled by QAuth**: the receiver's own retention. An erasure is announced to the sinks as `privacy.erasure` so a receiver can remove or anonymise the rows | the receiver |
+| Audit sinks (webhook, syslog, receivers) | **not controlled by QAuth**: the receiver's own retention. An erasure is announced to the sinks as `privacy.erasure` so a receiver can remove or anonymise the rows; a sink that is down is retried from `qauth_sink_erasure_notices` (up to 7 days, then given up and logged) | the receiver |
 | Backups | until you delete them. A backup holds people erased since | your rule ([BACKUP.md](BACKUP.md): 7 daily, 4 weekly by default) |
 | Redis | seconds to minutes | `revocation_cache_ttl` and the counter windows |
 | Browser cookies | see the Cookies table in [SERVER.md](SERVER.md) | `refresh_ttl`, `known_address_days` |
