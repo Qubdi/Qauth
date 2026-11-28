@@ -284,7 +284,8 @@ class Mfa:
         if emailed:
             method = (
                 "email"
-                if webauthn is None and q.risk.code_matches(user, code or "", str(claims.get("ec", "")))
+                if webauthn is None
+                and q.risk.code_matches(user, code or "", str(claims.get("ec", "")))
                 else None
             )
         elif webauthn is not None:
@@ -313,7 +314,8 @@ class Mfa:
             "ok",
             tokens=pair,
             must_change_password=user.must_change_password,
-            mfa_enrollment_required=emailed and await q.accounts.mfa_enrollment_required(session, user),
+            mfa_enrollment_required=emailed
+            and await q.accounts.mfa_enrollment_required(session, user),
             device_id=device,
         )
 

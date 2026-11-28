@@ -102,10 +102,14 @@ def downgrade() -> None:
     op.execute(f"ALTER TABLE {TABLE}_parted RENAME CONSTRAINT {TABLE}_pkey TO {TABLE}_parted_pkey")
     for name, _ in indexes:
         op.execute(f"ALTER INDEX {name} RENAME TO {name}_parted")
-    op.execute(f"CREATE TABLE {TABLE} (LIKE {TABLE}_parted INCLUDING DEFAULTS INCLUDING CONSTRAINTS)")
+    op.execute(
+        f"CREATE TABLE {TABLE} (LIKE {TABLE}_parted INCLUDING DEFAULTS INCLUDING CONSTRAINTS)"
+    )
     op.execute(f"ALTER TABLE {TABLE} ADD PRIMARY KEY (id)")
     op.execute(f"INSERT INTO {TABLE} SELECT * FROM {TABLE}_parted")
     for _, definition in indexes:
-        op.execute(definition.replace(" ON ONLY ", " ON "))  # a partitioned index is listed as ON ONLY
+        op.execute(
+            definition.replace(" ON ONLY ", " ON ")
+        )  # a partitioned index is listed as ON ONLY
     op.execute(f"ALTER SEQUENCE {TABLE}_id_seq OWNED BY {TABLE}.id")
     op.execute(f"DROP TABLE {TABLE}_parted")

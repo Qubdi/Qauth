@@ -76,7 +76,9 @@ class Invalidation:
                 self.listening = False
                 raise
             except Exception as exc:  # noqa: BLE001
-                log.warning("listening for changes from the other copies stopped: %s", type(exc).__name__)
+                log.warning(
+                    "listening for changes from the other copies stopped: %s", type(exc).__name__
+                )
             self.listening = False
             with contextlib.suppress(Exception):
                 for name in list(self._handlers):  # a message may have been missed while away

@@ -35,7 +35,9 @@ class MemoryThrottleStore:
             return
         self._writes = 0
         for key, st in list(self._state.items()):
-            ended = st.locked_until if st.locked_until is not None else st.window_start + _STALE_AFTER
+            ended = (
+                st.locked_until if st.locked_until is not None else st.window_start + _STALE_AFTER
+            )
             if ended <= now:
                 del self._state[key]
 

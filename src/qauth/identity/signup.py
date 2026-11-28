@@ -168,7 +168,11 @@ class SignupService:
             details={"source": "open", "client_id": client_id},
         )
         await q.app_events.enqueue(
-            session, user, "user.created", email=user.email, **({"name": display_name} if display_name else {})
+            session,
+            user,
+            "user.created",
+            email=user.email,
+            **({"name": display_name} if display_name else {}),
         )
         await session.commit()
         await q.recovery.send_verification(session, user)
@@ -189,7 +193,11 @@ class SignupService:
         """Make the person a member of every app in their pool (no role). The caller commits."""
         q = self.q
         apps = (
-            (await session.execute(select(OidcClient.client_id).where(OidcClient.realm_id == user.realm_id)))
+            (
+                await session.execute(
+                    select(OidcClient.client_id).where(OidcClient.realm_id == user.realm_id)
+                )
+            )
             .scalars()
             .all()
         )
@@ -222,7 +230,9 @@ class SignupService:
             try:
                 out.add(clean_domain(value))  # SRV-373: no trailing dot, so it can verify
             except AuthError:
-                raise AuthError("invalid_signup_settings", status=422, reason="bad domain") from None
+                raise AuthError(
+                    "invalid_signup_settings", status=422, reason="bad domain"
+                ) from None
         return sorted(out)
 
     async def update(

@@ -16,7 +16,9 @@ from qauth.models import ProjectMember
 async def c(make_qauth, session_factory: Factory):  # type: ignore[no-untyped-def]
     q = make_qauth(oidc_provider_enabled=True, public_url=ISSUER_HOST)
     app, _kit = build(q, session_factory)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ISSUER_HOST) as client:
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url=ISSUER_HOST
+    ) as client:
         client.q, client.factory = q, session_factory  # type: ignore[attr-defined]
         yield client
 
@@ -36,8 +38,14 @@ async def test_adding_a_member_who_just_appeared_is_not_an_error(c) -> None:  # 
         async def get(entity, ident, **kw):  # type: ignore[no-untyped-def]
             if entity is ProjectMember and calls["n"] == 0:
                 calls["n"] += 1
-                s.add(ProjectMember(user_id=user.id, client_id=app.client_id, is_admin=False,
-                                    created_at=c.q.clock()))
+                s.add(
+                    ProjectMember(
+                        user_id=user.id,
+                        client_id=app.client_id,
+                        is_admin=False,
+                        created_at=c.q.clock(),
+                    )
+                )
                 await s.flush()
                 return None
             return await real_get(entity, ident, **kw)
@@ -45,7 +53,11 @@ async def test_adding_a_member_who_just_appeared_is_not_an_error(c) -> None:  # 
         s.get = get  # type: ignore[method-assign]
         assert await c.q.projects.add_member(s, app.client_id, user.id) is False
         s.get = real_get  # type: ignore[method-assign]
-        rows = (await s.execute(select(ProjectMember).where(ProjectMember.user_id == user.id))).scalars().all()
+        rows = (
+            (await s.execute(select(ProjectMember).where(ProjectMember.user_id == user.id)))
+            .scalars()
+            .all()
+        )
         assert len(rows) == 1
 
 
@@ -58,9 +70,19 @@ async def test_the_instance_report_counts_only_its_own_sessions(c) -> None:  # t
     async with c.factory() as s:
         from qauth.models import AuthSession, User
 
-        pool_person = (await s.execute(select(User).where(User.email == "p@pool.example.com"))).scalar_one()
-        s.add(AuthSession(user_id=pool_person.id, aal=1, sv=1, created_at=c.q.clock(), last_seen_at=c.q.clock(),
-                          expires_at=None))
+        pool_person = (
+            await s.execute(select(User).where(User.email == "p@pool.example.com"))
+        ).scalar_one()
+        s.add(
+            AuthSession(
+                user_id=pool_person.id,
+                aal=1,
+                sv=1,
+                created_at=c.q.clock(),
+                last_seen_at=c.q.clock(),
+                expires_at=None,
+            )
+        )
         await s.commit()
     rep = (await c.get("/auth/admin/reports?days=7", headers=bearer(admin))).json()
     assert rep["assurance"]["sessions"] == 1 and rep["assurance"]["aal1"] == 1

@@ -138,7 +138,9 @@ class Passkeys:
             attestation=AttestationConveyancePreference.NONE,
             authenticator_selection=AuthenticatorSelectionCriteria(
                 resident_key=(
-                    ResidentKeyRequirement.REQUIRED if passkey else ResidentKeyRequirement.DISCOURAGED
+                    ResidentKeyRequirement.REQUIRED
+                    if passkey
+                    else ResidentKeyRequirement.DISCOURAGED
                 ),
                 user_verification=(
                     UserVerificationRequirement.REQUIRED

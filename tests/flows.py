@@ -106,9 +106,7 @@ async def register(idp, **kw):  # type: ignore[no-untyped-def]
             "redirect_uris": [REDIRECT],
             "scopes": ["openid", "profile", "email"],
         }
-        made = await idp.q.oidc.create_client(
-            s, **{**args, "realm_id": await group_id(idp), **kw}
-        )
+        made = await idp.q.oidc.create_client(s, **{**args, "realm_id": await group_id(idp), **kw})
         # most of these tests are about the protocol, not membership: let everyone in
         await idp.q.projects.update(s, made[0].client_id, access="everyone")
         idp.last_client = made[0].client_id  # people sign in among its pool

@@ -18,7 +18,9 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.create_index("ix_qauth_refresh_session_used", "qauth_refresh_tokens", ["session_id", "used_at"])
+    op.create_index(
+        "ix_qauth_refresh_session_used", "qauth_refresh_tokens", ["session_id", "used_at"]
+    )
     op.drop_index("ix_qauth_refresh_session", table_name="qauth_refresh_tokens")
 
 

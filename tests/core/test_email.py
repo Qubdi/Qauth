@@ -435,7 +435,9 @@ async def test_a_stranger_cannot_use_up_the_owners_reset_quota(
         for _ in range(6):
             await qm.recovery.forgot_password(s, "ann@example.com", ctx=stranger)
         assert len(await outbox(s)) - before == 3  # one caller is held to three an hour
-        await qm.recovery.forgot_password(s, "ann@example.com", ctx=RequestContext(ip="198.51.100.7"))
+        await qm.recovery.forgot_password(
+            s, "ann@example.com", ctx=RequestContext(ip="198.51.100.7")
+        )
         assert len(await outbox(s)) - before == 4  # the owner still gets a link
 
 
@@ -578,7 +580,9 @@ async def test_admin_reset_link_works_without_email(q, session_factory: Factory)
 # ---- changing the address ----
 
 
-async def test_guessing_the_password_at_email_change_is_throttled(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_guessing_the_password_at_email_change_is_throttled(
+    make_qauth, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     q = make_qauth(login_attempts=3, mailer=MemoryMailer())
     async with session_factory() as s:
         user = await person(q, s)
@@ -735,7 +739,11 @@ async def test_password_history_blocks_reuse(make_qauth, session_factory: Factor
         await person(q, s)
         login = await q.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
         principal = await q.sessions.authenticate(s, login.tokens.access_token)
-        p2, p3, p4 = "Second-long-passphrase-1!", "Third-long-passphrase-2!", "Fourth-long-passphrase-3!"
+        p2, p3, p4 = (
+            "Second-long-passphrase-1!",
+            "Third-long-passphrase-2!",
+            "Fourth-long-passphrase-3!",
+        )
         await q.credentials.change_password(s, principal, current_password=PW, new_password=p2)
         await q.credentials.change_password(s, principal, current_password=p2, new_password=p3)
         with pytest.raises(WeakPassword) as err:
@@ -760,9 +768,15 @@ async def test_password_history_keeps_only_the_configured_number(  # type: ignor
         login = await q.sessions.login(s, email="ann@example.com", password=PW, ctx=HOME)
         principal = await q.sessions.authenticate(s, login.tokens.access_token)
         old = PW
-        for new in ("Second-long-passphrase-1!", "Third-long-passphrase-2!", "Fourth-long-passphrase-3!"):
+        for new in (
+            "Second-long-passphrase-1!",
+            "Third-long-passphrase-2!",
+            "Fourth-long-passphrase-3!",
+        ):
             clock.advance(minutes=1)
-            await q.credentials.change_password(s, principal, current_password=old, new_password=new)
+            await q.credentials.change_password(
+                s, principal, current_password=old, new_password=new
+            )
             old = new
         kept = (await s.execute(select(func.count()).select_from(PasswordHistory))).scalar_one()
         assert kept == 2
@@ -802,7 +816,9 @@ async def test_a_reset_on_an_unverified_account_drops_factors_set_before_the_own
         user.mfa_enabled, user.mfa_secret_enc = True, "y"  # now it is the owner's: kept
         await s.commit()
         link = await q.recovery.admin_reset_link(s, user.id)
-        await q.recovery.reset_password(s, link.split("token=")[1], "Yet-another-long-passphrase-4!")
+        await q.recovery.reset_password(
+            s, link.split("token=")[1], "Yet-another-long-passphrase-4!"
+        )
         await s.refresh(user)
         assert user.mfa_enabled is True
 
@@ -828,7 +844,9 @@ def test_smtp_connects_to_the_address_it_resolved_and_keeps_the_name(monkeypatch
     import socket
 
     answers = iter([[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.10", 25))]])
-    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: next(answers))  # a second call would fail
+    monkeypatch.setattr(
+        socket, "getaddrinfo", lambda *a, **k: next(answers)
+    )  # a second call would fail
     mailer = SmtpMailer("mail.example.com", 25, "noreply@example.com")
     dialed: list[tuple[str, int]] = []
 
@@ -845,7 +863,9 @@ def test_smtp_connects_to_the_address_it_resolved_and_keeps_the_name(monkeypatch
     assert dialed == [("192.0.2.10", 25)]
 
 
-async def test_a_projects_smtp_server_must_be_public_on_a_mail_port(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_a_projects_smtp_server_must_be_public_on_a_mail_port(
+    q, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     from qauth.email import project_key
 
     key = project_key("proj-1")
@@ -878,9 +898,14 @@ async def test_a_projects_smtp_test_does_not_reach_private_addresses_or_echo_err
             InstanceSetting(
                 key=key,
                 value={
-                    "host": "127.0.0.1", "port": smtp.port, "sender": "a@example.com",
-                    "username": "", "password_enc": "", "security": "none",
-                    "enabled": False, "tested_at": None,
+                    "host": "127.0.0.1",
+                    "port": smtp.port,
+                    "sender": "a@example.com",
+                    "username": "",
+                    "password_enc": "",
+                    "security": "none",
+                    "enabled": False,
+                    "tested_at": None,
                 },
             )
         )
@@ -903,10 +928,14 @@ async def test_email_change_follows_the_sign_up_domain_list(qm, session_factory:
             await qm.recovery.request_email_change(
                 s, principal, new_email="ann@elsewhere.org", password=PW
             )
-        await qm.recovery.request_email_change(s, principal, new_email="ann2@example.com", password=PW)
+        await qm.recovery.request_email_change(
+            s, principal, new_email="ann2@example.com", password=PW
+        )
 
 
-async def test_changing_the_password_kills_an_earlier_reset_link(qm, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_changing_the_password_kills_an_earlier_reset_link(
+    qm, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
         await person(qm, s)
         await qm.recovery.forgot_password(s, "ann@example.com", ctx=HOME)
@@ -918,7 +947,9 @@ async def test_changing_the_password_kills_an_earlier_reset_link(qm, session_fac
             await qm.recovery.reset_password(s, link, "Yet-another-long-passphrase-4!")
 
 
-async def test_email_cannot_be_turned_on_without_a_public_url(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_email_cannot_be_turned_on_without_a_public_url(
+    make_qauth, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     """SRV-050: with no public_url every link in a mail is relative, so the test send refuses."""
     q = make_qauth()
     async with session_factory() as s:

@@ -30,22 +30,36 @@ async def main() -> None:
     sessions = []
     async with factory() as s:
         people = (
-            (await s.execute(select(User).where(User.email.like("load%@example.com")).order_by(User.email).limit(accounts)))
+            (
+                await s.execute(
+                    select(User)
+                    .where(User.email.like("load%@example.com"))
+                    .order_by(User.email)
+                    .limit(accounts)
+                )
+            )
             .scalars()
             .all()
         )
         if not people:
             sys.exit("seed: no load accounts found")
-        admin_user = (await s.execute(select(User).where(User.email == "root@example.com"))).scalar_one()
+        admin_user = (
+            await s.execute(select(User).where(User.email == "root@example.com"))
+        ).scalar_one()
         admin = await q.sessions.start_session(s, admin_user, ctx, method="password")
         for i in range(n):
-            pair = await q.sessions.start_session(s, people[i % len(people)], ctx, method="password")
+            pair = await q.sessions.start_session(
+                s, people[i % len(people)], ctx, method="password"
+            )
             sessions.append({"a": pair.access_token, "r": pair.refresh_token})
             if i % 200 == 199:
                 await s.commit()
         await s.commit()
     await engine.dispose()
-    json.dump({"sessions": sessions, "admin": {"a": admin.access_token, "r": admin.refresh_token}}, sys.stdout)
+    json.dump(
+        {"sessions": sessions, "admin": {"a": admin.access_token, "r": admin.refresh_token}},
+        sys.stdout,
+    )
 
 
 asyncio.run(main())

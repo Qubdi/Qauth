@@ -120,14 +120,21 @@ async def test_group_wide_settings_need_the_administrator_of_every_app_in_the_gr
     async with idp.factory() as s:
         await idp.q.projects.add_member(s, one.client_id, dana.id, administrator=True)
     token = await signed_in(idp, "dana@example.com", one.client_id)
-    await idp.post("/auth/step-up", headers=bearer(token), json={"password": "Correct-horse-battery-9"})
+    await idp.post(
+        "/auth/step-up", headers=bearer(token), json={"password": "Correct-horse-battery-9"}
+    )
     base = f"/auth/admin/projects/{one.client_id}/sso-providers"
     refused = await idp.get(base, headers=bearer(token))
     assert refused.status_code == 403 and refused.json()["error"]["code"] == "group_admin_required"
     # SEC-171 (rev 18): the group's policy, mailer and signing keys are group-wide too; what one
     # app adds for itself (its extras) stays its own administrator's
     root_url = f"/auth/admin/projects/{one.client_id}"
-    smtp = {"host": "mail.example.com", "port": 587, "sender": "a@example.com", "security": "starttls"}
+    smtp = {
+        "host": "mail.example.com",
+        "port": 587,
+        "sender": "a@example.com",
+        "security": "starttls",
+    }
     group_wide = (
         ("patch", root_url, {"mfa": "required"}),
         ("patch", root_url, {"access": "everyone"}),

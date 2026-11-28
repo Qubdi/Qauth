@@ -29,7 +29,9 @@ def run() -> None:
         version_table=VERSION_TABLE,
         include_object=lambda obj, name, type_, reflected, compare_to: (
             not (type_ == "table" and not (name or "").startswith("qauth_"))
-            and not (name or "").endswith("_trgm")  # 0022's GIN indexes are made by hand, not by a model
+            and not (name or "").endswith(
+                "_trgm"
+            )  # 0022's GIN indexes are made by hand, not by a model
             # DB-073: the monthly partitions of the audit log (and their indexes) are not models
             and not (
                 getattr(obj if type_ == "table" else getattr(obj, "table", None), "name", "") or ""

@@ -64,7 +64,10 @@ async def test_authorize_takes_a_form_post_and_sends_a_signed_out_person_to_sign
     got = await web.get("/auth/oidc/authorize", params=params)
     posted = await web.post("/auth/oidc/authorize", data=params)
     assert got.status_code == posted.status_code == 302
-    assert posted.headers["location"].startswith("/login?client_id=") or "/login" in posted.headers["location"]
+    assert (
+        posted.headers["location"].startswith("/login?client_id=")
+        or "/login" in posted.headers["location"]
+    )
     assert "next=" in posted.headers["location"] and "code_challenge" in posted.headers["location"]
 
 
@@ -76,7 +79,9 @@ async def test_logout_and_userinfo_answer_each_method_separately(web) -> None:  
     assert (await web.put("/auth/oidc/userinfo")).status_code == 405
     ops = web.kit.router.routes
     ids = [r.name for r in ops if hasattr(r, "methods")]
-    assert len(ids) == len(set(zip(ids, [tuple(sorted(r.methods)) for r in ops if hasattr(r, "methods")], strict=True)))
+    assert len(ids) == len(
+        set(zip(ids, [tuple(sorted(r.methods)) for r in ops if hasattr(r, "methods")], strict=True))
+    )
 
 
 async def test_a_role_is_removed_with_query_parameters_or_the_old_body(web) -> None:  # type: ignore[no-untyped-def]
@@ -84,18 +89,35 @@ async def test_a_role_is_removed_with_query_parameters_or_the_old_body(web) -> N
     target = await make_user(web, "plain@example.com", must_change_password=False)
     admin = await signed_in(web)
     await web.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
-    body = {"user_id": str(target.id), "role": "member", "scope_type": "workspace", "scope_id": "w1"}
+    body = {
+        "user_id": str(target.id),
+        "role": "member",
+        "scope_type": "workspace",
+        "scope_id": "w1",
+    }
     for how in ("query", "body"):
-        assert (await web.post("/auth/admin/roles/assignments", headers=bearer(admin), json=body)).status_code == 201
+        assert (
+            await web.post("/auth/admin/roles/assignments", headers=bearer(admin), json=body)
+        ).status_code == 201
         if how == "query":
-            r = await web.delete("/auth/admin/roles/assignments", headers=bearer(admin), params=body)
+            r = await web.delete(
+                "/auth/admin/roles/assignments", headers=bearer(admin), params=body
+            )
         else:
-            r = await web.request("DELETE", "/auth/admin/roles/assignments", headers=bearer(admin), json=body)
+            r = await web.request(
+                "DELETE", "/auth/admin/roles/assignments", headers=bearer(admin), json=body
+            )
         assert r.status_code == 204, (how, r.text)
-        listed = (await web.get(f"/auth/admin/roles/assignments?user_id={target.id}", headers=bearer(admin))).json()
+        listed = (
+            await web.get(
+                f"/auth/admin/roles/assignments?user_id={target.id}", headers=bearer(admin)
+            )
+        ).json()
         assert listed == []
     # neither: refused
-    assert (await web.delete("/auth/admin/roles/assignments", headers=bearer(admin))).status_code == 422
+    assert (
+        await web.delete("/auth/admin/roles/assignments", headers=bearer(admin))
+    ).status_code == 422
 
 
 async def test_scope_types_are_checked_for_shape(web) -> None:  # type: ignore[no-untyped-def]
@@ -119,7 +141,9 @@ async def test_an_account_is_erased_with_post_as_well_as_delete(web) -> None:  #
     async with web.factory() as s:
         from sqlalchemy import select
 
-        assert (await s.execute(select(User).where(User.email == "plain@example.com"))).first() is None
+        assert (
+            await s.execute(select(User).where(User.email == "plain@example.com"))
+        ).first() is None
 
 
 async def test_the_committed_openapi_spec_matches_the_routes(web) -> None:  # type: ignore[no-untyped-def]
@@ -143,4 +167,6 @@ async def test_the_committed_openapi_spec_matches_the_routes(web) -> None:  # ty
     text = json.dumps(mine, indent=1, sort_keys=True) + "\n"
     if os.environ.get("QAUTH_UPDATE_OPENAPI"):
         target.write_text(text)
-    assert target.read_text() == text, "docs/openapi.json is out of date (see this test's docstring)"
+    assert target.read_text() == text, (
+        "docs/openapi.json is out of date (see this test's docstring)"
+    )

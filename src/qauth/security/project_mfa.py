@@ -78,9 +78,9 @@ class ProjectMfaService:
     async def _must_belong(self, session: AsyncSession, user: User, client: OidcClient) -> None:
         if user.realm_id != (client.realm_id or INSTANCE_REALM_ID):
             raise NotFound("not_found")  # an app's authenticator is for its own pool's people
-        if await self.q.projects.members_only(session, client) and not await self.q.projects.is_member(
-            session, user.id, client.client_id
-        ):
+        if await self.q.projects.members_only(
+            session, client
+        ) and not await self.q.projects.is_member(session, user.id, client.client_id):
             raise NotFound("not_found")  # does not reveal projects the person is not part of
 
     def _match(self, secret: str, code: str) -> int | None:

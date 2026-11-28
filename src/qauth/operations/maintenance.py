@@ -43,9 +43,7 @@ async def _purge_known_addresses(session: AsyncSession, cutoff: datetime) -> int
             .limit(BATCH)
         )
         result = await session.execute(
-            delete(KnownAddress).where(
-                tuple_(KnownAddress.user_id, KnownAddress.ip_hash).in_(keys)
-            )
+            delete(KnownAddress).where(tuple_(KnownAddress.user_id, KnownAddress.ip_hash).in_(keys))
         )
         removed = int(result.rowcount or 0)  # type: ignore[attr-defined]
         await session.commit()
@@ -131,7 +129,9 @@ async def run_maintenance(q: Qauth, session: AsyncSession) -> dict[str, int]:
     await step("expired_marks", lambda: DbEphemeralStore().purge(session, now))
     await step(
         "expired_refresh_tokens",
-        lambda: delete_batched(session, RefreshToken, RefreshToken.id, RefreshToken.expires_at <= now),
+        lambda: delete_batched(
+            session, RefreshToken, RefreshToken.id, RefreshToken.expires_at <= now
+        ),
     )
     # the longest window in use is the hourly password-reset counter
     idle = max(cfg.login_window, cfg.lockout_seconds, 3600) * 2
@@ -204,7 +204,9 @@ async def run_maintenance(q: Qauth, session: AsyncSession) -> dict[str, int]:
     )
     await step("app_events", lambda: q.app_events.purge(session, q.config.expired_retention_days))
     await step("unverified_accounts", lambda: _purge_unverified_accounts(q, session))
-    await step("pending_anonymisations", lambda: q.privacy.retry_pending_anonymisation(session))  # PRIV-016
+    await step(
+        "pending_anonymisations", lambda: q.privacy.retry_pending_anonymisation(session)
+    )  # PRIV-016
     await step("erased_queued_pool_people", lambda: q.oidc.erase_queued_pools(session))  # SRV-119
     await step("key_rotation", lambda: q.key_rotation.run_due(session))
 

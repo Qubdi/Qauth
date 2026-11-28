@@ -40,7 +40,9 @@ class Server(uvicorn.Server):
 
 
 def main() -> int:
-    if any(a in ("-h", "--help") for a in sys.argv[1:]):  # before the settings load, which needs a secret
+    if any(
+        a in ("-h", "--help") for a in sys.argv[1:]
+    ):  # before the settings load, which needs a secret
         print(__doc__)
         return 0
     try:

@@ -66,7 +66,9 @@ class StepUp:
         now = q.clock()
         key = f"stepup:{principal.user_id.hex}"
         user = await session.get(User, principal.user_id, with_for_update={"key_share": True})
-        sess = await session.get(AuthSession, principal.session_id, with_for_update={"key_share": True})
+        sess = await session.get(
+            AuthSession, principal.session_id, with_for_update={"key_share": True}
+        )
         if user is None or sess is None or sess.revoked_at is not None:
             raise InvalidToken()
         # checked only now: with the row locked, parallel guesses queue up and each sees the last

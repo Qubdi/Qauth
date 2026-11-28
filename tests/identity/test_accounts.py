@@ -418,6 +418,11 @@ def test_emails_are_normalised_and_list_syntax_is_refused() -> None:
     from qauth.identity.accounts import normalize_email
 
     assert normalize_email("  Ａnn@Example.COM ") == "ann@example.com"  # fullwidth A
-    for bad in ("a,b@example.com", "a@example.com,b@example.com", "<a@example.com>", "a;b@example.com"):
+    for bad in (
+        "a,b@example.com",
+        "a@example.com,b@example.com",
+        "<a@example.com>",
+        "a;b@example.com",
+    ):
         with pytest.raises(AuthError):
             normalize_email(bad)

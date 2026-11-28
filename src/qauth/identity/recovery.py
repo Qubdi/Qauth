@@ -206,7 +206,9 @@ class Recovery:
         if user is None:
             raise NotFound("user_not_found")
         user.email_verified = True
-        await self.q.signup.grant_pending_access(session, user)  # a person who signed up to a pool joins its apps
+        await self.q.signup.grant_pending_access(
+            session, user
+        )  # a person who signed up to a pool joins its apps
         self.q.audit.write(
             session,
             Events.EMAIL_VERIFIED,
@@ -489,7 +491,9 @@ class Recovery:
             new_email,
             "Confirm your new email address",
             "Open this link to confirm this address for your account:\n\n"
-            + await self.mail_link(session, "email_change", token, "/confirm-email-change", user=user),
+            + await self.mail_link(
+                session, "email_change", token, "/confirm-email-change", user=user
+            ),
             realm_id=user.realm_id,
         )
         self.alert(

@@ -300,7 +300,13 @@ def test_syslog_defaults_to_tcp_and_an_oversized_udp_event_keeps_valid_json() ->
     with pytest.raises(ValueError):
         SyslogSink("127.0.0.1", protocol="sctp")
     udp = SyslogSink("127.0.0.1", protocol="udp", hostname="h")
-    big = {"id": 1, "occurred_at": "t", "event": "e", "outcome": "success", "details": {"x": "y" * 70000}}
+    big = {
+        "id": 1,
+        "occurred_at": "t",
+        "event": "e",
+        "outcome": "success",
+        "details": {"x": "y" * 70000},
+    }
     line = udp._udp_line(big)
     assert len(line.encode()) < 60000
     assert json.loads(line.split(" - ", 2)[2])["details"]["truncated"] is True

@@ -482,7 +482,10 @@ class ProjectService:
     async def mfa_required(self, session: AsyncSession, client: OidcClient) -> bool:
         """Required if the group (or the app itself, when it has its own people) asks for it, or
         this app asks for it for itself."""
-        return await self.group_mfa_required(session, client) or (await self._extras(session, client))["mfa"]
+        return (
+            await self.group_mfa_required(session, client)
+            or (await self._extras(session, client))["mfa"]
+        )
 
     async def members_only(self, session: AsyncSession, client: OidcClient) -> bool:
         """Only people added to the app may open it: the choice of its pool says so, or this app
@@ -616,7 +619,11 @@ class ProjectService:
                     "administrator": member.is_admin,
                 },
             )
-        if added and await self._in_group(session, client) and await self.members_only(session, client):
+        if (
+            added
+            and await self._in_group(session, client)
+            and await self.members_only(session, client)
+        ):
             # PRIV-010: an app only its members may open was not told about this person when they
             # were created; now that they belong, it is
             await self.q.app_events.enqueue(
@@ -752,7 +759,9 @@ class ProjectService:
         if groups:
             keys = {f"{POOL_POLICY}{g}": g for g in groups}
             found = (
-                await session.execute(select(InstanceSetting).where(InstanceSetting.key.in_(list(keys))))
+                await session.execute(
+                    select(InstanceSetting).where(InstanceSetting.key.in_(list(keys)))
+                )
             ).scalars()
             policies = {keys[row.key]: row.value for row in found}
         default_mfa = (await self.defaults(session))["mfa"]
@@ -773,7 +782,8 @@ class ProjectService:
                     "member": c.client_id in member_of,
                     "administrator": c.client_id in mine and mine[c.client_id].is_admin,
                     "in_group": in_group,
-                    "same_pool": c.realm_id == realm_id,  # false: QAuth's administrator, setting it up
+                    "same_pool": c.realm_id
+                    == realm_id,  # false: QAuth's administrator, setting it up
                     "two_step_required": required or extras["mfa"],
                     "two_step": bool(mfa.get(c.client_id)),
                 }

@@ -53,7 +53,9 @@ def _build_id() -> str:
     build is a new set of URLs."""
     digest = hashlib.sha256()
     for file in sorted(p for p in ASSETS.rglob("*") if p.is_file()):
-        digest.update(file.relative_to(ASSETS).as_posix().encode() + b"\0" + file.read_bytes() + b"\0")
+        digest.update(
+            file.relative_to(ASSETS).as_posix().encode() + b"\0" + file.read_bytes() + b"\0"
+        )
     return digest.hexdigest()[:12]
 
 
@@ -179,6 +181,7 @@ def install_ui(app: FastAPI, kit: Any | None, settings: Any) -> None:
 
 def install_qr(app: FastAPI, kit: Any) -> None:
     """The one UI route that needs the database (a signed-in person): the API service keeps it when the pages are served elsewhere."""
+
     @app.post("/_ui/qr", include_in_schema=False)
     async def qr_code(body: QrIn, principal: kit.UserSession, session: kit.SessionDep) -> Response:
         """A QR code for an authenticator-app link, drawn here so no third party sees the secret."""

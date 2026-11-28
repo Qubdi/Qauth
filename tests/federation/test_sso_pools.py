@@ -36,7 +36,15 @@ async def add(q, s, slug, realm_id):  # type: ignore[no-untyped-def]
     from qauth.models import PoolDomain
 
     if realm_id != INSTANCE_REALM_ID:  # QAuth's own pool has no realm row for a domain to point at
-        s.add(PoolDomain(realm_id=realm_id, domain="example.com", token="t", verified_at=q.clock(), created_at=q.clock()))
+        s.add(
+            PoolDomain(
+                realm_id=realm_id,
+                domain="example.com",
+                token="t",
+                verified_at=q.clock(),
+                created_at=q.clock(),
+            )
+        )
         await s.flush()
     return await q.sso.create_provider(
         s,
@@ -195,7 +203,11 @@ async def sso_only_pool(qs, idp, s):  # type: ignore[no-untyped-def]
         await qs.sso.set_password_login(s, False, realm_id=pool, actor_user_id=boss.id)
     assert unproven.value.code == "sso_not_verified"
     # SEC-054: an app administrator is never linked by email alone: the identity is linked first
-    s.add(AuthIdentity(user_id=boss.id, provider_id=provider.id, subject="boss", created_at=qs.clock()))
+    s.add(
+        AuthIdentity(
+            user_id=boss.id, provider_id=provider.id, subject="boss", created_at=qs.clock()
+        )
+    )
     await s.commit()
     await sign_in(qs, s, idp, "suite-login", email="boss@example.com", sub="boss")
     await qs.sso.set_password_login(s, False, realm_id=pool, actor_user_id=boss.id)
@@ -255,7 +267,9 @@ async def test_an_sso_only_pool_keeps_its_last_provider_and_takes_no_password_si
         assert result.kind == "login"
 
 
-async def test_a_pools_provider_with_no_domains_accepts_nobody(qs, idp, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_a_pools_provider_with_no_domains_accepts_nobody(
+    qs, idp, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     """SEC-170: an empty domain list used to mean "every address" for an app's or group's provider."""
     from qauth.federation.sso import SsoFailed
 
@@ -265,14 +279,21 @@ async def test_a_pools_provider_with_no_domains_accepts_nobody(qs, idp, session_
             s, email="ann@example.com", password=PW, realm_id=pool, must_change_password=False
         )
         await qs.sso.create_provider(
-            s, slug="open-door", label="Open", issuer=FakeIdp.issuer, client_id="qauth-client",
-            client_secret="idp-client-secret", realm_id=pool,
+            s,
+            slug="open-door",
+            label="Open",
+            issuer=FakeIdp.issuer,
+            client_id="qauth-client",
+            client_secret="idp-client-secret",
+            realm_id=pool,
         )
         with pytest.raises(SsoFailed):
             await sign_in(qs, s, idp, "open-door", email="ann@example.com")
 
 
-async def test_an_app_administrator_is_not_linked_by_email_alone(qs, idp, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_an_app_administrator_is_not_linked_by_email_alone(
+    qs, idp, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     """SEC-054."""
     from qauth.federation.sso import SsoFailed
 

@@ -186,7 +186,9 @@ class EmailService:
             if mode == "off":
                 return False
             if mode == "own":
-                data = await self.settings(session, await self.q.projects.email_key(session, project))
+                data = await self.settings(
+                    session, await self.q.projects.email_key(session, project)
+                )
                 return bool(data and data.get("enabled"))
         if self.q.mailer is not None:
             return True
@@ -205,7 +207,7 @@ class EmailService:
         prefix = "email:pool:"
         if key.startswith(prefix):
             try:
-                return uuid.UUID(key[len(prefix):])
+                return uuid.UUID(key[len(prefix) :])
             except ValueError:
                 return None
         client = await self.q.oidc._client(session, key.removeprefix("email:"))
@@ -297,7 +299,11 @@ class EmailService:
         if row is not None and row.value.get("enabled"):
             row.value = {**row.value, "enabled": False}
             self.q.audit.write(
-                session, Events.EMAIL_SETTINGS, actor=actor, ctx=ctx, details={"enabled": False},
+                session,
+                Events.EMAIL_SETTINGS,
+                actor=actor,
+                ctx=ctx,
+                details={"enabled": False},
                 realm_id=await self._settings_realm(session, key),
             )
         await session.commit()
@@ -347,7 +353,11 @@ class EmailService:
         if row is not None:
             row.value = {**row.value, "enabled": True, "tested_at": self.q.clock().isoformat()}
         self.q.audit.write(
-            session, Events.EMAIL_SETTINGS, actor=actor, ctx=ctx, details={"enabled": True},
+            session,
+            Events.EMAIL_SETTINGS,
+            actor=actor,
+            ctx=ctx,
+            details={"enabled": True},
             realm_id=await self._settings_realm(session, key),
         )
         await session.commit()
@@ -430,7 +440,9 @@ class EmailService:
                     select(OutboxMessage)
                     .where(OutboxMessage.status == "pending", OutboxMessage.next_attempt_at <= now)
                     .order_by(
-                        OutboxMessage.priority.desc(), OutboxMessage.next_attempt_at, OutboxMessage.created_at
+                        OutboxMessage.priority.desc(),
+                        OutboxMessage.next_attempt_at,
+                        OutboxMessage.created_at,
                     )
                     .limit(1)
                     .with_for_update(skip_locked=True)

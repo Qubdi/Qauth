@@ -105,7 +105,9 @@ class Rbac:
         if granter is None:
             return
         permissions = list(permissions)
-        if granter.kind == "token":  # a narrow API token holds only its scopes, whatever its owner may do
+        if (
+            granter.kind == "token"
+        ):  # a narrow API token holds only its scopes, whatever its owner may do
             scopes = granter.scopes or frozenset()
             if not all(matches(scopes, p) for p in permissions):
                 raise Forbidden("cannot_grant_more_than_you_hold")
@@ -187,7 +189,9 @@ class Rbac:
                 perms = q.registry.validate_permissions(permissions)
             except RegistryError as exc:
                 raise AuthError("invalid_permission", status=422, scope=str(exc)[:100]) from exc
-            await self._check_may_hold(session, granter, set(perms) ^ set(row.permissions))  # adding and stripping both
+            await self._check_may_hold(
+                session, granter, set(perms) ^ set(row.permissions)
+            )  # adding and stripping both
             row.permissions = perms
         if description is not None:
             row.description = description.strip()[:300]

@@ -13,7 +13,9 @@ from http_helpers import Factory, bearer, bootstrap, build, make_user, signed_in
 async def c(make_qauth, session_factory: Factory):  # type: ignore[no-untyped-def]
     q = make_qauth(oidc_provider_enabled=True, public_url=ISSUER_HOST)
     app, _kit = build(q, session_factory)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ISSUER_HOST) as client:
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url=ISSUER_HOST
+    ) as client:
         client.q, client.factory = q, session_factory  # type: ignore[attr-defined]
         yield client
 

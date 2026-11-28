@@ -32,6 +32,7 @@ async def test_track_survives_a_row_inserted_in_between(idp) -> None:  # type: i
             nonlocal calls
             calls += 1
             if calls == 1:  # the "have" read happened before the other request's insert
+
                 class Empty:
                     def scalars(self):  # type: ignore[no-untyped-def]
                         return iter(())

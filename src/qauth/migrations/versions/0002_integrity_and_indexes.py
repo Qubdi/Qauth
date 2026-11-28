@@ -88,8 +88,9 @@ def upgrade() -> None:
         op.execute(
             f"DELETE FROM {table} WHERE client_id NOT IN (SELECT client_id FROM qauth_oidc_clients)"
         )
-    op.execute("DELETE FROM qauth_invitation_redemptions WHERE user_id NOT IN "
-               "(SELECT id FROM qauth_users)")
+    op.execute(
+        "DELETE FROM qauth_invitation_redemptions WHERE user_id NOT IN (SELECT id FROM qauth_users)"
+    )
 
     if pg:
         for table in _PROJECT_TABLES:
@@ -136,7 +137,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     from qauth.migrations import require_data_loss_ok
 
-    require_data_loss_ok('the orphan rows its upgrade deleted')  # DB-051
+    require_data_loss_ok("the orphan rows its upgrade deleted")  # DB-051
     pg = op.get_bind().dialect.name == "postgresql"
     op.drop_index("ix_qauth_sessions_active", table_name="qauth_sessions")
     op.create_index("ix_qauth_audit_log_event", "qauth_audit_log", ["event"])

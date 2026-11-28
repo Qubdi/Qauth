@@ -58,7 +58,10 @@ async def test_the_period_is_limited(c) -> None:  # type: ignore[no-untyped-def]
     admin = await signed_in(c)
     for days in (0, 91, -3):
         r = await c.get(f"/auth/admin/reports?days={days}", headers=bearer(admin))
-        assert r.status_code == 422 and r.json()["error"]["code"] in ("invalid_request", "invalid_report_period")
+        assert r.status_code == 422 and r.json()["error"]["code"] in (
+            "invalid_request",
+            "invalid_report_period",
+        )
 
 
 async def test_reports_download_as_spreadsheets_without_formula_injection(c) -> None:  # type: ignore[no-untyped-def]
@@ -155,5 +158,11 @@ async def test_a_cut_people_export_says_so(c, monkeypatch) -> None:  # type: ign
     rows = list(csv.reader(io.StringIO(text)))
     assert len(rows) == 3 and rows[-1][0].startswith("# truncated")
     monkeypatch.setattr(reports, "MAX_ROWS", 100)
-    full = list(csv.reader(io.StringIO((await c.get("/auth/admin/reports/export?kind=people", headers=bearer(admin))).text)))
+    full = list(
+        csv.reader(
+            io.StringIO(
+                (await c.get("/auth/admin/reports/export?kind=people", headers=bearer(admin))).text
+            )
+        )
+    )
     assert not full[-1][0].startswith("# truncated")

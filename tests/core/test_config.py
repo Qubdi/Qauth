@@ -76,14 +76,27 @@ def test_secrets_need_32_characters_and_public_url_must_be_an_https_origin() -> 
         QauthConfig(secret_key="x" * 31)
     with pytest.raises(ValueError, match="introspection_secret"):
         QauthConfig(secret_key=SECRET, introspection_secret="short")
-    for bad in ("app.example.com", "http://app.example.com", "https://u:p@a.example.com", "https://a.example.com/?x=1", "ftp://a.example.com", "https://"):
+    for bad in (
+        "app.example.com",
+        "http://app.example.com",
+        "https://u:p@a.example.com",
+        "https://a.example.com/?x=1",
+        "ftp://a.example.com",
+        "https://",
+    ):
         with pytest.raises(ValueError, match="public_url"):
             QauthConfig(secret_key=SECRET, public_url=bad)
-    for good in ("https://app.example.com", "https://app.example.com/base", "http://localhost:8000"):
+    for good in (
+        "https://app.example.com",
+        "https://app.example.com/base",
+        "http://localhost:8000",
+    ):
         assert QauthConfig(secret_key=SECRET, public_url=good).public_url == good
 
 
-@pytest.mark.parametrize("name", ["access_ttl", "login_attempts", "lockout_seconds", "mfa_attempts"])
+@pytest.mark.parametrize(
+    "name", ["access_ttl", "login_attempts", "lockout_seconds", "mfa_attempts"]
+)
 def test_numbers_that_must_be_positive_are_checked(name: str) -> None:
     with pytest.raises(ValueError, match=name):
         QauthConfig(secret_key=SECRET, **{name: 0})
@@ -110,7 +123,9 @@ def test_non_finite_redis_floats_rejected(name, bad):
         QauthConfig(secret_key="k" * 32, **{name: bad})
 
 
-@pytest.mark.parametrize("name", ["access_ttl", "refresh_ttl", "session_max_age", "known_address_days"])
+@pytest.mark.parametrize(
+    "name", ["access_ttl", "refresh_ttl", "session_max_age", "known_address_days"]
+)
 def test_absurd_durations_rejected(name):
     with pytest.raises(ValueError, match="at most"):
         QauthConfig(secret_key="k" * 32, **{name: 10**12})
@@ -119,13 +134,17 @@ def test_absurd_durations_rejected(name):
 def test_oidc_provider_needs_public_url() -> None:  # SRV-361
     with pytest.raises(ValueError, match="public_url"):
         QauthConfig(secret_key=SECRET, oidc_provider_enabled=True)
-    QauthConfig(secret_key=SECRET, oidc_provider_enabled=True, public_url="https://auth.example.com")
+    QauthConfig(
+        secret_key=SECRET, oidc_provider_enabled=True, public_url="https://auth.example.com"
+    )
 
 
 def test_webauthn_origin_and_rp_id_are_validated() -> None:  # SRV-053
     ok = {"secret_key": SECRET, "public_url": "https://auth.example.com"}
     QauthConfig(**ok, webauthn_rp_id="example.com")
-    QauthConfig(secret_key=SECRET, webauthn_origin="https://a.example.com", webauthn_rp_id="example.com")
+    QauthConfig(
+        secret_key=SECRET, webauthn_origin="https://a.example.com", webauthn_rp_id="example.com"
+    )
     for bad in (
         {"webauthn_rp_id": "other.org"},
         {"webauthn_rp_id": "Example.com"},

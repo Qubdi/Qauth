@@ -84,7 +84,10 @@ class RiskService:
     async def policy(self, session: AsyncSession, realm_id: uuid.UUID) -> dict[str, Any]:
         row = await session.get(InstanceSetting, f"{KEY}{realm_id}")
         mode = row.value.get("mode") if row is not None else None
-        return {"mode": mode if mode in MODES else "notify", "country_known": bool(self.q.config.country_header)}
+        return {
+            "mode": mode if mode in MODES else "notify",
+            "country_known": bool(self.q.config.country_header),
+        }
 
     async def set_policy(
         self,
@@ -167,7 +170,10 @@ class RiskService:
         for kind, value in wanted:
             h = self._hash(kind, value)
             await touch(
-                session, KnownSignal, {"user_id": user.id, "kind": kind, "value_hash": h}, last_success=now
+                session,
+                KnownSignal,
+                {"user_id": user.id, "kind": kind, "value_hash": h},
+                last_success=now,
             )
         await session.flush()
         count = (
@@ -179,13 +185,17 @@ class RiskService:
         ).scalar_one()
         if count > MAX_DEVICES:
             oldest = (
-                await session.execute(
-                    select(KnownSignal.value_hash)
-                    .where(KnownSignal.user_id == user.id, KnownSignal.kind == "device")
-                    .order_by(KnownSignal.last_success)
-                    .limit(count - MAX_DEVICES)
+                (
+                    await session.execute(
+                        select(KnownSignal.value_hash)
+                        .where(KnownSignal.user_id == user.id, KnownSignal.kind == "device")
+                        .order_by(KnownSignal.last_success)
+                        .limit(count - MAX_DEVICES)
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             await session.execute(
                 delete(KnownSignal).where(
                     KnownSignal.user_id == user.id,
@@ -207,7 +217,8 @@ class RiskService:
 
         clean = "".join(ch for ch in code if ch.isdigit())
         return len(clean) == 6 and any(
-            hmac.compare_digest(h, expected) for h in self.q.keyed.hashes(f"riskcode:{user.id}:{clean}")
+            hmac.compare_digest(h, expected)
+            for h in self.q.keyed.hashes(f"riskcode:{user.id}:{clean}")
         )
 
     async def can_challenge(self, session: AsyncSession, user: User) -> bool:

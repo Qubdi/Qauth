@@ -34,21 +34,50 @@ def env(tmp_path, **extra: str) -> dict[str, str]:  # type: ignore[no-untyped-de
 
 
 def test_the_replica_settings_are_checked() -> None:
-    ok = Settings.from_env({"QAUTH_SECRET_KEY": "k" * 40, "QAUTH_DATABASE_URL": PG, "QAUTH_REPLICA_DATABASE_URL": PG.replace("@db/", "@replica/")})
+    ok = Settings.from_env(
+        {
+            "QAUTH_SECRET_KEY": "k" * 40,
+            "QAUTH_DATABASE_URL": PG,
+            "QAUTH_REPLICA_DATABASE_URL": PG.replace("@db/", "@replica/"),
+        }
+    )
     assert ok.replica_database_url and ok.replica_max_lag == 5
     with pytest.raises(SettingsError, match="same kind of database"):
-        Settings.from_env({"QAUTH_SECRET_KEY": "k" * 40, "QAUTH_DATABASE_URL": PG, "QAUTH_REPLICA_DATABASE_URL": "sqlite+aiosqlite:///x.db"})
+        Settings.from_env(
+            {
+                "QAUTH_SECRET_KEY": "k" * 40,
+                "QAUTH_DATABASE_URL": PG,
+                "QAUTH_REPLICA_DATABASE_URL": "sqlite+aiosqlite:///x.db",
+            }
+        )
     with pytest.raises(SettingsError, match="at least 1"):
-        Settings.from_env({"QAUTH_SECRET_KEY": "k" * 40, "QAUTH_DATABASE_URL": PG, "QAUTH_REPLICA_MAX_LAG": "0"})
-    assert Settings.from_env({"QAUTH_SECRET_KEY": "k" * 40, "QAUTH_DATABASE_URL": PG}).replica_database_url is None
+        Settings.from_env(
+            {"QAUTH_SECRET_KEY": "k" * 40, "QAUTH_DATABASE_URL": PG, "QAUTH_REPLICA_MAX_LAG": "0"}
+        )
+    assert (
+        Settings.from_env(
+            {"QAUTH_SECRET_KEY": "k" * 40, "QAUTH_DATABASE_URL": PG}
+        ).replica_database_url
+        is None
+    )
 
 
 def test_the_replicas_connections_are_read_only_and_the_primarys_are_not() -> None:
     settings = Settings.from_env({"QAUTH_SECRET_KEY": "k" * 40, "QAUTH_DATABASE_URL": PG})
-    assert engine_options(settings, read_only=True)["connect_args"]["server_settings"]["default_transaction_read_only"] == "on"
-    assert "default_transaction_read_only" not in engine_options(settings)["connect_args"]["server_settings"]
+    assert (
+        engine_options(settings, read_only=True)["connect_args"]["server_settings"][
+            "default_transaction_read_only"
+        ]
+        == "on"
+    )
+    assert (
+        "default_transaction_read_only"
+        not in engine_options(settings)["connect_args"]["server_settings"]
+    )
     # DB-027: every Postgres engine carries the statement and idle-in-transaction limits
-    assert engine_options(settings)["connect_args"]["server_settings"]["statement_timeout"] == "60000"
+    assert (
+        engine_options(settings)["connect_args"]["server_settings"]["statement_timeout"] == "60000"
+    )
 
 
 async def test_reports_come_from_the_replica_only_while_it_is_fresh(tmp_path) -> None:  # type: ignore[no-untyped-def]
@@ -62,10 +91,22 @@ async def test_reports_come_from_the_replica_only_while_it_is_fresh(tmp_path) ->
     monitor: ReplicaMonitor = app.state.monitor
     now = {"t": time.time()}
     monitor.clock = lambda: now["t"]
-    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c,
+    ):
         monitor.interval = 3600  # the test decides when it probes
-        await c.post("/auth/bootstrap", json={"email": "root@example.com", "password": PW, "setup_token": "setup-token-123456-0123456789abcdef"})
-        token = (await c.post("/auth/login", json={"email": "root@example.com", "password": PW})).json()["access_token"]
+        await c.post(
+            "/auth/bootstrap",
+            json={
+                "email": "root@example.com",
+                "password": PW,
+                "setup_token": "setup-token-123456-0123456789abcdef",
+            },
+        )
+        token = (
+            await c.post("/auth/login", json={"email": "root@example.com", "password": PW})
+        ).json()["access_token"]
         auth = {"Authorization": f"Bearer {token}"}
 
         async def people() -> int:
@@ -87,17 +128,23 @@ async def test_reports_come_from_the_replica_only_while_it_is_fresh(tmp_path) ->
         await heartbeat(now["t"])
         await monitor.probe()
         assert monitor.state == "ok" and monitor.healthy
-        assert await people() == 0  # the replica answers (it has no people: that is how we can tell)
+        assert (
+            await people() == 0
+        )  # the replica answers (it has no people: that is how we can tell)
         # everything that is not a plain read still goes to the primary: the sign-in above worked, the session check too
         assert (await c.get("/auth/me", headers=auth)).status_code == 200
         health = (await c.get("/auth/admin/health", headers=auth)).json()
         assert health["replica"]["state"] == "ok" and health["replica"]["lag_seconds"] == 0
 
-        now["t"] += 30  # the replica stops receiving: its newest heartbeat is 30 s old, the limit is 5
+        now["t"] += (
+            30  # the replica stops receiving: its newest heartbeat is 30 s old, the limit is 5
+        )
         await monitor.probe()
         assert monitor.state == "lagging" and monitor.lag == pytest.approx(30)
         assert await people() == 1  # back to the primary
-        assert (await c.get("/auth/admin/health", headers=auth)).json()["replica"]["state"] == "lagging"
+        assert (await c.get("/auth/admin/health", headers=auth)).json()["replica"][
+            "state"
+        ] == "lagging"
 
         await heartbeat(now["t"])  # it has caught up
         await monitor.probe()
@@ -118,7 +165,11 @@ async def test_reports_come_from_the_replica_only_while_it_is_fresh(tmp_path) ->
 
 
 async def test_one_copy_writes_the_heartbeat_and_the_others_see_it(tmp_path) -> None:  # type: ignore[no-untyped-def]
-    app = create_app(Settings.from_env(env(tmp_path, QAUTH_REPLICA_DATABASE_URL=f"sqlite+aiosqlite:///{tmp_path}/primary.db")))
+    app = create_app(
+        Settings.from_env(
+            env(tmp_path, QAUTH_REPLICA_DATABASE_URL=f"sqlite+aiosqlite:///{tmp_path}/primary.db")
+        )
+    )
     async with app.router.lifespan_context(app):
         monitor: ReplicaMonitor = app.state.monitor
         monitor.interval = 3600

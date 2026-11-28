@@ -162,7 +162,11 @@ def device_of(request: Request, claimed: str | None = None) -> str:
 
 def country_of(request: Request, header: str | None) -> str:
     value = (request.headers.get(header, "") if header else "").strip()
-    return value.upper() if _COUNTRY.fullmatch(value) and value.upper() not in ("XX", "ZZ", "T1") else ""
+    return (
+        value.upper()
+        if _COUNTRY.fullmatch(value) and value.upper() not in ("XX", "ZZ", "T1")
+        else ""
+    )
 
 
 def request_context(

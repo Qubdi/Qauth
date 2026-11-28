@@ -122,7 +122,10 @@ def redirect(description: str = "Redirect.") -> dict[int | str, dict[str, Any]]:
         302: {
             "description": description,
             "headers": {
-                "Location": {"description": "Where the browser goes next.", "schema": {"type": "string"}}
+                "Location": {
+                    "description": "Where the browser goes next.",
+                    "schema": {"type": "string"},
+                }
             },
         }
     }
@@ -188,7 +191,9 @@ LOGOUT_FORM = _form(
         "client_id": "The app's client id.",
     }
 )
-BACKCHANNEL_FORM = _form({"logout_token": "The identity provider's signed logout token."}, ["logout_token"])
+BACKCHANNEL_FORM = _form(
+    {"logout_token": "The identity provider's signed logout token."}, ["logout_token"]
+)
 
 _SCIM_BODY = {"application/scim+json": {"schema": {"$ref": "#/components/schemas/ScimUser"}}}
 SCIM_USER_BODY: dict[str, Any] = {"requestBody": {"required": True, "content": _SCIM_BODY}}

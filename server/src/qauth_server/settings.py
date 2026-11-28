@@ -53,11 +53,24 @@ SERVER_ONLY = {
 }
 # variables docker compose and run.sh read from the same .env (REPO-033); the container gets them through
 # env_file but the server has nothing to do with them, so they are not "unknown settings"
-COMPOSE_ONLY = {"IMAGE", "VERSION", "MEM_LIMIT", "CPUS", "WEB_MEM_LIMIT", "WEB_CPUS", "SITE", "SUBNET"}
+COMPOSE_ONLY = {
+    "IMAGE",
+    "VERSION",
+    "MEM_LIMIT",
+    "CPUS",
+    "WEB_MEM_LIMIT",
+    "WEB_CPUS",
+    "SITE",
+    "SUBNET",
+}
 # deploy/docker-compose.roles.yml: the two role passwords come from the same .env (OPS-306); the server gets them inside its URLs
 COMPOSE_ONLY |= {"APP_DB_PASSWORD", "MAINT_DB_PASSWORD"}
 SKIP = {"clock"}
-ROLES = {"all", "api", "web"}  # all: one process does both (the default); api: no pages; web: pages only, forwards the rest
+ROLES = {
+    "all",
+    "api",
+    "web",
+}  # all: one process does both (the default); api: no pages; web: pages only, forwards the rest
 # the web role needs neither a key nor a database; these stand in so the shared settings check passes
 _WEB_KEY = "web-role-holds-no-key-" + "0" * 32
 _WEB_DB = "postgresql+asyncpg://web-role-holds-no-database/none"
@@ -169,7 +182,9 @@ class Settings:
     # SRV-077: most requests in flight per process; beyond it the server answers 503 at once instead
     # of queueing them behind the database pool. None (the default) means four times the database pool (size plus overflow).
     max_concurrency: int | None = None
-    shutdown_timeout: int = 25  # seconds the requests in flight get to finish once it stops accepting
+    shutdown_timeout: int = (
+        25  # seconds the requests in flight get to finish once it stops accepting
+    )
     # a read replica of the database for the heavy read-only admin queries (reports, the activity log, /metrics):
     # used only while its heartbeat is at most `replica_max_lag` seconds old, else the primary answers (docs/SCALING.md)
     replica_database_url: str | None = None
@@ -180,7 +195,9 @@ class Settings:
         env = os.environ if env is None else env
         role = (_read(env, "ROLE") or "all").strip().lower()
         if role not in ROLES:
-            raise SettingsError(f"QAUTH_ROLE: expected one of {', '.join(sorted(ROLES))}, got {role!r}")
+            raise SettingsError(
+                f"QAUTH_ROLE: expected one of {', '.join(sorted(ROLES))}, got {role!r}"
+            )
         web = role == "web"
         hints = typing.get_type_hints(QauthConfig)
         values: dict[str, object] = {}
@@ -190,9 +207,11 @@ class Settings:
             raw = _read(env, field.name.upper())
             if raw is not None:
                 values[field.name] = _coerce(field.name.upper(), raw, hints[field.name])
-        known = {
-            f.name.upper() for f in dataclasses.fields(QauthConfig) if f.name not in SKIP
-        } | SERVER_ONLY | COMPOSE_ONLY
+        known = (
+            {f.name.upper() for f in dataclasses.fields(QauthConfig) if f.name not in SKIP}
+            | SERVER_ONLY
+            | COMPOSE_ONLY
+        )
         for key in env:
             if key.startswith("QAUTH_"):
                 name = key[6:].removesuffix("_FILE")
@@ -230,7 +249,9 @@ class Settings:
         api_url = (_read(env, "API_URL") or "").strip().rstrip("/")
         if web:
             if not api_url.startswith(("http://", "https://")):
-                raise SettingsError("QAUTH_API_URL: the web role needs the API's address, e.g. http://api:8080")
+                raise SettingsError(
+                    "QAUTH_API_URL: the web role needs the API's address, e.g. http://api:8080"
+                )
             extra["api_url"] = api_url
         elif api_url:
             raise SettingsError("QAUTH_API_URL: only the web role forwards to an API")
@@ -241,8 +262,13 @@ class Settings:
             extra["metrics_token"] = metrics_token
         replica_url = _read(env, "REPLICA_DATABASE_URL")
         if replica_url:
-            if replica_url.split(":", 1)[0].split("+", 1)[0] != database_url.split(":", 1)[0].split("+", 1)[0]:
-                raise SettingsError("QAUTH_REPLICA_DATABASE_URL: must be the same kind of database as QAUTH_DATABASE_URL")
+            if (
+                replica_url.split(":", 1)[0].split("+", 1)[0]
+                != database_url.split(":", 1)[0].split("+", 1)[0]
+            ):
+                raise SettingsError(
+                    "QAUTH_REPLICA_DATABASE_URL: must be the same kind of database as QAUTH_DATABASE_URL"
+                )
             extra["replica_database_url"] = replica_url
         maintenance_url = _read(env, "MAINTENANCE_DATABASE_URL")
         if maintenance_url:
@@ -283,9 +309,8 @@ class Settings:
                 f"QAUTH_LOG_LEVEL: expected one of {', '.join(sorted(LOG_LEVELS))}, got {level!r}"
             )
         extra["log_level"] = level
-        if (
-            extra.get("cookie_secure") is False
-            and (config.public_url or "").lower().startswith("https://")
+        if extra.get("cookie_secure") is False and (config.public_url or "").lower().startswith(
+            "https://"
         ):
             raise SettingsError(
                 "QAUTH_COOKIE_SECURE=false with an https QAUTH_PUBLIC_URL drops the __Host- "

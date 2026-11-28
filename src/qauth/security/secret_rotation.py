@@ -116,7 +116,9 @@ class SecretRotation:
                     (
                         await session.execute(
                             select(model)
-                            .where(getattr(model, column).is_not(None), getattr(model, column) != "")  # "": a retired key's dropped secret
+                            .where(
+                                getattr(model, column).is_not(None), getattr(model, column) != ""
+                            )  # "": a retired key's dropped secret
                             .order_by(*pks)
                             .limit(PAGE)
                             .offset(offset)
@@ -164,7 +166,10 @@ class SecretRotation:
             Events.SECRET_ROTATED,
             actor=CLI_ACTOR,
             ctx=NO_CONTEXT,
-            details={"rotated": sum(report.rotated.values()), "unreadable": sum(report.unreadable.values())},
+            details={
+                "rotated": sum(report.rotated.values()),
+                "unreadable": sum(report.unreadable.values()),
+            },
         )
         await session.commit()
         return report

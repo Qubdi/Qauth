@@ -50,8 +50,15 @@ log = logging.getLogger(__name__)
 PENDING_PREFIX = "anonymise-pending:"
 # PRIV-307: counters and marks whose key holds the person's id (hex) right after the prefix
 THROTTLE_KEY_PREFIXES = (
-    "pwchange:", "mfa:", "mfa-step:", "stepup:", "selfdelete:", "pmfa:", "pmfa-step:",
-    "resend-verification:", "breach-recheck:",
+    "pwchange:",
+    "mfa:",
+    "mfa-step:",
+    "stepup:",
+    "selfdelete:",
+    "pmfa:",
+    "pmfa-step:",
+    "resend-verification:",
+    "breach-recheck:",
 )
 
 if TYPE_CHECKING:
@@ -146,15 +153,23 @@ class Privacy:
             # PRIV-308: the sign-in signals kept as hashes: only how many of each are listed
             "known_signals": {
                 "devices": len(
-                    await rows(KnownSignal, KnownSignal.user_id == user_id, KnownSignal.kind == "device")
+                    await rows(
+                        KnownSignal, KnownSignal.user_id == user_id, KnownSignal.kind == "device"
+                    )
                 ),
                 "countries": len(
-                    await rows(KnownSignal, KnownSignal.user_id == user_id, KnownSignal.kind == "country")
+                    await rows(
+                        KnownSignal, KnownSignal.user_id == user_id, KnownSignal.kind == "country"
+                    )
                 ),
                 "addresses": len(await rows(KnownAddress, KnownAddress.user_id == user_id)),
             },
             "project_memberships": [
-                {"client_id": m.client_id, "since": m.created_at.isoformat(), "administrator": m.is_admin}
+                {
+                    "client_id": m.client_id,
+                    "since": m.created_at.isoformat(),
+                    "administrator": m.is_admin,
+                }
                 for m in await rows(ProjectMember, ProjectMember.user_id == user_id)
             ],
             "project_authenticators": [
@@ -195,10 +210,16 @@ class Privacy:
                 for e in await rows(AppEvent, AppEvent.user_id == user_id)
             ],
             "app_grants": [
-                {"client_id": g.client_id, "session_id": str(g.session_id), "created_at": g.created_at.isoformat()}
+                {
+                    "client_id": g.client_id,
+                    "session_id": str(g.session_id),
+                    "created_at": g.created_at.isoformat(),
+                }
                 for g in await rows(
                     OidcGrant,
-                    OidcGrant.session_id.in_(select(AuthSession.id).where(AuthSession.user_id == user_id)),
+                    OidcGrant.session_id.in_(
+                        select(AuthSession.id).where(AuthSession.user_id == user_id)
+                    ),
                 )
             ],
             "invitations_addressed": [
@@ -247,13 +268,18 @@ class Privacy:
             q.stepup.require(principal)
             await q.mfa.require_code(session, user, mfa_code, ctx, principal)
             await self.delete_user(
-                session, user.id, actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)), ctx=ctx
+                session,
+                user.id,
+                actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)),
+                ctx=ctx,
             )
             return
         key = f"selfdelete:{user.id.hex}"
         now = q.clock()
         locked = await q.stores.throttle.check(session, key, now)
-        if locked is not None or not await asyncio.to_thread(q.hasher.verify_or_dummy, user.password_hash, password):
+        if locked is not None or not await asyncio.to_thread(
+            q.hasher.verify_or_dummy, user.password_hash, password
+        ):
             if locked is None:
                 await q.stores.throttle.fail(
                     session,
@@ -267,7 +293,10 @@ class Privacy:
             raise InvalidCredentials()
         await q.mfa.require_code(session, user, mfa_code, ctx, principal)
         await self.delete_user(
-            session, user.id, actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)), ctx=ctx
+            session,
+            user.id,
+            actor=Actor("user", str(user.id), user.email, realm_id=_realm_of(user)),
+            ctx=ctx,
         )
 
     async def _anonymise_pending(
@@ -289,7 +318,9 @@ class Privacy:
             log.error("audit anonymising of %s failed (%s)", pseudonym, type(exc).__name__)
             await session.rollback()
             return False
-        await session.execute(delete(InstanceSetting).where(InstanceSetting.key == PENDING_PREFIX + pseudonym))
+        await session.execute(
+            delete(InstanceSetting).where(InstanceSetting.key == PENDING_PREFIX + pseudonym)
+        )
         await session.commit()
         return True
 
@@ -298,15 +329,23 @@ class Privacy:
         if self.q.audit.maintenance_factory is None:
             return 0
         rows = (
-            await session.execute(
-                select(InstanceSetting).where(InstanceSetting.key.like(PENDING_PREFIX + "%")).limit(20)
+            (
+                await session.execute(
+                    select(InstanceSetting)
+                    .where(InstanceSetting.key.like(PENDING_PREFIX + "%"))
+                    .limit(20)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         done = 0
         for row in list(rows):
             pseudonym = row.key.removeprefix(PENDING_PREFIX)
             value = dict(row.value)
-            if await self._anonymise_pending(session, pseudonym, str(value["user_id"]), list(value["hashes"])):
+            if await self._anonymise_pending(
+                session, pseudonym, str(value["user_id"]), list(value["hashes"])
+            ):
                 done += 1
         return done
 
@@ -345,7 +384,9 @@ class Privacy:
         )
         # PRIV-015: support sessions this person ran as an admin no longer name them
         await session.execute(
-            update(AuthSession).where(AuthSession.impersonator_id == user_id).values(impersonator_id=None)
+            update(AuthSession)
+            .where(AuthSession.impersonator_id == user_id)
+            .values(impersonator_id=None)
         )
         if sids:
             await session.execute(delete(RefreshToken).where(RefreshToken.session_id.in_(sids)))
@@ -363,7 +404,7 @@ class Privacy:
             ProjectMember,
             ProjectMfa,
         ):
-            await session.execute(delete(model).where(model.user_id == user_id))  # type: ignore[attr-defined]
+            await session.execute(delete(model).where(model.user_id == user_id))
         # PRIV-307: throttle counters and one-time marks keyed with the person's id
         hexid = user_id.hex
         for prefix in THROTTLE_KEY_PREFIXES:
@@ -425,7 +466,11 @@ class Privacy:
             .where(
                 Invitation.created_by == user_id,
                 Invitation.revoked_at.is_(None),
-                or_(Invitation.make_admin.is_(True), Invitation.project_admin.is_(True), Invitation.role.is_not(None)),
+                or_(
+                    Invitation.make_admin.is_(True),
+                    Invitation.project_admin.is_(True),
+                    Invitation.role.is_not(None),
+                ),
             )
             .values(revoked_at=q.clock())
         )

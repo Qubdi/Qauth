@@ -176,7 +176,9 @@ async def test_changing_the_password_also_ends_api_tokens(q, session_factory: Fa
         user = await setup_user(q, s)
         await q.rbac.assign(s, user.id, "member", __import__("qauth").Scope("workspace", "w1"))
         _, principal = await sign_in(q, s)
-        _, secret = await q.api_tokens.create(s, principal, name="ci", scopes=["qauth.audit.read"], ctx=HOME)
+        _, secret = await q.api_tokens.create(
+            s, principal, name="ci", scopes=["qauth.audit.read"], ctx=HOME
+        )
         await q.authenticate(s, secret)
         await q.credentials.change_password(
             s, principal, current_password=PW, new_password=NEW, ctx=HOME

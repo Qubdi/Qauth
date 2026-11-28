@@ -91,7 +91,9 @@ async def test_creation_is_validated(qa, session_factory: Factory) -> None:  # t
         await make_token(qa, s, ann, scopes=["*"], expires_in_days=365)
 
 
-async def test_an_operator_can_allow_longer_or_endless_tokens(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_an_operator_can_allow_longer_or_endless_tokens(
+    make_qauth, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     q = make_qauth(api_token_max_days=None)
     q.registry.register("qplan", {"qplan.issue.create": "Create issues"})
     async with session_factory() as s:

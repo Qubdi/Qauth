@@ -44,7 +44,9 @@ def request_origin(headers: Any, host: str, own: str | None) -> str | None:
 
 
 class OriginsMiddleware:
-    def __init__(self, app: ASGIApp, q: Qauth, factory: Callable[[], Any], prefix: str = "/auth") -> None:
+    def __init__(
+        self, app: ASGIApp, q: Qauth, factory: Callable[[], Any], prefix: str = "/auth"
+    ) -> None:
         self.app, self.q, self.factory, self.prefix = app, q, factory, prefix.rstrip("/") + "/"
 
     def _own_origin(self) -> str | None:
@@ -82,18 +84,33 @@ class OriginsMiddleware:
         if scope["method"] == "OPTIONS" and b"access-control-request-method" in headers:
             if not allowed:
                 body = json.dumps({"error": {"code": "origin_not_allowed"}}).encode()
-                await send({"type": "http.response.start", "status": 403, "headers": [
-                    (b"content-type", b"application/json"), (b"vary", b"Origin"),
-                    (b"content-length", str(len(body)).encode())]})
+                await send(
+                    {
+                        "type": "http.response.start",
+                        "status": 403,
+                        "headers": [
+                            (b"content-type", b"application/json"),
+                            (b"vary", b"Origin"),
+                            (b"content-length", str(len(body)).encode()),
+                        ],
+                    }
+                )
                 await send({"type": "http.response.body", "body": body})
                 return
-            await send({"type": "http.response.start", "status": 204, "headers": [
-                (b"access-control-allow-origin", origin.encode()),
-                (b"access-control-allow-methods", ALLOW_METHODS.encode()),
-                (b"access-control-allow-headers", ALLOW_HEADERS.encode()),
-                (b"access-control-max-age", MAX_AGE.encode()),
-                (b"vary", b"Origin"),
-                (b"content-length", b"0")]})
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 204,
+                    "headers": [
+                        (b"access-control-allow-origin", origin.encode()),
+                        (b"access-control-allow-methods", ALLOW_METHODS.encode()),
+                        (b"access-control-allow-headers", ALLOW_HEADERS.encode()),
+                        (b"access-control-max-age", MAX_AGE.encode()),
+                        (b"vary", b"Origin"),
+                        (b"content-length", b"0"),
+                    ],
+                }
+            )
             await send({"type": "http.response.body", "body": b""})
             return
 

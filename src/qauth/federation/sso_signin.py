@@ -70,9 +70,7 @@ class SigninMixin:
             lock: bool = False,
             realm_id: uuid.UUID | None = None,
         ) -> SsoProvider: ...
-        async def _json_request(
-            self, method: str, url: str, **kwargs: Any
-        ) -> dict[str, Any]: ...
+        async def _json_request(self, method: str, url: str, **kwargs: Any) -> dict[str, Any]: ...
         async def discovery(
             self, provider: SsoProvider, *, fresh: bool = False
         ) -> dict[str, Any]: ...
@@ -398,7 +396,9 @@ class SigninMixin:
                 # SEC-436: nor is a person who holds a role (as SCIM provisioning also refuses)
                 holds_role = (
                     await session.execute(
-                        select(RoleAssignment.id).where(RoleAssignment.user_id == existing.id).limit(1)
+                        select(RoleAssignment.id)
+                        .where(RoleAssignment.user_id == existing.id)
+                        .limit(1)
                     )
                 ).first()
                 if (

@@ -64,7 +64,9 @@ async def test_webhook_tries_the_next_checked_address(monkeypatch: pytest.Monkey
     real = httpx.AsyncClient
     # SRV-371: the sink sends through post_capped (client.stream), so a real client on a mock transport
     monkeypatch.setattr(
-        sinks_module.httpx, "AsyncClient", lambda *a, **k: real(transport=httpx.MockTransport(handler))
+        sinks_module.httpx,
+        "AsyncClient",
+        lambda *a, **k: real(transport=httpx.MockTransport(handler)),
     )
     await WebhookSink("https://hooks.example.com/x", "s").send([{"event": "x"}])
     assert [u.split("/")[2] for u in seen] == ["8.8.8.8", "1.1.1.1"]

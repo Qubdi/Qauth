@@ -350,7 +350,9 @@ class RedisBus:
     """Pub/sub on one channel. Publishing uses the shared client (with its short timeouts); a
     subscriber opens a connection of its own with no read timeout, because waiting is its job."""
 
-    def __init__(self, client: Redis, url: str, prefix: str = "qauth:", timeout: float = 2.0) -> None:
+    def __init__(
+        self, client: Redis, url: str, prefix: str = "qauth:", timeout: float = 2.0
+    ) -> None:
         self._client, self._url, self._timeout = client, url, timeout
         self._channel = prefix + "invalidate"
 
@@ -358,7 +360,9 @@ class RedisBus:
         await self._client.publish(self._channel, message)
 
     async def subscribe(self) -> AsyncIterator[str]:
-        sub = Redis.from_url(self._url, socket_connect_timeout=self._timeout, health_check_interval=30)
+        sub = Redis.from_url(
+            self._url, socket_connect_timeout=self._timeout, health_check_interval=30
+        )
         pubsub = sub.pubsub()
         try:
             await pubsub.subscribe(self._channel)

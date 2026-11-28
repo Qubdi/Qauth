@@ -117,7 +117,11 @@ async def test_an_invitation_to_a_project_adds_them_to_it_only(idp) -> None:  # 
         _, tok = await idp.q.invitations.create(s, project=shop.client_id)
     r = await idp.post(
         "/auth/register",
-        json={"token": tok, "email": "new@example.com", "password": "A-long-unusual-passphrase-42!"},
+        json={
+            "token": tok,
+            "email": "new@example.com",
+            "password": "A-long-unusual-passphrase-42!",
+        },
     )
     assert r.status_code == 201, r.text
     user = await user_of(idp, "new@example.com")
@@ -189,7 +193,9 @@ async def test_someone_outside_a_project_cannot_even_start_its_authenticator(idp
     shop, _ = await project(idp, "Shop")
     await sign_in_here(idp)
     tok = await access(idp)
-    await idp.post("/auth/step-up", headers=bearer(tok), json={"password": PW})  # SEC-114: asked before membership
+    await idp.post(
+        "/auth/step-up", headers=bearer(tok), json={"password": PW}
+    )  # SEC-114: asked before membership
     for method, path in (
         ("get", f"/auth/projects/{shop.client_id}/mfa"),
         ("post", f"/auth/projects/{shop.client_id}/mfa/enroll"),
@@ -235,7 +241,9 @@ async def test_administrators_manage_members_over_http(idp) -> None:  # type: ig
     listed = {m["email"] for m in (await idp.get(base, headers=bearer(admin))).json()}
     assert listed == {"ann@example.com", "dana@example.com"}
     paged = await idp.post(
-        base + "?limit=1", headers=bearer(admin), json={"email": "ann@example.com", "administrator": True}
+        base + "?limit=1",
+        headers=bearer(admin),
+        json={"email": "ann@example.com", "administrator": True},
     )
     assert paged.status_code == 201 and len(paged.json()) == 1  # SRV-068: the page can be chosen
     unknown = await idp.post(base, headers=bearer(admin), json={"email": "no@example.com"})
@@ -288,7 +296,9 @@ async def test_an_administrator_can_reset_a_lost_authenticator(idp) -> None:  # 
 async def test_only_settings_managers_see_or_change_members(idp) -> None:  # type: ignore[no-untyped-def]
     await bootstrap(idp)
     await make_user(idp, "plain@example.com", must_change_password=False)
-    plain = await signed_in(idp, "plain@example.com")  # a QAuth person with no say over an app's people
+    plain = await signed_in(
+        idp, "plain@example.com"
+    )  # a QAuth person with no say over an app's people
     shop, _ = await project(idp, "Shop")
     base = f"/auth/admin/projects/{shop.client_id}/members"
     assert (await idp.get(base, headers=bearer(plain))).status_code == 403
@@ -385,7 +395,9 @@ async def test_an_administrator_makes_and_unmakes_administrators_of_that_app_onl
         "dana@example.com": True,
     }
     r = await idp.put(
-        f"{base}/members/{ann.id}/administrator", headers=bearer(dana), json={"administrator": False}
+        f"{base}/members/{ann.id}/administrator",
+        headers=bearer(dana),
+        json={"administrator": False},
     )
     assert {m["email"]: m["administrator"] for m in r.json()}["ann@example.com"] is False
     open_link = await idp.post(
@@ -415,7 +427,9 @@ async def test_the_project_list_says_what_a_person_can_do_in_each(idp) -> None: 
     await project(idp, "Docs")
     _, dana = await project_admin(idp, shop)
     mine = (await idp.get("/auth/projects", headers=bearer(dana))).json()
-    assert [(p["name"], p["can_manage"], p["administrator"]) for p in mine] == [("Shop", True, True)]
+    assert [(p["name"], p["can_manage"], p["administrator"]) for p in mine] == [
+        ("Shop", True, True)
+    ]
     root = await signed_in(idp)  # an instance administrator sees every project
     everything = (await idp.get("/auth/projects", headers=bearer(root))).json()
     assert {p["name"] for p in everything} == {"Shop", "Docs"} and all(
@@ -425,7 +439,7 @@ async def test_the_project_list_says_what_a_person_can_do_in_each(idp) -> None: 
 
 async def test_a_project_authenticator_locks_after_too_many_wrong_codes(idp) -> None:  # type: ignore[no-untyped-def]
     """TEST-001: the project's own attempt limit, separate from the account's."""
-    (shop, _), = (await project(idp, "Shop"),)
+    ((shop, _),) = (await project(idp, "Shop"),)
     await sign_in_here(idp)
     user = await user_of(idp)
     async with idp.factory() as s:
@@ -434,17 +448,21 @@ async def test_a_project_authenticator_locks_after_too_many_wrong_codes(idp) -> 
     body, codes = await enroll(idp, tok, shop.client_id)
     path = f"/auth/projects/{shop.client_id}/mfa/verify"
     for _ in range(idp.q.config.mfa_attempts):
-        assert (await idp.post(path, headers=bearer(tok), json={"code": "000000"})).status_code == 401
+        assert (
+            await idp.post(path, headers=bearer(tok), json={"code": "000000"})
+        ).status_code == 401
     # now even a right code is refused: the project's second step is locked
     locked = await idp.post(path, headers=bearer(tok), json={"code": codes[0]})
     assert locked.status_code == 401
-    assert (await idp.get(f"/auth/projects/{shop.client_id}/mfa", headers=bearer(tok))).json()["enabled"] is True
+    assert (await idp.get(f"/auth/projects/{shop.client_id}/mfa", headers=bearer(tok))).json()[
+        "enabled"
+    ] is True
     assert body["secret"]
 
 
 async def test_a_person_can_disable_their_project_authenticator_with_a_valid_code(idp) -> None:  # type: ignore[no-untyped-def]
     """TEST-011: disabling needs a step-up and a valid code, then the secret is gone."""
-    (shop, _), = (await project(idp, "Shop"),)
+    ((shop, _),) = (await project(idp, "Shop"),)
     await sign_in_here(idp)
     user = await user_of(idp)
     async with idp.factory() as s:
@@ -454,9 +472,13 @@ async def test_a_person_can_disable_their_project_authenticator_with_a_valid_cod
     path = f"/auth/projects/{shop.client_id}/mfa/disable"
     bad = await idp.post(path, headers=bearer(tok), json={"code": "000000"})
     assert bad.status_code in (401, 422)
-    assert (await idp.get(f"/auth/projects/{shop.client_id}/mfa", headers=bearer(tok))).json()["enabled"] is True
+    assert (await idp.get(f"/auth/projects/{shop.client_id}/mfa", headers=bearer(tok))).json()[
+        "enabled"
+    ] is True
     await idp.post("/auth/step-up", headers=bearer(tok), json={"password": PW})
     ok = await idp.post(path, headers=bearer(tok), json={"code": codes[0]})
     assert ok.status_code == 204, ok.text
-    assert (await idp.get(f"/auth/projects/{shop.client_id}/mfa", headers=bearer(tok))).json()["enabled"] is False
+    assert (await idp.get(f"/auth/projects/{shop.client_id}/mfa", headers=bearer(tok))).json()[
+        "enabled"
+    ] is False
     assert body["secret"]

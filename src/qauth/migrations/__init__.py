@@ -52,7 +52,9 @@ async def schema_state(session) -> str:  # type: ignore[no-untyped-def]
     newest), `current` or `ahead` (a revision this version does not know: a newer copy migrated the
     database, as in a rolling update or a rollback; expand-then-contract keeps this copy working)."""
     try:
-        found = (await session.execute(text("SELECT version_num FROM qauth_alembic_version"))).scalar_one_or_none()
+        found = (
+            await session.execute(text("SELECT version_num FROM qauth_alembic_version"))
+        ).scalar_one_or_none()
     except DBAPIError:
         await session.rollback()
         return "missing"
@@ -172,4 +174,6 @@ async def migrate(engine: AsyncEngine, revision: str = "head") -> None:
             conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
             failed = await conn.run_sync(validate_constraints)
         if failed:
-            log.warning("could not validate constraints %s: rows break them; fix and re-run", failed)
+            log.warning(
+                "could not validate constraints %s: rows break them; fix and re-run", failed
+            )

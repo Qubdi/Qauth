@@ -17,7 +17,9 @@ from . import openapi_docs as od
 MEDIA = "application/scim+json"
 
 
-def _json(status: int, body: dict[str, Any] | None = None, headers: dict[str, str] | None = None) -> Response:
+def _json(
+    status: int, body: dict[str, Any] | None = None, headers: dict[str, str] | None = None
+) -> Response:
     if body is None:
         return Response(status_code=status, headers=headers)
     return JSONResponse(body, status_code=status, media_type=MEDIA, headers=headers)
@@ -29,15 +31,20 @@ def _page_number(raw: str | None, default: int) -> int:
     try:
         return int(raw)
     except ValueError:
-        raise ScimError(400, "startIndex and count must be whole numbers.", "invalidValue") from None
+        raise ScimError(
+            400, "startIndex and count must be whole numbers.", "invalidValue"
+        ) from None
 
 
 def build_scim_router(kit: Any) -> APIRouter:
-    q, router = kit.q, APIRouter(
-        prefix="/scim/v2",
-        tags=["scim"],
-        default_response_class=od.ScimJSONResponse,
-        responses=od.SCIM_RESPONSES,
+    q, router = (
+        kit.q,
+        APIRouter(
+            prefix="/scim/v2",
+            tags=["scim"],
+            default_response_class=od.ScimJSONResponse,
+            responses=od.SCIM_RESPONSES,
+        ),
     )
     SessionDep, CtxDep = kit.SessionDep, kit.CtxDep
     scim: Scim = q.scim
@@ -82,7 +89,9 @@ def build_scim_router(kit: Any) -> APIRouter:
 
     @router.get("/ServiceProviderConfig")
     @guarded
-    async def service_provider_config(request: Request, session: SessionDep, ctx: CtxDep) -> Response:
+    async def service_provider_config(
+        request: Request, session: SessionDep, ctx: CtxDep
+    ) -> Response:
         await directory(request, session, ctx)
         return _json(
             200,
@@ -127,8 +136,19 @@ def build_scim_router(kit: Any) -> APIRouter:
             "name": "User",
             "description": "A person",
             "attributes": [
-                {"name": "userName", "type": "string", "required": True, "mutability": "immutable", "uniqueness": "server"},
-                {"name": "displayName", "type": "string", "required": False, "mutability": "readWrite"},
+                {
+                    "name": "userName",
+                    "type": "string",
+                    "required": True,
+                    "mutability": "immutable",
+                    "uniqueness": "server",
+                },
+                {
+                    "name": "displayName",
+                    "type": "string",
+                    "required": False,
+                    "mutability": "readWrite",
+                },
                 {"name": "active", "type": "boolean", "required": False, "mutability": "readWrite"},
             ],
         }
@@ -171,7 +191,9 @@ def build_scim_router(kit: Any) -> APIRouter:
         "/Users",
         status_code=201,
         openapi_extra=od.SCIM_USER_BODY,
-        responses={201: {"model": od.ScimUser, "description": "Created; `Location` is the new user."}},
+        responses={
+            201: {"model": od.ScimUser, "description": "Created; `Location` is the new user."}
+        },
     )
     @guarded
     async def create_user(request: Request, session: SessionDep, ctx: CtxDep) -> Response:
@@ -182,11 +204,17 @@ def build_scim_router(kit: Any) -> APIRouter:
 
     @router.get("/Users/{user_id}", responses={200: {"model": od.ScimUser}})
     @guarded
-    async def get_user(request: Request, user_id: str, session: SessionDep, ctx: CtxDep) -> Response:
+    async def get_user(
+        request: Request, user_id: str, session: SessionDep, ctx: CtxDep
+    ) -> Response:
         token = await directory(request, session, ctx)
-        return _json(200, scim.resource(await scim.get_user(session, token, user_id), base(request)))
+        return _json(
+            200, scim.resource(await scim.get_user(session, token, user_id), base(request))
+        )
 
-    @router.put("/Users/{user_id}", openapi_extra=od.SCIM_USER_BODY, responses={200: {"model": od.ScimUser}})
+    @router.put(
+        "/Users/{user_id}", openapi_extra=od.SCIM_USER_BODY, responses={200: {"model": od.ScimUser}}
+    )
     @guarded
     async def replace_user(
         request: Request, user_id: str, session: SessionDep, ctx: CtxDep
@@ -195,7 +223,11 @@ def build_scim_router(kit: Any) -> APIRouter:
         user = await scim.replace_user(session, token, user_id, await json_body(request), ctx)
         return _json(200, scim.resource(user, base(request)))
 
-    @router.patch("/Users/{user_id}", openapi_extra=od.SCIM_PATCH_BODY, responses={200: {"model": od.ScimUser}})
+    @router.patch(
+        "/Users/{user_id}",
+        openapi_extra=od.SCIM_PATCH_BODY,
+        responses={200: {"model": od.ScimUser}},
+    )
     @guarded
     async def patch_user(
         request: Request, user_id: str, session: SessionDep, ctx: CtxDep

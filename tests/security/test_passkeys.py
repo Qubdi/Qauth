@@ -142,7 +142,9 @@ async def test_at_most_ten_keys(qk, session_factory: Factory) -> None:  # type: 
         assert err.value.code == "too_many_keys"
 
 
-async def test_repeated_options_calls_cannot_register_past_the_cap(qk, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_repeated_options_calls_cannot_register_past_the_cap(
+    qk, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     """SRV-340: options handed out while there was room cannot all be redeemed."""
     async with session_factory() as s:
         _, principal, _ = await service_signed_in(qk, s)
@@ -153,9 +155,13 @@ async def test_repeated_options_calls_cannot_register_past_the_cap(qk, session_f
             auth = VirtualAuthenticator()
             options, state = await qk.passkeys.registration_options(s, principal)
             pending.append((auth.create(options), state))
-        await qk.passkeys.register(s, principal, state=pending[0][1], credential=pending[0][0], name="tenth")
+        await qk.passkeys.register(
+            s, principal, state=pending[0][1], credential=pending[0][0], name="tenth"
+        )
         with pytest.raises(AuthError) as err:
-            await qk.passkeys.register(s, principal, state=pending[1][1], credential=pending[1][0], name="eleventh")
+            await qk.passkeys.register(
+                s, principal, state=pending[1][1], credential=pending[1][0], name="eleventh"
+            )
         assert err.value.code == "too_many_keys"
 
 
@@ -230,8 +236,14 @@ async def test_login_refuses_every_bad_assertion(make_qauth, session_factory: Fa
         ).scalar_one() == before  # unchanged
         # SEC-362: only the counter that did not go up is recorded as a possible clone
         clones = (
-            await s.execute(select(AuditLog).where(AuditLog.event == "mfa.security_key_clone_suspected"))
-        ).scalars().all()
+            (
+                await s.execute(
+                    select(AuditLog).where(AuditLog.event == "mfa.security_key_clone_suspected")
+                )
+            )
+            .scalars()
+            .all()
+        )
         assert len(clones) == 1 and clones[0].outcome == "failure"
         good = key.get(options)
         assert (

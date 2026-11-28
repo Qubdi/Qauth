@@ -47,7 +47,12 @@ def test_all_broken_rules_are_listed_together() -> None:
 
 def test_spaces_do_not_count_as_symbols_and_other_scripts_count() -> None:
     assert "symbol" in PasswordPolicy().check("Correct horse battery 9")
-    assert PasswordPolicy().check("\u0416\u0443\u0440\u0430\u0432\u043b\u044c-9-\u0417\u0430\u043c\u043e\u043a") == []
+    assert (
+        PasswordPolicy().check(
+            "\u0416\u0443\u0440\u0430\u0432\u043b\u044c-9-\u0417\u0430\u043c\u043e\u043a"
+        )
+        == []
+    )
 
 
 def test_short_email_name_is_not_a_rule() -> None:
@@ -148,7 +153,13 @@ def test_the_shipped_common_password_list_is_used() -> None:
 
     assert len(_COMMON) > 5000 and all(w == w.lower() for w in _COMMON)
     policy = PasswordPolicy()
-    for weak in ("Password2024!", "iloveyou2024", "QWERTYUIOP123", "1q2w3e4r5t6y", "ｐａｓｓｗｏｒｄ１２３４"):
+    for weak in (
+        "Password2024!",
+        "iloveyou2024",
+        "QWERTYUIOP123",
+        "1q2w3e4r5t6y",
+        "ｐａｓｓｗｏｒｄ１２３４",
+    ):
         assert "too_common" in policy.check(weak), weak
     assert "too_common" not in policy.check("Correct-horse-battery-staple-7")
 
@@ -160,7 +171,9 @@ def test_hashing_is_bounded_and_refuses_when_no_slot_frees_up() -> None:
     from qauth.errors import AuthError
     from qauth.identity.passwords import PasswordHasher
 
-    hasher = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1, max_concurrency=1, wait_seconds=0.05)
+    hasher = PasswordHasher(
+        time_cost=1, memory_cost=8, parallelism=1, max_concurrency=1, wait_seconds=0.05
+    )
     stored = hasher.hash("Correct-horse-battery-9")
     held = hasher._slot()  # the one slot is busy
     with pytest.raises(AuthError) as busy:

@@ -208,7 +208,9 @@ async def test_pool_admin_sees_the_pools_sign_ins_filters_and_exports(idp) -> No
     await idp.post("/auth/step-up", headers=bearer(boss), json={"password": PW})
     base = f"/auth/admin/projects/{shop.client_id}"
     everything = await audit_of(idp, f"{base}/audit?limit=200", boss)
-    assert ("auth.sign_in", "ann@example.com") in {(r["event"], r["actor_email"]) for r in everything}
+    assert ("auth.sign_in", "ann@example.com") in {
+        (r["event"], r["actor_email"]) for r in everything
+    }
     assert "zed@example.com" not in str(everything)  # another pool's people stay out
     failed = await audit_of(idp, f"{base}/audit?outcome=failure&category=sign_ins", boss)
     assert failed and all(r["outcome"] == "failure" for r in failed)
@@ -218,7 +220,11 @@ async def test_pool_admin_sees_the_pools_sign_ins_filters_and_exports(idp) -> No
     bad = await idp.get(f"{base}/audit?category=bogus", headers=bearer(boss))
     assert bad.status_code == 422
     csv = await idp.get(f"{base}/audit/export?category=sign_ins", headers=bearer(boss))
-    assert csv.status_code == 200 and "ann@example.com" in csv.text and "zed@example.com" not in csv.text
+    assert (
+        csv.status_code == 200
+        and "ann@example.com" in csv.text
+        and "zed@example.com" not in csv.text
+    )
     private = await idp.get(f"{base}/audit/export", headers=bearer(root))
     assert private.status_code == 403 and private.json()["error"]["code"] == "pool_private"
 
@@ -234,5 +240,9 @@ async def test_reports_leave_an_apps_people_out(idp) -> None:  # type: ignore[no
     assert r.status_code == 200, r.text
     report = r.json()
     assert report["people"]["total"] == 1  # only QAuth's own person
-    signed = sum(day.get("ok", 0) for day in report["sign_ins"]["by_day"]) if "by_day" in report["sign_ins"] else None
+    signed = (
+        sum(day.get("ok", 0) for day in report["sign_ins"]["by_day"])
+        if "by_day" in report["sign_ins"]
+        else None
+    )
     assert signed is None or signed == 1  # the three sign-ins in the app's pool are not counted

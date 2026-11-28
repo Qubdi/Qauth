@@ -194,7 +194,9 @@ async def test_a_flushed_redis_cannot_make_a_used_claim_claimable_again(
     async with session_factory() as s:
         assert await store.claim(s, "code:1", ttl=60, now=T0) is True
         await s.commit()
-        assert await store.claim(s, "code:1", ttl=60, now=T0) is False  # Redis forgot, Postgres did not
+        assert (
+            await store.claim(s, "code:1", ttl=60, now=T0) is False
+        )  # Redis forgot, Postgres did not
         await s.commit()
     down = FallbackEphemeralStore(_Dead(), db, cooldown=0)  # type: ignore[arg-type]
     async with session_factory() as s:

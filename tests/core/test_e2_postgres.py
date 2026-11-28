@@ -15,7 +15,9 @@ def _pg(engine):  # type: ignore[no-untyped-def]
         pytest.skip("Postgres only")
 
 
-async def test_a_held_touch_claim_does_not_lock_the_row_for_other_requests(raw_engine, session_factory, clock) -> None:  # type: ignore[no-untyped-def]
+async def test_a_held_touch_claim_does_not_lock_the_row_for_other_requests(
+    raw_engine, session_factory, clock
+) -> None:  # type: ignore[no-untyped-def]
     """SRV-365: claim() on a live claim reads without FOR UPDATE; a due claim is won once."""
     _pg(raw_engine)
     store = DbEphemeralStore()
@@ -35,23 +37,36 @@ async def test_a_held_touch_claim_does_not_lock_the_row_for_other_requests(raw_e
         await asyncio.sleep(0.3)
         assert not second.done()  # a due claim does lock: B waits for A's commit...
         await a.commit()
-        assert (first, await asyncio.wait_for(second, 5)) == (True, False)  # ...and then sees it held
+        assert (first, await asyncio.wait_for(second, 5)) == (
+            True,
+            False,
+        )  # ...and then sees it held
         await b.commit()
 
 
-async def test_audit_row_estimate_of_a_partitioned_parent_sums_its_partitions(raw_engine, session_factory, make_qauth) -> None:  # type: ignore[no-untyped-def]
+async def test_audit_row_estimate_of_a_partitioned_parent_sums_its_partitions(
+    raw_engine, session_factory, make_qauth
+) -> None:  # type: ignore[no-untyped-def]
     """DB-023"""
     _pg(raw_engine)
     from qauth.operations import ops
 
     q = make_qauth()
     async with raw_engine.begin() as conn:
-        parts = (await conn.execute(text(
-            "SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid "
-            "WHERE i.inhparent = 'qauth_audit_log'::regclass LIMIT 1"
-        ))).scalar_one()
+        parts = (
+            await conn.execute(
+                text(
+                    "SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid "
+                    "WHERE i.inhparent = 'qauth_audit_log'::regclass LIMIT 1"
+                )
+            )
+        ).scalar_one()
     async with session_factory() as s:
-        parent = (await s.execute(text("SELECT reltuples FROM pg_class WHERE relname = 'qauth_audit_log'"))).scalar_one()
+        parent = (
+            await s.execute(
+                text("SELECT reltuples FROM pg_class WHERE relname = 'qauth_audit_log'")
+            )
+        ).scalar_one()
         assert parent <= 0  # the parent never carries an estimate
         counts = await q.ops._big_counts(s)
         assert counts["audit_rows"] == 0  # small: exact count
@@ -62,7 +77,9 @@ async def test_audit_row_estimate_of_a_partitioned_parent_sums_its_partitions(ra
         await s.rollback()
 
 
-async def test_partition_ddl_gives_up_on_a_lock_and_maintenance_goes_on(raw_engine, session_factory, make_qauth, clock, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+async def test_partition_ddl_gives_up_on_a_lock_and_maintenance_goes_on(
+    raw_engine, session_factory, make_qauth, clock, monkeypatch
+) -> None:  # type: ignore[no-untyped-def]
     """DB-323: a reader holding the table makes the DDL time out, not queue every audit insert."""
     _pg(raw_engine)
     from qauth.operations import audit_partitions as ap

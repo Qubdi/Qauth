@@ -495,7 +495,9 @@ async def test_forged_or_misissued_identity_tokens_are_refused(
         assert (await qs.invitations.list(s))[0].uses == 0
 
 
-async def test_a_provider_that_only_takes_basic_auth_is_sent_basic_auth(qs, idp, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_a_provider_that_only_takes_basic_auth_is_sent_basic_auth(
+    qs, idp, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     idp.basic_auth_only = True
     async with session_factory() as s:
         await provider(qs, s)
@@ -654,7 +656,9 @@ async def test_backchannel_logout_by_subject_also_ends_a_session_without_a_provi
     """SRV-081."""
     async with session_factory() as s:
         first, _second = await sso_users(qs, s, idp)
-        row = (await s.execute(select(AuthSession).where(AuthSession.idp_sid == "sid-a"))).scalar_one()
+        row = (
+            await s.execute(select(AuthSession).where(AuthSession.idp_sid == "sid-a"))
+        ).scalar_one()
         row.idp_sid = None  # the provider sent no sid at sign-in
         await s.commit()
         assert await qs.sso.backchannel_logout(s, "corp", idp.logout_token(sub="u1")) == 2
@@ -935,7 +939,9 @@ async def test_an_unverified_self_registered_account_is_not_linked_by_email(
         squatter.email_verified = True
         await s.commit()
         result = await sign_in(qs, s, idp)
-        assert (await qs.sessions.authenticate(s, result.tokens.access_token)).user_id == squatter.id
+        assert (
+            await qs.sessions.authenticate(s, result.tokens.access_token)
+        ).user_id == squatter.id
 
 
 async def test_a_role_holder_is_never_linked_by_email(qs, idp, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
@@ -981,5 +987,7 @@ async def test_an_idp_that_trickles_its_answer_hits_a_total_deadline(qs) -> None
     qs.sso.request_deadline = 0.3
     started = asyncio.get_running_loop().time()
     with pytest.raises(httpx.ReadTimeout):
-        await qs.sso._json_request("GET", "https://idp.example.com/.well-known/openid-configuration")
+        await qs.sso._json_request(
+            "GET", "https://idp.example.com/.well-known/openid-configuration"
+        )
     assert asyncio.get_running_loop().time() - started < 3

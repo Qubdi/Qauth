@@ -8,7 +8,9 @@ from qauth.models import KnownAddress, User
 from qauth.upsert import touch
 
 
-async def test_touch_inserts_then_updates_in_place(session_factory: async_sessionmaker[AsyncSession]) -> None:
+async def test_touch_inserts_then_updates_in_place(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
     t0 = datetime(2030, 1, 1, tzinfo=UTC)
     async with session_factory() as s:
         user = User(email="a@example.com", created_at=t0)

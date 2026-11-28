@@ -111,8 +111,6 @@ async def test_a_message_left_sending_by_a_crash_is_queued_again(  # type: ignor
         assert len(mailer.sent) == 1
 
 
-
-
 async def test_mail_for_a_pool_follows_the_apps_email_choice(  # type: ignore[no-untyped-def]
     make_qauth, session_factory: Factory
 ) -> None:

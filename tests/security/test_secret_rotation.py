@@ -35,7 +35,10 @@ async def seed(q: Qauth, session) -> dict:  # type: ignore[no-untyped-def]
     passwords, and a recovery code."""
     await q.keys.ring(session)  # makes the first signing key
     user = await q.accounts.create_user(
-        session, email="ann@example.com", password="Correct-horse-battery-9", must_change_password=False
+        session,
+        email="ann@example.com",
+        password="Correct-horse-battery-9",
+        must_change_password=False,
     )
     user.mfa_enabled = True
     user.mfa_secret_enc = q.box.encrypt("JBSWY3DPEHPK3PXP")
@@ -49,8 +52,16 @@ async def seed(q: Qauth, session) -> dict:  # type: ignore[no-untyped-def]
             created_at=q.clock(),
         )
     )
-    session.add(InstanceSetting(key="email", value={"host": "smtp", "password_enc": q.box.encrypt("mail-pw")}))
-    session.add(InstanceSetting(key="audit_sink", value={"url": "https://x", "secret_enc": q.box.encrypt("sink")}))
+    session.add(
+        InstanceSetting(
+            key="email", value={"host": "smtp", "password_enc": q.box.encrypt("mail-pw")}
+        )
+    )
+    session.add(
+        InstanceSetting(
+            key="audit_sink", value={"url": "https://x", "secret_enc": q.box.encrypt("sink")}
+        )
+    )
     await session.commit()
     return {"user": user.id, "code": "abcd-efgh"}
 
@@ -61,7 +72,10 @@ async def readable_under(q: Qauth, session) -> None:  # type: ignore[no-untyped-
     assert ring.keys
     user = (await session.execute(select(User))).scalar_one()
     assert q.box.decrypt(user.mfa_secret_enc) == "JBSWY3DPEHPK3PXP"
-    assert q.box.decrypt((await session.execute(select(SsoProvider))).scalar_one().client_secret_enc) == "idp-secret"
+    assert (
+        q.box.decrypt((await session.execute(select(SsoProvider))).scalar_one().client_secret_enc)
+        == "idp-secret"
+    )
     email = await session.get(InstanceSetting, "email")
     assert q.box.decrypt(email.value["password_enc"]) == "mail-pw"
     sink = await session.get(InstanceSetting, "audit_sink")
@@ -95,7 +109,11 @@ async def test_everything_is_re_encrypted_in_one_go_and_can_be_rolled_back(sessi
     }
     assert any("recovery codes" in line for line in report.not_carried_over)
     async with session_factory() as s:
-        rows = (await s.execute(select(AuditLog).where(AuditLog.event == "secret.rotated"))).scalars().all()
+        rows = (
+            (await s.execute(select(AuditLog).where(AuditLog.event == "secret.rotated")))
+            .scalars()
+            .all()
+        )
     assert len(rows) == 1 and rows[0].details["rotated"] == 5
 
     # the previous key is no longer needed to read anything
@@ -154,7 +172,9 @@ async def test_a_value_neither_key_opens_stops_everything_unless_skipped(session
     old = make(A)
     async with session_factory() as s:
         await seed(old, s)
-        s.add(InstanceSetting(key="stray", value={"password_enc": make(C).box.encrypt("who knows")}))
+        s.add(
+            InstanceSetting(key="stray", value={"password_enc": make(C).box.encrypt("who knows")})
+        )
         await s.commit()
     new = make(B, A)
     async with session_factory() as s:

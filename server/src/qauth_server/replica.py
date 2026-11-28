@@ -48,7 +48,12 @@ class ReplicaMonitor:
         interval: float = INTERVAL,
     ) -> None:
         self.q, self.primary, self.replica = q, primary, replica
-        self.max_lag, self.take_turns, self.clock, self.interval = max_lag, take_turns, clock, interval
+        self.max_lag, self.take_turns, self.clock, self.interval = (
+            max_lag,
+            take_turns,
+            clock,
+            interval,
+        )
         self.state = "starting"  # starting | ok | lagging | down
         self.lag: float | None = None
         self._tasks: list[asyncio.Task[None]] = []
@@ -79,7 +84,11 @@ class ReplicaMonitor:
         return self.replica if self.healthy else self.primary
 
     def status(self) -> dict[str, Any]:
-        return {"state": self.state, "lag_seconds": None if self.lag is None else round(self.lag, 1), "max_lag_seconds": self.max_lag}
+        return {
+            "state": self.state,
+            "lag_seconds": None if self.lag is None else round(self.lag, 1),
+            "max_lag_seconds": self.max_lag,
+        }
 
     # ---- the heartbeat ----
 
@@ -88,7 +97,10 @@ class ReplicaMonitor:
         if self.take_turns:
             async with self.primary() as session:
                 won = await self.q.stores.ephemeral.claim(
-                    session, "job:replica-heartbeat", ttl=max(1, int(self.interval * 0.8)), now=self.q.clock()
+                    session,
+                    "job:replica-heartbeat",
+                    ttl=max(1, int(self.interval * 0.8)),
+                    now=self.q.clock(),
                 )
                 await session.commit()
             if not won:
@@ -101,7 +113,9 @@ class ReplicaMonitor:
                 row.value = {"at": self.clock()}
             try:
                 await session.commit()
-            except IntegrityError:  # two copies made the first row at the same moment: the next beat updates it
+            except (
+                IntegrityError
+            ):  # two copies made the first row at the same moment: the next beat updates it
                 await session.rollback()
 
     async def probe(self) -> None:
@@ -111,7 +125,10 @@ class ReplicaMonitor:
                 row = await session.get(InstanceSetting, KEY)
         except Exception as exc:  # noqa: BLE001 - any failure means "not usable"
             if self.state != "down":
-                log.warning("the read replica is not reachable (%s): reads use the primary", type(exc).__name__)
+                log.warning(
+                    "the read replica is not reachable (%s): reads use the primary",
+                    type(exc).__name__,
+                )
             self.state, self.lag = "down", None
             return
         at = row.value.get("at") if row is not None and isinstance(row.value, dict) else None
@@ -121,8 +138,13 @@ class ReplicaMonitor:
         self.lag = self._lag_of(float(at))
         state = "ok" if self.lag <= self.max_lag else "lagging"
         if state != self.state and self.state in ("ok", "lagging"):
-            log.warning("the read replica is %s (%.1f s behind, limit %.0f s): reads use %s",
-                        state, self.lag, self.max_lag, "the replica" if state == "ok" else "the primary")
+            log.warning(
+                "the read replica is %s (%.1f s behind, limit %.0f s): reads use %s",
+                state,
+                self.lag,
+                self.max_lag,
+                "the replica" if state == "ok" else "the primary",
+            )
         self.state = state
 
     # ---- running ----
@@ -138,7 +160,10 @@ class ReplicaMonitor:
             await asyncio.sleep(self.interval)
 
     def start(self) -> None:
-        self._tasks = [asyncio.create_task(self._every(self.beat), name="replica-beat"), asyncio.create_task(self._every(self.probe), name="replica-probe")]
+        self._tasks = [
+            asyncio.create_task(self._every(self.beat), name="replica-beat"),
+            asyncio.create_task(self._every(self.probe), name="replica-probe"),
+        ]
 
     async def stop(self) -> None:
         for task in self._tasks:

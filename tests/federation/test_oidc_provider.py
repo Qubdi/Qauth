@@ -461,7 +461,11 @@ async def test_a_logout_here_notifies_products_that_signed_in_through_it(idp) ->
     )  # only the client that asked
     form = parse_qs(sent[0].content.decode())["logout_token"][0]
     claims = jwt.decode(form, options={"verify_signature": False})
-    assert claims["aud"] == client.client_id and claims["iss"] == issuer_for(client.realm_id) and "nonce" not in claims
+    assert (
+        claims["aud"] == client.client_id
+        and claims["iss"] == issuer_for(client.realm_id)
+        and "nonce" not in claims
+    )
     assert (
         "http://schemas.openid.net/event/backchannel-logout" in claims["events"]
         and claims["sid"]
@@ -671,7 +675,9 @@ async def test_logout_notices_are_sent_without_a_pooled_connection_held(idp) -> 
     idp.q.oidc._send_logout = fake_send
     client, secret = await register(idp, backchannel_logout_uri="https://shop.example.com/logout")
     await sign_in_here(idp)
-    assert (await token(idp, client, secret, await get_code(idp, client.client_id))).status_code == 200
+    assert (
+        await token(idp, client, secret, await get_code(idp, client.client_id))
+    ).status_code == 200
     me = (
         await idp.post("/auth/refresh", headers={"X-CSRF-Token": idp.cookies.get("qauth_csrf")})
     ).json()["access_token"]
@@ -679,7 +685,11 @@ async def test_logout_notices_are_sent_without_a_pooled_connection_held(idp) -> 
     await idp.q.oidc.wait_for_logout_notices()
     assert in_transaction == [False]
     async with idp.factory() as s:
-        sent = (await s.execute(select(AuditLog).where(AuditLog.event == "oidc.logout_sent"))).scalars().all()
+        sent = (
+            (await s.execute(select(AuditLog).where(AuditLog.event == "oidc.logout_sent")))
+            .scalars()
+            .all()
+        )
         assert len(sent) == 1  # the audit row was still written
 
 

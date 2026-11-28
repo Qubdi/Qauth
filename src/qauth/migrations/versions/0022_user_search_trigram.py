@@ -41,7 +41,9 @@ def upgrade() -> None:
         log.warning("0022: pg_trgm is not available to this role; user search is unindexed")
         return
     for name, column in INDEXES:
-        op.execute(f"CREATE INDEX IF NOT EXISTS {name} ON qauth_users USING gin ({column} gin_trgm_ops)")
+        op.execute(
+            f"CREATE INDEX IF NOT EXISTS {name} ON qauth_users USING gin ({column} gin_trgm_ops)"
+        )
 
 
 def downgrade() -> None:

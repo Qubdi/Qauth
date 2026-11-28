@@ -21,8 +21,12 @@ async def test_release_connection_ends_a_clean_transaction_and_spares_pending_wo
         assert s.in_transaction()
         await release_connection(s)
         assert not s.in_transaction()
-        s.add(User(email="a@example.com", created_at=__import__("datetime").datetime.now(
-            __import__("datetime").UTC)))
+        s.add(
+            User(
+                email="a@example.com",
+                created_at=__import__("datetime").datetime.now(__import__("datetime").UTC),
+            )
+        )
         await release_connection(s)  # pending work: not committed behind the caller's back
         assert s.new
 
@@ -51,7 +55,9 @@ async def test_the_sso_callback_holds_no_transaction_during_idp_calls(
             client_id="qauth-client",
             client_secret="idp-client-secret",
         )
-        _, invite = await q.invitations.create(s, role="member", scope_type="workspace", scope_id="w")
+        _, invite = await q.invitations.create(
+            s, role="member", scope_type="workspace", scope_id="w"
+        )
         url, cookie = await q.sso.begin_login(s, "corp", invite=invite)
         code = fake.authorize(url, sub="u1", email="ann@example.com", verified=True)
         state = dict(p.split("=") for p in url.split("?")[1].split("&"))["state"]

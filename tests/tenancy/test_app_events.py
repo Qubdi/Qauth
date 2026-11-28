@@ -109,7 +109,9 @@ async def test_only_apps_that_ask_hear_and_qauths_own_people_are_not_announced(
     async with session_factory() as s:
         realm = (await qs.realms.create_group(s, "Suite")).id
         listening = await an_app(qs, s, "Listens", realm)
-        await qs.projects.update(s, listening.client_id, access="everyone")  # PRIV-010: a group's members-only app waits for membership
+        await qs.projects.update(
+            s, listening.client_id, access="everyone"
+        )  # PRIV-010: a group's members-only app waits for membership
         await an_app(qs, s, "Silent", realm, uri=None)
         await qs.accounts.create_user(s, email="own@example.com", password=PW)  # QAuth's own pool
         await qs.accounts.create_user(s, email="ann@example.com", password=PW, realm_id=realm)
@@ -183,7 +185,9 @@ async def test_a_404_is_retried_and_a_switched_off_app_keeps_its_events(
     """SRV-088: 401/403/404 and a disabled app do not lose the event."""
     async with session_factory() as s:
         shop = await an_app(qs, s)
-        await qs.accounts.create_user(s, email="ann@example.com", password=PW, realm_id=shop.realm_id)
+        await qs.accounts.create_user(
+            s, email="ann@example.com", password=PW, realm_id=shop.realm_id
+        )
         qs.receiver.status = 404
         assert await qs.app_events.deliver(s) == (0, 1)
         row = (await s.execute(select(AppEvent))).scalars().one()
@@ -199,13 +203,17 @@ async def test_a_404_is_retried_and_a_switched_off_app_keeps_its_events(
         assert await qs.app_events.deliver(s) == (1, 0)
 
 
-async def test_a_dns_failure_is_a_retry_not_a_loss(qs, session_factory: Factory, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+async def test_a_dns_failure_is_a_retry_not_a_loss(
+    qs, session_factory: Factory, monkeypatch
+) -> None:  # type: ignore[no-untyped-def]
     """SRV-098."""
     from qauth.operations import sinks
 
     async with session_factory() as s:
         shop = await an_app(qs, s)
-        await qs.accounts.create_user(s, email="ann@example.com", password=PW, realm_id=shop.realm_id)
+        await qs.accounts.create_user(
+            s, email="ann@example.com", password=PW, realm_id=shop.realm_id
+        )
 
         async def blip(host, *, allow_private=False):  # type: ignore[no-untyped-def]
             raise sinks.HostLookupFailed()

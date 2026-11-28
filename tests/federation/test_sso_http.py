@@ -247,7 +247,14 @@ async def test_password_login_switch_over_http(web) -> None:  # type: ignore[no-
     async with web.factory() as s:
         provider = (await web.q.sso.list_providers(s))[0]
         root = await web.q.accounts.get_by_email(s, "root@example.com")
-        s.add(AuthIdentity(user_id=root.id, provider_id=provider.id, subject="root-sub", created_at=web.q.clock()))
+        s.add(
+            AuthIdentity(
+                user_id=root.id,
+                provider_id=provider.id,
+                subject="root-sub",
+                created_at=web.q.clock(),
+            )
+        )
         await s.commit()
     assert (
         await web.put("/auth/admin/password-login", headers=bearer(admin), json={"enabled": False})
@@ -294,9 +301,7 @@ async def test_an_admin_links_sso_from_a_stepped_up_session_and_then_signs_in(we
         refused.headers.get_list("set-cookie")
     )
     # linking needs a fresh step-up
-    assert (
-        await web.post("/auth/sso/corp/link", headers=bearer(admin))
-    ).status_code == 403
+    assert (await web.post("/auth/sso/corp/link", headers=bearer(admin))).status_code == 403
     await web.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
     r = await web.post("/auth/sso/corp/link", headers=bearer(admin))
     assert r.status_code == 200 and "max_age=0" in r.json()["url"]

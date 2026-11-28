@@ -31,5 +31,8 @@ async def test_secure_cookies_refresh_and_logout_need_the_csrf_header(secure_web
     refreshed = await web.post("/auth/refresh", headers={"X-CSRF-Token": csrf})
     assert refreshed.status_code == 200 and refreshed.json()["access_token"]
     csrf = web.cookies.get("__Host-qauth_csrf")
-    assert (await web.post("/auth/logout", headers={"X-CSRF-Token": csrf})).status_code in (200, 204)
+    assert (await web.post("/auth/logout", headers={"X-CSRF-Token": csrf})).status_code in (
+        200,
+        204,
+    )
     assert (await web.post("/auth/refresh", headers={"X-CSRF-Token": csrf})).status_code == 401

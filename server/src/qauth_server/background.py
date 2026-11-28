@@ -110,7 +110,9 @@ class Workers:
     async def stop(self) -> None:
         self._stop.set()
         # let a job that is mid-send finish (briefly) before cancelling what is left
-        _, pending = await asyncio.wait(self._tasks, timeout=STOP_GRACE) if self._tasks else (set(), set())
+        _, pending = (
+            await asyncio.wait(self._tasks, timeout=STOP_GRACE) if self._tasks else (set(), set())
+        )
         for task in pending:
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)

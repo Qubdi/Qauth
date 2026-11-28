@@ -34,8 +34,12 @@ async def test_models_and_migration_have_no_drift(raw_engine: AsyncEngine) -> No
                 "include_object": lambda o, n, t, r, c: (
                     not (t == "table" and not (n or "").startswith("qauth_"))
                     # DB-073: the monthly partitions of the audit log (and their indexes) are not models
-                    and not (n or "").endswith("_trgm")  # 0022's GIN indexes are made by hand, not by a model
-                    and not (getattr(o if t == "table" else getattr(o, "table", None), "name", "") or "").startswith("qauth_audit_log_")
+                    and not (n or "").endswith(
+                        "_trgm"
+                    )  # 0022's GIN indexes are made by hand, not by a model
+                    and not (
+                        getattr(o if t == "table" else getattr(o, "table", None), "name", "") or ""
+                    ).startswith("qauth_audit_log_")
                 ),
             },
         )
@@ -49,11 +53,15 @@ async def test_migrate_twice_is_a_noop(raw_engine: AsyncEngine) -> None:
     await migrate(raw_engine)
     async with raw_engine.connect() as conn:
         before = await conn.run_sync(_tables)
-        versions = (await conn.exec_driver_sql("SELECT version_num FROM qauth_alembic_version")).all()
+        versions = (
+            await conn.exec_driver_sql("SELECT version_num FROM qauth_alembic_version")
+        ).all()
     await migrate(raw_engine)
     async with raw_engine.connect() as conn:
         assert await conn.run_sync(_tables) == before
-        assert (await conn.exec_driver_sql("SELECT version_num FROM qauth_alembic_version")).all() == versions
+        assert (
+            await conn.exec_driver_sql("SELECT version_num FROM qauth_alembic_version")
+        ).all() == versions
     assert len(versions) == 1
 
 
@@ -170,7 +178,9 @@ async def test_migration_0010_turns_app_administrators_into_the_flag_and_drops_o
                 await conn.execute(text("SELECT user_id, is_admin FROM qauth_project_members"))
             ).all()
         }
-        left = (await conn.execute(text("SELECT count(*) FROM qauth_role_assignments"))).scalar_one()
+        left = (
+            await conn.execute(text("SELECT count(*) FROM qauth_role_assignments"))
+        ).scalar_one()
         scopes = (await conn.execute(text("SELECT scopes FROM qauth_oidc_clients"))).scalar_one()
     flags = {str(k).replace("-", ""): bool(v) for k, v in members.items()}
     assert flags == {boss.hex: True, viewer.hex: False, plain.hex: True}
@@ -188,7 +198,9 @@ async def test_0018_downgrades_and_upgrades_again(raw_engine: AsyncEngine) -> No
     async with raw_engine.begin() as conn:
         await conn.run_sync(downgrade, "0017")
     async with raw_engine.connect() as conn:
-        cols = await conn.run_sync(lambda c: {x["name"] for x in sa_inspect(c).get_columns("qauth_users")})
+        cols = await conn.run_sync(
+            lambda c: {x["name"] for x in sa_inspect(c).get_columns("qauth_users")}
+        )
         assert "disabled_by_directory" not in cols
     await migrate(raw_engine)
     async with raw_engine.connect() as conn:
@@ -225,12 +237,21 @@ async def _pool_with_data(raw_engine: AsyncEngine, *, provider: bool, key: bool)
         if provider:
             s.add(
                 SsoProvider(
-                    realm_id=realm, slug="idp", label="IdP", issuer="https://i.example",
-                    client_id="c", client_secret_enc="x", created_at=now,
+                    realm_id=realm,
+                    slug="idp",
+                    label="IdP",
+                    issuer="https://i.example",
+                    client_id="c",
+                    client_secret_enc="x",
+                    created_at=now,
                 )
             )
         if key:
-            s.add(SigningKey(kid="poolkey", realm_id=realm, private_enc="x", active=True, created_at=now))
+            s.add(
+                SigningKey(
+                    kid="poolkey", realm_id=realm, private_enc="x", active=True, created_at=now
+                )
+            )
         await s.commit()
 
 
@@ -286,7 +307,9 @@ async def test_migration_gives_up_waiting_for_a_table_lock_and_retries(
     await migrate(raw_engine)
 
 
-async def test_0019_check_constraints_refuse_bad_new_rows_on_postgres(raw_engine: AsyncEngine) -> None:
+async def test_0019_check_constraints_refuse_bad_new_rows_on_postgres(
+    raw_engine: AsyncEngine,
+) -> None:
     """DB-069: state columns and counters reject values the application never writes."""
     import pytest
     from sqlalchemy import text
@@ -306,7 +329,9 @@ async def test_0019_check_constraints_refuse_bad_new_rows_on_postgres(raw_engine
     async with raw_engine.begin() as conn:
         await conn.run_sync(downgrade, "0018")
         await conn.execute(
-            text("INSERT INTO qauth_throttle_counters (key, count, window_start) VALUES ('k', -1, now())")
+            text(
+                "INSERT INTO qauth_throttle_counters (key, count, window_start) VALUES ('k', -1, now())"
+            )
         )
 
 
@@ -329,21 +354,34 @@ async def test_migration_0020_fills_the_audit_identifier_column_and_is_reversibl
                     " user_agent, request_id, details, realm_id) VALUES (:i, :n, 'e', 'failure', '',"
                     " '', '', '', '', '', '', '', '', '', '', :d, :r)"
                 ),
-                {"i": i, "n": now, "d": json.dumps(details), "r": "0" * 31 + "1"
-                 if raw_engine.dialect.name == "sqlite" else __import__("uuid").UUID(int=1)},
+                {
+                    "i": i,
+                    "n": now,
+                    "d": json.dumps(details),
+                    "r": "0" * 31 + "1"
+                    if raw_engine.dialect.name == "sqlite"
+                    else __import__("uuid").UUID(int=1),
+                },
             )
     await migrate(raw_engine)
     async with raw_engine.connect() as conn:
-        rows = (await conn.execute(text("SELECT id, identifier_hash FROM qauth_audit_log ORDER BY id"))).all()
+        rows = (
+            await conn.execute(text("SELECT id, identifier_hash FROM qauth_audit_log ORDER BY id"))
+        ).all()
     assert [tuple(r) for r in rows] == [(1, "abc"), (2, None)]
     async with raw_engine.begin() as conn:
         await conn.run_sync(downgrade, "0019")
     async with raw_engine.connect() as conn:
-        cols = {c["name"] for c in await conn.run_sync(lambda c: inspect(c).get_columns("qauth_audit_log"))}
+        cols = {
+            c["name"]
+            for c in await conn.run_sync(lambda c: inspect(c).get_columns("qauth_audit_log"))
+        }
     assert "identifier_hash" not in cols
 
 
-async def test_downgrade_through_a_destructive_migration_needs_consent(raw_engine: AsyncEngine) -> None:
+async def test_downgrade_through_a_destructive_migration_needs_consent(
+    raw_engine: AsyncEngine,
+) -> None:
     """DB-051: 0010 and 0002 deleted rows on the way up; going back down is refused without it."""
     import pytest
 
@@ -352,11 +390,15 @@ async def test_downgrade_through_a_destructive_migration_needs_consent(raw_engin
         async with raw_engine.begin() as conn:
             await conn.run_sync(downgrade, "0009")
     async with raw_engine.connect() as conn:  # nothing happened
-        version = (await conn.exec_driver_sql("SELECT version_num FROM qauth_alembic_version")).scalar_one()
+        version = (
+            await conn.exec_driver_sql("SELECT version_num FROM qauth_alembic_version")
+        ).scalar_one()
     assert version == "0026"
 
 
-async def test_foreign_keys_of_0002_are_validated_after_the_migration(raw_engine: AsyncEngine) -> None:
+async def test_foreign_keys_of_0002_are_validated_after_the_migration(
+    raw_engine: AsyncEngine,
+) -> None:
     """DB-048 (Postgres): added NOT VALID inside the migration, validated outside it."""
     from sqlalchemy import text
 
@@ -366,14 +408,18 @@ async def test_foreign_keys_of_0002_are_validated_after_the_migration(raw_engine
         await conn.run_sync(upgrade, "0002")
     if raw_engine.dialect.name == "postgresql":
         async with raw_engine.connect() as conn:
-            rows = (await conn.execute(text("SELECT conname FROM pg_constraint WHERE NOT convalidated"))).all()
+            rows = (
+                await conn.execute(text("SELECT conname FROM pg_constraint WHERE NOT convalidated"))
+            ).all()
         assert {r[0] for r in rows} >= {name for _, name in VALIDATE_AFTER}  # left pending by 0002
     await migrate(raw_engine)
     async with raw_engine.connect() as conn:
         if raw_engine.dialect.name == "postgresql":
             pending = (
                 await conn.execute(
-                    text("SELECT conname FROM pg_constraint WHERE NOT convalidated AND conname LIKE 'fk_%'")
+                    text(
+                        "SELECT conname FROM pg_constraint WHERE NOT convalidated AND conname LIKE 'fk_%'"
+                    )
                 )
             ).all()
             assert pending == []

@@ -44,7 +44,9 @@ async def test_people_join_a_group_with_a_company_address_once_it_is_verified(id
     realm = await group(idp)
     one, two = await app_in(idp, "One", realm), await app_in(idp, "Two", realm)
     root, boss = await pool_boss(idp, one)
-    async with idp.factory() as s:  # SEC-171: group-wide settings need the administrator of every app
+    async with (
+        idp.factory() as s
+    ):  # SEC-171: group-wide settings need the administrator of every app
         who = await idp.q.accounts.get_by_email(s, "boss@shop.example.com", realm)
         await idp.q.projects.add_member(s, two.client_id, who.id, administrator=True)
     base = f"/auth/admin/projects/{one.client_id}/signup"
@@ -68,8 +70,13 @@ async def test_people_join_a_group_with_a_company_address_once_it_is_verified(id
 
     # a domain counts only once its owner has proved it with a DNS record
     unproved = await idp.post("/auth/register", json=body)
-    assert unproved.status_code == 403 and unproved.json()["error"]["code"] == "email_domain_not_allowed"
-    shown = (await idp.get(f"/auth/admin/projects/{one.client_id}/domains", headers=bearer(boss))).json()
+    assert (
+        unproved.status_code == 403
+        and unproved.json()["error"]["code"] == "email_domain_not_allowed"
+    )
+    shown = (
+        await idp.get(f"/auth/admin/projects/{one.client_id}/domains", headers=bearer(boss))
+    ).json()
     assert [(d["domain"], d["verified"]) for d in shown] == [("acme.com", False)]
 
     async def dns(name):  # type: ignore[no-untyped-def]

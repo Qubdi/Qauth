@@ -32,7 +32,9 @@ async def _partitions(conn) -> list[str]:  # type: ignore[no-untyped-def]
     return [r[0] for r in rows]
 
 
-async def test_migration_0024_partitions_the_log_keeps_every_row_and_reverses(raw_engine: AsyncEngine) -> None:
+async def test_migration_0024_partitions_the_log_keeps_every_row_and_reverses(
+    raw_engine: AsyncEngine,
+) -> None:
     if raw_engine.dialect.name != "postgresql":
         pytest.skip("partitions are a Postgres feature")
     now = datetime.now(UTC)
@@ -47,7 +49,7 @@ async def test_migration_0024_partitions_the_log_keeps_every_row_and_reverses(ra
         parts = await _partitions(conn)
         assert "qauth_audit_log_default" in parts
         assert f"qauth_audit_log_p{old:%Y%m}" in parts and f"qauth_audit_log_p{now:%Y%m}" in parts
-        future = (now.replace(day=1) + timedelta(days=95))
+        future = now.replace(day=1) + timedelta(days=95)
         assert f"qauth_audit_log_p{future:%Y%m}" in parts  # months ahead exist
         pk = (
             await conn.execute(
@@ -59,8 +61,17 @@ async def test_migration_0024_partitions_the_log_keeps_every_row_and_reverses(ra
             )
         ).scalar_one()
         assert pk == "id,occurred_at"
-        names = {r[0] for r in await conn.execute(text("SELECT indexname FROM pg_indexes WHERE tablename = 'qauth_audit_log'"))}
-        assert {"ix_qauth_audit_realm", "ix_qauth_audit_identifier", "ix_qauth_audit_event_time"} <= names
+        names = {
+            r[0]
+            for r in await conn.execute(
+                text("SELECT indexname FROM pg_indexes WHERE tablename = 'qauth_audit_log'")
+            )
+        }
+        assert {
+            "ix_qauth_audit_realm",
+            "ix_qauth_audit_identifier",
+            "ix_qauth_audit_event_time",
+        } <= names
     async with raw_engine.begin() as conn:  # the sequence goes on from where it was
         await conn.execute(text("SELECT setval('qauth_audit_log_id_seq', 3)"))
         nxt = (await conn.execute(text("SELECT nextval('qauth_audit_log_id_seq')"))).scalar_one()
@@ -69,7 +80,11 @@ async def test_migration_0024_partitions_the_log_keeps_every_row_and_reverses(ra
         await conn.run_sync(downgrade, "0023")
     async with raw_engine.connect() as conn:
         assert (await conn.execute(text("SELECT count(*) FROM qauth_audit_log"))).scalar_one() == 3
-        assert (await conn.execute(text("SELECT relkind::text FROM pg_class WHERE relname = 'qauth_audit_log'"))).scalar_one() == "r"
+        assert (
+            await conn.execute(
+                text("SELECT relkind::text FROM pg_class WHERE relname = 'qauth_audit_log'")
+            )
+        ).scalar_one() == "r"
     await migrate(raw_engine)  # and up again
     async with raw_engine.connect() as conn:
         assert (await conn.execute(text("SELECT count(*) FROM qauth_audit_log"))).scalar_one() == 3
@@ -88,7 +103,9 @@ async def test_ensure_makes_the_coming_months_moves_default_rows_and_drop_remove
             assert await q.audit_partitions.maintain(s) == {}
             return
         base = clock()
-        assert await q.audit_partitions.ensure(s) >= 1  # the clock is years away from the months the migration made
+        assert (
+            await q.audit_partitions.ensure(s) >= 1
+        )  # the clock is years away from the months the migration made
         await s.commit()
         assert await q.audit_partitions.ensure(s) == 0
         # a year on: new months are needed, and a row that arrived early sits in the default partition
@@ -96,12 +113,18 @@ async def test_ensure_makes_the_coming_months_moves_default_rows_and_drop_remove
         late = clock() + timedelta(days=10)
         await s.execute(INSERT, _row(1000, late))
         await s.commit()
-        assert (await s.execute(text("SELECT count(*) FROM qauth_audit_log_default"))).scalar_one() == 1
+        assert (
+            await s.execute(text("SELECT count(*) FROM qauth_audit_log_default"))
+        ).scalar_one() == 1
         made = await q.audit_partitions.ensure(s)
         await s.commit()
         assert made >= 4
-        assert (await s.execute(text("SELECT count(*) FROM qauth_audit_log_default"))).scalar_one() == 0
-        assert (await s.execute(text("SELECT count(*) FROM qauth_audit_log WHERE id = 1000"))).scalar_one() == 1
+        assert (
+            await s.execute(text("SELECT count(*) FROM qauth_audit_log_default"))
+        ).scalar_one() == 0
+        assert (
+            await s.execute(text("SELECT count(*) FROM qauth_audit_log WHERE id = 1000"))
+        ).scalar_one() == 1
         assert await q.audit_partitions.ensure(s) == 0  # and it is idempotent
         # months that ended before the cutoff go
         before = len(await q.audit_partitions.existing(s))

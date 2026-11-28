@@ -44,7 +44,9 @@ class Credentials:
         rules = await q.realms.password_rules(session, user.realm_id)  # this person's pool
         history = rules.history
         await q.check_password(new_password, user.email, policy=rules.policy, breached=breached)
-        if user.password_hash and await asyncio.to_thread(q.hasher.verify, user.password_hash, new_password):
+        if user.password_hash and await asyncio.to_thread(
+            q.hasher.verify, user.password_hash, new_password
+        ):
             raise AuthError("password_unchanged", status=422)
         if history > 0:
             recent = (
@@ -69,9 +71,7 @@ class Credentials:
                 .offset(history - 1)
             )
             await session.execute(
-                delete(PasswordHistory).where(
-                    PasswordHistory.id.in_(select(stale.subquery().c.id))
-                )
+                delete(PasswordHistory).where(PasswordHistory.id.in_(select(stale.subquery().c.id)))
             )
             if user.password_hash:
                 session.add(

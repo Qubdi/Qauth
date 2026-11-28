@@ -46,7 +46,9 @@ def engine_options(settings: Settings, *, read_only: bool = False) -> dict[str, 
         }
         server_settings: dict[str, str] = {
             "statement_timeout": str(settings.db_statement_timeout * 1000),  # DB-027, milliseconds
-            "idle_in_transaction_session_timeout": str(settings.db_idle_in_transaction_timeout * 1000),
+            "idle_in_transaction_session_timeout": str(
+                settings.db_idle_in_transaction_timeout * 1000
+            ),
         }
         if read_only:
             server_settings["default_transaction_read_only"] = "on"
@@ -110,11 +112,23 @@ def _install_csp_reports(app: FastAPI, path: str) -> None:
             try:
                 raw = (await request.body())[:16384]
                 data = json.loads(raw)
-                item = data[0].get("body", {}) if isinstance(data, list) and data else data.get("csp-report", {})
-                directive = str(item.get("effectiveDirective") or item.get("effective-directive") or "")[:60]
+                item = (
+                    data[0].get("body", {})
+                    if isinstance(data, list) and data
+                    else data.get("csp-report", {})
+                )
+                directive = str(
+                    item.get("effectiveDirective") or item.get("effective-directive") or ""
+                )[:60]
                 blocked = urlsplit(str(item.get("blockedURL") or item.get("blocked-uri") or ""))
-                where = f"{blocked.scheme}://{blocked.netloc}" if blocked.netloc else blocked.scheme[:20]
-                logging.getLogger("qauth.csp").warning("csp violation: %s blocked %s", directive, where[:100])
+                where = (
+                    f"{blocked.scheme}://{blocked.netloc}"
+                    if blocked.netloc
+                    else blocked.scheme[:20]
+                )
+                logging.getLogger("qauth.csp").warning(
+                    "csp violation: %s blocked %s", directive, where[:100]
+                )
             except (ValueError, AttributeError, TypeError, IndexError):
                 pass  # not a report: nothing to say
         return Response(status_code=204)
@@ -141,7 +155,11 @@ class _HideLogoutHint(logging.Filter):
     _HINT = re.compile(r"(id_token_hint=)[^&\s\"]*")
 
     def filter(self, record: logging.LogRecord) -> bool:
-        if isinstance(record.args, tuple) and len(record.args) >= 3 and isinstance(record.args[2], str):
+        if (
+            isinstance(record.args, tuple)
+            and len(record.args) >= 3
+            and isinstance(record.args[2], str)
+        ):
             args = list(record.args)
             args[2] = self._HINT.sub(r"\1[removed]", args[2])
             record.args = tuple(args)
@@ -170,12 +188,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     q = Qauth(settings.config)
     maintenance_engine = None
     if settings.maintenance_database_url:
-        maintenance_engine = sqlite_foreign_keys(create_async_engine(
-            settings.maintenance_database_url, pool_pre_ping=True, pool_size=2, max_overflow=0,
-            hide_parameters=True,
-        ) if settings.maintenance_database_url.startswith("postgresql") else create_async_engine(
-            settings.maintenance_database_url, hide_parameters=True
-        ))
+        maintenance_engine = sqlite_foreign_keys(
+            create_async_engine(
+                settings.maintenance_database_url,
+                pool_pre_ping=True,
+                pool_size=2,
+                max_overflow=0,
+                hide_parameters=True,
+            )
+            if settings.maintenance_database_url.startswith("postgresql")
+            else create_async_engine(settings.maintenance_database_url, hide_parameters=True)
+        )
         q.audit.maintenance_factory = async_sessionmaker(maintenance_engine, expire_on_commit=False)
 
     async def get_session() -> AsyncIterator[object]:
@@ -187,7 +210,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     monitor: ReplicaMonitor | None = None
     replica_engine = None
     if settings.replica_database_url:
-        replica_engine = create_async_engine(settings.replica_database_url, **engine_options(settings, read_only=True))
+        replica_engine = create_async_engine(
+            settings.replica_database_url, **engine_options(settings, read_only=True)
+        )
         monitor = ReplicaMonitor(
             q,
             factory,
@@ -226,11 +251,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if not await schema_current(session):
                     logging.getLogger("qauth.migrations").critical(
                         "the database schema is not at revision %s: run `qauth migrate` "
-                        "(this copy answers /ready with 503 until it is)", head_revision()
+                        "(this copy answers /ready with 503 until it is)",
+                        head_revision(),
                     )
         # every copy listens for changes the others announce (allowed websites, roles, signing keys), whatever
         # QAUTH_BACKGROUND says: it is about the requests this copy serves, not about jobs
-        listener = asyncio.create_task(q.invalidation.listen(), name="invalidation") if q.stores.bus else None
+        listener = (
+            asyncio.create_task(q.invalidation.listen(), name="invalidation")
+            if q.stores.bus
+            else None
+        )
         workers = Workers(q, factory, take_turns=settings.replicated)
         if settings.background:
             workers.start()
@@ -286,7 +316,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         draining (a stop signal came) or cannot reach the database. `/health` is the liveness
         check: it stays 200 while draining, so the copy is not killed before it has finished."""
         if app.state.draining:
-            return JSONResponse({"status": "draining"}, status_code=503, headers={"Cache-Control": "no-store"})
+            return JSONResponse(
+                {"status": "draining"}, status_code=503, headers={"Cache-Control": "no-store"}
+            )
         async with factory() as session:
             down = await q.ops.status(session) == "down"
             if not down and not settings.auto_migrate:  # OPS-008: checked at most every 10 seconds
@@ -295,20 +327,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     schema_checked[:] = [now, await schema_current(session)]
                 if not schema_checked[1]:
                     return JSONResponse(
-                        {"status": "schema_outdated"}, status_code=503, headers={"Cache-Control": "no-store"}
+                        {"status": "schema_outdated"},
+                        status_code=503,
+                        headers={"Cache-Control": "no-store"},
                     )
         return JSONResponse(
-            {"status": "down" if down else "ok"}, status_code=503 if down else 200, headers={"Cache-Control": "no-store"}
+            {"status": "down" if down else "ok"},
+            status_code=503 if down else 200,
+            headers={"Cache-Control": "no-store"},
         )
 
     _install_csp_reports(app, f"{settings.prefix}/csp-report")
 
     if settings.metrics_token:
-        _install_metrics(app, q, (lambda: monitor.factory()()) if monitor is not None else factory, settings.metrics_token)
+        _install_metrics(
+            app,
+            q,
+            (lambda: monitor.factory()()) if monitor is not None else factory,
+            settings.metrics_token,
+        )
     if settings.role == "api":
         from .ui import install_qr
 
-        install_qr(app, kit)  # the pages come from the web service; this one route needs the database
+        install_qr(
+            app, kit
+        )  # the pages come from the web service; this one route needs the database
     elif settings.ui:
         from .ui import install_ui
 

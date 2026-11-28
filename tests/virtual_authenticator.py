@@ -116,7 +116,9 @@ class VirtualAuthenticator:
             + bytes([0x01 | (0x04 if self.verified else 0)])
             + sign_count.to_bytes(4, "big")
         )
-        handle = user_handle if user_handle is not None else (self.user_handle if discoverable else None)
+        handle = (
+            user_handle if user_handle is not None else (self.user_handle if discoverable else None)
+        )
         signature = (key or self.key).sign(
             auth_data + hashlib.sha256(client).digest(), ec.ECDSA(hashes.SHA256())
         )

@@ -16,7 +16,10 @@ def test_database_pool_settings_apply_to_postgres_only() -> None:
     s = load(QAUTH_DB_POOL_SIZE="3", QAUTH_DB_MAX_OVERFLOW="0", QAUTH_DB_CONNECT_TIMEOUT="4")
     options = engine_options(s)
     assert options["pool_size"] == 3 and options["max_overflow"] == 0
-    assert options["connect_args"]["timeout"] == 4 and options["connect_args"]["statement_cache_size"] == 100
+    assert (
+        options["connect_args"]["timeout"] == 4
+        and options["connect_args"]["statement_cache_size"] == 100
+    )
     limits = options["connect_args"]["server_settings"]  # DB-027
     assert limits == {"statement_timeout": "60000", "idle_in_transaction_session_timeout": "60000"}
     assert options["pool_recycle"] == 1800
@@ -67,7 +70,10 @@ def test_every_config_field_is_settable_with_the_right_type() -> None:
     assert c.trusted_proxies == ("10.0.0.0/8", "192.168.0.0/16")
     assert c.mfa_required_roles == frozenset({"owner", "admin", "billing"})
     assert c.max_sessions == 3 and c.redis_cooldown == 2.5 and c.password_max_age_days == 90
-    assert c.redis_url == "redis://redis:6379/0" and c.setup_token == "a-long-setup-token-0123456789abcdef0123"
+    assert (
+        c.redis_url == "redis://redis:6379/0"
+        and c.setup_token == "a-long-setup-token-0123456789abcdef0123"
+    )
 
 
 def test_optional_values_can_be_cleared() -> None:
@@ -117,7 +123,10 @@ def test_secrets_can_come_from_files(tmp_path) -> None:  # type: ignore[no-untyp
         ({**BASE, "QAUTH_SECRET_KEY": "short"}, "at least 32"),
         ({**BASE, "QAUTH_ACCESS_TTL": "ten minutes"}, "QAUTH_ACCESS_TTL: expected a number"),
         ({**BASE, "QAUTH_COOKIE_SECURE": "maybe"}, "QAUTH_COOKIE_SECURE: expected true or false"),
-        ({**BASE, "QAUTH_COOKIE_SECURE": "false", "QAUTH_PUBLIC_URL": "https://a.example.com"}, "drops the __Host-"),
+        (
+            {**BASE, "QAUTH_COOKIE_SECURE": "false", "QAUTH_PUBLIC_URL": "https://a.example.com"},
+            "drops the __Host-",
+        ),
         ({**BASE, "QAUTH_SIGNUP_MODE": "anyone"}, "signup_mode"),
         ({**BASE, "QAUTH_SECRT_KEY": "typo"}, "QAUTH_SECRT_KEY: unknown setting"),
         ({**BASE, "QAUTH_CLOCK": "x"}, "unknown setting"),
@@ -153,9 +162,15 @@ def test_log_format_json_is_accepted_and_formats_one_object_per_line() -> None:
     assert load(QAUTH_LOG_FORMAT="JSON").log_format == "json"
     with pytest.raises(SettingsError, match="QAUTH_LOG_FORMAT"):
         load(QAUTH_LOG_FORMAT="xml")
-    record = logging.LogRecord("qauth.test", logging.WARNING, __file__, 1, "hello %s", ("you",), None)
+    record = logging.LogRecord(
+        "qauth.test", logging.WARNING, __file__, 1, "hello %s", ("you",), None
+    )
     line = json.loads(_JsonFormatter().format(record))
-    assert line["message"] == "hello you" and line["level"] == "warning" and line["logger"] == "qauth.test"
+    assert (
+        line["message"] == "hello you"
+        and line["level"] == "warning"
+        and line["logger"] == "qauth.test"
+    )
 
 
 def test_max_concurrency_is_optional_and_positive() -> None:  # SRV-077
@@ -189,24 +204,38 @@ def test_the_placeholder_secrets_of_env_example_are_refused() -> None:  # SEC-11
 
 def test_the_placeholder_postgres_password_is_refused() -> None:  # SEC-437
     with pytest.raises(SettingsError, match="placeholder"):
-        load(QAUTH_DATABASE_URL="postgresql+asyncpg://qauth:CHANGE_ME_dummy-postgres-password@db/qauth")
+        load(
+            QAUTH_DATABASE_URL="postgresql+asyncpg://qauth:CHANGE_ME_dummy-postgres-password@db/qauth"
+        )
     with pytest.raises(SettingsError, match="REPLICA"):
         load(QAUTH_REPLICA_DATABASE_URL="postgresql+asyncpg://qauth:CHANGE_ME_x@db/qauth")
     assert load(QAUTH_DATABASE_URL="sqlite+aiosqlite:///x.db").database_url.startswith("sqlite")
 
 
-def test_compose_only_variables_from_the_shared_env_file_are_not_unknown_settings() -> None:  # REPO-033
-    load(QAUTH_VERSION="0.2.0", QAUTH_IMAGE="me/qauth", QAUTH_SITE="auth.example.com", QAUTH_SUBNET="172.30.77.0/24", QAUTH_WEB_MEM_LIMIT="128m")
+def test_compose_only_variables_from_the_shared_env_file_are_not_unknown_settings() -> (
+    None
+):  # REPO-033
+    load(
+        QAUTH_VERSION="0.2.0",
+        QAUTH_IMAGE="me/qauth",
+        QAUTH_SITE="auth.example.com",
+        QAUTH_SUBNET="172.30.77.0/24",
+        QAUTH_WEB_MEM_LIMIT="128m",
+    )
 
 
-def test_roles_overlay_password_keys_from_the_shared_env_file_are_not_unknown_settings() -> None:  # OPS-306
+def test_roles_overlay_password_keys_from_the_shared_env_file_are_not_unknown_settings() -> (
+    None
+):  # OPS-306
     load(QAUTH_APP_DB_PASSWORD="x" * 20, QAUTH_MAINT_DB_PASSWORD="y" * 20)
 
 
 def test_help_is_answered_before_the_settings_load(monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
     from qauth_server.__main__ import main
 
-    monkeypatch.delenv("QAUTH_SECRET_KEY", raising=False)  # OPS-316: no secret needed to read --help
+    monkeypatch.delenv(
+        "QAUTH_SECRET_KEY", raising=False
+    )  # OPS-316: no secret needed to read --help
     monkeypatch.setattr("sys.argv", ["qauth-server", "--help"])
     assert main() == 0
     assert "QAUTH_SECRET_KEY" in capsys.readouterr().out

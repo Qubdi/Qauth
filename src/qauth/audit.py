@@ -420,9 +420,7 @@ class AuditWriter:
             if value is not None:
                 stmt = stmt.where(column == value)
         if project is not None:  # another app's own role rows are not this app's to read
-            stmt = stmt.where(
-                or_(AuditLog.scope_type != "project", AuditLog.scope_id == project)
-            )
+            stmt = stmt.where(or_(AuditLog.scope_type != "project", AuditLog.scope_id == project))
         if events is not None:
             stmt = stmt.where(AuditLog.event.in_(events))
         if since is not None:
@@ -516,7 +514,10 @@ class AuditWriter:
                 session.expunge(row)
         uid = str(user_id)
         for column, values in (
-            (AuditLog.actor_id, {"actor_id": pseudonym, "actor_email": "", "ip": "", "user_agent": ""}),
+            (
+                AuditLog.actor_id,
+                {"actor_id": pseudonym, "actor_email": "", "ip": "", "user_agent": ""},
+            ),
             (AuditLog.target_id, {"target_id": pseudonym}),
         ):
             while True:  # the matched rows stop matching once rewritten, so this ends

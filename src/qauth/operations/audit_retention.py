@@ -112,4 +112,3 @@ class AuditRetention:
                 AuditLog.occurred_at < now - timedelta(days=days),
             )
         return removed
-

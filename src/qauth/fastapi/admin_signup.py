@@ -174,10 +174,7 @@ def install(d: Any) -> None:
     ) -> sc.ProjectViewOut:
         # SEC-171: the group's own choices (access, MFA, email, password rules, sign-in providers)
         # are for someone who administers every app of the group; one app's extras stay per app
-        if any(
-            v is not None
-            for v in (body.access, body.mfa, body.sso, body.email, body.password)
-        ):
+        if any(v is not None for v in (body.access, body.mfa, body.sso, body.email, body.password)):
             realm = await q.realms.of_client(session, client_id)
             if realm is not None:
                 await require_group_admin(session, realm, admin)

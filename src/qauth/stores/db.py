@@ -60,7 +60,7 @@ class DbThrottleStore:
 
     async def _update(
         self, session: AsyncSession, key: str, now: datetime, compute
-    ) -> ThrottleState:  # type: ignore[no-untyped-def]
+    ) -> ThrottleState:
         for _ in range(3):
             row = await self._locked_row(session, key, now)
             new = compute(_state(row))

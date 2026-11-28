@@ -125,7 +125,9 @@ async def test_http_health_is_503_when_the_database_is_down(q) -> None:  # type:
     await engine.dispose()
 
 
-async def test_metrics_have_a_series_per_pool_and_no_personal_data(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_metrics_have_a_series_per_pool_and_no_personal_data(
+    make_qauth, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     q = make_qauth(oidc_provider_enabled=True, public_url="https://id.example.com")
     async with session_factory() as s:
         client, _ = await q.oidc.create_client(
@@ -159,7 +161,9 @@ async def test_pool_series_are_kept_for_a_short_while(make_qauth, session_factor
         await q.accounts.create_user(
             s, email="ann@example.com", password="Correct-horse-battery-9", realm_id=client.realm_id
         )
-        assert 'status="active"} 1' not in (await q.ops.metrics(s)).split("qauth_pool_users")[1][:80]
+        assert (
+            'status="active"} 1' not in (await q.ops.metrics(s)).split("qauth_pool_users")[1][:80]
+        )
         stamp, series = q.ops._pool_series
         q.ops._pool_series = (stamp - 31, series)  # time passes
         assert f'qauth_pool_users{{pool="{slug}",status="active"}} 1' in await q.ops.metrics(s)

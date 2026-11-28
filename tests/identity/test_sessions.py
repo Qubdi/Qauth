@@ -317,7 +317,12 @@ async def test_known_addresses_survive_a_secret_rotation(session_factory: Factor
 
     def build(key, previous=None):  # type: ignore[no-untyped-def]
         return Qauth(
-            QauthConfig(secret_key=key, secret_key_previous=previous, product="test", allow_open_bootstrap=True),
+            QauthConfig(
+                secret_key=key,
+                secret_key_previous=previous,
+                product="test",
+                allow_open_bootstrap=True,
+            ),
             hasher=PasswordHasher(time_cost=1, memory_cost=8, parallelism=1),
         )
 
@@ -479,7 +484,9 @@ async def test_a_copied_token_is_still_reuse_days_after_it_was_rotated(  # type:
             await q.sessions.refresh(s, second.refresh_token)
 
 
-async def test_only_the_most_recent_used_tokens_are_kept(make_qauth, session_factory: Factory, clock) -> None:  # type: ignore[no-untyped-def]
+async def test_only_the_most_recent_used_tokens_are_kept(
+    make_qauth, session_factory: Factory, clock
+) -> None:  # type: ignore[no-untyped-def]
     """SEC-227: `refresh_used_history` bounds the rows a busy sign-in leaves behind."""
     from sqlalchemy import func
 
@@ -521,7 +528,9 @@ async def test_idle_sessions_end(make_qauth, session_factory: Factory, clock) ->
         assert sess.revoked_at is not None and sess.revoke_reason == "idle"
 
 
-async def test_used_refresh_tokens_are_kept_for_reuse_detection(q, session_factory: Factory, clock) -> None:  # type: ignore[no-untyped-def]
+async def test_used_refresh_tokens_are_kept_for_reuse_detection(
+    q, session_factory: Factory, clock
+) -> None:  # type: ignore[no-untyped-def]
     """SEC-227: they used to be forgotten after a day; now they stay (`refresh_used_history`)."""
     async with session_factory() as s:
         await seed(q, s)
@@ -659,13 +668,19 @@ async def test_revocation_cache_is_told_and_can_deny_fast(  # type: ignore[no-un
             await q.sessions.authenticate(s, pair.access_token)
 
 
-async def test_peek_refresh_ignores_a_token_that_was_already_rotated(q, session_factory: Factory, clock) -> None:  # type: ignore[no-untyped-def]
+async def test_peek_refresh_ignores_a_token_that_was_already_rotated(
+    q, session_factory: Factory, clock
+) -> None:  # type: ignore[no-untyped-def]
     """SEC-360: the old cookie signs nobody in once the grace window has passed."""
     async with session_factory() as s:
         await seed(q, s)
         first = (await login(q, s)).tokens
         second = await q.sessions.refresh(s, first.refresh_token)
-        assert await q.sessions.peek_refresh(s, first.refresh_token) is not None  # inside the grace window
+        assert (
+            await q.sessions.peek_refresh(s, first.refresh_token) is not None
+        )  # inside the grace window
         clock.advance(seconds=q.config.refresh_grace + 5)
         assert await q.sessions.peek_refresh(s, first.refresh_token) is None
-        assert await q.sessions.peek_refresh(s, second.refresh_token) is not None  # the current one lives
+        assert (
+            await q.sessions.peek_refresh(s, second.refresh_token) is not None
+        )  # the current one lives

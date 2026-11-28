@@ -540,7 +540,9 @@ async def test_the_role_editor_can_list_every_registered_permission(web) -> None
     assert (await web.get("/auth/admin/permissions")).status_code == 401
 
 
-async def test_force_deleting_a_role_needs_step_up_and_holding_what_it_gives(web, q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_force_deleting_a_role_needs_step_up_and_holding_what_it_gives(
+    web, q, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     await bootstrap(web)
     admin = await signed_in(web)
     user, _ = await _plain(web)
@@ -571,8 +573,12 @@ async def test_a_users_projects_are_listed_for_managers_only(web) -> None:  # ty
     await bootstrap(web)
     admin = await signed_in(web)
     ann, plain = await _plain(web)
-    assert (await web.get(f"/auth/admin/users/{ann.id}/projects", headers=bearer(plain))).status_code == 403
+    assert (
+        await web.get(f"/auth/admin/users/{ann.id}/projects", headers=bearer(plain))
+    ).status_code == 403
     r = await web.get(f"/auth/admin/users/{ann.id}/projects", headers=bearer(admin))
     assert r.status_code == 200 and r.json() == []  # no app belongs to the instance pool here
     missing = "00000000-0000-4000-8000-000000000000"
-    assert (await web.get(f"/auth/admin/users/{missing}/projects", headers=bearer(admin))).status_code == 404
+    assert (
+        await web.get(f"/auth/admin/users/{missing}/projects", headers=bearer(admin))
+    ).status_code == 404

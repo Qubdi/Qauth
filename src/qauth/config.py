@@ -84,8 +84,22 @@ _POSITIVE = (
 )
 _MAX_SECONDS = 10 * 365 * 24 * 3600
 _MAX_DAYS = 3650
-_SECONDS_FIELDS = ("access_ttl", "refresh_ttl", "idle_timeout", "login_window", "lockout_seconds", "session_max_age", "refresh_grace")
-_DAYS_FIELDS = ("known_address_days", "mfa_grace_days", "password_max_age_days", "api_token_max_days", "unverified_account_days")
+_SECONDS_FIELDS = (
+    "access_ttl",
+    "refresh_ttl",
+    "idle_timeout",
+    "login_window",
+    "lockout_seconds",
+    "session_max_age",
+    "refresh_grace",
+)
+_DAYS_FIELDS = (
+    "known_address_days",
+    "mfa_grace_days",
+    "password_max_age_days",
+    "api_token_max_days",
+    "unverified_account_days",
+)
 _NOT_NEGATIVE = (
     "sink_commit_lag_seconds",
     "key_activation_delay",
@@ -207,7 +221,9 @@ class QauthConfig:
     impersonation_ttl: int = 1800  # hard limit in seconds; no refresh
 
     sso_link_by_email: bool = True  # link an IdP login to an existing account by verified email
-    dns_servers: tuple[str, ...] = ()  # resolvers for domain ownership checks (default: the system's)
+    dns_servers: tuple[
+        str, ...
+    ] = ()  # resolvers for domain ownership checks (default: the system's)
     domain_recheck_hours: int = 24  # how often a verified email domain is checked again
     allow_private_idp: bool = False  # let an identity provider live on a private address
     allow_private_smtp: bool = False  # let a project's own SMTP server be on a private address
@@ -310,7 +326,13 @@ class QauthConfig:
             value = getattr(self, name)
             if value is not None and value > _MAX_DAYS:
                 raise ValueError(f"{name} must be at most {_MAX_DAYS} days (ten years)")
-        for name in ("session_max_age", "max_sessions", "password_max_age_days", "api_token_max_days", "unverified_account_days"):
+        for name in (
+            "session_max_age",
+            "max_sessions",
+            "password_max_age_days",
+            "api_token_max_days",
+            "unverified_account_days",
+        ):
             value = getattr(self, name)
             if value is not None and value < 1:
                 raise ValueError(f"{name} must be at least 1 (or unset)")

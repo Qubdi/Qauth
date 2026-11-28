@@ -34,7 +34,9 @@ async def test_concurrent_migrations_take_turns(raw_engine: AsyncEngine) -> None
 
     cfg = Config()
     cfg.set_main_option("script_location", str(migrations._DIR))
-    assert [r[0] for r in rows] == [ScriptDirectory.from_config(cfg).get_current_head()]  # one row, the newest
+    assert [r[0] for r in rows] == [
+        ScriptDirectory.from_config(cfg).get_current_head()
+    ]  # one row, the newest
 
 
 async def test_postgres_migration_waits_for_the_advisory_lock(raw_engine: AsyncEngine) -> None:
@@ -107,5 +109,3 @@ async def test_client_id_lookups_are_indexed(session_factory: Factory) -> None:
         )
     assert ("qauth_project_members", "ix_qauth_project_members_client") in names
     assert ("qauth_project_mfa", "ix_qauth_project_mfa_client") in names
-
-

@@ -140,7 +140,11 @@ async def test_with_email_set_up_a_taken_address_gets_the_usual_answer(c) -> Non
         from qauth.models import OutboxMessage
 
         notices = (
-            (await s.execute(select(OutboxMessage).where(OutboxMessage.to_address == "dup@example.com")))
+            (
+                await s.execute(
+                    select(OutboxMessage).where(OutboxMessage.to_address == "dup@example.com")
+                )
+            )
             .scalars()
             .all()
         )
@@ -162,7 +166,11 @@ async def test_repeat_sign_ups_for_a_taken_address_mail_the_owner_only_a_few_tim
         assert r.status_code == 201
     async with c.factory() as s:
         notices = (
-            (await s.execute(select(OutboxMessage).where(OutboxMessage.to_address == "dup@example.com")))
+            (
+                await s.execute(
+                    select(OutboxMessage).where(OutboxMessage.to_address == "dup@example.com")
+                )
+            )
             .scalars()
             .all()
         )

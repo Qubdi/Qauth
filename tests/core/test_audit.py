@@ -184,7 +184,14 @@ async def test_purge_deletes_only_rows_past_retention(
 def test_redact_catches_more_key_names_and_credential_looking_values() -> None:
     jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl"
     out = redact(
-        {"otp": "1", "jti": "j", "sig": "s", "signature": "x", "note": f"got {jwt} here", "h": "Bearer abcdefghij"}
+        {
+            "otp": "1",
+            "jti": "j",
+            "sig": "s",
+            "signature": "x",
+            "note": f"got {jwt} here",
+            "h": "Bearer abcdefghij",
+        }
     )
     assert out["otp"] == out["jti"] == out["sig"] == out["signature"] == "[redacted]"
     assert jwt not in out["note"] and "abcdefghij" not in out["h"]

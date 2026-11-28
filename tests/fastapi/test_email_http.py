@@ -76,7 +76,9 @@ async def test_an_emailed_invitation_link_is_not_shown_to_its_creator(web) -> No
     assert made.status_code == 201
     # a link shown to the creator (not emailed) still comes back, and its holder is not trusted
     admin = await signed_in(web)
-    shown = await web.post("/auth/invitations", headers=bearer(admin), json={"email": "x@example.com"})
+    shown = await web.post(
+        "/auth/invitations", headers=bearer(admin), json={"email": "x@example.com"}
+    )
     assert shown.json()["token"]
 
 
@@ -93,7 +95,12 @@ async def test_forgot_and_reset_over_http(web) -> None:  # type: ignore[no-untyp
     assert answers == {(202, '{"status":"ok"}')}  # an existing and a missing account look alike
     token = await last_token(web, "root@example.com")
     bad = await web.post("/auth/reset-password", json={"token": token, "new_password": "short"})
-    assert bad.status_code == 422 and bad.json()["error"]["rules"] == ["min_length", "uppercase", "number", "symbol"]
+    assert bad.status_code == 422 and bad.json()["error"]["rules"] == [
+        "min_length",
+        "uppercase",
+        "number",
+        "symbol",
+    ]
     ok = await web.post("/auth/reset-password", json={"token": token, "new_password": NEW})
     assert ok.status_code == 204
     again = await web.post("/auth/reset-password", json={"token": token, "new_password": NEW + "x"})
@@ -128,15 +135,17 @@ async def test_resend_verification_is_throttled_per_person(web) -> None:  # type
         async with web.factory() as s:
             return (
                 await s.execute(
-                    select(func.count()).select_from(OutboxMessage).where(
-                        OutboxMessage.to_address == "ann@example.com"
-                    )
+                    select(func.count())
+                    .select_from(OutboxMessage)
+                    .where(OutboxMessage.to_address == "ann@example.com")
                 )
             ).scalar_one()
 
     before = await sent()
     for _ in range(3):
-        assert (await web.post("/auth/resend-verification", headers=bearer(token))).status_code == 202
+        assert (
+            await web.post("/auth/resend-verification", headers=bearer(token))
+        ).status_code == 202
     assert await sent() == before + 1
     web.q.clock.advance(seconds=61)
     assert (await web.post("/auth/resend-verification", headers=bearer(token))).status_code == 202

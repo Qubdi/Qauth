@@ -49,7 +49,9 @@ def create_web_app(settings: Settings) -> FastAPI:
     assert settings.api_url, "the web role needs QAUTH_API_URL"
     api_url = settings.api_url
     configure_logging(settings)
-    trusted = parse_networks(settings.config.trusted_proxies)  # the proxies in front of this service, if any
+    trusted = parse_networks(
+        settings.config.trusted_proxies
+    )  # the proxies in front of this service, if any
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -107,10 +109,14 @@ def create_web_app(settings: Settings) -> FastAPI:
         except httpx.HTTPError:
             return _down("upstream_unavailable", 502)
         response = StreamingResponse(
-            upstream.aiter_raw(), status_code=upstream.status_code, background=BackgroundTask(upstream.aclose)
+            upstream.aiter_raw(),
+            status_code=upstream.status_code,
+            background=BackgroundTask(upstream.aclose),
         )
         # raw pairs: several Set-Cookie headers must stay several
-        response.raw_headers = [(k, v) for k, v in upstream.headers.raw if k.lower() not in HOP_BY_HOP]
+        response.raw_headers = [
+            (k, v) for k, v in upstream.headers.raw if k.lower() not in HOP_BY_HOP
+        ]
         return response
 
     @app.get("/_ui/live", include_in_schema=False)
@@ -127,9 +133,17 @@ def create_web_app(settings: Settings) -> FastAPI:
             r = await request.app.state.client.get(f"{settings.prefix}/ready", timeout=3.0)
         except httpx.HTTPError:
             return _down("upstream_unavailable", 503)
-        return JSONResponse({"status": "ok" if r.status_code == 200 else "api_not_ready"}, status_code=r.status_code, headers=NO_STORE)
+        return JSONResponse(
+            {"status": "ok" if r.status_code == 200 else "api_not_ready"},
+            status_code=r.status_code,
+            headers=NO_STORE,
+        )
 
-    app.add_api_route("/_ui/qr", forward, methods=["POST"], include_in_schema=False)  # needs a signed-in person: the API draws it
+    app.add_api_route(
+        "/_ui/qr", forward, methods=["POST"], include_in_schema=False
+    )  # needs a signed-in person: the API draws it
     install_ui(app, None, settings)
-    app.add_api_route("/{path:path}", forward, methods=METHODS, include_in_schema=False)  # last: the pages above win
+    app.add_api_route(
+        "/{path:path}", forward, methods=METHODS, include_in_schema=False
+    )  # last: the pages above win
     return app

@@ -47,7 +47,11 @@ class ScimError(Exception):
         self.status, self.detail, self.scim_type = status, detail, scim_type
 
     def body(self) -> dict[str, Any]:
-        out: dict[str, Any] = {"schemas": [SCHEMA_ERROR], "status": str(self.status), "detail": self.detail}
+        out: dict[str, Any] = {
+            "schemas": [SCHEMA_ERROR],
+            "status": str(self.status),
+            "detail": self.detail,
+        }
         if self.scim_type:
             out["scimType"] = self.scim_type
         return out
@@ -180,12 +184,22 @@ class Scim:
         row = None
         if value.startswith(TOKEN_PREFIX):
             row = (
-                await session.execute(select(ScimToken).where(ScimToken.token_hash == hash_token(value)))
+                await session.execute(
+                    select(ScimToken).where(ScimToken.token_hash == hash_token(value))
+                )
             ).scalar_one_or_none()
-        if row is not None and row.realm_id != INSTANCE_REALM_ID and await session.get(Realm, row.realm_id) is None:
+        if (
+            row is not None
+            and row.realm_id != INSTANCE_REALM_ID
+            and await session.get(Realm, row.realm_id) is None
+        ):
             row = None  # the key of a pool that is gone (DB-031)
         stored = row.token_hash if row is not None else hash_token("y")
-        if not (hmac.compare_digest(hash_token(value), stored) and row is not None and row.revoked_at is None):
+        if not (
+            hmac.compare_digest(hash_token(value), stored)
+            and row is not None
+            and row.revoked_at is None
+        ):
             if locked:
                 raise ScimError(429, "Too many attempts.")
             await q.stores.throttle.fail(
@@ -241,7 +255,9 @@ class Scim:
         if user.is_admin:
             raise ScimError(403, "A QAuth administrator cannot be changed by provisioning.")
         holds_role = (
-            await session.execute(select(RoleAssignment.id).where(RoleAssignment.user_id == user.id).limit(1))
+            await session.execute(
+                select(RoleAssignment.id).where(RoleAssignment.user_id == user.id).limit(1)
+            )
         ).first()
         runs_app = (
             await session.execute(
@@ -251,7 +267,10 @@ class Scim:
             )
         ).first()
         if holds_role is not None or runs_app is not None:
-            raise ScimError(403, "A person who holds a role or administers an app cannot be changed by provisioning.")
+            raise ScimError(
+                403,
+                "A person who holds a role or administers an app cannot be changed by provisioning.",
+            )
 
     async def list_users(
         self,
@@ -266,7 +285,9 @@ class Scim:
         if filter:
             m = _FILTER.match(filter)
             if m is None:
-                raise ScimError(400, "Only `userName eq \"...\"` filters are supported.", "invalidFilter")
+                raise ScimError(
+                    400, 'Only `userName eq "..."` filters are supported.', "invalidFilter"
+                )
             attr, value = m.group(1).lower(), m.group(2)
             if attr == "id":
                 try:
@@ -275,10 +296,16 @@ class Scim:
                     return [], 0
             else:
                 stmt = stmt.where(User.email == canonical_email(value))
-        total = (await session.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
+        total = (
+            await session.execute(select(func.count()).select_from(stmt.subquery()))
+        ).scalar_one()
         count = max(0, min(count, MAX_PAGE))
         rows = (
-            (await session.execute(stmt.order_by(User.email, User.id).limit(count).offset(max(start, 1) - 1)))
+            (
+                await session.execute(
+                    stmt.order_by(User.email, User.id).limit(count).offset(max(start, 1) - 1)
+                )
+            )
             .scalars()
             .all()
         )
@@ -316,7 +343,9 @@ class Scim:
                 disabled_by_directory=True,  # SEC-173: the directory may switch it on again
             )
         except Conflict:
-            raise ScimError(409, "A person with this userName already exists.", "uniqueness") from None
+            raise ScimError(
+                409, "A person with this userName already exists.", "uniqueness"
+            ) from None
         return user
 
     async def _apply(
@@ -357,10 +386,18 @@ class Scim:
     ) -> User:
         user = await self._user(session, token.realm_id, user_id)
         await self._protect(session, user)
-        active = _truthy(body["active"]) if "active" in body else True  # PUT replaces: absent means on
+        active = (
+            _truthy(body["active"]) if "active" in body else True
+        )  # PUT replaces: absent means on
         email = _email_of(body)
         return await self._apply(
-            session, token, user, name=_name_of(body) or "", active=active, email=email or None, ctx=ctx
+            session,
+            token,
+            user,
+            name=_name_of(body) or "",
+            active=active,
+            email=email or None,
+            ctx=ctx,
         )
 
     async def patch_user(
@@ -386,12 +423,20 @@ class Scim:
             path, value = op.get("path"), op.get("value")
             if path in (None, ""):  # {"op": "replace", "value": {"active": false}}
                 if not isinstance(value, dict):
-                    raise ScimError(400, "A value object is required without a path.", "invalidSyntax")
+                    raise ScimError(
+                        400, "A value object is required without a path.", "invalidSyntax"
+                    )
                 changes.update(value)
                 continue
             path = str(path)
             if verb == "remove":
-                if path in ("displayName", "name", "name.formatted", "name.givenName", "name.familyName"):
+                if path in (
+                    "displayName",
+                    "name",
+                    "name.formatted",
+                    "name.givenName",
+                    "name.familyName",
+                ):
                     changes["displayName"] = ""
                 continue  # removing anything else changes nothing here
             if "." in path and path.split(".", 1)[0] == "name":
@@ -414,7 +459,9 @@ class Scim:
         name = _name_of(changes)
         active = _truthy(changes["active"]) if "active" in changes else None
         email = _email_of(changes) if ("userName" in changes or "emails" in changes) else None
-        return await self._apply(session, token, user, name=name, active=active, email=email or None, ctx=ctx)
+        return await self._apply(
+            session, token, user, name=name, active=active, email=email or None, ctx=ctx
+        )
 
     async def delete_user(
         self, session: AsyncSession, token: ScimToken, user_id: str, ctx: RequestContext

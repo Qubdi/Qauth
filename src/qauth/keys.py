@@ -73,22 +73,26 @@ class KeyStore:
         self._rings: dict[uuid.UUID, KeyRing] = {}
         self._kid_realm: dict[str, uuid.UUID] = {}
         self._loaded: dict[uuid.UUID, float] = {}  # DB-036: when each pool was last read
-        self._decrypted: dict[str, Ed25519PrivateKey] = {}  # SRV-300: kid -> key, skip re-decrypting
+        self._decrypted: dict[
+            str, Ed25519PrivateKey
+        ] = {}  # SRV-300: kid -> key, skip re-decrypting
         self._forced_at = -UNKNOWN_KID_RELOAD - 1.0
-        self.on_change: Callable[[], Awaitable[None]] | None = None  # told after a rotation or retirement
+        self.on_change: Callable[[], Awaitable[None]] | None = (
+            None  # told after a rotation or retirement
+        )
 
     def forget(self) -> None:
         """Read the key table again on the next use (another copy rotated or retired a key)."""
         self._loaded.clear()
 
     def _stale(self, realm_id: uuid.UUID) -> bool:
-        return time.monotonic() - self._loaded.get(realm_id, -REFRESH_INTERVAL - 1) > REFRESH_INTERVAL
+        return (
+            time.monotonic() - self._loaded.get(realm_id, -REFRESH_INTERVAL - 1) > REFRESH_INTERVAL
+        )
 
     # ---- persistence ----
 
-    async def ring(
-        self, session: AsyncSession, realm_id: uuid.UUID = INSTANCE_REALM_ID
-    ) -> KeyRing:
+    async def ring(self, session: AsyncSession, realm_id: uuid.UUID = INSTANCE_REALM_ID) -> KeyRing:
         """The key ring of one pool, created on first use and re-read every minute (so a rotation
         made by another process is picked up). Only this pool's rows are read (DB-036)."""
         if realm_id not in self._rings or self._stale(realm_id):
@@ -164,9 +168,7 @@ class KeyStore:
             self._kid_realm = {k: r for k, r in self._kid_realm.items() if r != ensure}
             self._kid_realm.update({kid: ensure for kid in rings[ensure].keys})
             self._loaded[ensure] = time.monotonic()
-        self._decrypted = {
-            kid: k for ring in self._rings.values() for kid, k in ring.keys.items()
-        }
+        self._decrypted = {kid: k for ring in self._rings.values() for kid, k in ring.keys.items()}
         return self._rings[ensure]
 
     async def _create(self, session: AsyncSession, realm_id: uuid.UUID = INSTANCE_REALM_ID) -> str:
@@ -192,9 +194,7 @@ class KeyStore:
         await self.reload(session, everything=True)
         return list(self._rings)
 
-    async def rotate(
-        self, session: AsyncSession, realm_id: uuid.UUID = INSTANCE_REALM_ID
-    ) -> str:
+    async def rotate(self, session: AsyncSession, realm_id: uuid.UUID = INSTANCE_REALM_ID) -> str:
         """New active key for a pool. The old keys keep verifying until they are retired."""
         try:
             kid = await self._create(session, realm_id)

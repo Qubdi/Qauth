@@ -450,7 +450,9 @@ class UserExportOut(BaseModel):
     app_events: list[dict[str, Any]] = Field(default_factory=list)
     app_grants: list[dict[str, Any]] = Field(default_factory=list)
     invitations_addressed: list[dict[str, Any]] = Field(default_factory=list)
-    known_signals: dict[str, int] = Field(default_factory=dict)  # PRIV-308: counts of hashed signals
+    known_signals: dict[str, int] = Field(
+        default_factory=dict
+    )  # PRIV-308: counts of hashed signals
     audit_events: list[ExportAuditEvent]
 
 

@@ -65,29 +65,52 @@ async def sign_in(q, s, idp, *, email, sub="sub-1", verified=True, name=None):  
 async def group_with_app(q, s):  # type: ignore[no-untyped-def]
     realm = await q.realms.create_group(s, "Suite")
     client, _ = await q.oidc.create_client(
-        s, name="Suite app", redirect_uris=["https://shop.example.com/cb"], scopes=["openid", "email"], realm_id=realm.id
+        s,
+        name="Suite app",
+        redirect_uris=["https://shop.example.com/cb"],
+        scopes=["openid", "email"],
+        realm_id=realm.id,
     )
     return realm.id, client
 
 
-async def test_a_new_person_from_an_allowed_domain_gets_an_account(qs, idp, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_a_new_person_from_an_allowed_domain_gets_an_account(
+    qs, idp, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
         await add(qs, s)
         result = await sign_in(qs, s, idp, email="New.Person@Acme.com", name="New Person")
         assert result.kind == "login" and result.tokens is not None
-        user = (await s.execute(select(User).where(User.email == "new.person@acme.com"))).scalar_one()
+        user = (
+            await s.execute(select(User).where(User.email == "new.person@acme.com"))
+        ).scalar_one()
         assert user.realm_id == INSTANCE_REALM_ID and user.email_verified and not user.is_admin
         assert user.password_hash is None and user.display_name == "New Person"
-        assert (await s.execute(select(AuthIdentity).where(AuthIdentity.user_id == user.id))).scalar_one()
-        events = (await s.execute(select(AuditLog).where(AuditLog.event == "user.registered"))).scalars().all()
+        assert (
+            await s.execute(select(AuthIdentity).where(AuthIdentity.user_id == user.id))
+        ).scalar_one()
+        events = (
+            (await s.execute(select(AuditLog).where(AuditLog.event == "user.registered")))
+            .scalars()
+            .all()
+        )
         assert events and events[-1].details["source"] == "sso"
         # the next sign-in finds the same person
         again = await sign_in(qs, s, idp, email="new.person@acme.com")
         assert again.kind == "login"
-        assert len((await s.execute(select(User).where(User.email == "new.person@acme.com"))).scalars().all()) == 1
+        assert (
+            len(
+                (await s.execute(select(User).where(User.email == "new.person@acme.com")))
+                .scalars()
+                .all()
+            )
+            == 1
+        )
 
 
-async def test_it_needs_an_allowed_domain_a_vouched_address_and_the_switch(qs, idp, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_it_needs_an_allowed_domain_a_vouched_address_and_the_switch(
+    qs, idp, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
         with pytest.raises(AuthError) as err:  # never "anyone the provider vouches for"
             await add(qs, s, domains=())
@@ -96,7 +119,9 @@ async def test_it_needs_an_allowed_domain_a_vouched_address_and_the_switch(qs, i
         for email, verified in (("x@other.com", True), ("y@acme.com", False), ("nobody", True)):
             with pytest.raises(SsoNotInvited):
                 await sign_in(qs, s, idp, email=email, verified=verified, sub=f"s-{email}")
-        assert (await s.execute(select(User).where(User.email.in_(["x@other.com", "y@acme.com"])))).first() is None
+        assert (
+            await s.execute(select(User).where(User.email.in_(["x@other.com", "y@acme.com"])))
+        ).first() is None
         # off again: back to people who already have an account or an invitation
         await qs.sso.update_provider(s, "corp", auto_create=False)
         with pytest.raises(SsoNotInvited):
@@ -108,7 +133,9 @@ async def test_it_needs_an_allowed_domain_a_vouched_address_and_the_switch(qs, i
         assert emptied.value.code == "auto_create_needs_domains"
 
 
-async def test_an_app_or_groups_domain_must_be_proved_first(qs, idp, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_an_app_or_groups_domain_must_be_proved_first(
+    qs, idp, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
         pool, app = await group_with_app(qs, s)
         await add(qs, s, pool)
@@ -126,15 +153,26 @@ async def test_an_app_or_groups_domain_must_be_proved_first(qs, idp, session_fac
         assert member is not None and member.is_admin is False
 
 
-async def test_an_existing_account_is_linked_not_duplicated_and_admins_are_never_created(qs, idp, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_an_existing_account_is_linked_not_duplicated_and_admins_are_never_created(
+    qs, idp, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
         await add(qs, s)
-        ann = await qs.accounts.create_user(s, email="ann@acme.com", password=PW, must_change_password=False)
+        ann = await qs.accounts.create_user(
+            s, email="ann@acme.com", password=PW, must_change_password=False
+        )
         await sign_in(qs, s, idp, email="ann@acme.com")
-        assert len((await s.execute(select(User).where(User.email == "ann@acme.com"))).scalars().all()) == 1
-        assert (await s.execute(select(AuthIdentity).where(AuthIdentity.user_id == ann.id))).scalar_one()
+        assert (
+            len((await s.execute(select(User).where(User.email == "ann@acme.com"))).scalars().all())
+            == 1
+        )
+        assert (
+            await s.execute(select(AuthIdentity).where(AuthIdentity.user_id == ann.id))
+        ).scalar_one()
         # an administrator's address is not claimed through a provider (it is not created either)
-        admin = await qs.accounts.create_user(s, email="boss@acme.com", password=PW, is_admin=True, must_change_password=False)
+        admin = await qs.accounts.create_user(
+            s, email="boss@acme.com", password=PW, is_admin=True, must_change_password=False
+        )
         with pytest.raises(SsoFailed):  # refused: admin_needs_linked_identity
             await sign_in(qs, s, idp, email="boss@acme.com", sub="boss")
         assert (await s.get(User, admin.id)).is_admin is True

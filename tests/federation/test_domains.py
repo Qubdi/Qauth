@@ -67,7 +67,9 @@ async def test_a_listed_domain_is_not_verified_until_its_record_is_published(idp
     assert await listed(idp, one, boss) == {}
     # email has to work before sign-up can be opened; the domain list is kept either way
     async with idp.factory() as s:
-        await idp.q.signup.update_pool(s, realm, one.client_id, mode="invite_only", domains=["Acme.com"])
+        await idp.q.signup.update_pool(
+            s, realm, one.client_id, mode="invite_only", domains=["Acme.com"]
+        )
     d = (await listed(idp, one, boss))["acme.com"]
     assert d["verified"] is False and d["used_for"] == ["sign-up"]
     assert d["record_name"] == "_qauth-challenge.acme.com"
@@ -107,7 +109,9 @@ async def test_only_the_pools_own_administrators_see_or_verify_domains(idp) -> N
 async def test_dns_that_cannot_be_asked_is_not_a_no(idp) -> None:  # type: ignore[no-untyped-def]
     realm, one, boss, fake = await setup(idp)
     async with idp.factory() as s:
-        await idp.q.signup.update_pool(s, realm, one.client_id, mode="invite_only", domains=["acme.com"])
+        await idp.q.signup.update_pool(
+            s, realm, one.client_id, mode="invite_only", domains=["acme.com"]
+        )
     fake.broken = True
     r = await idp.post(
         f"/auth/admin/projects/{one.client_id}/domains/acme.com/verify", headers=bearer(boss)
@@ -118,8 +122,12 @@ async def test_dns_that_cannot_be_asked_is_not_a_no(idp) -> None:  # type: ignor
 async def test_sign_up_by_domain_counts_only_verified_domains(idp) -> None:  # type: ignore[no-untyped-def]
     realm, one, boss, fake = await setup(idp)
     async with idp.factory() as s:
-        await idp.q.signup.update_pool(s, realm, one.client_id, mode="invite_only", domains=["acme.com", "other.org"])
-        assert await idp.q.domains.effective(s, realm, ["acme.com", "other.org"]) == []  # nobody yet
+        await idp.q.signup.update_pool(
+            s, realm, one.client_id, mode="invite_only", domains=["acme.com", "other.org"]
+        )
+        assert (
+            await idp.q.domains.effective(s, realm, ["acme.com", "other.org"]) == []
+        )  # nobody yet
         assert await idp.q.domains.effective(s, realm, []) is None  # nothing listed: no rule
     d = (await listed(idp, one, boss))["acme.com"]
     fake.records[d["record_name"]] = [d["record_value"]]
@@ -138,8 +146,13 @@ async def test_a_provider_accepts_only_verified_domains_of_its_pool(idp) -> None
 
     async with idp.factory() as s:
         p = SsoProvider(
-            realm_id=realm, slug="acme-sso", label="Acme", issuer="https://idp.example.com",
-            client_id="c", client_secret_enc="x", allowed_domains=["acme.com"],
+            realm_id=realm,
+            slug="acme-sso",
+            label="Acme",
+            issuer="https://idp.example.com",
+            client_id="c",
+            client_secret_enc="x",
+            allowed_domains=["acme.com"],
             created_at=idp.q.clock(),
         )
         s.add(p)
@@ -164,7 +177,9 @@ async def test_a_domain_that_stops_being_verified_is_noticed_and_logged(idp) -> 
 
     realm, one, boss, fake = await setup(idp)
     async with idp.factory() as s:
-        await idp.q.signup.update_pool(s, realm, one.client_id, mode="invite_only", domains=["acme.com"])
+        await idp.q.signup.update_pool(
+            s, realm, one.client_id, mode="invite_only", domains=["acme.com"]
+        )
     d = (await listed(idp, one, boss))["acme.com"]
     fake.records[d["record_name"]] = [d["record_value"]]
     await idp.post(
@@ -185,8 +200,10 @@ async def test_a_domain_that_stops_being_verified_is_noticed_and_logged(idp) -> 
         assert await idp.q.domains.recheck(s) == 1
         assert await idp.q.domains.verified(s, realm) == set()
         rows = (
-            await s.execute(select(AuditLog).where(AuditLog.event == "domain.unverified"))
-        ).scalars().all()
+            (await s.execute(select(AuditLog).where(AuditLog.event == "domain.unverified")))
+            .scalars()
+            .all()
+        )
     assert [(r.realm_id, r.target_id, r.outcome) for r in rows] == [(realm, "acme.com", "failure")]
     assert (await listed(idp, one, boss))["acme.com"]["verified"] is False
 
@@ -198,7 +215,9 @@ async def test_a_domain_no_list_names_any_more_is_dropped_by_the_recheck(idp) ->
 
     realm, one, boss, fake = await setup(idp)
     async with idp.factory() as s:
-        await idp.q.signup.update_pool(s, realm, one.client_id, mode="invite_only", domains=["acme.com"])
+        await idp.q.signup.update_pool(
+            s, realm, one.client_id, mode="invite_only", domains=["acme.com"]
+        )
     d = (await listed(idp, one, boss))["acme.com"]
     fake.records[d["record_name"]] = [d["record_value"]]
     await idp.post(
@@ -235,7 +254,10 @@ def test_the_dns_answer_is_read_correctly() -> None:
     )
     records, truncated = dns.parse_txt(header + question + answers, qid)
     assert records == ["hello world", "abcdef"] and truncated is False
-    assert dns.parse_txt(struct.pack("!HHHHHH", qid, 0x8183, 0, 0, 0, 0), qid) == ([], False)  # no such name
+    assert dns.parse_txt(struct.pack("!HHHHHH", qid, 0x8183, 0, 0, 0, 0), qid) == (
+        [],
+        False,
+    )  # no such name
     with pytest.raises(dns.DnsError):
         dns.parse_txt(header + question + answers, qid + 1)  # someone else's answer
     query = dns.build_query("_qauth-challenge.acme.com", qid)

@@ -13,7 +13,9 @@ from qauth.email import MemoryMailer
 async def web(make_qauth, session_factory: Factory):  # type: ignore[no-untyped-def]
     q = make_qauth(impersonation_enabled=True, mailer=MemoryMailer())
     app, _kit = build(q, session_factory)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as c:
         c.q, c.factory = q, session_factory  # type: ignore[attr-defined]
         yield c
 
@@ -52,15 +54,23 @@ async def test_turning_mfa_off_needs_the_password_and_a_code(web) -> None:  # ty
     access = await signed_in(web)
     secret = await enrolled(web, access)
     code = code_at(secret, web.q.clock, 1)  # the current step was used to confirm
-    r = await web.post("/auth/mfa/disable", headers=bearer(access), json={"password": "wrong", "code": code})
+    r = await web.post(
+        "/auth/mfa/disable", headers=bearer(access), json={"password": "wrong", "code": code}
+    )
     assert r.status_code >= 400
-    r = await web.post("/auth/mfa/disable", headers=bearer(access), json={"password": PW, "code": "000000"})
+    r = await web.post(
+        "/auth/mfa/disable", headers=bearer(access), json={"password": PW, "code": "000000"}
+    )
     assert r.status_code >= 400
     me = (await web.get("/auth/me", headers=bearer(access))).json()
     assert me["user"]["mfa_enabled"] is True
-    r = await web.post("/auth/mfa/disable", headers=bearer(access), json={"password": PW, "code": code})
+    r = await web.post(
+        "/auth/mfa/disable", headers=bearer(access), json={"password": PW, "code": code}
+    )
     assert r.status_code == 204, r.text
-    r = await web.post("/auth/mfa/disable", headers=bearer(access), json={"password": PW, "code": code})
+    r = await web.post(
+        "/auth/mfa/disable", headers=bearer(access), json={"password": PW, "code": code}
+    )
     assert r.status_code in (401, 409)  # other sessions end, or MFA is already off
 
 

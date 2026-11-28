@@ -21,14 +21,24 @@ async def test_erasing_an_admin_clears_them_from_impersonated_sessions_and_audit
 ) -> None:
     """PRIV-015"""
     async with session_factory() as s:
-        keep = await q.accounts.create_user(s, email="root@example.com", password=PW, must_change_password=False, is_admin=True)
-        gone = await q.accounts.create_user(s, email="adm@example.com", password=PW, must_change_password=False, is_admin=True)
-        ann = await q.accounts.create_user(s, email="ann@example.com", password=PW, must_change_password=False)
+        keep = await q.accounts.create_user(
+            s, email="root@example.com", password=PW, must_change_password=False, is_admin=True
+        )
+        gone = await q.accounts.create_user(
+            s, email="adm@example.com", password=PW, must_change_password=False, is_admin=True
+        )
+        ann = await q.accounts.create_user(
+            s, email="ann@example.com", password=PW, must_change_password=False
+        )
         login = await q.sessions.login(s, email="ann@example.com", password=PW)
-        sess = await s.get(AuthSession, (await q.sessions.authenticate(s, login.tokens.access_token)).session_id)
+        sess = await s.get(
+            AuthSession, (await q.sessions.authenticate(s, login.tokens.access_token)).session_id
+        )
         sess.impersonator_id = gone.id
         q.audit.write(
-            s, "x.event", actor=Actor("user", str(ann.id), ann.email, impersonator_id=str(gone.id)),
+            s,
+            "x.event",
+            actor=Actor("user", str(ann.id), ann.email, impersonator_id=str(gone.id)),
         )
         await s.commit()
         await q.privacy.delete_user(s, gone.id)
@@ -50,10 +60,20 @@ async def test_erasing_the_creator_revokes_their_rights_granting_invitations(  #
 ) -> None:
     """SEC-116"""
     async with session_factory() as s:
-        await q.accounts.create_user(s, email="root@example.com", password=PW, must_change_password=False, is_admin=True)
-        boss = await q.accounts.create_user(s, email="boss@example.com", password=PW, must_change_password=False, is_admin=True)
-        extra = {"make_admin": True} if kind == "make_admin" else {"role": "member", "scope_type": "workspace", "scope_id": "w1"}
-        inv, token = await q.invitations.create(s, actor=Actor("user", str(boss.id), boss.email), **extra)
+        await q.accounts.create_user(
+            s, email="root@example.com", password=PW, must_change_password=False, is_admin=True
+        )
+        boss = await q.accounts.create_user(
+            s, email="boss@example.com", password=PW, must_change_password=False, is_admin=True
+        )
+        extra = (
+            {"make_admin": True}
+            if kind == "make_admin"
+            else {"role": "member", "scope_type": "workspace", "scope_id": "w1"}
+        )
+        inv, token = await q.invitations.create(
+            s, actor=Actor("user", str(boss.id), boss.email), **extra
+        )
         plain, _ = await q.invitations.create(s, actor=Actor("user", str(boss.id), boss.email))
         await q.privacy.delete_user(s, boss.id)
         await s.refresh(inv)
@@ -64,19 +84,34 @@ async def test_erasing_the_creator_revokes_their_rights_granting_invitations(  #
             await _register(q, s, token)
 
 
-async def test_a_project_admin_invitation_is_rechecked_at_redeem(q, session_factory: Factory, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+async def test_a_project_admin_invitation_is_rechecked_at_redeem(
+    q, session_factory: Factory, monkeypatch
+) -> None:  # type: ignore[no-untyped-def]
     """SEC-116: the creator no longer administers the app."""
     from qauth.models import ProjectMember
 
     monkeypatch.setattr(q.oidc, "enabled", lambda: True)
     async with session_factory() as s:
-        await q.accounts.create_user(s, email="root@example.com", password=PW, must_change_password=False, is_admin=True)
-        owner = await q.accounts.create_user(s, email="own@example.com", password=PW, must_change_password=False)
-        client, _ = await q.oidc.create_client(s, name="A", redirect_uris=["https://a.example.test/cb"])
-        s.add(ProjectMember(user_id=owner.id, client_id=client.client_id, is_admin=False, created_at=q.clock()))
+        await q.accounts.create_user(
+            s, email="root@example.com", password=PW, must_change_password=False, is_admin=True
+        )
+        owner = await q.accounts.create_user(
+            s, email="own@example.com", password=PW, must_change_password=False
+        )
+        client, _ = await q.oidc.create_client(
+            s, name="A", redirect_uris=["https://a.example.test/cb"]
+        )
+        s.add(
+            ProjectMember(
+                user_id=owner.id, client_id=client.client_id, is_admin=False, created_at=q.clock()
+            )
+        )
         await s.commit()
         _, token = await q.invitations.create(
-            s, project=client.client_id, project_admin=True, actor=Actor("user", str(owner.id), owner.email)
+            s,
+            project=client.client_id,
+            project_admin=True,
+            actor=Actor("user", str(owner.id), owner.email),
         )
         with pytest.raises(InvitationInvalid):
             await _register(q, s, token)

@@ -395,7 +395,9 @@ class AuditSinks:
             end = (await session.execute(select(func.max(AuditLog.id)))).scalar() or 0
             try:
                 async with session.begin_nested():
-                    session.add(SinkState(name=WEBHOOK_SINK, last_id=end, updated_at=self.q.clock()))
+                    session.add(
+                        SinkState(name=WEBHOOK_SINK, last_id=end, updated_at=self.q.clock())
+                    )
             except IntegrityError:
                 pass  # another request made it first
         self.q.audit.write(

@@ -42,8 +42,12 @@ class MemoryBus:
 
 
 def copy_of(make_qauth, bus):  # type: ignore[no-untyped-def]
-    stores = Stores(MemoryThrottleStore(), MemoryEphemeralStore(), NullRevocationCache(), "memory", None, bus)
-    return make_qauth(stores=stores, oidc_provider_enabled=True, public_url="https://id.example.com")
+    stores = Stores(
+        MemoryThrottleStore(), MemoryEphemeralStore(), NullRevocationCache(), "memory", None, bus
+    )
+    return make_qauth(
+        stores=stores, oidc_provider_enabled=True, public_url="https://id.example.com"
+    )
 
 
 @pytest.fixture
@@ -63,24 +67,36 @@ async def settle() -> None:
 
 
 async def an_app(q, s):  # type: ignore[no-untyped-def]
-    client, _ = await q.oidc.create_client(s, name="Shop", redirect_uris=["https://shop.example.com/cb"], scopes=["openid"])
+    client, _ = await q.oidc.create_client(
+        s, name="Shop", redirect_uris=["https://shop.example.com/cb"], scopes=["openid"]
+    )
     return client.client_id
 
 
-async def test_a_change_to_the_allowed_websites_is_seen_by_the_other_copy_at_once(two, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_a_change_to_the_allowed_websites_is_seen_by_the_other_copy_at_once(
+    two, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     a, b, _ = two
     async with session_factory() as s:
         cid = await an_app(a, s)
-        assert await b.projects.allowed_origins(s) == frozenset()  # b has looked, and remembers it for 10 s
+        assert (
+            await b.projects.allowed_origins(s) == frozenset()
+        )  # b has looked, and remembers it for 10 s
         await a.projects.set_origins(s, cid, ["https://shop.example.com"])
         await settle()
-        assert await b.projects.allowed_origins(s) == frozenset({"https://shop.example.com"})  # not 10 s later
-        await a.oidc.update_client(s, cid, enabled=False)  # turning the app off takes its websites away
+        assert await b.projects.allowed_origins(s) == frozenset(
+            {"https://shop.example.com"}
+        )  # not 10 s later
+        await a.oidc.update_client(
+            s, cid, enabled=False
+        )  # turning the app off takes its websites away
         await settle()
         assert await b.projects.allowed_origins(s) == frozenset()
 
 
-async def test_a_role_an_administrator_defined_is_known_to_the_other_copy_at_once(two, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_a_role_an_administrator_defined_is_known_to_the_other_copy_at_once(
+    two, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     a, b, _ = two
     async with session_factory() as s:
         await b.rbac.sync_roles(s)  # b loaded its roles just now and would not look again for 10 s
@@ -96,19 +112,25 @@ async def test_a_role_an_administrator_defined_is_known_to_the_other_copy_at_onc
         assert not b.registry.has_role("triager")
 
 
-async def test_a_rotated_signing_key_is_picked_up_by_the_other_copy_at_once(two, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_a_rotated_signing_key_is_picked_up_by_the_other_copy_at_once(
+    two, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     a, b, _ = two
     async with session_factory() as s:
         before = (await b.keys.ring(s)).active  # b holds the key table for up to 60 s
         kid = await a.keys.rotate(s)
         await settle()
-        assert kid != before and (await b.keys.ring(s)).active == kid  # it signs with the new key now
+        assert (
+            kid != before and (await b.keys.ring(s)).active == kid
+        )  # it signs with the new key now
         await a.keys.retire(s, before)
         await settle()
         assert before not in (await b.keys.ring(s)).keys  # and no longer trusts the retired one
 
 
-async def test_a_copy_does_not_react_to_its_own_announcement_twice(two, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_a_copy_does_not_react_to_its_own_announcement_twice(
+    two, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     a, _, _ = two
     forgot = []
     a.invalidation.on("probe", lambda: forgot.append(1))
@@ -117,15 +139,23 @@ async def test_a_copy_does_not_react_to_its_own_announcement_twice(two, session_
     assert forgot == [1]  # once, at the call; the message that comes back is recognised as its own
 
 
-async def test_without_a_bus_or_when_the_message_is_lost_the_expiry_time_still_applies(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_without_a_bus_or_when_the_message_is_lost_the_expiry_time_still_applies(
+    make_qauth, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     lone = make_qauth(oidc_provider_enabled=True, public_url="https://id.example.com")
-    other = make_qauth(oidc_provider_enabled=True, public_url="https://id.example.com")  # no bus between them: the way two copies behave without Redis
+    other = make_qauth(
+        oidc_provider_enabled=True, public_url="https://id.example.com"
+    )  # no bus between them: the way two copies behave without Redis
     async with session_factory() as s:
         cid = await an_app(lone, s)
         assert await other.projects.allowed_origins(s) == frozenset()
-        await lone.projects.set_origins(s, cid, ["https://shop.example.com"])  # the copy itself forgets at once
+        await lone.projects.set_origins(
+            s, cid, ["https://shop.example.com"]
+        )  # the copy itself forgets at once
         assert await lone.projects.allowed_origins(s) == frozenset({"https://shop.example.com"})
-        assert await other.projects.allowed_origins(s) == frozenset()  # the other waits for its cache to expire
+        assert (
+            await other.projects.allowed_origins(s) == frozenset()
+        )  # the other waits for its cache to expire
         other.projects._origins_cache = None  # which is what ten seconds do
         assert await other.projects.allowed_origins(s) == frozenset({"https://shop.example.com"})
 
@@ -139,10 +169,14 @@ async def test_a_lost_announcement_does_not_fail_the_change(two, session_factory
         await a.projects.set_origins(s, cid, ["https://shop.example.com"])  # does not raise
         assert await a.projects.allowed_origins(s) == frozenset({"https://shop.example.com"})
         await settle()
-        assert await b.projects.allowed_origins(s) == frozenset()  # b is told nothing: its cache expires on its own
+        assert (
+            await b.projects.allowed_origins(s) == frozenset()
+        )  # b is told nothing: its cache expires on its own
 
 
-async def test_a_copy_that_lost_its_connection_forgets_everything_when_it_returns(make_qauth) -> None:  # type: ignore[no-untyped-def]
+async def test_a_copy_that_lost_its_connection_forgets_everything_when_it_returns(
+    make_qauth,
+) -> None:  # type: ignore[no-untyped-def]
     class Flaky(MemoryBus):
         tries = 0
 
@@ -164,14 +198,18 @@ async def test_a_copy_that_lost_its_connection_forgets_everything_when_it_return
         await asyncio.sleep(0.1)
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
-    assert bus.tries == 2 and forgot == ["origins"]  # forgot once, in case something was missed meanwhile
+    assert bus.tries == 2 and forgot == [
+        "origins"
+    ]  # forgot once, in case something was missed meanwhile
 
 
 REDIS_URL = os.environ.get("QAUTH_TEST_REDIS_URL")
 
 
 @pytest.mark.skipif(not REDIS_URL, reason="needs QAUTH_TEST_REDIS_URL")
-async def test_over_real_redis_a_message_reaches_the_other_copy_and_only_after_it_subscribed() -> None:
+async def test_over_real_redis_a_message_reaches_the_other_copy_and_only_after_it_subscribed() -> (
+    None
+):
     client = Redis.from_url(REDIS_URL)  # type: ignore[arg-type]
     prefix = f"qauth-test-{uuid.uuid4().hex[:8]}:"
     one, two = RedisBus(client, REDIS_URL, prefix), RedisBus(client, REDIS_URL, prefix)  # type: ignore[arg-type]

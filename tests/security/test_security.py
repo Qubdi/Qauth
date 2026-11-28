@@ -384,7 +384,12 @@ async def test_T7_no_secret_is_stored_in_plaintext_anywhere(web) -> None:  # typ
 async def test_T7_error_responses_never_reveal_internals(web) -> None:  # type: ignore[no-untyped-def]
     await bootstrap(web)
     probes = [
-        (web.post("/auth/login", content=b"{not json", headers={"content-type": "application/json"}), 422),
+        (
+            web.post(
+                "/auth/login", content=b"{not json", headers={"content-type": "application/json"}
+            ),
+            422,
+        ),
         (web.post("/auth/login", json={"email": ["list"], "password": {"a": 1}}), 422),
         (web.get("/auth/admin/users/not-a-uuid", headers=bearer("x")), 401),
         (web.get("/auth/sessions/" + "A" * 5000), 405),
@@ -539,7 +544,11 @@ async def test_T11_cookies_are_secure_unless_explicitly_turned_off(
         await bootstrap(c)
         r = await login(c)
     headers = r.headers.get_list("set-cookie")
-    assert [h.split("=")[0] for h in headers] == ["__Host-qauth_refresh", "__Host-qauth_csrf", "__Host-qauth_device"]
+    assert [h.split("=")[0] for h in headers] == [
+        "__Host-qauth_refresh",
+        "__Host-qauth_csrf",
+        "__Host-qauth_device",
+    ]
     assert all("Secure" in h and "Path=/" in h and "Domain" not in h for h in headers)
     refresh = headers[0].lower()
     assert "httponly" in refresh and "samesite=lax" in refresh
@@ -632,4 +641,6 @@ async def test_a_huge_request_body_is_refused_before_it_is_read(web) -> None:  #
     form = {"content-type": "application/x-www-form-urlencoded"}
     r = await web.post("/auth/oidc/token", content=b"a=" + b"x" * (limit + 10), headers=form)
     assert r.status_code == 413
-    assert (await web.post("/auth/login", json={"email": "a@b.co", "password": PW})).status_code == 401
+    assert (
+        await web.post("/auth/login", json={"email": "a@b.co", "password": PW})
+    ).status_code == 401

@@ -221,7 +221,9 @@ async def test_privacy_endpoints(q, session_factory: Factory) -> None:  # type: 
         ).status_code == 409  # not yourself
 
 
-async def test_export_covers_memberships_and_rows_about_the_person(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_export_covers_memberships_and_rows_about_the_person(
+    q, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     from qauth.audit import Actor
     from qauth.models import OidcClient, ProjectMember
 
@@ -268,7 +270,9 @@ async def test_erasure_removes_memberships_added_by_links_and_failed_sign_in_has
         )
         await s.commit()
         with pytest.raises(InvalidCredentials):
-            await q.sessions.login(s, email="ann@example.com", password="wrong wrong wrong", ctx=HOME)
+            await q.sessions.login(
+                s, email="ann@example.com", password="wrong wrong wrong", ctx=HOME
+            )
         mine = q.keyed.hash("ann@example.com")
         rows = (await s.execute(select(AuditLog))).scalars().all()
         assert any(r.details.get("identifier_hash") == mine for r in rows)
@@ -279,7 +283,9 @@ async def test_erasure_removes_memberships_added_by_links_and_failed_sign_in_has
         assert member.added_by is None
 
 
-async def test_a_single_sign_on_account_erases_itself_after_a_step_up(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_a_single_sign_on_account_erases_itself_after_a_step_up(
+    q, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
         user = await q.accounts.create_user(s, email="sso@example.com", password=None)
         pair = await q.sessions.start_session(s, user, HOME, method="sso:corp")
@@ -306,9 +312,7 @@ async def test_erasure_clears_the_address_from_the_outbox_invitations_and_redemp
         q.email.queue(s, "other@example.com", "Hello", "kept")
         inv, _ = await q.invitations.create(s, email=user.email)
         used, _ = await q.invitations.create(s, max_uses=3)
-        s.add(
-            InvitationRedemption(invitation_id=used.id, user_id=user.id, redeemed_at=q.clock())
-        )
+        s.add(InvitationRedemption(invitation_id=used.id, user_id=user.id, redeemed_at=q.clock()))
         await s.commit()
         await q.privacy.delete_user(s, user.id)
         assert [m.to_address for m in (await s.execute(select(OutboxMessage))).scalars()] == [
@@ -346,7 +350,9 @@ async def test_erasure_leaves_the_same_address_in_another_pool_alone(  # type: i
         await q.privacy.delete_user(s, user.id)
         left = [m.subject for m in (await s.execute(select(OutboxMessage))).scalars()]
         assert left == ["theirs"]
-        inv = (await s.execute(select(Invitation).where(Invitation.token_hash == "h" * 64))).scalar_one()
+        inv = (
+            await s.execute(select(Invitation).where(Invitation.token_hash == "h" * 64))
+        ).scalar_one()
         assert inv.email == user.email and inv.revoked_at is None
 
 
@@ -362,7 +368,9 @@ async def test_self_erasure_row_brings_back_no_identity(q, session_factory: Fact
         gone = next(r for r in rows if r.event == "user.deleted")
         assert gone.actor_id.startswith("deleted:") and gone.actor_id == gone.target_id
         assert gone.actor_email == "" and gone.ip == "" and gone.user_agent == ""
-        everything = str([(r.actor_id, r.actor_email, r.target_id, r.ip, r.user_agent) for r in rows])
+        everything = str(
+            [(r.actor_id, r.actor_email, r.target_id, r.ip, r.user_agent) for r in rows]
+        )
         assert str(user.id) not in everything and "ann@example.com" not in everything
         assert HOME.ip not in everything
 
@@ -386,13 +394,18 @@ async def test_with_a_maintenance_session_the_app_session_never_rewrites_audit_r
         def refuse(state):  # type: ignore[no-untyped-def]
             for stmt in (state.statement,):
                 table = getattr(stmt, "table", None)
-                if getattr(table, "name", "") == "qauth_audit_log" and state.is_update | state.is_delete:
+                if (
+                    getattr(table, "name", "") == "qauth_audit_log"
+                    and state.is_update | state.is_delete
+                ):
                     raise AssertionError("app session rewrote an audit row")
 
         event.listen(s.sync_session, "do_orm_execute", refuse)
         ann, _, _ = await lived_in(q, s)
         ann_id = str(ann.id)
-        await q.privacy.delete_user(s, ann.id, actor=__import__("qauth").audit.Actor("system", "cli"))
+        await q.privacy.delete_user(
+            s, ann.id, actor=__import__("qauth").audit.Actor("system", "cli")
+        )
         assert used == ["maintenance"]
         rows = (await s.execute(select(AuditLog))).scalars().all()
         everything = str([(r.actor_id, r.actor_email, r.target_id, r.ip, r.details) for r in rows])
@@ -402,7 +415,9 @@ async def test_with_a_maintenance_session_the_app_session_never_rewrites_audit_r
         assert used == ["maintenance", "maintenance"]
 
 
-async def test_erasure_clears_the_erased_admin_from_scim_token_created_by(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_erasure_clears_the_erased_admin_from_scim_token_created_by(
+    q, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     import uuid
 
     from sqlalchemy import select
@@ -410,9 +425,19 @@ async def test_erasure_clears_the_erased_admin_from_scim_token_created_by(q, ses
     from qauth.models import ScimToken
 
     async with session_factory() as s:
-        keeper = await q.accounts.create_user(s, email="k@example.com", password=PW, must_change_password=False)
+        keeper = await q.accounts.create_user(
+            s, email="k@example.com", password=PW, must_change_password=False
+        )
         user, _, _ = await lived_in(q, s)
-        s.add(ScimToken(realm_id=uuid.uuid4(), name="dir", token_hash="h" * 64, created_by=user.id, created_at=q.clock()))
+        s.add(
+            ScimToken(
+                realm_id=uuid.uuid4(),
+                name="dir",
+                token_hash="h" * 64,
+                created_by=user.id,
+                created_at=q.clock(),
+            )
+        )
         await s.commit()
         await q.privacy.delete_user(s, user.id)
         await s.commit()
@@ -420,7 +445,9 @@ async def test_erasure_clears_the_erased_admin_from_scim_token_created_by(q, ses
         assert keeper.id
 
 
-async def test_anonymise_works_through_many_rows_in_slices(q, session_factory: Factory, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+async def test_anonymise_works_through_many_rows_in_slices(
+    q, session_factory: Factory, monkeypatch
+) -> None:  # type: ignore[no-untyped-def]
     """DB-052: more matching rows than one slice are all cleaned."""
     import uuid
 
@@ -455,11 +482,20 @@ async def test_anonymise_can_commit_each_slice_and_finds_rows_by_the_indexed_col
     async with session_factory() as s:
         for _ in range(5):
             row = q.audit.write(s, "login.failed", outcome="failure", identifier="ann@example.com")
-            assert row.identifier_hash == row.details["identifier_hash"]  # the column is kept in step
+            assert (
+                row.identifier_hash == row.details["identifier_hash"]
+            )  # the column is kept in step
         for _ in range(5):
-            q.audit.write(s, "doc.edit", actor=Actor("user", str(victim), "v@example.com"), target_id=str(victim))
+            q.audit.write(
+                s,
+                "doc.edit",
+                actor=Actor("user", str(victim), "v@example.com"),
+                target_id=str(victim),
+            )
         await s.commit()
-        await q.audit.anonymise(s, victim, "erased-y", q.keyed.hashes("ann@example.com"), commit_slices=True)
+        await q.audit.anonymise(
+            s, victim, "erased-y", q.keyed.hashes("ann@example.com"), commit_slices=True
+        )
         await s.rollback()  # nothing is left pending: every slice was committed already
         rows = (await s.execute(select(AuditLog))).scalars().all()
         assert not any(r.identifier_hash or "identifier_hash" in r.details for r in rows)
@@ -467,7 +503,9 @@ async def test_anonymise_can_commit_each_slice_and_finds_rows_by_the_indexed_col
         assert sum(r.actor_id == "erased-y" for r in rows) == 5
 
 
-async def test_a_failed_audit_rewrite_is_retried_by_maintenance(q, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_a_failed_audit_rewrite_is_retried_by_maintenance(
+    q, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     """PRIV-016: the account is gone; the audit rewrite fails once, then maintenance finishes it."""
     from qauth.operations.maintenance import run_maintenance
 
@@ -490,12 +528,18 @@ async def test_a_failed_audit_rewrite_is_retried_by_maintenance(q, session_facto
         assert removed["pending_anonymisations"] == 1
         s.expire_all()  # the rewrite was done in another session
         rows = (await s.execute(select(AuditLog))).scalars().all()
-        left = [(r.event, r.actor_id, r.target_id, r.details) for r in rows if ann_id in str((r.actor_id, r.actor_email, r.target_id, r.details))]
+        left = [
+            (r.event, r.actor_id, r.target_id, r.details)
+            for r in rows
+            if ann_id in str((r.actor_id, r.actor_email, r.target_id, r.details))
+        ]
         assert not left, left
         assert (await run_maintenance(q, s))["pending_anonymisations"] == 0
 
 
-async def test_erasure_scrubs_the_id_in_audit_details_and_queued_app_events(q, session_factory: Factory, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+async def test_erasure_scrubs_the_id_in_audit_details_and_queued_app_events(
+    q, session_factory: Factory, monkeypatch
+) -> None:  # type: ignore[no-untyped-def]
     """PRIV-300, PRIV-001."""
     monkeypatch.setattr(q.oidc, "enabled", lambda: True)  # only to register an app for the event
     from qauth.audit import Actor, Events
@@ -503,13 +547,30 @@ async def test_erasure_scrubs_the_id_in_audit_details_and_queued_app_events(q, s
 
     async with session_factory() as s:
         ann, _, _ = await lived_in(q, s)
-        app_client, _ = await q.oidc.create_client(s, name="Ev", redirect_uris=["https://ev.example.test/cb"])
-        q.audit.write(s, Events.API_TOKEN_REVOKED, actor=Actor("system", "x"), details={"owner": str(ann.id)})
-        s.add(AppEvent(client_id=app_client.client_id, realm_id=ann.realm_id, event="user.created", user_id=ann.id,
-                       data={"email": "ann@example.com", "name": "Ann"}, next_attempt_at=q.clock(), created_at=q.clock()))
+        app_client, _ = await q.oidc.create_client(
+            s, name="Ev", redirect_uris=["https://ev.example.test/cb"]
+        )
+        q.audit.write(
+            s, Events.API_TOKEN_REVOKED, actor=Actor("system", "x"), details={"owner": str(ann.id)}
+        )
+        s.add(
+            AppEvent(
+                client_id=app_client.client_id,
+                realm_id=ann.realm_id,
+                event="user.created",
+                user_id=ann.id,
+                data={"email": "ann@example.com", "name": "Ann"},
+                next_attempt_at=q.clock(),
+                created_at=q.clock(),
+            )
+        )
         await s.commit()
         await q.privacy.delete_user(s, ann.id)
         rows = (await s.execute(select(AuditLog))).scalars().all()
         assert str(ann.id) not in str([r.details for r in rows])
-        created = (await s.execute(select(AppEvent).where(AppEvent.event == "user.created"))).scalars().one()
+        created = (
+            (await s.execute(select(AppEvent).where(AppEvent.event == "user.created")))
+            .scalars()
+            .one()
+        )
         assert created.data == {}

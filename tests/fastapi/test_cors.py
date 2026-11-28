@@ -32,14 +32,18 @@ async def with_app(idp):  # type: ignore[no-untyped-def]
 async def set_origins(idp, one, boss, *origins):  # type: ignore[no-untyped-def]
     await idp.post("/auth/step-up", headers=bearer(boss), json={"password": PW})
     return await idp.put(
-        f"/auth/admin/projects/{one.client_id}/origins", headers=bearer(boss), json={"origins": list(origins)}
+        f"/auth/admin/projects/{one.client_id}/origins",
+        headers=bearer(boss),
+        json={"origins": list(origins)},
     )
 
 
 async def test_nobody_is_allowed_until_an_app_lists_an_origin(idp) -> None:  # type: ignore[no-untyped-def]
     one, _boss = await with_app(idp)
     r = await idp.get("/auth/config", headers={"origin": APP})
-    assert r.status_code == 200 and "access-control-allow-origin" not in r.headers  # the browser keeps it
+    assert (
+        r.status_code == 200 and "access-control-allow-origin" not in r.headers
+    )  # the browser keeps it
     assert r.headers["vary"] == "Origin"
     pre = await idp.options(
         "/auth/login", headers={"origin": APP, "access-control-request-method": "POST"}
@@ -77,7 +81,11 @@ async def test_an_origin_an_app_lists_may_call_the_api(idp) -> None:  # type: ig
     assert "retry-after" in r.headers.get("access-control-expose-headers", "")
     assert "x-qauth-api" in r.headers.get("access-control-expose-headers", "")  # API-329
     # another site is still refused, and so is a look-alike
-    for other in ("https://evil.example.com", "https://app.example.com.evil.io", "http://app.example.com"):
+    for other in (
+        "https://evil.example.com",
+        "https://app.example.com.evil.io",
+        "http://app.example.com",
+    ):
         r = await idp.get("/auth/config", headers={"origin": other})
         assert "access-control-allow-origin" not in r.headers, other
     # QAuth's own pages are the same origin: no CORS headers are needed
@@ -125,9 +133,13 @@ async def test_an_origin_is_judged_by_the_app_it_names(idp) -> None:  # type: ig
     two = await app_in(idp, "Shop", realm)
     await set_origins(idp, one, boss, APP)
     idp.q.projects._origins_cache = None
-    mine = await idp.get("/auth/config", params={"client_id": one.client_id}, headers={"origin": APP})
+    mine = await idp.get(
+        "/auth/config", params={"client_id": one.client_id}, headers={"origin": APP}
+    )
     assert mine.headers["access-control-allow-origin"] == APP
-    theirs = await idp.get("/auth/config", params={"client_id": two.client_id}, headers={"origin": APP})
+    theirs = await idp.get(
+        "/auth/config", params={"client_id": two.client_id}, headers={"origin": APP}
+    )
     assert "access-control-allow-origin" not in theirs.headers  # the browser keeps it from the page
     r = await idp.post(
         "/auth/login",

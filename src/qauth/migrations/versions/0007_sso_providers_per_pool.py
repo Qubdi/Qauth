@@ -31,11 +31,15 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     # deleting the providers of pools would also remove the identities linked through them (DB-050)
-    pool_providers = op.get_bind().execute(
-        sa.text("SELECT count(*) FROM qauth_sso_providers WHERE realm_id <> :i").bindparams(
-            sa.bindparam("i", uuid.UUID(INSTANCE), type_=sa.Uuid())
+    pool_providers = (
+        op.get_bind()
+        .execute(
+            sa.text("SELECT count(*) FROM qauth_sso_providers WHERE realm_id <> :i").bindparams(
+                sa.bindparam("i", uuid.UUID(INSTANCE), type_=sa.Uuid())
+            )
         )
-    ).scalar()
+        .scalar()
+    )
     if pool_providers:
         raise RuntimeError(
             "cannot downgrade 0007: pools have sign-in providers of their own; remove them first"

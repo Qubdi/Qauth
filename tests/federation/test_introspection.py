@@ -123,7 +123,9 @@ async def test_guessing_the_secret_is_throttled(make_qauth, session_factory: Fac
         with pytest.raises(AuthError) as err:  # locked: a wrong guess is refused with 429
             await q.introspection.check_caller(s, "guess", HOME)
         assert err.value.status == 429
-        await q.introspection.check_caller(s, SECRET, HOME)  # SEC-435: the right secret still passes
+        await q.introspection.check_caller(
+            s, SECRET, HOME
+        )  # SEC-435: the right secret still passes
         await q.introspection.check_caller(
             s, SECRET, RequestContext(ip="192.0.2.8")
         )  # others are fine

@@ -339,16 +339,12 @@ def install(d: Any) -> None:
         return sc.WebhookOut(**await q.sinks.webhook_settings(session))
 
     @router.post("/audit-webhook/test", status_code=204)
-    async def test_audit_webhook(
-        admin: IdpWriter, session: SessionDep, ctx: CtxDep
-    ) -> Response:
+    async def test_audit_webhook(admin: IdpWriter, session: SessionDep, ctx: CtxDep) -> Response:
         await q.sinks.test_webhook(session, actor=actor_of(admin), ctx=ctx)
         return Response(status_code=204)
 
     @router.delete("/audit-webhook", status_code=204)
-    async def delete_audit_webhook(
-        admin: IdpWriter, session: SessionDep, ctx: CtxDep
-    ) -> Response:
+    async def delete_audit_webhook(admin: IdpWriter, session: SessionDep, ctx: CtxDep) -> Response:
         await q.sinks.remove_webhook(session, actor=actor_of(admin), ctx=ctx)
         return Response(status_code=204)
 

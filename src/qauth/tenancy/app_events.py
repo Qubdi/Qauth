@@ -286,4 +286,3 @@ class AppEvents:
             AppEvent.status.in_(("done", "failed")),
             AppEvent.created_at < cutoff,
         )
-

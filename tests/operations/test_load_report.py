@@ -9,7 +9,9 @@ spec = importlib.util.spec_from_file_location("report", ROOT / "scripts" / "load
 report = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
 spec.loader.exec_module(report)  # type: ignore[union-attr]
 
-HEADER = "users,cpus,mem,redis,copies,result,req_per_s,me_p95_ms,login_p95_ms,error_pct,dropped,oom\n"
+HEADER = (
+    "users,cpus,mem,redis,copies,result,req_per_s,me_p95_ms,login_p95_ms,error_pct,dropped,oom\n"
+)
 ROWS = (
     "600,0.5,512m,0,1,pass,8.5,94.2,1065.2,0,0,oom=false \n"
     "1200,0.5,512m,0,1,FAIL,14.6,550.4,1563.4,0,5,oom=false \n"
@@ -30,20 +32,36 @@ def make(tmp_path: Path, rows: str = ROWS, meta: str | None = None) -> Path:
 
 
 def test_the_report_says_what_held_and_lists_every_run(tmp_path: Path) -> None:
-    page = make(tmp_path, meta='{"think": 30, "duration": "30s", "login_pct": 2, "accounts": "1000", "date": "2026-11-25 10:00", "commit": "abc1234"}').read_text()
+    page = make(
+        tmp_path,
+        meta='{"think": 30, "duration": "30s", "login_pct": 2, "accounts": "1000", "date": "2026-11-25 10:00", "commit": "abc1234"}',
+    ).read_text()
     assert page.startswith("<!doctype html>") and "<title>QAuth load test</title>" in page
-    assert "1 copy, Postgres only" in page and "2 copies, with Redis" in page and "4 copies, with Redis" in page
+    assert (
+        "1 copy, Postgres only" in page
+        and "2 copies, with Redis" in page
+        and "4 copies, with Redis" in page
+    )
     assert "80 req/s" in page  # 2400 people at 30 s is the highest 2-copy level that passed
     assert "20 req/s" in page  # and 600 for the single copy
     assert "none passed" in page  # the 4-copy setup never started
-    assert "start-failed" in page and "out of memory" in page and "13.78 % errors" in page and "331 dropped" in page
+    assert (
+        "start-failed" in page
+        and "out of memory" in page
+        and "13.78 % errors" in page
+        and "331 dropped" in page
+    )
     assert "abc1234" in page and "30s" in page and "98 % token checks" in page
     assert "<svg" in page and "limit 500 ms" in page and "limit 1.5 s" in page
 
 
 def test_the_report_is_one_file_with_no_scripts_or_network(tmp_path: Path) -> None:
     page = make(tmp_path).read_text()
-    assert "<script" not in page and "http://" not in page.replace("http://www.w3.org", "") and "https://" not in page
+    assert (
+        "<script" not in page
+        and "http://" not in page.replace("http://www.w3.org", "")
+        and "https://" not in page
+    )
     assert "prefers-color-scheme:dark" in page and "min-width:680px" in page
 
 
@@ -83,7 +101,9 @@ def test_the_capacity_of_each_kind_of_request_is_a_table_and_a_chart(tmp_path: P
     assert "2.5 % errors" in page and "out of memory" in page  # what went wrong is on the row
     assert "<svg" in page and "requests per second (logarithmic)" in page and "<script" not in page
     runs = report.read_ops(tmp_path)
-    assert [r["op"] for r in runs] == ["me", "me", "login", "login", "logout"] and runs[3]["oom"] is True
+    assert [r["op"] for r in runs] == ["me", "me", "login", "login", "logout"] and runs[3][
+        "oom"
+    ] is True
 
 
 def test_both_kinds_of_result_can_share_a_page(tmp_path: Path) -> None:

@@ -30,15 +30,11 @@ def upgrade() -> None:
     dialect = op.get_bind().dialect.name
     default = _default(dialect)
     with op.batch_alter_table("qauth_audit_log") as batch:
-        batch.add_column(
-            sa.Column("realm_id", sa.Uuid(), nullable=False, server_default=default)
-        )
+        batch.add_column(sa.Column("realm_id", sa.Uuid(), nullable=False, server_default=default))
         batch.create_index("ix_qauth_audit_realm", ["realm_id", "id"])
     op.drop_index(INDEX, table_name="qauth_signing_keys")
     with op.batch_alter_table("qauth_signing_keys") as batch:
-        batch.add_column(
-            sa.Column("realm_id", sa.Uuid(), nullable=False, server_default=default)
-        )
+        batch.add_column(sa.Column("realm_id", sa.Uuid(), nullable=False, server_default=default))
     op.create_index(
         INDEX,
         "qauth_signing_keys",
@@ -51,11 +47,17 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     # the old one-active-key index cannot hold several pools' keys (DB-049)
-    pool_keys = op.get_bind().execute(
-        sa.text("SELECT count(*) FROM qauth_signing_keys WHERE realm_id <> :i").bindparams(
-            sa.bindparam("i", uuid.UUID("00000000-0000-0000-0000-000000000001"), type_=sa.Uuid())
+    pool_keys = (
+        op.get_bind()
+        .execute(
+            sa.text("SELECT count(*) FROM qauth_signing_keys WHERE realm_id <> :i").bindparams(
+                sa.bindparam(
+                    "i", uuid.UUID("00000000-0000-0000-0000-000000000001"), type_=sa.Uuid()
+                )
+            )
         )
-    ).scalar()
+        .scalar()
+    )
     if pool_keys:
         raise RuntimeError(
             "cannot downgrade 0006: pools hold signing keys of their own; delete those pools first"

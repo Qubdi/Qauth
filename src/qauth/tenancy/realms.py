@@ -91,7 +91,9 @@ class RealmService:
     async def of_client(self, session: AsyncSession, client_id: str) -> uuid.UUID | None:
         """The pool an app's people live in, or None when there is no such app."""
         return (
-            await session.execute(select(OidcClient.realm_id).where(OidcClient.client_id == client_id))
+            await session.execute(
+                select(OidcClient.realm_id).where(OidcClient.client_id == client_id)
+            )
         ).scalar_one_or_none()
 
     async def any_client(self, session: AsyncSession, realm_id: uuid.UUID) -> str | None:
@@ -111,7 +113,11 @@ class RealmService:
         if client_id is None:
             return INSTANCE_REALM_ID
         found = await self.of_client(session, client_id)
-        return found if found is not None else uuid.uuid5(uuid.NAMESPACE_URL, f"qauth:no-app:{client_id}")
+        return (
+            found
+            if found is not None
+            else uuid.uuid5(uuid.NAMESPACE_URL, f"qauth:no-app:{client_id}")
+        )
 
     async def user_count(self, session: AsyncSession, realm_id: uuid.UUID) -> int:
         """How many people a pool holds. A number only: never names, never emails."""
@@ -129,13 +135,17 @@ class RealmService:
         apps = (
             (
                 await session.execute(
-                    select(OidcClient).where(OidcClient.realm_id == realm_id).order_by(OidcClient.name)
+                    select(OidcClient)
+                    .where(OidcClient.realm_id == realm_id)
+                    .order_by(OidcClient.name)
                 )
             )
             .scalars()
             .all()
         )
-        return await self._item(session, realm, list(apps), await self.user_count(session, realm_id))
+        return await self._item(
+            session, realm, list(apps), await self.user_count(session, realm_id)
+        )
 
     async def _item(
         self,
@@ -151,7 +161,9 @@ class RealmService:
             "name": r.name,
             "kind": r.kind,
             "users": users,
-            "apps": [{"client_id": a.client_id, "name": a.name} for a in apps if a.realm_id == r.id],
+            "apps": [
+                {"client_id": a.client_id, "name": a.name} for a in apps if a.realm_id == r.id
+            ],
             "settings": await self._key_settings(session, r, defaults) if r.kind == GROUP else None,
         }
 
@@ -161,14 +173,18 @@ class RealmService:
         apps = (await session.execute(select(OidcClient).order_by(OidcClient.name))).scalars().all()
         counts = dict(
             (
-                await session.execute(
-                    select(User.realm_id, func.count()).group_by(User.realm_id)
-                )
+                await session.execute(select(User.realm_id, func.count()).group_by(User.realm_id))
             ).all()
         )
         # the instance's defaults are the same for every group: read them once (DB-041)
-        defaults = await self.q.projects.defaults(session) if any(r.kind == GROUP for r in realms) else None
-        return [await self._item(session, r, list(apps), counts.get(r.id, 0), defaults) for r in realms]
+        defaults = (
+            await self.q.projects.defaults(session)
+            if any(r.kind == GROUP for r in realms)
+            else None
+        )
+        return [
+            await self._item(session, r, list(apps), counts.get(r.id, 0), defaults) for r in realms
+        ]
 
     async def _key_settings(
         self, session: AsyncSession, realm: Realm, defaults: dict[str, Any] | None = None
@@ -192,7 +208,9 @@ class RealmService:
         """QAuth's rules as the server settings (`.env`) give them: the defaults."""
         cfg = self.q.config
         return PasswordRules(
-            policy=self.q.policy, max_age_days=cfg.password_max_age_days, history=cfg.password_history
+            policy=self.q.policy,
+            max_age_days=cfg.password_max_age_days,
+            history=cfg.password_history,
         )
 
     async def instance_rules(self, session: AsyncSession) -> PasswordRules:
@@ -208,8 +226,12 @@ class RealmService:
         p = base.policy
         policy = replace(
             p,
-            min_length=r["min_length"] if _in_range(r.get("min_length"), *MIN_LENGTH_RANGE) else p.min_length,
-            require_capital=r["capital"] if isinstance(r.get("capital"), bool) else p.require_capital,
+            min_length=r["min_length"]
+            if _in_range(r.get("min_length"), *MIN_LENGTH_RANGE)
+            else p.min_length,
+            require_capital=r["capital"]
+            if isinstance(r.get("capital"), bool)
+            else p.require_capital,
             require_number=r["number"] if isinstance(r.get("number"), bool) else p.require_number,
             require_symbol=r["symbol"] if isinstance(r.get("symbol"), bool) else p.require_symbol,
             block_common=r["common"] if isinstance(r.get("common"), bool) else p.block_common,
@@ -273,8 +295,13 @@ class RealmService:
         clean = self._clean_rules(rules)
         realm.password_rules = clean  # a new dict, so the JSON column notices the change
         self.q.audit.write(
-            session, Events.REALM_CHANGED, actor=actor, ctx=ctx, target_type="realm",
-            target_id=str(realm.id), details={"action": "password_rules", **clean},
+            session,
+            Events.REALM_CHANGED,
+            actor=actor,
+            ctx=ctx,
+            target_type="realm",
+            target_id=str(realm.id),
+            details={"action": "password_rules", **clean},
             realm_id=realm.id,
         )
         await session.commit()
@@ -297,7 +324,11 @@ class RealmService:
         else:
             row.value = clean
         self.q.audit.write(
-            session, Events.REALM_CHANGED, actor=actor, ctx=ctx, target_type="instance",
+            session,
+            Events.REALM_CHANGED,
+            actor=actor,
+            ctx=ctx,
+            target_type="instance",
             details={"action": "instance_password_rules", **clean},
         )
         await session.commit()
@@ -315,7 +346,11 @@ class RealmService:
         if row is not None:
             await session.delete(row)
         self.q.audit.write(
-            session, Events.REALM_CHANGED, actor=actor, ctx=ctx, target_type="instance",
+            session,
+            Events.REALM_CHANGED,
+            actor=actor,
+            ctx=ctx,
+            target_type="instance",
             details={"action": "instance_password_rules_reset"},
         )
         await session.commit()
@@ -329,8 +364,12 @@ class RealmService:
     async def new_standalone(self, session: AsyncSession, name: str) -> Realm:
         """The own pool of a new app. Not committed: it goes in with the app."""
         realm = Realm(
-            id=uuid.uuid4(), slug=_slug(name), name=name.strip()[:120], kind=STANDALONE,
-            created_at=self.q.clock(), password_rules=(await self.instance_rules(session)).as_dict(),
+            id=uuid.uuid4(),
+            slug=_slug(name),
+            name=name.strip()[:120],
+            kind=STANDALONE,
+            created_at=self.q.clock(),
+            password_rules=(await self.instance_rules(session)).as_dict(),
         )
         session.add(realm)
         return realm
@@ -346,35 +385,56 @@ class RealmService:
         if not name.strip():
             raise AuthError("invalid_realm", status=422)
         realm = Realm(
-            id=uuid.uuid4(), slug=_slug(name), name=name.strip()[:120], kind=GROUP,
-            created_at=self.q.clock(), password_rules=(await self.instance_rules(session)).as_dict(),
+            id=uuid.uuid4(),
+            slug=_slug(name),
+            name=name.strip()[:120],
+            kind=GROUP,
+            created_at=self.q.clock(),
+            password_rules=(await self.instance_rules(session)).as_dict(),
         )
         session.add(realm)
         # the defaults for new apps are copied into the new group: changing them later leaves it alone
         session.add(
             InstanceSetting(
                 key=f"pool_policy:{realm.id}",
-                value=self.q.projects.normalized({"mfa": (await self.q.projects.defaults(session))["mfa"]}),
+                value=self.q.projects.normalized(
+                    {"mfa": (await self.q.projects.defaults(session))["mfa"]}
+                ),
             )
         )
         self.q.audit.write(
-            session, Events.REALM_CHANGED, actor=actor, ctx=ctx, target_type="realm",
-            target_id=str(realm.id), details={"action": "group_created", "name": realm.name},
+            session,
+            Events.REALM_CHANGED,
+            actor=actor,
+            ctx=ctx,
+            target_type="realm",
+            target_id=str(realm.id),
+            details={"action": "group_created", "name": realm.name},
         )
         await session.commit()
         return realm
 
     async def rename(
-        self, session: AsyncSession, realm_id: uuid.UUID, name: str,
-        *, actor: Actor = NO_ACTOR, ctx: RequestContext = NO_CONTEXT,
+        self,
+        session: AsyncSession,
+        realm_id: uuid.UUID,
+        name: str,
+        *,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
     ) -> Realm:
         realm = await self.get(session, realm_id)
         if not name.strip():
             raise AuthError("invalid_realm", status=422)
         realm.name = name.strip()[:120]
         self.q.audit.write(
-            session, Events.REALM_CHANGED, actor=actor, ctx=ctx, target_type="realm",
-            target_id=str(realm.id), details={"action": "renamed", "name": realm.name},
+            session,
+            Events.REALM_CHANGED,
+            actor=actor,
+            ctx=ctx,
+            target_type="realm",
+            target_id=str(realm.id),
+            details={"action": "renamed", "name": realm.name},
         )
         await session.commit()
         return realm
@@ -438,7 +498,11 @@ class RealmService:
             await self.erase_pool_rows(session, old.id)
             await session.delete(old)
         self.q.audit.write(
-            session, Events.REALM_CHANGED, actor=actor, ctx=ctx, target_type="oidc_client",
+            session,
+            Events.REALM_CHANGED,
+            actor=actor,
+            ctx=ctx,
+            target_type="oidc_client",
             target_id=client.client_id,
             details={"action": "app_moved", "realm": str(target.id), "kind": target.kind},
         )
@@ -446,8 +510,12 @@ class RealmService:
         return client
 
     async def delete_group(
-        self, session: AsyncSession, realm_id: uuid.UUID,
-        *, actor: Actor = NO_ACTOR, ctx: RequestContext = NO_CONTEXT,
+        self,
+        session: AsyncSession,
+        realm_id: uuid.UUID,
+        *,
+        actor: Actor = NO_ACTOR,
+        ctx: RequestContext = NO_CONTEXT,
     ) -> None:
         realm = await self.get(session, realm_id)
         if realm.kind != GROUP:
@@ -465,8 +533,13 @@ class RealmService:
         await self.erase_pool_rows(session, realm.id)
         await session.delete(realm)
         self.q.audit.write(
-            session, Events.REALM_CHANGED, actor=actor, ctx=ctx, target_type="realm",
-            target_id=str(realm_id), details={"action": "group_deleted"},
+            session,
+            Events.REALM_CHANGED,
+            actor=actor,
+            ctx=ctx,
+            target_type="realm",
+            target_id=str(realm_id),
+            details={"action": "group_deleted"},
         )
         await session.commit()
 

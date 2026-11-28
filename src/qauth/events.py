@@ -52,6 +52,8 @@ class EventBus:
                 if inspect.isawaitable(result):
                     await asyncio.wait_for(result, HANDLER_TIMEOUT)
             except TimeoutError:
-                log.error("handler for %s took longer than %s s and was stopped", event, HANDLER_TIMEOUT)
+                log.error(
+                    "handler for %s took longer than %s s and was stopped", event, HANDLER_TIMEOUT
+                )
             except Exception:
                 log.exception("handler for %s failed", event)

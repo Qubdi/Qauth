@@ -296,7 +296,11 @@ async def test_a_recovery_code_from_before_keyed_hashing_still_works_once(  # ty
         user = await make_user(q, s)
         await enroll(q, s, clock)
         old = "0a1b2c-3d4e5f"
-        row = (await s.execute(select(RecoveryCode).where(RecoveryCode.user_id == user.id))).scalars().first()
+        row = (
+            (await s.execute(select(RecoveryCode).where(RecoveryCode.user_id == user.id)))
+            .scalars()
+            .first()
+        )
         row.code_hash = hash_token(old.replace("-", ""))
         await s.commit()
         ticket = (await q.sessions.login(s, email=EMAIL, password=PW, ctx=HOME)).mfa_ticket

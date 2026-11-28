@@ -138,33 +138,49 @@ class Listed:
         return bool(await self.lookup(password))
 
 
-async def test_a_password_that_is_listed_now_must_be_changed_at_sign_in(make_qauth, session_factory, clock) -> None:  # type: ignore[no-untyped-def]
+async def test_a_password_that_is_listed_now_must_be_changed_at_sign_in(
+    make_qauth, session_factory, clock
+) -> None:  # type: ignore[no-untyped-def]
     from sqlalchemy import select
 
     from qauth import RequestContext
     from qauth.models import AuditLog, OutboxMessage
 
-    q = make_qauth(mailer=object(), public_url="https://app.example.com")  # email on, so alerts queue
+    q = make_qauth(
+        mailer=object(), public_url="https://app.example.com"
+    )  # email on, so alerts queue
     PW = "Correct-horse-battery-9"
     home = RequestContext(ip="198.51.100.1")
     async with session_factory() as s:
-        await q.accounts.create_user(s, email="ann@example.com", password=PW, must_change_password=False)
-        await q.accounts.create_user(s, email="bo@example.com", password=PW, must_change_password=False)
+        await q.accounts.create_user(
+            s, email="ann@example.com", password=PW, must_change_password=False
+        )
+        await q.accounts.create_user(
+            s, email="bo@example.com", password=PW, must_change_password=False
+        )
         # the check is off: nothing is asked
-        assert (await q.sessions.login(s, email="ann@example.com", password=PW, ctx=home)).must_change_password is False
+        assert (
+            await q.sessions.login(s, email="ann@example.com", password=PW, ctx=home)
+        ).must_change_password is False
 
         checker = q.breach_checker = Listed()
         fine = await q.sessions.login(s, email="bo@example.com", password=PW, ctx=home)
         assert fine.must_change_password is False and checker.calls == 1
         again = await q.sessions.login(s, email="bo@example.com", password=PW, ctx=home)
-        assert again.must_change_password is False and checker.calls == 1  # once a day, not every time
+        assert (
+            again.must_change_password is False and checker.calls == 1
+        )  # once a day, not every time
 
         checker.listed.add(PW)  # a new breach lists it
         clock.advance(hours=25)
         later = await q.sessions.login(s, email="bo@example.com", password=PW, ctx=home)
         assert later.status == "ok" and later.tokens is not None  # not locked out
         assert later.must_change_password is True
-        events = (await s.execute(select(AuditLog).where(AuditLog.event == "password.found_in_breach"))).scalars().all()
+        events = (
+            (await s.execute(select(AuditLog).where(AuditLog.event == "password.found_in_breach")))
+            .scalars()
+            .all()
+        )
         assert len(events) == 1
         subjects = [m.subject for m in (await s.execute(select(OutboxMessage))).scalars()]
         assert "Choose a new password" in subjects
@@ -176,7 +192,9 @@ async def test_a_password_that_is_listed_now_must_be_changed_at_sign_in(make_qau
         assert ann.must_change_password is False
 
 
-async def test_a_password_change_asks_the_service_once_before_locking_the_row(session_factory: Factory, clock) -> None:  # type: ignore[no-untyped-def]
+async def test_a_password_change_asks_the_service_once_before_locking_the_row(
+    session_factory: Factory, clock
+) -> None:  # type: ignore[no-untyped-def]
     """DB-061: the lookup happens up front (no row lock held over the network call), once."""
     calls: list[str] = []
 
@@ -191,7 +209,9 @@ async def test_a_password_change_asks_the_service_once_before_locking_the_row(se
         breach_checker=Counting(),
     )
     async with session_factory() as s:
-        await q.accounts.create_user(s, email="c@example.com", password=PW, must_change_password=False)
+        await q.accounts.create_user(
+            s, email="c@example.com", password=PW, must_change_password=False
+        )
         login = await q.sessions.login(s, email="c@example.com", password=PW)
         principal = await q.sessions.authenticate(s, login.tokens.access_token)
         calls.clear()
@@ -209,7 +229,9 @@ async def test_an_outage_does_not_spend_the_daily_recheck(make_qauth, session_fa
     q = make_qauth()
     home = RequestContext(ip="198.51.100.1")
     async with session_factory() as s:
-        await q.accounts.create_user(s, email="ann@example.com", password=PW, must_change_password=False)
+        await q.accounts.create_user(
+            s, email="ann@example.com", password=PW, must_change_password=False
+        )
         checker = q.breach_checker = Listed(PW)
         checker.down = True
         first = await q.sessions.login(s, email="ann@example.com", password=PW, ctx=home)
@@ -219,7 +241,9 @@ async def test_an_outage_does_not_spend_the_daily_recheck(make_qauth, session_fa
         assert checker.calls == 2 and second.must_change_password is True
 
 
-async def test_the_signin_recheck_holds_no_transaction_over_the_lookup(make_qauth, session_factory) -> None:  # type: ignore[no-untyped-def]
+async def test_the_signin_recheck_holds_no_transaction_over_the_lookup(
+    make_qauth, session_factory
+) -> None:  # type: ignore[no-untyped-def]
     """DB-061: the connection goes back to the pool before the call to the breach service."""
     from qauth import RequestContext
 
@@ -234,7 +258,11 @@ async def test_the_signin_recheck_holds_no_transaction_over_the_lookup(make_qaut
 
     async with session_factory() as s:
         holder["s"] = s
-        await q.accounts.create_user(s, email="ann@example.com", password=PW, must_change_password=False)
+        await q.accounts.create_user(
+            s, email="ann@example.com", password=PW, must_change_password=False
+        )
         q.breach_checker = Watching()
-        await q.sessions.login(s, email="ann@example.com", password=PW, ctx=RequestContext(ip="198.51.100.1"))
+        await q.sessions.login(
+            s, email="ann@example.com", password=PW, ctx=RequestContext(ip="198.51.100.1")
+        )
     assert seen == [False]

@@ -53,7 +53,11 @@ def _skip_name(data: bytes, pos: int) -> int:
 
 
 def build_query(name: str, qid: int) -> bytes:
-    return struct.pack("!HHHHHH", qid, 0x0100, 1, 0, 0, 0) + _encode_name(name) + struct.pack("!HH", TXT, 1)
+    return (
+        struct.pack("!HHHHHH", qid, 0x0100, 1, 0, 0, 0)
+        + _encode_name(name)
+        + struct.pack("!HH", TXT, 1)
+    )
 
 
 def parse_txt(data: bytes, qid: int) -> tuple[list[str], bool]:
@@ -135,7 +139,9 @@ def _lookup(name: str, servers: list[str], timeout: float) -> list[str]:
     raise DnsError(str(last) if last else "no resolver")
 
 
-async def txt_lookup(name: str, *, servers: list[str] | None = None, timeout: float = 3.0) -> list[str]:
+async def txt_lookup(
+    name: str, *, servers: list[str] | None = None, timeout: float = 3.0
+) -> list[str]:
     """The TXT records of `name`. An empty list means there are none; `DnsError` means nobody
     could be asked (so the caller must not conclude that the record is gone)."""
     return await asyncio.to_thread(_lookup, name, servers or _resolvers(), timeout)

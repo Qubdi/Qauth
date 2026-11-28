@@ -82,7 +82,9 @@ async def test_an_admin_can_act_as_a_user_for_a_limited_time(
             await qi.sessions.authenticate(s, result.access_token)
 
 
-async def test_a_support_session_ends_with_the_admins_authority(qi, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_a_support_session_ends_with_the_admins_authority(
+    qi, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     async with session_factory() as s:
         admin, ann, admin_p, _ = await people(qi, s)
         other = await qi.accounts.create_user(
@@ -94,7 +96,9 @@ async def test_a_support_session_ends_with_the_admins_authority(qi, session_fact
             p = await qi.sessions.authenticate(s, login.tokens.access_token)
             await qi.stepup.perform(s, p, password=PW)
             p = await qi.sessions.authenticate(s, login.tokens.access_token)
-            return (await qi.impersonation.start(s, p, ann.id, reason=REASON, ctx=HOME)).access_token
+            return (
+                await qi.impersonation.start(s, p, ann.id, reason=REASON, ctx=HOME)
+            ).access_token
 
         # signed out everywhere
         token = await fresh_support_session()

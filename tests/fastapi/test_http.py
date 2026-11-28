@@ -50,7 +50,9 @@ async def test_config_is_public_and_responses_are_never_cached(web) -> None:  # 
 
 async def test_config_offers_setup_until_the_first_admin_exists(web) -> None:  # type: ignore[no-untyped-def]
     first = (await web.get("/auth/config")).json()
-    assert first["setup"] is (web.q.config.setup_token is not None or web.q.config.allow_open_bootstrap)
+    assert first["setup"] is (
+        web.q.config.setup_token is not None or web.q.config.allow_open_bootstrap
+    )
     await bootstrap(web)
     assert (await web.get("/auth/config")).json()["setup"] is False
 
@@ -186,7 +188,9 @@ async def test_refresh_without_a_cookie_is_unauthorized(web) -> None:  # type: i
     assert (await web.post("/auth/refresh")).status_code == 401
 
 
-async def test_refresh_token_in_body_for_non_browser_clients(q, session_factory: Factory, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+async def test_refresh_token_in_body_for_non_browser_clients(
+    q, session_factory: Factory, monkeypatch
+) -> None:  # type: ignore[no-untyped-def]
     monkeypatch.setattr(q.oidc, "enabled", lambda: True)  # only to register an app here
     app, _ = build(q, session_factory, refresh_in_body=True)
     async with httpx.AsyncClient(
@@ -196,9 +200,19 @@ async def test_refresh_token_in_body_for_non_browser_clients(q, session_factory:
         # SEC-430: without an app the first-party answer carries the cookie only
         assert (await login(c)).json()["refresh_token"] is None
         async with session_factory() as s:
-            app_client, _ = await q.oidc.create_client(s, name="Cli", redirect_uris=["https://cli.example.test/cb"])
+            app_client, _ = await q.oidc.create_client(
+                s, name="Cli", redirect_uris=["https://cli.example.test/cb"]
+            )
             # sign in among the instance's own people; Postgres needs a realm row for the foreign key
-            s.add(Realm(id=INSTANCE_REALM_ID, slug="instance-test", name="Instance", kind="standalone", created_at=q.clock()))
+            s.add(
+                Realm(
+                    id=INSTANCE_REALM_ID,
+                    slug="instance-test",
+                    name="Instance",
+                    kind="standalone",
+                    created_at=q.clock(),
+                )
+            )
             await s.flush()
             app_client.realm_id = INSTANCE_REALM_ID
             await s.commit()
@@ -402,7 +416,9 @@ async def test_invitations_over_http(web) -> None:  # type: ignore[no-untyped-de
     assert (
         await web.get("/auth/invitations", headers=bearer(plain))
     ).status_code == 403  # no permission
-    await web.post("/auth/step-up", headers=bearer(admin), json={"password": PW})  # SEC-141: a role needs it
+    await web.post(
+        "/auth/step-up", headers=bearer(admin), json={"password": PW}
+    )  # SEC-141: a role needs it
     created = await web.post(
         "/auth/invitations",
         headers=bearer(admin),
@@ -466,7 +482,9 @@ async def test_api_tokens_over_http(web) -> None:  # type: ignore[no-untyped-def
         await web.q.rbac.assign(session, user.id, "member", Scope("workspace", "w1"))
     token = await signed_in(web, "ann@example.com")
     blocked = await web.post(  # a session that has not re-entered the password cannot mint one
-        "/auth/api-tokens", headers=bearer(token), json={"name": "ci", "scopes": ["qplan.issue.create"]}
+        "/auth/api-tokens",
+        headers=bearer(token),
+        json={"name": "ci", "scopes": ["qplan.issue.create"]},
     )
     assert blocked.status_code == 403 and blocked.json()["error"]["code"] == "step_up_required"
     await web.post("/auth/step-up", headers=bearer(token), json={"password": PW})
@@ -612,13 +630,17 @@ def test_rate_limit_key_masks_ipv6_to_a_64() -> None:
     assert RequestContext(ip="").ip_key == "unknown"
 
 
-async def test_public_config_is_kept_for_a_few_seconds(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_public_config_is_kept_for_a_few_seconds(
+    make_qauth, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     """SRV-072: a second page load inside the window runs no queries."""
     from sqlalchemy import event
 
     q = make_qauth(public_config_cache_seconds=30)
     app, _ = build(q, session_factory)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as c:
         first = await c.get("/auth/config")
         seen: list[str] = []
         async with session_factory() as s:
@@ -628,12 +650,16 @@ async def test_public_config_is_kept_for_a_few_seconds(make_qauth, session_facto
         assert second.json() == first.json() and seen == []
 
 
-async def test_the_first_administrator_ends_the_cached_setup_offer(make_qauth, session_factory: Factory) -> None:  # type: ignore[no-untyped-def]
+async def test_the_first_administrator_ends_the_cached_setup_offer(
+    make_qauth, session_factory: Factory
+) -> None:  # type: ignore[no-untyped-def]
     """SRV-072 kept /config for a few seconds, so the sign-in page offered "Set up" after the first
     administrator existed; creating one now drops the cached answer."""
     q = make_qauth(public_config_cache_seconds=30)
     app, _ = build(q, session_factory)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as c:
         assert (await c.get("/auth/config")).json()["setup"] is True
         made = await c.post("/auth/bootstrap", json={"email": "root@example.com", "password": PW})
         assert made.status_code == 201, made.text
@@ -647,8 +673,13 @@ async def test_role_invitations_need_an_address_or_one_use_and_die_with_their_cr
     bare = await web.post("/auth/invitations", headers=bearer(admin), json={"role": "member"})
     assert bare.status_code == 403 and bare.json()["error"]["code"] == "step_up_required"
     await web.post("/auth/step-up", headers=bearer(admin), json={"password": PW})
-    many = await web.post("/auth/invitations", headers=bearer(admin), json={"role": "member", "max_uses": 5})
-    assert many.status_code == 422 and many.json()["error"]["code"] == "role_invitation_needs_address_or_single_use"
+    many = await web.post(
+        "/auth/invitations", headers=bearer(admin), json={"role": "member", "max_uses": 5}
+    )
+    assert (
+        many.status_code == 422
+        and many.json()["error"]["code"] == "role_invitation_needs_address_or_single_use"
+    )
     one = await web.post("/auth/invitations", headers=bearer(admin), json={"role": "member"})
     assert one.status_code == 201, one.text
     # the creator is disabled: the link no longer works
@@ -657,9 +688,12 @@ async def test_role_invitations_need_an_address_or_one_use_and_die_with_their_cr
 
         from qauth.models import User
 
-        await s.execute(update(User).where(User.email == "root@example.com").values(status="disabled"))
+        await s.execute(
+            update(User).where(User.email == "root@example.com").values(status="disabled")
+        )
         await s.commit()
     r = await web.post(
-        "/auth/register", json={"token": one.json()["token"], "email": "new@example.com", "password": PW}
+        "/auth/register",
+        json={"token": one.json()["token"], "email": "new@example.com", "password": PW},
     )
     assert r.status_code in (400, 403), r.text

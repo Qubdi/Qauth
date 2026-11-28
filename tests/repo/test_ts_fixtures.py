@@ -14,7 +14,9 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location("gen_ts_fixtures", ROOT / "scripts" / "gen_ts_fixtures.py")
+spec = importlib.util.spec_from_file_location(
+    "gen_ts_fixtures", ROOT / "scripts" / "gen_ts_fixtures.py"
+)
 gen = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
 spec.loader.exec_module(gen)  # type: ignore[union-attr]
 COMMITTED = json.loads((ROOT / "clients/typescript/test/fixtures/qauth-tokens.json").read_text())
@@ -41,7 +43,9 @@ def test_the_committed_fixtures_have_the_shape_the_library_issues_now() -> None:
         for stable in ("iss", "typ", "sv", "imp"):
             assert fc.get(stable) == cc.get(stable), (name, stable)
         assert fc["exp"] - fc["iat"] == cc["exp"] - cc["iat"], name
-    assert [k.keys() for k in fresh["jwks"]["keys"]] == [k.keys() for k in COMMITTED["jwks"]["keys"]]
+    assert [k.keys() for k in fresh["jwks"]["keys"]] == [
+        k.keys() for k in COMMITTED["jwks"]["keys"]
+    ]
 
 
 def test_the_committed_tokens_verify_with_the_committed_key_set() -> None:
@@ -50,4 +54,6 @@ def test_the_committed_tokens_verify_with_the_committed_key_set() -> None:
         token = COMMITTED[name]
         head, body, sig = token.split(".")
         jwk = keys[parts(token)[0]["kid"]]
-        Ed25519PublicKey.from_public_bytes(b64(jwk["x"])).verify(b64(sig), f"{head}.{body}".encode())
+        Ed25519PublicKey.from_public_bytes(b64(jwk["x"])).verify(
+            b64(sig), f"{head}.{body}".encode()
+        )

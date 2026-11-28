@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Audit sinks: the cursor waits for young events and never skips a late commit."""
 
-
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from qauth.operations.sinks import MemorySink
@@ -48,5 +47,3 @@ async def test_a_late_committed_older_id_is_not_skipped(  # type: ignore[no-unty
             clock.advance(seconds=11)
             await q.sinks.deliver(reader)
         assert [e["target_id"] for e in sink.received] == ["slow", "fast"]
-
-

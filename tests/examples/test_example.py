@@ -47,7 +47,11 @@ async def test_the_documented_flow_works_end_to_end(client) -> None:  # type: ig
     assert denied.status_code == 403 and denied.json()["error"]["code"] == "setup_token_invalid"
     created = await client.post(
         "/auth/bootstrap",
-        json={"email": "root@example.com", "password": PW, "setup_token": "setup-secret-0123456789abcdef0123456789"},
+        json={
+            "email": "root@example.com",
+            "password": PW,
+            "setup_token": "setup-secret-0123456789abcdef0123456789",
+        },
     )
     assert created.status_code == 201
 
@@ -58,7 +62,9 @@ async def test_the_documented_flow_works_end_to_end(client) -> None:  # type: ig
     }
 
     # the admin invites a member of workspace w1 (a role by link needs a fresh step-up)
-    inviter = await sign_in(client, "root@example.com")  # its own session, so `admin` below is not yet stepped up
+    inviter = await sign_in(
+        client, "root@example.com"
+    )  # its own session, so `admin` below is not yet stepped up
     await client.post("/auth/step-up", headers=bearer(inviter), json={"password": PW})
     invite = await client.post(
         "/auth/invitations",
@@ -98,7 +104,11 @@ async def test_the_documented_flow_works_end_to_end(client) -> None:  # type: ig
 async def test_the_event_hook_fires(client, capsys) -> None:  # type: ignore[no-untyped-def]
     await client.post(
         "/auth/bootstrap",
-        json={"email": "root@example.com", "password": PW, "setup_token": "setup-secret-0123456789abcdef0123456789"},
+        json={
+            "email": "root@example.com",
+            "password": PW,
+            "setup_token": "setup-secret-0123456789abcdef0123456789",
+        },
     )
     token = await sign_in(client, "root@example.com")
     capsys.readouterr()  # drop anything printed so far

@@ -37,7 +37,11 @@ def install(d: Any) -> None:
     def site(path: str) -> str:
         return (q.config.public_url or "").rstrip("/") + path
 
-    @router.get("/sso/{slug}/login", status_code=302, responses=od.redirect("To the identity provider, or to /login with an error code."))
+    @router.get(
+        "/sso/{slug}/login",
+        status_code=302,
+        responses=od.redirect("To the identity provider, or to /login with an error code."),
+    )
     async def sso_login(
         slug: str,
         request: Request,
@@ -55,7 +59,11 @@ def install(d: Any) -> None:
         kit._set_sso_cookie(request, reply, cookie)
         return reply
 
-    @router.get("/sso/{slug}/callback", status_code=302, responses=od.redirect("Back into the app, or to /login with an error code."))
+    @router.get(
+        "/sso/{slug}/callback",
+        status_code=302,
+        responses=od.redirect("Back into the app, or to /login with an error code."),
+    )
     async def sso_callback(
         slug: str,
         request: Request,
@@ -85,7 +93,16 @@ def install(d: Any) -> None:
     @router.post(
         "/sso/{slug}/backchannel-logout",
         openapi_extra=od.BACKCHANNEL_FORM,
-        responses={400: {"description": "The logout token is not valid.", "content": {"application/json": {"schema": {"type": "object", "properties": {"error": {"type": "string"}}}}}}},
+        responses={
+            400: {
+                "description": "The logout token is not valid.",
+                "content": {
+                    "application/json": {
+                        "schema": {"type": "object", "properties": {"error": {"type": "string"}}}
+                    }
+                },
+            }
+        },
     )
     async def sso_backchannel_logout(
         slug: str, request: Request, session: SessionDep, ctx: CtxDep
@@ -219,7 +236,14 @@ def install(d: Any) -> None:
             )
         return RedirectResponse(result.url, status_code=302, headers={"Cache-Control": "no-store"})
 
-    @router.get("/oidc/authorize", status_code=302, responses={**od.redirect("To the app (code or error), or to sign in first."), 400: od.OAUTH_ERROR})
+    @router.get(
+        "/oidc/authorize",
+        status_code=302,
+        responses={
+            **od.redirect("To the app (code or error), or to sign in first."),
+            400: od.OAUTH_ERROR,
+        },
+    )
     async def oidc_authorize(request: Request, session: SessionDep) -> Response:
         """Where a product sends the browser. Whoever is signed in here (the refresh cookie,
         read without using it up) is vouched for; otherwise the person signs in first and
@@ -230,7 +254,10 @@ def install(d: Any) -> None:
         "/oidc/authorize",
         status_code=302,
         openapi_extra=od.AUTHORIZE_FORM,
-        responses={**od.redirect("To the app (code or error), or to sign in first."), 400: od.OAUTH_ERROR},
+        responses={
+            **od.redirect("To the app (code or error), or to sign in first."),
+            400: od.OAUTH_ERROR,
+        },
     )
     async def oidc_authorize_post(request: Request, session: SessionDep) -> Response:
         """The same request sent as a form (OIDC Core 3.1.2.1 requires both)."""
@@ -319,7 +346,11 @@ def install(d: Any) -> None:
         kit._clear_cookies(request, reply)
         return reply
 
-    @router.get("/oidc/logout", status_code=302, responses={**od.redirect("To the app, or to /login."), 400: od.OAUTH_ERROR})
+    @router.get(
+        "/oidc/logout",
+        status_code=302,
+        responses={**od.redirect("To the app, or to /login."), 400: od.OAUTH_ERROR},
+    )
     async def oidc_logout(request: Request, session: SessionDep, ctx: CtxDep) -> Response:
         """RP-initiated logout: an app sends the browser here with its `id_token_hint` to sign
         the person out. Then the browser goes back to the app's registered address."""

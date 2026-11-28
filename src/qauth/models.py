@@ -89,9 +89,7 @@ class User(Base):
         Boolean, default=False, server_default=false()
     )
 
-    __table_args__ = (
-        UniqueConstraint("realm_id", "email", name="uq_qauth_users_realm_email"),
-    )
+    __table_args__ = (UniqueConstraint("realm_id", "email", name="uq_qauth_users_realm_email"),)
 
 
 class AuthSession(Base):
@@ -187,13 +185,25 @@ class Invitation(Base):
 
     __table_args__ = (
         # address lookups (bulk invite, erasure) and per-app lists (DB-033), and the expiry purge
-        Index("ix_qauth_invitations_email", "email", postgresql_where=text("email IS NOT NULL"),
-              sqlite_where=text("email IS NOT NULL")),
-        Index("ix_qauth_invitations_project", "project", postgresql_where=text("project IS NOT NULL"),
-              sqlite_where=text("project IS NOT NULL")),
+        Index(
+            "ix_qauth_invitations_email",
+            "email",
+            postgresql_where=text("email IS NOT NULL"),
+            sqlite_where=text("email IS NOT NULL"),
+        ),
+        Index(
+            "ix_qauth_invitations_project",
+            "project",
+            postgresql_where=text("project IS NOT NULL"),
+            sqlite_where=text("project IS NOT NULL"),
+        ),
         Index("ix_qauth_invitations_expires", "expires_at"),
-        Index("ix_qauth_invitations_revoked", "revoked_at", postgresql_where=text("revoked_at IS NOT NULL"),
-              sqlite_where=text("revoked_at IS NOT NULL")),
+        Index(
+            "ix_qauth_invitations_revoked",
+            "revoked_at",
+            postgresql_where=text("revoked_at IS NOT NULL"),
+            sqlite_where=text("revoked_at IS NOT NULL"),
+        ),
     )
 
 
@@ -290,10 +300,18 @@ class ApiToken(Base):
 
     __table_args__ = (
         Index("ix_qauth_api_tokens_user", "user_id"),
-        Index("ix_qauth_api_tokens_expires", "expires_at", postgresql_where=text("expires_at IS NOT NULL"),
-              sqlite_where=text("expires_at IS NOT NULL")),
-        Index("ix_qauth_api_tokens_revoked", "revoked_at", postgresql_where=text("revoked_at IS NOT NULL"),
-              sqlite_where=text("revoked_at IS NOT NULL")),
+        Index(
+            "ix_qauth_api_tokens_expires",
+            "expires_at",
+            postgresql_where=text("expires_at IS NOT NULL"),
+            sqlite_where=text("expires_at IS NOT NULL"),
+        ),
+        Index(
+            "ix_qauth_api_tokens_revoked",
+            "revoked_at",
+            postgresql_where=text("revoked_at IS NOT NULL"),
+            sqlite_where=text("revoked_at IS NOT NULL"),
+        ),
     )
 
 
@@ -417,8 +435,12 @@ class EmailToken(Base):
     __table_args__ = (
         Index("ix_qauth_email_tokens_user", "user_id", "purpose"),
         Index("ix_qauth_email_tokens_expires", "expires_at"),
-        Index("ix_qauth_email_tokens_used", "used_at", postgresql_where=text("used_at IS NOT NULL"),
-              sqlite_where=text("used_at IS NOT NULL")),
+        Index(
+            "ix_qauth_email_tokens_used",
+            "used_at",
+            postgresql_where=text("used_at IS NOT NULL"),
+            sqlite_where=text("used_at IS NOT NULL"),
+        ),
     )
 
 
@@ -431,7 +453,9 @@ class OutboxMessage(Base):
     to_address: Mapped[str] = mapped_column(String(320))
     subject: Mapped[str] = mapped_column(String(300))
     body: Mapped[str] = mapped_column(String(20000))
-    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|sending|sent|failed
+    status: Mapped[str] = mapped_column(
+        String(16), default="pending"
+    )  # pending|sending|sent|failed
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     next_attempt_at: Mapped[datetime] = mapped_column(UTCDateTime)
     last_error: Mapped[str] = mapped_column(String(500), default="")
@@ -445,7 +469,9 @@ class OutboxMessage(Base):
 
     __table_args__ = (
         Index("ix_qauth_outbox_due", "status", "next_attempt_at"),
-        Index("ix_qauth_outbox_to_address", "to_address"),  # erasure looks mail up by address (DB-325)
+        Index(
+            "ix_qauth_outbox_to_address", "to_address"
+        ),  # erasure looks mail up by address (DB-325)
     )
 
 
@@ -463,7 +489,9 @@ class AppEvent(Base):
     event: Mapped[str] = mapped_column(String(32))  # user.created | user.disabled | ...
     user_id: Mapped[uuid.UUID] = mapped_column(Uuid)  # no foreign key: the person may be gone
     data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
-    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending|sending|done|failed
+    status: Mapped[str] = mapped_column(
+        String(16), default="pending"
+    )  # pending|sending|done|failed
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     next_attempt_at: Mapped[datetime] = mapped_column(UTCDateTime)
     last_error: Mapped[str] = mapped_column(String(300), default="")
@@ -473,7 +501,9 @@ class AppEvent(Base):
     __table_args__ = (
         Index("ix_qauth_app_events_due", "status", "next_attempt_at"),
         Index("ix_qauth_app_events_client", "client_id", "created_at"),
-        Index("ix_qauth_app_events_user", "user_id"),  # erasure and export look events up by person (DB-325)
+        Index(
+            "ix_qauth_app_events_user", "user_id"
+        ),  # erasure and export look events up by person (DB-325)
         # the dispatcher's claim reads pending rows oldest first (DB-326)
         Index(
             "ix_qauth_app_events_claim",
@@ -704,7 +734,9 @@ class PoolDomain(Base):
     __tablename__ = "qauth_pool_domains"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=_id)
-    realm_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("qauth_realms.id", ondelete="CASCADE"))
+    realm_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("qauth_realms.id", ondelete="CASCADE")
+    )
     domain: Mapped[str] = mapped_column(String(253))
     token: Mapped[str] = mapped_column(String(64))  # what is published in DNS
     verified_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)

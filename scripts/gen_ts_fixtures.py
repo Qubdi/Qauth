@@ -26,7 +26,9 @@ async def build() -> dict:
     engine = create_async_engine("sqlite+aiosqlite://")
     await migrate(engine)
     q = Qauth(
-        QauthConfig(secret_key="fixture-secret-key-0123456789-0123", issuer="qauth", clock=lambda: NOW),
+        QauthConfig(
+            secret_key="fixture-secret-key-0123456789-0123", issuer="qauth", clock=lambda: NOW
+        ),
         stores=Stores(
             MemoryThrottleStore(), MemoryEphemeralStore(), NullRevocationCache(), "memory"
         ),
@@ -34,9 +36,14 @@ async def build() -> dict:
     )
     async with async_sessionmaker(engine, expire_on_commit=False)() as s:
         await q.accounts.create_user(
-            s, email="ann@example.com", password="Correct horse battery 7!", must_change_password=False
+            s,
+            email="ann@example.com",
+            password="Correct horse battery 7!",
+            must_change_password=False,
         )
-        login = await q.sessions.login(s, email="ann@example.com", password="Correct horse battery 7!")
+        login = await q.sessions.login(
+            s, email="ann@example.com", password="Correct horse battery 7!"
+        )
         ring = await q.keys.ring(s)
         sub = str((await q.accounts.get_by_email(s, "ann@example.com")).id)
         fixtures = {

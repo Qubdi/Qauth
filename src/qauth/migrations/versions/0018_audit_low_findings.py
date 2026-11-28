@@ -56,9 +56,7 @@ def upgrade() -> None:
     op.add_column("qauth_invitations", sa.Column("realm_id", sa.Uuid(), nullable=True))
     op.add_column(
         "qauth_users",
-        sa.Column(
-            "disabled_by_directory", sa.Boolean(), nullable=False, server_default=sa.false()
-        ),
+        sa.Column("disabled_by_directory", sa.Boolean(), nullable=False, server_default=sa.false()),
     )
     for name, table, cols, where in INDEXES:
         op.create_index(name, table, cols, **(_partial(where) if where else {}))

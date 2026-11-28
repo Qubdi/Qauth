@@ -64,7 +64,9 @@ def normalize_email(email: str) -> str:
 def parse_invite_csv(text: str) -> list[str]:
     """The addresses in a CSV (or one address per line): the `email` column when there is a
     header, else the first column. Blank lines are skipped; nothing is validated here."""
-    rows = [r for r in csv.reader(io.StringIO(text.lstrip("\ufeff"))) if r and any(c.strip() for c in r)]
+    rows = [
+        r for r in csv.reader(io.StringIO(text.lstrip("\ufeff"))) if r and any(c.strip() for c in r)
+    ]
     if not rows:
         return []
     column = 0
@@ -124,7 +126,11 @@ class Accounts:
         cfg = self.q.config
         if cfg.setup_token is None and not cfg.allow_open_bootstrap:
             return False
-        if (await session.execute(select(func.count()).select_from(User).where(User.realm_id == INSTANCE_REALM_ID))).scalar_one() > 0:
+        if (
+            await session.execute(
+                select(func.count()).select_from(User).where(User.realm_id == INSTANCE_REALM_ID)
+            )
+        ).scalar_one() > 0:
             return False
         claimed = await session.execute(
             select(InstanceSetting.key).where(InstanceSetting.key == "bootstrapped")
@@ -172,7 +178,11 @@ class Accounts:
         email = normalize_email(email)
         rules = await self.q.realms.password_rules(session)
         await self.q.check_password(password, email, policy=rules.policy)
-        if (await session.execute(select(func.count()).select_from(User).where(User.realm_id == INSTANCE_REALM_ID))).scalar_one() > 0:
+        if (
+            await session.execute(
+                select(func.count()).select_from(User).where(User.realm_id == INSTANCE_REALM_ID)
+            )
+        ).scalar_one() > 0:
             raise Forbidden("signup_disabled")
         try:
             async with session.begin_nested():
@@ -338,10 +348,16 @@ class Accounts:
             # without a person, by the command line, has no creator to check; erasing a creator
             # revokes theirs, see `PrivacyOps.erase`.)
             creator = await session.get(User, inv.created_by)
-            if creator is None or creator.status != "active" or (inv.make_admin and not creator.is_admin):
+            if (
+                creator is None
+                or creator.status != "active"
+                or (inv.make_admin and not creator.is_admin)
+            ):
                 reason = "creator_gone"
-            elif inv.project_admin and inv.project and not (
-                creator.is_admin and creator.realm_id == INSTANCE_REALM_ID
+            elif (
+                inv.project_admin
+                and inv.project
+                and not (creator.is_admin and creator.realm_id == INSTANCE_REALM_ID)
             ):
                 holds = await session.execute(
                     select(ProjectMember.user_id).where(
@@ -429,7 +445,9 @@ class Accounts:
         assigned = False
         await self.q.rbac.sync_roles(session)
         scope_type, scope_id = inv.scope_type, inv.scope_id
-        if inv.project:  # an invitation to an app makes the person a member (and maybe its administrator)
+        if (
+            inv.project
+        ):  # an invitation to an app makes the person a member (and maybe its administrator)
             session.add(
                 ProjectMember(
                     user_id=user.id,
@@ -510,13 +528,17 @@ class Accounts:
         cfg = self.q.config
         now = self.q.clock()
         if is_admin and realm_id != INSTANCE_REALM_ID:
-            raise AuthError("admin_only_in_instance", status=422)  # only QAuth's own people administer it
+            raise AuthError(
+                "admin_only_in_instance", status=422
+            )  # only QAuth's own people administer it
         return User(
             id=uuid.uuid4(),
             realm_id=realm_id,
             email=email,
             display_name=display_name.replace("\x00", "").strip()[:200],
-            password_hash=None if password is None else await asyncio.to_thread(self.q.hasher.hash, password),
+            password_hash=None
+            if password is None
+            else await asyncio.to_thread(self.q.hasher.hash, password),
             is_admin=is_admin,
             must_change_password=must_change_password,
             mfa_grace_until=(now + timedelta(days=cfg.mfa_grace_days)) if is_admin else None,
@@ -781,9 +803,7 @@ class Accounts:
             return None
         return (
             await session.execute(
-                select(User).where(
-                    User.email == canonical_email(email), User.realm_id == realm_id
-                )
+                select(User).where(User.email == canonical_email(email), User.realm_id == realm_id)
             )
         ).scalar_one_or_none()
 

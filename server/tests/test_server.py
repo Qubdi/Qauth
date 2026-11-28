@@ -49,7 +49,9 @@ async def test_the_first_admin_needs_the_setup_token(client) -> None:  # type: i
         "code"
     ] == "setup_token_invalid"
     assert (
-        await client.post("/auth/bootstrap", json={**body, "setup_token": "setup-token-123456-0123456789abcdef"})
+        await client.post(
+            "/auth/bootstrap", json={**body, "setup_token": "setup-token-123456-0123456789abcdef"}
+        )
     ).status_code == 201
     login = await client.post("/auth/login", json=body)
     assert login.status_code == 200 and login.json()["access_token"]
@@ -207,7 +209,9 @@ async def test_the_metrics_page_exists_only_with_a_token_and_answers_only_to_it(
     with_token = create_app(Settings.from_env({**base, "QAUTH_METRICS_TOKEN": token}))
     async with (
         with_token.router.lifespan_context(with_token),
-        httpx.AsyncClient(transport=httpx.ASGITransport(app=with_token), base_url="http://test") as c,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=with_token), base_url="http://test"
+        ) as c,
     ):
         assert (await c.get("/metrics")).status_code == 401
         wrong = await c.get("/metrics", headers={"Authorization": "Bearer " + "x" * 40})
@@ -215,12 +219,17 @@ async def test_the_metrics_page_exists_only_with_a_token_and_answers_only_to_it(
         ok = await c.get("/metrics", headers={"Authorization": f"Bearer {token}"})
         assert ok.status_code == 200 and "qauth_up 1" in ok.text
         assert ok.headers["content-type"].startswith("text/plain")
-    without = create_app(Settings.from_env({**base, "QAUTH_DATABASE_URL": f"sqlite+aiosqlite:///{tmp_path}/n.db"}))
+    without = create_app(
+        Settings.from_env({**base, "QAUTH_DATABASE_URL": f"sqlite+aiosqlite:///{tmp_path}/n.db"})
+    )
     async with (
         without.router.lifespan_context(without),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=without), base_url="http://test") as c,
     ):
-        assert "qauth_up" not in (await c.get("/metrics", headers={"Authorization": f"Bearer {token}"})).text
+        assert (
+            "qauth_up"
+            not in (await c.get("/metrics", headers={"Authorization": f"Bearer {token}"})).text
+        )
     with pytest.raises(Exception, match="at least 32"):
         Settings.from_env({**base, "QAUTH_METRICS_TOKEN": "short"})
 
@@ -241,7 +250,12 @@ async def test_csp_reports_are_taken_and_named_in_the_headers(client) -> None:  
     r = await client.get("/auth/health")
     assert 'csp="/auth/csp-report"' in r.headers["reporting-endpoints"]
     assert "report-to csp" in r.headers["content-security-policy"]
-    body = {"csp-report": {"effective-directive": "script-src", "blocked-uri": "https://evil.example/x.js?t=1"}}
+    body = {
+        "csp-report": {
+            "effective-directive": "script-src",
+            "blocked-uri": "https://evil.example/x.js?t=1",
+        }
+    }
     posted = await client.post("/auth/csp-report", json=body)
     assert posted.status_code == 204
     assert (await client.post("/auth/csp-report", content=b"junk")).status_code == 204

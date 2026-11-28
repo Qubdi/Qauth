@@ -194,7 +194,10 @@ class DomainService:
             raise AuthError("not_found", status=404)
         # SRV-071: each call is a DNS lookup, so a domain gets a few tries a minute
         tries = await self.q.stores.throttle.hit(
-            session, f"domain-verify:{realm_id.hex}:" + self.q.keyed.hash(domain), window=VERIFY_WINDOW, now=self.q.clock()
+            session,
+            f"domain-verify:{realm_id.hex}:" + self.q.keyed.hash(domain),
+            window=VERIFY_WINDOW,
+            now=self.q.clock(),
         )
         if tries > VERIFY_TRIES:
             await session.commit()

@@ -42,7 +42,9 @@ def _next(start: datetime) -> datetime:
 
 
 def _literal(moment: datetime) -> str:
-    return f"'{moment.strftime('%Y-%m-%d')} 00:00:00+00'"  # built here from a date, never from input
+    return (
+        f"'{moment.strftime('%Y-%m-%d')} 00:00:00+00'"  # built here from a date, never from input
+    )
 
 
 class AuditPartitions:
@@ -96,12 +98,16 @@ class AuditPartitions:
             async with session.begin_nested():
                 await session.execute(text(f"CREATE TABLE {name} PARTITION OF {TABLE} {bounds}"))
         except DBAPIError as exc:
-            if getattr(exc.orig, "sqlstate", "") != "23514":  # the default partition holds rows of this month
+            if (
+                getattr(exc.orig, "sqlstate", "") != "23514"
+            ):  # the default partition holds rows of this month
                 raise
             # move them: build the partition on its own, fill it from the default one, then attach it
             async with session.begin_nested():
                 await session.execute(
-                    text(f"CREATE TABLE {name} (LIKE {TABLE} INCLUDING DEFAULTS INCLUDING CONSTRAINTS)")
+                    text(
+                        f"CREATE TABLE {name} (LIKE {TABLE} INCLUDING DEFAULTS INCLUDING CONSTRAINTS)"
+                    )
                 )
                 await session.execute(
                     text(
@@ -136,15 +142,22 @@ class AuditPartitions:
         try:
             made = await self.ensure(session)
             longest = max(
-                [self.q.config.audit_retention_days, *(await self.q.audit_retention.overrides(session)).values()]
+                [
+                    self.q.config.audit_retention_days,
+                    *(await self.q.audit_retention.overrides(session)).values(),
+                ]
             )
             dropped = await self.drop_before(session, self.q.clock() - timedelta(days=longest))
             await session.commit()
         except DBAPIError as exc:
             await session.rollback()
             state = getattr(exc.orig, "sqlstate", "")
-            if state == _LOCK_NOT_AVAILABLE:  # DB-323: a reader holds the table; next run tries again
-                log.warning("audit partitions: the table is busy, partition changes wait for the next run")
+            if (
+                state == _LOCK_NOT_AVAILABLE
+            ):  # DB-323: a reader holds the table; next run tries again
+                log.warning(
+                    "audit partitions: the table is busy, partition changes wait for the next run"
+                )
                 return {}
             if state != "42501":  # insufficient privilege: not the owner
                 raise

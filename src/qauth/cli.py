@@ -41,7 +41,11 @@ def _operator() -> str:
     if not name:
         try:
             name = getpass.getuser()
-        except (KeyError, OSError, ImportError):  # no passwd entry (a container with an arbitrary uid)
+        except (
+            KeyError,
+            OSError,
+            ImportError,
+        ):  # no passwd entry (a container with an arbitrary uid)
             name = ""
     return name[:100]
 

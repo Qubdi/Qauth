@@ -19,7 +19,9 @@ SCOPES = ["openid", "profile", "email", "offline_access"]
 
 @pytest.fixture
 async def idp(make_qauth, session_factory: Factory):  # type: ignore[no-untyped-def]
-    q = make_qauth(oidc_provider_enabled=True, public_url="https://id.example.com", allow_private_webhooks=True)
+    q = make_qauth(
+        oidc_provider_enabled=True, public_url="https://id.example.com", allow_private_webhooks=True
+    )
     app, kit = build(q, session_factory)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="https://id.example.com"
@@ -72,8 +74,12 @@ async def test_a_refresh_token_is_only_given_for_offline_access(idp) -> None:  #
     r = await idp.get(
         "/auth/oidc/authorize",
         params={
-            "response_type": "code", "client_id": other.client_id, "redirect_uri": REDIRECT,
-            "scope": "openid offline_access", "state": "s", "code_challenge": "x" * 43,
+            "response_type": "code",
+            "client_id": other.client_id,
+            "redirect_uri": REDIRECT,
+            "scope": "openid offline_access",
+            "state": "s",
+            "code_challenge": "x" * 43,
             "code_challenge_method": "S256",
         },
     )
@@ -93,11 +99,15 @@ async def test_a_refresh_token_gives_new_tokens_and_a_successor(idp) -> None:  #
     info = await idp.get("/auth/oidc/userinfo", headers=bearer(body["access_token"]))
     assert info.status_code == 200 and info.json()["sub"] == str(user.id)
     # a narrower scope is fine, a wider one is not
-    narrow = await refresh(idp, client, secret, body["refresh_token"], scope="openid offline_access")
+    narrow = await refresh(
+        idp, client, secret, body["refresh_token"], scope="openid offline_access"
+    )
     assert narrow.status_code == 200 and "email" not in verify_id_token(
         idp, narrow.json()["id_token"], client.client_id
     )
-    wide = await refresh(idp, client, secret, narrow.json()["refresh_token"], scope="openid profile")
+    wide = await refresh(
+        idp, client, secret, narrow.json()["refresh_token"], scope="openid profile"
+    )
     assert wide.status_code == 400 and wide.json()["error"] == "invalid_scope"
 
 
@@ -134,10 +144,14 @@ async def test_a_replay_in_the_grace_window_does_not_leave_a_second_live_chain(i
     client, secret, _ = await signed_in_app(idp)
     first = await first_tokens(idp, client, secret)
     second = await refresh(idp, client, secret, first["refresh_token"])
-    replay = await refresh(idp, client, secret, first["refresh_token"])  # a lost answer, retried at once
+    replay = await refresh(
+        idp, client, secret, first["refresh_token"]
+    )  # a lost answer, retried at once
     assert second.status_code == 200 and replay.status_code == 200
     idp.q.clock = lambda c=idp.q.clock: c() + timedelta(seconds=60)  # past the grace window
-    late = await refresh(idp, client, secret, second.json()["refresh_token"])  # the earlier successor
+    late = await refresh(
+        idp, client, secret, second.json()["refresh_token"]
+    )  # the earlier successor
     assert late.status_code == 400  # caught as reuse, not a second chain
     assert (await refresh(idp, client, secret, replay.json()["refresh_token"])).status_code == 400
     async with idp.factory() as s:
@@ -160,7 +174,9 @@ async def test_a_quick_retry_inside_the_grace_window_is_forgiven(idp) -> None:  
     client, secret, _ = await signed_in_app(idp)
     first = await first_tokens(idp, client, secret)
     assert (await refresh(idp, client, secret, first["refresh_token"])).status_code == 200
-    assert (await refresh(idp, client, secret, first["refresh_token"])).status_code == 200  # lost answer
+    assert (
+        await refresh(idp, client, secret, first["refresh_token"])
+    ).status_code == 200  # lost answer
 
 
 async def test_a_refresh_token_ends_with_the_sign_in_it_came_from(idp) -> None:  # type: ignore[no-untyped-def]
@@ -200,7 +216,9 @@ async def test_the_apps_access_token_names_the_pools_issuer(idp) -> None:  # typ
     first = await first_tokens(idp, client, secret)
     claims = jwt.decode(first["access_token"], options={"verify_signature": False})
     assert claims["iss"] == issuer_for(client.realm_id) and claims["iss"] != ISSUER
-    assert (await idp.get("/auth/oidc/userinfo", headers=bearer(first["access_token"]))).status_code == 200
+    assert (
+        await idp.get("/auth/oidc/userinfo", headers=bearer(first["access_token"]))
+    ).status_code == 200
 
 
 async def test_logout_hint_must_come_from_this_issuer(idp) -> None:  # type: ignore[no-untyped-def]
@@ -285,7 +303,11 @@ async def test_an_app_can_withdraw_its_refresh_token(idp) -> None:  # type: igno
     # an unknown token, and a wrong client secret
     assert (await revoke(idp, client, secret, "qor_unknown")).status_code == 200
     assert (await revoke(idp, client, "bad", latest)).status_code == 401
-    assert (await idp.post("/auth/oidc/revoke", data={"client_id": client.client_id, "client_secret": secret})).status_code == 400
+    assert (
+        await idp.post(
+            "/auth/oidc/revoke", data={"client_id": client.client_id, "client_secret": secret}
+        )
+    ).status_code == 400
 
 
 async def test_an_access_token_is_not_withdrawn_on_its_own(idp) -> None:  # type: ignore[no-untyped-def]
@@ -313,7 +335,9 @@ async def test_an_app_ends_the_session_and_the_browser_returns_to_it(idp) -> Non
         sessions = (await s.execute(select(AuthSession))).scalars().all()
     assert sessions and all(x.revoked_at is not None for x in sessions)
     assert (await refresh(idp, client, secret, first["refresh_token"])).status_code == 400
-    assert (await idp.get("/auth/oidc/userinfo", headers=bearer(first["access_token"]))).status_code == 401
+    assert (
+        await idp.get("/auth/oidc/userinfo", headers=bearer(first["access_token"]))
+    ).status_code == 401
 
 
 async def test_the_id_token_can_have_expired(idp) -> None:  # type: ignore[no-untyped-def]
@@ -321,7 +345,9 @@ async def test_the_id_token_can_have_expired(idp) -> None:  # type: ignore[no-un
     first = await first_tokens(idp, client, secret)
     idp.q.clock = lambda c=idp.q.clock: c() + timedelta(hours=2)
     r = await logout(idp, id_token_hint=first["id_token"])
-    assert r.status_code == 302 and "/login" in r.headers["location"]  # no address given: our own page
+    assert (
+        r.status_code == 302 and "/login" in r.headers["location"]
+    )  # no address given: our own page
     assert urlsplit(r.headers["location"]).hostname == "id.example.com"
 
 
@@ -333,9 +359,14 @@ async def test_logout_refuses_what_it_cannot_trust(idp) -> None:  # type: ignore
     r = await logout(idp)
     assert r.status_code == 400 and r.json()["error"] == "invalid_request"
     # a hint that is not ours
-    assert (await logout(idp, id_token_hint="a.b.c")).json() == {**bad, "error_description": "id_token_hint is not valid"}
+    assert (await logout(idp, id_token_hint="a.b.c")).json() == {
+        **bad,
+        "error_description": "id_token_hint is not valid",
+    }
     # an address the app did not register is never redirected to
-    r = await logout(idp, id_token_hint=first["id_token"], post_logout_redirect_uri="https://evil.example.com/")
+    r = await logout(
+        idp, id_token_hint=first["id_token"], post_logout_redirect_uri="https://evil.example.com/"
+    )
     assert r.status_code == 400 and "location" not in r.headers
     # a client_id that does not match the hint
     other, _ = await register(idp, name="Wiki")
@@ -355,7 +386,10 @@ async def test_post_logout_addresses_are_validated_and_kept_per_client(idp) -> N
     async with idp.factory() as s:
         with pytest.raises(AuthError):
             await idp.q.oidc.create_client(
-                s, name="x", redirect_uris=[REDIRECT], post_logout_redirect_uris=["http://evil.example.com/x"]
+                s,
+                name="x",
+                redirect_uris=[REDIRECT],
+                post_logout_redirect_uris=["http://evil.example.com/x"],
             )
         client, _ = await idp.q.oidc.create_client(
             s, name="ok", redirect_uris=[REDIRECT], post_logout_redirect_uris=[LOGOUT_TO]
@@ -398,6 +432,8 @@ async def test_an_oidc_refresh_token_expires_by_its_own_ttl_before_the_idle_wind
     idp.q.config.idle_timeout = 30 * 86400
     client, secret, _user = await signed_in_app(idp)
     first = await first_tokens(idp, client, secret)
-    idp.q.clock = lambda c=idp.q.clock: c() + timedelta(days=3)  # past the token's TTL, inside the idle window
+    idp.q.clock = lambda c=idp.q.clock: (
+        c() + timedelta(days=3)
+    )  # past the token's TTL, inside the idle window
     r = await refresh(idp, client, secret, first["refresh_token"])
     assert r.status_code == 400 and r.json()["error"] == "invalid_grant"

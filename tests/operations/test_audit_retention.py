@@ -21,7 +21,9 @@ async def row(q, s, realm_id, event="auth.sign_in"):  # type: ignore[no-untyped-
 async def test_each_pool_is_purged_by_its_own_number(
     make_qauth, session_factory: Factory, clock
 ) -> None:  # type: ignore[no-untyped-def]
-    q = make_qauth(oidc_provider_enabled=True, public_url="https://id.example.com", audit_retention_days=365)
+    q = make_qauth(
+        oidc_provider_enabled=True, public_url="https://id.example.com", audit_retention_days=365
+    )
     async with session_factory() as s:
         short = (await q.realms.create_group(s, "Short")).id
         long = (await q.realms.create_group(s, "Long")).id
@@ -75,7 +77,9 @@ async def test_the_choice_is_validated_and_can_be_dropped(
 async def test_maintenance_uses_the_pools_number(
     make_qauth, session_factory: Factory, clock
 ) -> None:  # type: ignore[no-untyped-def]
-    q = make_qauth(oidc_provider_enabled=True, public_url="https://id.example.com", audit_retention_days=365)
+    q = make_qauth(
+        oidc_provider_enabled=True, public_url="https://id.example.com", audit_retention_days=365
+    )
     async with session_factory() as s:
         realm = (await q.realms.create_group(s, "Suite")).id
         await q.audit_retention.set(s, realm, 30, actor=Actor("system"))

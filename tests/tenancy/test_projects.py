@@ -81,7 +81,9 @@ async def test_new_apps_start_from_the_defaults_as_copies(idp) -> None:  # type:
         assert (await idp.q.projects.view(s, client.client_id))["mfa_required"] is False
         # a group made now copies it too; one that joins an existing group follows that group
         group = await idp.q.realms.create_group(s, "New suite")
-        newcomer, _ = await idp.q.oidc.create_client(s, name="In", redirect_uris=[REDIRECT], realm_id=group.id)
+        newcomer, _ = await idp.q.oidc.create_client(
+            s, name="In", redirect_uris=[REDIRECT], realm_id=group.id
+        )
         assert (await idp.q.projects.view(s, newcomer.client_id))["mfa_required"] is True
         assert await s.get(Realm, group.id) is not None
     # and the app can still choose for itself (here, the group of the first app) at any time
@@ -104,10 +106,11 @@ async def test_only_apps_with_their_own_people_have_choices_of_their_own(idp) ->
     async with idp.factory() as s:
         await idp.q.projects.update(s, one.client_id, mfa="required", access="everyone")
         await idp.q.projects.update(s, a.client_id, mfa="required", access="everyone")
-        views = {
-            c.client_id: await idp.q.projects.view(s, c.client_id) for c in (one, two, a, b)
-        }
-    assert [views[c.client_id]["mfa"] for c in (one, two)] == ["required", "off"]  # "off" is the default it was copied from
+        views = {c.client_id: await idp.q.projects.view(s, c.client_id) for c in (one, two, a, b)}
+    assert [views[c.client_id]["mfa"] for c in (one, two)] == [
+        "required",
+        "off",
+    ]  # "off" is the default it was copied from
     assert views[one.client_id]["policy_scope"] == views[two.client_id]["policy_scope"] == "app"
     # a group has one set of choices: B has them without having been touched
     assert views[a.client_id]["policy_scope"] == views[b.client_id]["policy_scope"] == "group"
@@ -123,7 +126,10 @@ async def test_a_project_can_demand_two_step_when_the_instance_does_not(idp) -> 
     assert url.endswith(f"/p/{client.client_id}/two-step") and query["notice"] == "app_mfa"
     # prompt=none cannot send them anywhere: the project is told no
     _, denied = await authorize(idp, client, prompt="none")
-    assert denied["error"] == "interaction_required" and denied["error_description"] == "two_step_required"
+    assert (
+        denied["error"] == "interaction_required"
+        and denied["error_description"] == "two_step_required"
+    )
     # they set up an authenticator for this project; that session has now passed its second step
     access = await token_for(idp)
     secret = await enroll_project(idp, access, client.client_id)
@@ -138,7 +144,9 @@ async def test_a_project_can_demand_two_step_when_the_instance_does_not(idp) -> 
     assert query["notice"] == "app_aal"
     # prompt=none cannot send them to the second step either: interaction_required, not a code
     _, denied = await authorize(idp, client, prompt="none")
-    assert denied["error"] == "interaction_required" and denied["error_description"] == "aal2_required"
+    assert (
+        denied["error"] == "interaction_required" and denied["error_description"] == "aal2_required"
+    )
     idp.q.clock.advance(seconds=60)
     access = await token_for(idp)
     r = await idp.post(
@@ -295,7 +303,9 @@ async def test_a_project_can_use_its_own_smtp_but_only_after_a_real_test(idp, sm
         await update(idp, client, email="own")  # nothing configured or tested yet
     assert err.value.code == "smtp_not_tested"
     async with idp.factory() as s:
-        key = await idp.q.projects.email_key(s, client.client_id)  # the group's, as the app is in one
+        key = await idp.q.projects.email_key(
+            s, client.client_id
+        )  # the group's, as the app is in one
         await idp.q.email.configure(
             s, host="smtp.shop.example", port=587, sender="no-reply@shop.example", key=key
         )
@@ -332,7 +342,9 @@ async def test_project_choices_over_http(idp) -> None:  # type: ignore[no-untype
     got = await idp.get(path, headers=bearer(admin))
     assert got.status_code == 200
     body = got.json()
-    assert body["mfa"] == "off" and body["mfa_required"] is False and body["email"] == "inherit"  # two-step: the default, copied
+    assert (
+        body["mfa"] == "off" and body["mfa_required"] is False and body["email"] == "inherit"
+    )  # two-step: the default, copied
     assert body["sso"] == {"mode": "inherit", "providers": []}
     # changing it needs a fresh confirmation, like the other settings
     r = await idp.patch(path, headers=bearer(admin), json={"mfa": "required"})
@@ -450,7 +462,9 @@ async def test_project_invitations_are_capped_and_stay_in_their_project(idp) -> 
     listed = await idp.get(path, headers=bearer(admin))
     assert [i["id"] for i in listed.json()] == [made.json()["id"]]
     # SEC-108: QAuth's own page neither lists nor revokes an app's invitation
-    assert made.json()["id"] not in [i["id"] for i in (await idp.get("/auth/invitations", headers=bearer(root))).json()]
+    assert made.json()["id"] not in [
+        i["id"] for i in (await idp.get("/auth/invitations", headers=bearer(root))).json()
+    ]
     gone = await idp.delete(f"/auth/invitations/{made.json()['id']}", headers=bearer(root))
     assert gone.status_code == 404
     # closing sign-up on the instance is about QAuth's own people, not an app's
@@ -507,7 +521,10 @@ async def test_a_project_is_not_told_about_unbound_api_tokens_of_its_people(idp)
         _, bound = await idp.q.api_tokens.create(
             s, principal, name="bound", scopes=["*"], bound_scope=Scope("project", client.client_id)
         )
-    auth = {"Authorization": "Basic " + base64.b64encode(f"{client.client_id}:{secret}".encode()).decode()}
+    auth = {
+        "Authorization": "Basic "
+        + base64.b64encode(f"{client.client_id}:{secret}".encode()).decode()
+    }
 
     async def ask(value):  # type: ignore[no-untyped-def]
         return (await idp.post("/auth/introspect", headers=auth, json={"token": value})).json()

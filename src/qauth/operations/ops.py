@@ -94,7 +94,9 @@ class Ops:
             return c[1]
         counts = {
             "users": dict(
-                (await session.execute(select(User.status, func.count()).group_by(User.status))).all()
+                (
+                    await session.execute(select(User.status, func.count()).group_by(User.status))
+                ).all()
             ),
             "outbox": await self.q.email.stats(session),
             "events": dict(
@@ -144,8 +146,12 @@ class Ops:
             "backend": q.stores.backend,
             "redis": "disabled" if q.stores.ping is None else ("ok" if status == "ok" else "down"),
             # whether this copy hears the others' changes at once ("local": no Redis, one copy)
-            "replica": q.replica_status() if q.replica_status is not None else {"state": "disabled"},
-            "changes": "local" if q.stores.bus is None else ("listening" if q.invalidation.listening else "not listening"),
+            "replica": q.replica_status()
+            if q.replica_status is not None
+            else {"state": "disabled"},
+            "changes": "local"
+            if q.stores.bus is None
+            else ("listening" if q.invalidation.listening else "not listening"),
             "email": {
                 "enabled": await q.email.enabled(session),
                 "outbox": counts["outbox"],
@@ -157,7 +163,8 @@ class Ops:
             "failed_sign_ins_last_hour": await scalar(
                 select(func.count())
                 .select_from(AuditLog)
-                .where(AuditLog.event == "auth.sign_in_failed",
+                .where(
+                    AuditLog.event == "auth.sign_in_failed",
                     AuditLog.occurred_at >= hour,
                     AuditLog.realm_id == INSTANCE_REALM_ID,
                 )
@@ -165,7 +172,8 @@ class Ops:
             "lockouts_last_hour": await scalar(
                 select(func.count())
                 .select_from(AuditLog)
-                .where(AuditLog.event == "auth.lockout",
+                .where(
+                    AuditLog.event == "auth.lockout",
                     AuditLog.occurred_at >= hour,
                     AuditLog.realm_id == INSTANCE_REALM_ID,
                 )
@@ -229,7 +237,9 @@ class Ops:
                 "Audit events a sink has not received",
                 {f'sink="{k}"': v for k, v in h["audit_sink_lag"].items()},
             )
-        await self._pool_metrics(session, gauge, (await self._status_counts(session, cached=True))["events"])
+        await self._pool_metrics(
+            session, gauge, (await self._status_counts(session, cached=True))["events"]
+        )
         return "\n".join(lines) + "\n"
 
     async def _pool_metrics(
@@ -265,7 +275,9 @@ class Ops:
                     )
                 )
             ).all():
-                users[f'pool="{_label(pools.get(realm_id, realm_id))}",status="{_label(status)}"'] = count
+                users[
+                    f'pool="{_label(pools.get(realm_id, realm_id))}",status="{_label(status)}"'
+                ] = count
             gauge("qauth_pool_users", "Accounts by pool and status", users)
             sign_ins: dict[str, float] = {}
             for realm_id, event, count in (
@@ -279,7 +291,9 @@ class Ops:
                 )
             ).all():
                 outcome = "ok" if event == "auth.sign_in" else "failed"
-                sign_ins[f'pool="{_label(pools.get(realm_id, realm_id))}",outcome="{outcome}"'] = count
+                sign_ins[f'pool="{_label(pools.get(realm_id, realm_id))}",outcome="{outcome}"'] = (
+                    count
+                )
             gauge("qauth_pool_sign_ins_1h", "Sign-ins in the last hour by pool", sign_ins)
             ages: dict[str, float] = {}
             for realm_id, newest in (
@@ -303,7 +317,9 @@ class Ops:
         )
         oldest = (
             await session.execute(
-                select(func.min(AppEvent.created_at)).where(AppEvent.status.in_(("pending", "sending")))
+                select(func.min(AppEvent.created_at)).where(
+                    AppEvent.status.in_(("pending", "sending"))
+                )
             )
         ).scalar()
         gauge(

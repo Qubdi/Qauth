@@ -122,7 +122,9 @@ async def test_break_glass_starts_a_pool_and_resets_a_password_and_is_audited(id
     root = await signed_in(idp)
     base = f"/auth/admin/projects/{shop.client_id}"
     body = {"email": "boss@shop.example.com"}
-    assert (await idp.post(f"{base}/first-admin", headers=bearer(root), json=body)).status_code == 403
+    assert (
+        await idp.post(f"{base}/first-admin", headers=bearer(root), json=body)
+    ).status_code == 403
     await idp.post("/auth/step-up", headers=bearer(root), json={"password": PW})
     inv = await idp.post(f"{base}/first-admin", headers=bearer(root), json=body)
     assert inv.status_code == 201 and inv.json()["token"]
@@ -137,7 +139,9 @@ async def test_break_glass_starts_a_pool_and_resets_a_password_and_is_audited(id
     members = await idp.get(f"{base}/members", headers=bearer(boss))
     assert [m["email"] for m in members.json()] == ["boss@shop.example.com"]
     # a lost password: QAuth's administrator resets it without seeing anyone
-    miss = await idp.post(f"{base}/reset-password", headers=bearer(root), json={"email": "no@x.com"})
+    miss = await idp.post(
+        f"{base}/reset-password", headers=bearer(root), json={"email": "no@x.com"}
+    )
     # SEC-434: an unknown address is answered like a known non-administrator
     assert miss.status_code == 409 and miss.json()["error"]["code"] == "pool_has_administrator"
     reset = await idp.post(
@@ -157,17 +161,30 @@ async def test_break_glass_refuses_a_pool_that_already_has_an_administrator(idp)
     await idp.post("/auth/step-up", headers=bearer(root), json={"password": PW})
     base = f"/auth/admin/projects/{shop.client_id}"
     bob = await person(idp, "bob@shop.example.com", shop.realm_id)
-    first = await idp.post(f"{base}/first-admin", headers=bearer(root), json={"email": "boss@shop.example.com"})
+    first = await idp.post(
+        f"{base}/first-admin", headers=bearer(root), json={"email": "boss@shop.example.com"}
+    )
     assert first.status_code == 201
-    r = await idp.post("/auth/register", json={"token": first.json()["token"], "email": "boss@shop.example.com", "password": PW})
+    r = await idp.post(
+        "/auth/register",
+        json={"token": first.json()["token"], "email": "boss@shop.example.com", "password": PW},
+    )
     assert r.status_code == 201
-    again = await idp.post(f"{base}/first-admin", headers=bearer(root), json={"email": "two@shop.example.com"})
+    again = await idp.post(
+        f"{base}/first-admin", headers=bearer(root), json={"email": "two@shop.example.com"}
+    )
     assert again.status_code == 409 and again.json()["error"]["code"] == "pool_has_administrator"
-    other = await idp.post(f"{base}/reset-password", headers=bearer(root), json={"email": bob.email})
+    other = await idp.post(
+        f"{base}/reset-password", headers=bearer(root), json={"email": bob.email}
+    )
     assert other.status_code == 409
-    ghost = await idp.post(f"{base}/reset-password", headers=bearer(root), json={"email": "ghost@shop.example.com"})
+    ghost = await idp.post(
+        f"{base}/reset-password", headers=bearer(root), json={"email": "ghost@shop.example.com"}
+    )
     assert ghost.status_code == 409 and ghost.json() == other.json()  # SEC-434
-    boss = await idp.post(f"{base}/reset-password", headers=bearer(root), json={"email": "boss@shop.example.com"})
+    boss = await idp.post(
+        f"{base}/reset-password", headers=bearer(root), json={"email": "boss@shop.example.com"}
+    )
     assert boss.status_code == 200
 
 
@@ -221,7 +238,9 @@ async def test_deleting_an_app_takes_its_own_pool_and_people_with_it(idp) -> Non
         await idp.q.oidc.delete_client(s, own.client_id)
         assert await s.get(User, gone_user.id) is None and await s.get(Realm, own.realm_id) is None
         await idp.q.oidc.delete_client(s, kept.client_id)  # a group stays, with its people
-        assert await s.get(User, keep_user.id) is not None and await s.get(Realm, shared) is not None
+        assert (
+            await s.get(User, keep_user.id) is not None and await s.get(Realm, shared) is not None
+        )
 
 
 async def test_deleting_an_app_pool_removes_what_hung_off_it(idp) -> None:  # type: ignore[no-untyped-def]
@@ -234,25 +253,48 @@ async def test_deleting_an_app_pool_removes_what_hung_off_it(idp) -> None:  # ty
     own, shared = await app_in(idp, "Own"), await group(idp)
     await idp.get(f"/auth/jwks/{own.realm_id}")  # makes the pool's first signing key
     async with idp.factory() as s:
-        s.add(ScimToken(realm_id=own.realm_id, name="dir", token_hash=hash_token("qs_x"), created_at=idp.q.clock()))
+        s.add(
+            ScimToken(
+                realm_id=own.realm_id,
+                name="dir",
+                token_hash=hash_token("qs_x"),
+                created_at=idp.q.clock(),
+            )
+        )
         s.add(
             SsoProvider(
-                realm_id=own.realm_id, slug="okta-own", label="Okta", issuer="https://i.example",
-                client_id="c", client_secret_enc="x", created_at=idp.q.clock(),
+                realm_id=own.realm_id,
+                slug="okta-own",
+                label="Okta",
+                issuer="https://i.example",
+                client_id="c",
+                client_secret_enc="x",
+                created_at=idp.q.clock(),
             )
         )
         s.add(InstanceSetting(key=f"signup:{own.realm_id}", value={"mode": "closed"}))
         s.add(InstanceSetting(key=f"signup:{shared}", value={"mode": "closed"}))
         await s.commit()
-        assert (await s.execute(select(SigningKey).where(SigningKey.realm_id == own.realm_id))).first()
+        assert (
+            await s.execute(select(SigningKey).where(SigningKey.realm_id == own.realm_id))
+        ).first()
         await idp.q.oidc.delete_client(s, own.client_id)
         for model in (ScimToken, SsoProvider, SigningKey):
-            assert (await s.execute(select(model).where(model.realm_id == own.realm_id))).first() is None
+            assert (
+                await s.execute(select(model).where(model.realm_id == own.realm_id))
+            ).first() is None
         assert await s.get(InstanceSetting, f"signup:{own.realm_id}") is None
         assert await s.get(InstanceSetting, f"signup:{shared}") is not None  # another pool's stays
     # a key left behind by an older version stops working with its pool
     async with idp.factory() as s:
-        s.add(ScimToken(realm_id=own.realm_id, name="old", token_hash=hash_token("qs_old"), created_at=idp.q.clock()))
+        s.add(
+            ScimToken(
+                realm_id=own.realm_id,
+                name="old",
+                token_hash=hash_token("qs_old"),
+                created_at=idp.q.clock(),
+            )
+        )
         await s.commit()
         with pytest.raises(ScimError):
             await idp.q.scim.authenticate(s, "qs_old")
@@ -265,7 +307,9 @@ async def test_groups_are_managed_over_http_and_show_head_counts_only(idp) -> No
     await bootstrap(idp)
     root = await signed_in(idp)
     assert (await idp.get("/auth/admin/realms", headers=bearer(root))).json() == []
-    assert (await idp.post("/auth/admin/realms", headers=bearer(root), json={"name": "Suite"})).status_code == 403
+    assert (
+        await idp.post("/auth/admin/realms", headers=bearer(root), json={"name": "Suite"})
+    ).status_code == 403
     await idp.post("/auth/step-up", headers=bearer(root), json={"password": PW})
     made = await idp.post("/auth/admin/realms", headers=bearer(root), json={"name": "Suite"})
     assert made.status_code == 201 and made.json()["kind"] == "group" and made.json()["users"] == 0
@@ -274,14 +318,22 @@ async def test_groups_are_managed_over_http_and_show_head_counts_only(idp) -> No
     shop = await idp.post("/auth/admin/oidc-clients", headers=bearer(root), json=body)
     assert shop.status_code == 201 and shop.json()["realm_id"] == gid
     alone = await idp.post(
-        "/auth/admin/oidc-clients", headers=bearer(root), json={**body, "name": "Docs", "realm_id": None}
+        "/auth/admin/oidc-clients",
+        headers=bearer(root),
+        json={**body, "name": "Docs", "realm_id": None},
     )
     assert alone.json()["realm_id"] != gid  # its own pool
     await person(idp, "ann@example.com", uuid_of(gid))
-    listed = {r["name"]: r for r in (await idp.get("/auth/admin/realms", headers=bearer(root))).json()}
-    assert listed["Suite"]["users"] == 1 and [a["name"] for a in listed["Suite"]["apps"]] == ["Shop"]
+    listed = {
+        r["name"]: r for r in (await idp.get("/auth/admin/realms", headers=bearer(root))).json()
+    }
+    assert listed["Suite"]["users"] == 1 and [a["name"] for a in listed["Suite"]["apps"]] == [
+        "Shop"
+    ]
     assert "ann@example.com" not in (await idp.get("/auth/admin/realms", headers=bearer(root))).text
-    renamed = await idp.patch(f"/auth/admin/realms/{gid}", headers=bearer(root), json={"name": "Company"})
+    renamed = await idp.patch(
+        f"/auth/admin/realms/{gid}", headers=bearer(root), json={"name": "Company"}
+    )
     assert renamed.json()["name"] == "Company"
     busy = await idp.delete(f"/auth/admin/realms/{gid}", headers=bearer(root))
     assert busy.status_code == 409
@@ -301,7 +353,9 @@ async def test_an_app_is_moved_over_http_only_while_empty(idp) -> None:  # type:
     await bootstrap(idp)
     root = await signed_in(idp)
     await idp.post("/auth/step-up", headers=bearer(root), json={"password": PW})
-    gid = (await idp.post("/auth/admin/realms", headers=bearer(root), json={"name": "Suite"})).json()["id"]
+    gid = (
+        await idp.post("/auth/admin/realms", headers=bearer(root), json={"name": "Suite"})
+    ).json()["id"]
     shop = await app_in(idp, "Shop")
     base = f"/auth/admin/projects/{shop.client_id}"
     view = (await idp.get(base, headers=bearer(root))).json()
@@ -345,7 +399,10 @@ async def test_an_app_sign_in_page_offers_no_providers_and_names_the_app(idp) ->
 
 async def test_an_app_in_a_group_can_ask_for_more_than_its_group_but_never_less(idp) -> None:  # type: ignore[no-untyped-def]
     realm = await group(idp)
-    qbase, qfin = await app_in(idp, "QBase", realm), await app_in(idp, "QFin", realm)  # access "everyone"
+    qbase, qfin = (
+        await app_in(idp, "QBase", realm),
+        await app_in(idp, "QFin", realm),
+    )  # access "everyone"
     solo = await app_in(idp, "Solo")  # an app with its own people
     q = idp.q
     async with idp.factory() as s:
@@ -355,17 +412,23 @@ async def test_an_app_in_a_group_can_ask_for_more_than_its_group_but_never_less(
 
         views = {c.client_id: await q.projects.view(s, c.client_id) for c in (qbase, qfin)}
         assert views[qfin.client_id]["extra"] == {"mfa": False, "members_only": False}
-        assert not await q.projects.mfa_required(s, await fresh(qfin)) and not await q.projects.members_only(s, await fresh(qfin))
+        assert not await q.projects.mfa_required(
+            s, await fresh(qfin)
+        ) and not await q.projects.members_only(s, await fresh(qfin))
         # QFin asks for two-step and for members only, for itself
         view = await q.projects.update(s, qfin.client_id, extra_mfa=True, extra_members_only=True)
         assert view["extra"] == {"mfa": True, "members_only": True}
         assert view["mfa_required"] is True and view["group_asks_mfa"] is False
-        assert view["access"] == "everyone" and view["mfa"] == "off"  # the group's own choice is untouched
+        assert (
+            view["access"] == "everyone" and view["mfa"] == "off"
+        )  # the group's own choice is untouched
         # QBase, in the same group, is unaffected
         assert not await q.projects.mfa_required(s, await fresh(qbase))
         assert not await q.projects.members_only(s, await fresh(qbase))
         base = await q.projects.view(s, qbase.client_id)
-        assert base["extra"] == {"mfa": False, "members_only": False} and base["access"] == "everyone"
+        assert (
+            base["extra"] == {"mfa": False, "members_only": False} and base["access"] == "everyone"
+        )
         # the group then asks for the same: effective is "either asks", and the app's own stays on record
         await q.projects.update(s, qbase.client_id, mfa="required", access="members")
         again = await q.projects.view(s, qfin.client_id)
@@ -373,26 +436,38 @@ async def test_an_app_in_a_group_can_ask_for_more_than_its_group_but_never_less(
         assert again["mfa_required"] and again["extra"]["mfa"] is True
         # the group turns it off again: QFin still asks, QBase no longer does
         await q.projects.update(s, qbase.client_id, mfa="off", access="everyone")
-        assert await q.projects.mfa_required(s, await fresh(qfin)) and not await q.projects.mfa_required(s, await fresh(qbase))
-        assert await q.projects.members_only(s, await fresh(qfin)) and not await q.projects.members_only(s, await fresh(qbase))
+        assert await q.projects.mfa_required(
+            s, await fresh(qfin)
+        ) and not await q.projects.mfa_required(s, await fresh(qbase))
+        assert await q.projects.members_only(
+            s, await fresh(qfin)
+        ) and not await q.projects.members_only(s, await fresh(qbase))
         # an app with its own people has its own choices: the extras are not for it
         with pytest.raises(AuthError):
             await q.projects.update(s, solo.client_id, extra_mfa=True)
-        assert (await q.projects.view(s, solo.client_id))["extra"] == {"mfa": False, "members_only": False}
+        assert (await q.projects.view(s, solo.client_id))["extra"] == {
+            "mfa": False,
+            "members_only": False,
+        }
         # and lowering is not possible: switching the extra off leaves the group's choice alone
         await q.projects.update(s, qbase.client_id, mfa="required")
         await q.projects.update(s, qfin.client_id, extra_mfa=False)
         assert await q.projects.mfa_required(s, await fresh(qfin))  # the group still asks
 
 
-async def test_members_only_for_one_app_of_a_group_keeps_a_non_member_out_of_that_app_only(idp) -> None:  # type: ignore[no-untyped-def]
+async def test_members_only_for_one_app_of_a_group_keeps_a_non_member_out_of_that_app_only(
+    idp,
+) -> None:  # type: ignore[no-untyped-def]
     realm = await group(idp)
     qbase, qfin = await app_in(idp, "QBase", realm), await app_in(idp, "QFin", realm)
     ann = await person(idp, "ann@example.com", realm)
     async with idp.factory() as s:
         await idp.q.projects.update(s, qfin.client_id, extra_members_only=True)
         await idp.q.projects.add_member(s, qbase.client_id, ann.id)
-    await idp.post("/auth/login", json={"email": "ann@example.com", "password": PW, "client_id": qbase.client_id})
+    await idp.post(
+        "/auth/login",
+        json={"email": "ann@example.com", "password": PW, "client_id": qbase.client_id},
+    )
     assert "code" in (await opens(idp, qbase))[1]
     assert (await opens(idp, qfin))[1].get("error_description") == "not_a_member"
     async with idp.factory() as s:
@@ -415,7 +490,11 @@ async def test_the_extras_are_set_by_the_app_administrators_over_http(idp) -> No
         headers=bearer(boss),
         json={"extra_mfa": True},
     )
-    assert r.status_code == 200 and r.json()["extra"]["mfa"] is True and r.json()["mfa_required"] is True
+    assert (
+        r.status_code == 200
+        and r.json()["extra"]["mfa"] is True
+        and r.json()["mfa_required"] is True
+    )
 
 
 async def test_a_big_pool_is_erased_by_housekeeping_in_batches(idp, monkeypatch) -> None:  # type: ignore[no-untyped-def]
@@ -475,15 +554,30 @@ async def test_oidc_clients_and_instance_email_are_for_instance_admins(idp) -> N
         await idp.q.rbac.assign(s, staff.id, "settings")
     desk = await signed_in(idp, "staff@example.com")
     await idp.post("/auth/step-up", headers=bearer(desk), json={"password": PW})
-    smtp = {"host": "mail.example.com", "port": 587, "sender": "a@example.com", "security": "starttls"}
+    smtp = {
+        "host": "mail.example.com",
+        "port": 587,
+        "sender": "a@example.com",
+        "security": "starttls",
+    }
     calls = (
-        idp.post("/auth/admin/oidc-clients", headers=bearer(desk), json={"name": "X", "redirect_uris": ["https://x.example.com/cb"]}),
-        idp.patch(f"/auth/admin/oidc-clients/{shop.client_id}", headers=bearer(desk), json={"name": "Y"}),
+        idp.post(
+            "/auth/admin/oidc-clients",
+            headers=bearer(desk),
+            json={"name": "X", "redirect_uris": ["https://x.example.com/cb"]},
+        ),
+        idp.patch(
+            f"/auth/admin/oidc-clients/{shop.client_id}", headers=bearer(desk), json={"name": "Y"}
+        ),
         idp.delete(f"/auth/admin/oidc-clients/{shop.client_id}", headers=bearer(desk)),
         idp.put("/auth/admin/email", headers=bearer(desk), json=smtp),
         idp.delete("/auth/admin/email", headers=bearer(desk)),
         # SEC-433: the audit webhook receives (and can replay) the whole audit history
-        idp.put("/auth/admin/audit-webhook", headers=bearer(desk), json={"url": "https://8.8.8.8/a", "secret": "s3cret-value"}),
+        idp.put(
+            "/auth/admin/audit-webhook",
+            headers=bearer(desk),
+            json={"url": "https://8.8.8.8/a", "secret": "s3cret-value"},
+        ),
         idp.post("/auth/admin/audit-webhook/test", headers=bearer(desk)),
         idp.delete("/auth/admin/audit-webhook", headers=bearer(desk)),
     )

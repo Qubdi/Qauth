@@ -53,7 +53,9 @@ def _administers(perms: object) -> bool:
 
 def upgrade() -> None:
     with op.batch_alter_table("qauth_project_members") as batch:
-        batch.add_column(sa.Column("is_admin", sa.Boolean(), nullable=False, server_default=sa.false()))
+        batch.add_column(
+            sa.Column("is_admin", sa.Boolean(), nullable=False, server_default=sa.false())
+        )
     with op.batch_alter_table("qauth_invitations") as batch:
         batch.add_column(
             sa.Column("project_admin", sa.Boolean(), nullable=False, server_default=sa.false())
@@ -89,9 +91,7 @@ def upgrade() -> None:
     custom = sa.Table(
         "qauth_custom_roles", meta, sa.Column("name", sa.String), sa.Column("permissions", sa.JSON)
     )
-    users = sa.Table(
-        "qauth_users", meta, sa.Column("id", sa.Uuid), sa.Column("realm_id", sa.Uuid)
-    )
+    users = sa.Table("qauth_users", meta, sa.Column("id", sa.Uuid), sa.Column("realm_id", sa.Uuid))
 
     admin_roles = set(BUILTIN_ADMIN_ROLES)
     for name, perms in bind.execute(sa.select(custom.c.name, custom.c.permissions)):
@@ -148,15 +148,13 @@ def upgrade() -> None:
         .where(invitations.c.project.is_not(None), invitations.c.role.in_(sorted(admin_roles)))
         .values(project_admin=True)
     )
-    bind.execute(
-        sa.update(invitations).where(invitations.c.project.is_not(None)).values(role=None)
-    )
+    bind.execute(sa.update(invitations).where(invitations.c.project.is_not(None)).values(role=None))
 
 
 def downgrade() -> None:
     from qauth.migrations import require_data_loss_ok
 
-    require_data_loss_ok('the app roles its upgrade deleted')  # DB-051
+    require_data_loss_ok("the app roles its upgrade deleted")  # DB-051
     with op.batch_alter_table("qauth_invitations") as batch:
         batch.drop_column("project_admin")
     with op.batch_alter_table("qauth_project_members") as batch:

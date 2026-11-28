@@ -18,7 +18,10 @@ def upgrade() -> None:
     op.create_table(
         "qauth_known_signals",
         sa.Column(
-            "user_id", sa.Uuid(), sa.ForeignKey("qauth_users.id", ondelete="CASCADE"), nullable=False
+            "user_id",
+            sa.Uuid(),
+            sa.ForeignKey("qauth_users.id", ondelete="CASCADE"),
+            nullable=False,
         ),
         sa.Column("kind", sa.String(16), nullable=False),
         sa.Column("value_hash", sa.String(64), nullable=False),

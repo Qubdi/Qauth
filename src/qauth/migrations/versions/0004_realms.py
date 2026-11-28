@@ -41,7 +41,9 @@ def upgrade() -> None:
     if dialect == "sqlite":
         with op.batch_alter_table("qauth_users", naming_convention=_UQ) as batch:
             batch.add_column(
-                sa.Column("realm_id", sa.Uuid(), nullable=False, server_default=INSTANCE.replace("-", ""))
+                sa.Column(
+                    "realm_id", sa.Uuid(), nullable=False, server_default=INSTANCE.replace("-", "")
+                )
             )
             batch.drop_constraint("uq_qauth_users_email", "unique")
             batch.create_unique_constraint("uq_qauth_users_realm_email", ["realm_id", "email"])
@@ -51,7 +53,9 @@ def upgrade() -> None:
             sa.Column("realm_id", sa.Uuid(), nullable=False, server_default=INSTANCE),
         )
         op.execute("ALTER TABLE qauth_users DROP CONSTRAINT qauth_users_email_key")
-        op.create_unique_constraint("uq_qauth_users_realm_email", "qauth_users", ["realm_id", "email"])
+        op.create_unique_constraint(
+            "uq_qauth_users_realm_email", "qauth_users", ["realm_id", "email"]
+        )
 
     # apps: each gets a pool of its own
     clients = bind.execute(sa.text("SELECT client_id, name FROM qauth_oidc_clients")).all()
