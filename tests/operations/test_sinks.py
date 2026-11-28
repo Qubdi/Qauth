@@ -360,3 +360,65 @@ async def test_delivery_waits_for_an_open_transaction_when_asked(  # type: ignor
             await slow.execute(__import__("sqlalchemy").text("SELECT 1"))  # transaction left open
             assert (await q.sinks.deliver(s))["memory"].delivered == 0
         assert (await q.sinks.deliver(s))["memory"].delivered == 2  # it ended: nothing held back
+
+
+def _answer(*addresses: str):  # type: ignore[no-untyped-def]
+    """What loop.getaddrinfo returns: (family, type, proto, canonname, sockaddr) tuples."""
+    return [
+        (socket.AF_INET6 if ":" in a else socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, 0))
+        for a in addresses
+    ]
+
+
+@pytest.mark.parametrize(
+    "addresses",
+    [
+        ["10.0.0.5"],
+        ["192.168.1.10"],
+        ["172.16.0.1"],
+        ["8.8.8.8", "10.0.0.5"],  # mixed: one private answer is enough to refuse
+        ["10.0.0.5", "8.8.8.8"],
+        ["127.0.0.1"],
+        ["8.8.8.8", "127.0.0.1"],
+        ["169.254.169.254"],  # link-local / cloud metadata
+        ["8.8.8.8", "169.254.169.254"],
+        ["100.64.0.1"],  # shared address space
+        ["0.0.0.0"],
+        ["::1"],
+        ["fe80::1"],
+        ["fc00::1"],
+        ["2001:4860:4860::8888", "::1"],
+        ["8.8.8.8", "fe80::1"],
+        ["::ffff:127.0.0.1"],  # IPv4-mapped loopback
+        ["::ffff:10.0.0.5"],
+        [],  # no answer at all
+    ],
+)
+async def test_hostnames_resolving_to_non_public_addresses_are_refused(
+    monkeypatch: pytest.MonkeyPatch, addresses: list[str]
+) -> None:
+    loop = asyncio.get_running_loop()
+
+    async def fake_getaddrinfo(host, port, *args, **kwargs):  # type: ignore[no-untyped-def]
+        return _answer(*addresses)
+
+    monkeypatch.setattr(loop, "getaddrinfo", fake_getaddrinfo)
+    with pytest.raises(AuthError) as err:
+        await ensure_public_host("hooks.example.com")
+    assert err.value.code == "webhook_url_not_allowed"
+    if addresses:  # a deployment that allows private addresses skips the check
+        assert await ensure_public_host("hooks.example.com", allow_private=True) == []
+
+
+@pytest.mark.parametrize(
+    "addresses",
+    [["8.8.8.8"], ["8.8.8.8", "1.1.1.1"], ["2001:4860:4860::8888"], ["8.8.8.8", "2606:4700::1111"]],
+)
+async def test_hostnames_resolving_only_to_public_addresses_are_allowed(
+    monkeypatch: pytest.MonkeyPatch, addresses: list[str]
+) -> None:
+    async def fake_getaddrinfo(host, port, *args, **kwargs):  # type: ignore[no-untyped-def]
+        return _answer(*addresses)
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", fake_getaddrinfo)
+    assert await ensure_public_host("hooks.example.com") == addresses

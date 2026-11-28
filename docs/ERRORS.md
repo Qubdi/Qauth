@@ -9,7 +9,7 @@ Over HTTP every error has this shape, and the HTTP status is the one in the tabl
 {"error": {"code": "weak_password", "rules": ["min_length"]}}
 ```
 
-Only `rules` (weak passwords), `scope` (an invalid API-token scope), `holders` (how many people still hold the role, sent with `role_in_use`) and `reason` (why a settings change or connection test was refused) ever appear besides `code`. A request whose parameters fail validation answers `422` with `invalid_request` and the offending `fields`. A `401` carries `WWW-Authenticate: Bearer`. A lockout adds `Retry-After: <seconds>` to a `401 invalid_credentials`, and a throttled request returns `429 rate_limited` with the same header.
+Only `rules` (weak passwords), `scope` (an invalid API-token scope), `holders` (how many people still hold the role, sent with `role_in_use`) and `reason` (why a settings change or connection test was refused) ever appear besides `code`. A request whose parameters fail validation answers `422` with `invalid_request` and the offending `fields`. The generated route reference (`openapi.json`) declares this body as `ErrorOut` for the common `401`, `403`, `404`, `409`, `422` and `429` answers of every route; the OpenID Connect endpoints answer in the OAuth shape (`error`, `error_description`) and the SCIM routes in the SCIM shape. A `401` carries `WWW-Authenticate: Bearer`. A lockout adds `Retry-After: <seconds>` to a `401 invalid_credentials`, and a throttled request returns `429 rate_limited` with the same header.
 
 In Python every error is an `AuthError` with `.code`, `.status` and `.extra`.
 

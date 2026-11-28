@@ -12,6 +12,7 @@ from fastapi import APIRouter, Query, Request, Response
 from ..errors import AuthError
 from ..federation.scim import MAX_PAGE, SCHEMA_LIST, SCHEMA_USER, Scim, ScimError
 from ..models import ScimToken
+from . import openapi_docs as od
 
 MEDIA = "application/scim+json"
 
@@ -32,7 +33,12 @@ def _page_number(raw: str | None, default: int) -> int:
 
 
 def build_scim_router(kit: Any) -> APIRouter:
-    q, router = kit.q, APIRouter(prefix="/scim/v2", tags=["scim"])
+    q, router = kit.q, APIRouter(
+        prefix="/scim/v2",
+        tags=["scim"],
+        default_response_class=od.ScimJSONResponse,
+        responses=od.SCIM_RESPONSES,
+    )
     SessionDep, CtxDep = kit.SessionDep, kit.CtxDep
     scim: Scim = q.scim
 
@@ -128,7 +134,7 @@ def build_scim_router(kit: Any) -> APIRouter:
         }
         return _json(200, {"schemas": [SCHEMA_LIST], "totalResults": 1, "Resources": [item]})
 
-    @router.get("/Users")
+    @router.get("/Users", response_model=None, responses={200: {"model": od.ScimListResponse}})
     @guarded
     async def list_users(
         request: Request,
@@ -161,7 +167,12 @@ def build_scim_router(kit: Any) -> APIRouter:
             },
         )
 
-    @router.post("/Users")
+    @router.post(
+        "/Users",
+        status_code=201,
+        openapi_extra=od.SCIM_USER_BODY,
+        responses={201: {"model": od.ScimUser, "description": "Created; `Location` is the new user."}},
+    )
     @guarded
     async def create_user(request: Request, session: SessionDep, ctx: CtxDep) -> Response:
         token = await directory(request, session, ctx)
@@ -169,13 +180,13 @@ def build_scim_router(kit: Any) -> APIRouter:
         out = scim.resource(user, base(request))
         return _json(201, out, {"Location": out["meta"]["location"]})
 
-    @router.get("/Users/{user_id}")
+    @router.get("/Users/{user_id}", responses={200: {"model": od.ScimUser}})
     @guarded
     async def get_user(request: Request, user_id: str, session: SessionDep, ctx: CtxDep) -> Response:
         token = await directory(request, session, ctx)
         return _json(200, scim.resource(await scim.get_user(session, token, user_id), base(request)))
 
-    @router.put("/Users/{user_id}")
+    @router.put("/Users/{user_id}", openapi_extra=od.SCIM_USER_BODY, responses={200: {"model": od.ScimUser}})
     @guarded
     async def replace_user(
         request: Request, user_id: str, session: SessionDep, ctx: CtxDep
@@ -184,7 +195,7 @@ def build_scim_router(kit: Any) -> APIRouter:
         user = await scim.replace_user(session, token, user_id, await json_body(request), ctx)
         return _json(200, scim.resource(user, base(request)))
 
-    @router.patch("/Users/{user_id}")
+    @router.patch("/Users/{user_id}", openapi_extra=od.SCIM_PATCH_BODY, responses={200: {"model": od.ScimUser}})
     @guarded
     async def patch_user(
         request: Request, user_id: str, session: SessionDep, ctx: CtxDep
@@ -193,7 +204,7 @@ def build_scim_router(kit: Any) -> APIRouter:
         user = await scim.patch_user(session, token, user_id, await json_body(request), ctx)
         return _json(200, scim.resource(user, base(request)))
 
-    @router.delete("/Users/{user_id}")
+    @router.delete("/Users/{user_id}", status_code=204)
     @guarded
     async def delete_user(
         request: Request, user_id: str, session: SessionDep, ctx: CtxDep

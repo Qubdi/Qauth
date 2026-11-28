@@ -124,7 +124,7 @@ async def test_an_account_is_erased_with_post_as_well_as_delete(web) -> None:  #
 
 async def test_the_committed_openapi_spec_matches_the_routes(web) -> None:  # type: ignore[no-untyped-def]
     """API-001: docs/openapi.json is the route reference. After a route change, regenerate it with
-    `docker run ... -e QAUTH_UPDATE_OPENAPI=1 ... pytest tests/fastapi/test_api_conventions.py` (scripts/test.sh does not forward the variable)."""
+    `make openapi` (UPDATE_OPENAPI=1 scripts/test.sh, which forwards it as QAUTH_UPDATE_OPENAPI), which also refreshes docs/site."""
     import json
     import os
     from pathlib import Path

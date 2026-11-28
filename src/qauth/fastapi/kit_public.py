@@ -101,7 +101,7 @@ def install(d: Any) -> None:
             kit._config_cache[key] = (now, out)
         return out
 
-    @router.get("/health")
+    @router.get("/health", responses={503: {"model": sc.StatusOut, "description": "The database is down."}})
     async def health(session: SessionDep, response: Response) -> sc.StatusOut:
         """For load balancers: ok or down (503); Redis trouble is shown to admins only."""
         if await q.ops.status(session) == "down":

@@ -37,6 +37,7 @@ from .kit_oidc import install as install_oidc
 from .kit_person import install as install_person
 from .kit_public import install as install_public
 from .net import BodyLimit, NoStore, parse_networks, request_context
+from .openapi_docs import ERROR_RESPONSES
 
 
 class AuthKit:
@@ -342,7 +343,12 @@ class AuthKit:
         async def no_store(response: Response) -> None:
             response.headers["Cache-Control"] = "no-store"
 
-        router = APIRouter(prefix=self.prefix, tags=["auth"], dependencies=[Depends(no_store)])
+        router = APIRouter(
+            prefix=self.prefix,
+            tags=["auth"],
+            dependencies=[Depends(no_store)],
+            responses=ERROR_RESPONSES,
+        )
         can_invite = self.require("qauth.invitation.manage")
         Inviter = Annotated[Principal, Depends(can_invite)]
         # --- public: routes are in kit_public.py ---
