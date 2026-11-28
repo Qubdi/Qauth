@@ -13,6 +13,7 @@ Start with the [project README](../README.md) for the Docker quickstart. Then pi
 | [PERFORMANCE.md](PERFORMANCE.md) | Requests per second by kind, and how to measure it |
 | [UPGRADING.md](UPGRADING.md) | Moving between versions |
 | [BACKUP.md](BACKUP.md) | Backing up, proving a backup restores, restoring |
+| [DATA-FLOW.md](DATA-FLOW.md) | Where personal data is stored, who else receives it, and how long it is kept |
 | [RUNBOOK.md](RUNBOOK.md) | Service down, failed migration, image rollback, database restore |
 
 ## Connect an app

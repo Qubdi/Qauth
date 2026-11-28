@@ -169,7 +169,7 @@ QAuth's own refresh tokens (one per session, rotated on use).
 | `used_at` | timestamptz | yes | NULL | Set when exchanged for a successor |
 | `replays` | integer | no | 0 | Times a used token was presented again (CHECK `>= 0`) |
 
-Indexes: `PRIMARY KEY (id)`, `UNIQUE (token_hash)`, `ix_qauth_refresh_session (session_id)`, `ix_qauth_refresh_expires (expires_at)`.
+Indexes: `PRIMARY KEY (id)`, `UNIQUE (token_hash)`, `ix_qauth_refresh_session_used (session_id, used_at)`, `ix_qauth_refresh_expires (expires_at)`.
 
 ### `qauth_api_tokens`
 Personal access tokens a person creates for scripts.

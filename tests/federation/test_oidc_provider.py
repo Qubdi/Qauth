@@ -681,3 +681,34 @@ async def test_logout_notices_are_sent_without_a_pooled_connection_held(idp) -> 
     async with idp.factory() as s:
         sent = (await s.execute(select(AuditLog).where(AuditLog.event == "oidc.logout_sent"))).scalars().all()
         assert len(sent) == 1  # the audit row was still written
+
+
+async def test_authorize_refuses_while_a_password_change_or_mfa_enrollment_is_owed(idp) -> None:  # type: ignore[no-untyped-def]
+    """SEC-432: the same rule the API applies (`current_principal`) holds at the authorize
+    endpoint: no code for someone who still owes a new password or an MFA enrollment."""
+    client, _ = await register(idp)
+    user = await sign_in_here(idp)
+    await get_code(idp, client.client_id)  # nothing owed: a code is issued
+
+    async def set_flags(**flags) -> None:  # type: ignore[no-untyped-def]
+        async with idp.factory() as s:
+            row = await s.get(type(user), user.id)
+            for k, v in flags.items():
+                setattr(row, k, v)
+            await s.commit()
+
+    for flags, reason in (
+        ({"must_change_password": True}, "must_change_password"),
+        ({"must_change_password": False, "is_admin": True}, "mfa_enrollment_required"),
+    ):
+        await set_flags(**flags)
+        for extra in ({}, {"prompt": "none"}):
+            r = await idp.get(
+                "/auth/oidc/authorize", params=authorize_params(client.client_id, **extra)
+            )
+            url, query = location(r)
+            assert url == REDIRECT and query["error"] == "access_denied", (flags, extra)
+            assert query["state"] == "st-1" and "code" not in query
+            assert reason in query.get("error_description", "")
+    await set_flags(is_admin=False)
+    await get_code(idp, client.client_id)  # settled: a code again

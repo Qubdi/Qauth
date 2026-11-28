@@ -246,8 +246,10 @@ function layout(view) {
 }
 
 let renderSeq = 0;
+let renderedAt = "";  // the path and query of the last screen drawn; a hash-only change is not a new screen
 export async function render() {
   const seq = ++renderSeq;
+  renderedAt = location.pathname + location.search;
   const path = location.pathname.replace(/\/+$/, "") || "/";
   const query = new URLSearchParams(location.search);
   for (const { pattern, handler } of state.routes) {
@@ -270,12 +272,15 @@ export async function render() {
 }
 
 document.addEventListener("click", (e) => {
+  // CLI-305: the "Skip to content" link only moves focus; a hash change must not redraw the screen
+  const skip = e.target.closest?.("a.skip");
+  if (skip && !e.defaultPrevented && e.button === 0) { e.preventDefault(); document.getElementById("page-title")?.focus(); return; }
   const a = e.target.closest?.("a[data-link]");
   if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
   e.preventDefault();
   navigate(a.getAttribute("href"));
 });
-window.addEventListener("popstate", render);
+window.addEventListener("popstate", () => { if (location.pathname + location.search !== renderedAt) render(); });
 
 // ---- helpers shared by the screens ----
 

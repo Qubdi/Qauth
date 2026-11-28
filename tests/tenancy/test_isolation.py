@@ -327,8 +327,12 @@ async def test_a_project_administrator_manages_that_project_and_no_other(idp) ->
     )
     # everything on their own project works
     assert (await idp.get(mine, headers=bearer(dana))).status_code == 200
+    # SEC-171: the group's own choices (shared with Docs) are not for one app's administrator;
+    # what this app adds for itself is
+    refused = await idp.patch(mine, headers=bearer(dana), json={"mfa": "required"})
+    assert refused.status_code == 403 and refused.json()["error"]["code"] == "group_admin_required"
     assert (
-        await idp.patch(mine, headers=bearer(dana), json={"mfa": "required"})
+        await idp.patch(mine, headers=bearer(dana), json={"extra_mfa": True})
     ).status_code == 200
     added = await idp.post(
         f"{mine}/members", headers=bearer(dana), json={"email": "ann@example.com"}

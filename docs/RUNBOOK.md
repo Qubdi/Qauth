@@ -30,20 +30,21 @@ Find out which layer is failing first.
 ## 3. Roll back to the previous image
 
 1. Pick the previous image tag (images are named by `QAUTH_IMAGE` and `QAUTH_VERSION`; the Compose file and the Kubernetes manifests pin one).
-2. If the new release ran a migration, check [CHANGELOG.md](../CHANGELOG.md) for it. Releases are meant to follow "expand, then contract" ([UPGRADING.md](UPGRADING.md)), so the previous release should keep working on the newer schema. If the changelog says the schema change is not backward compatible, restore the database from before the upgrade instead (case 4): a plain image rollback is not enough.
+2. If the new release ran a migration, check [CHANGELOG.md](../CHANGELOG.md) for it. Releases are meant to follow "expand, then contract" ([UPGRADING.md](UPGRADING.md)), so the previous release should keep working on the newer schema: a copy that finds the database at a revision it does not know treats it as current (`/auth/ready` stays 200) and, with `QAUTH_AUTO_MIGRATE=true`, skips the migration instead of failing. A database that is behind the image still answers 503 until it is migrated. If the changelog says the schema change is not backward compatible, restore the database from before the upgrade instead (case 4): a plain image rollback is not enough.
 3. Start the old image: set `QAUTH_VERSION` to the old tag and run `bash run.sh up` (uses the local image of that version, or pulls it), or change the image in your manifest and apply it. Rolling Kubernetes updates drop a copy from the load balancer first because `/auth/ready` turns 503 while it drains.
 4. Do not run `qauth migrate` downgrades in production.
 5. Keep `QAUTH_SECRET_KEY` unchanged across the rollback. If you rotated it during the release (`qauth rotate-secret`), keep both keys set as that procedure describes ([CONFIGURATION.md](CONFIGURATION.md)).
 
 ## 4. Restore the database
 
-Everything that matters is in Postgres; Redis holds nothing that must survive ([SERVER.md](SERVER.md)). The project ships no backup job and has not tested a restore, so make a backup and try this procedure on a copy before you need it.
+Everything that matters is in Postgres; Redis holds nothing that must survive ([SERVER.md](SERVER.md)). [BACKUP.md](BACKUP.md) has the backup script (`scripts/backup.sh`), a retention rule, the restore steps and a log of restore tests; `scripts/backup.sh --verify` restores a dump into a throwaway Postgres and counts the people. Run it before you need it, and put the result in that log.
 
-1. Back up regularly with Postgres's own tools (for example `pg_dump` in custom format, or your platform's snapshots). Also keep `QAUTH_SECRET_KEY` (and `QAUTH_SECRET_KEY_PREVIOUS` if set) with the backup: stored signing keys and other secrets are encrypted under it and cannot be read without it.
-2. To restore: stop every `qauth` copy so nothing writes during the restore, restore the dump into an empty database (`pg_restore` for a custom-format dump), then check `SELECT * FROM qauth_alembic_version;`.
+1. Back up regularly (`bash scripts/backup.sh`, or `pg_dump` in custom format, or your platform's snapshots; see [BACKUP.md](BACKUP.md)). Also keep `QAUTH_SECRET_KEY` (and `QAUTH_SECRET_KEY_PREVIOUS` if set) with the backup: stored signing keys and other secrets are encrypted under it and cannot be read without it.
+2. To restore: stop every `qauth` copy so nothing writes during the restore, restore the dump into an empty database (`pg_restore --no-owner --no-acl` for a custom-format dump; with the roles overlay run `deploy/roles/apply-roles.sh` afterwards), then check `SELECT * FROM qauth_alembic_version;`.
 3. Start the image that matches that revision (case 3). If you start a newer image, run `qauth migrate` first.
 4. Sign-in sessions made after the backup are gone, and people may need to sign in again. Audit rows, accounts and changes made after the backup are lost.
-5. After the restore, sign in as an administrator and check the activity log and the health page (`GET /auth/admin/health`). If no administrator can sign in, use the recovery commands in case 1.
+5. **Erase again whoever was erased after the backup.** A restore brings back accounts that were erased since the dump, and QAuth keeps no list of erased people in the database (the erasure is only an anonymised audit row, and the audit rows after the dump are gone too). Take the ids from your own erasure log, or from the `privacy.erasure` events in a file or syslog audit sink, and erase each one that is back (`DELETE /auth/admin/users/{user_id}`) before people sign in. Backups themselves should expire by your retention rule ([BACKUP.md](BACKUP.md), "Erasure and backups").
+6. After the restore, sign in as an administrator and check the activity log and the health page (`GET /auth/admin/health`). If no administrator can sign in, use the recovery commands in case 1.
 
 ## 5. A suspected leak of personal data
 
@@ -65,3 +66,18 @@ This is a list of what QAuth stores and where, to help you judge what a leak exp
 3. **Rotate.** If the secret key may be exposed, follow "Rotating the secret key" in [CONFIGURATION.md](CONFIGURATION.md) and rotate signing keys (**System -> Signing keys**). Rotating the signing keys ends access tokens signed by the old key once it is retired. Tell people whose password hash may have been copied to change their password, and reset authenticators if the secret key was exposed.
 4. **Find who is affected.** Each pool is a separate set of people (`realm_id`): an app with its own people, or a group of apps. Use the people list and the audit log of each pool, and `GET /auth/admin/reports` for counts. Account export (`GET /auth/me/export`) shows what is held about one person.
 5. **Who to tell.** QAuth does not send breach notices. The operator of the instance decides, and also has to decide about the apps and groups that run on it: each app or group's administrators manage their own people (see [APPS.md](APPS.md)), and QAuth's administrators cannot read an app's people when it is private, so they may need to tell those administrators and let them tell their own people. Record the time, what was exposed and who was told.
+
+## 6. A secret leaked
+
+Work out which secret it was, then use the matching row. The steps (and the order) for each are in [CONFIGURATION.md](CONFIGURATION.md): "Rotating the secret key" and "Rotating the other secrets". Change the value first, then look in the activity log for what it was used for since it leaked.
+
+| Secret | What it opens | What to do |
+|---|---|---|
+| `QAUTH_SECRET_KEY` | every encrypted value, if a database copy was also exposed | `qauth rotate-secret`, then reset authenticators if the database leaked too |
+| `POSTGRES_PASSWORD` (owner) | the whole database | `ALTER ROLE` in Postgres, then `.env` and restart; limit network access to the database |
+| `QAUTH_APP_DB_PASSWORD`, `QAUTH_MAINT_DB_PASSWORD` | rows; the maintenance role also rewrites the audit log | rerun the roles script with new values, restart; maintenance role first |
+| `QAUTH_METRICS_TOKEN` | the metrics page (counts, no personal data) | new value, restart, update the scraper |
+| `QAUTH_SETUP_TOKEN` | creating the first administrator, only before one exists | new value (or remove it once the instance is set up), restart |
+| `QAUTH_INTROSPECTION_SECRET` | who a token belongs to and its roles, for any app | new value, restart, update every caller; or move apps to their own client secrets |
+| an API token | what its owner's role allows | revoke it, issue a new one |
+| a SCIM token | create, change and delete people in its pool | delete it, create a new one in the directory |

@@ -25,6 +25,8 @@
 }
 
 {$QAUTH_SITE::8080} {
+	# compress the pages, scripts and API answers (the UI files are about 264 KB uncompressed; CLI-312)
+	encode zstd gzip
 	# the API: everything under the prefix (sign-in, OIDC, SCIM), the metrics page, and the QR route that needs a signed-in person
 	@qr {
 		method POST

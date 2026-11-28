@@ -124,10 +124,20 @@ class DbEphemeralStore:
         await session.execute(delete(EphemeralKey).where(EphemeralKey.key == key))
 
     async def claim(self, session: AsyncSession, key: str, *, ttl: int, now: datetime) -> bool:
+        # SRV-365: the common case (a claim still held) is decided from an unlocked read, so
+        # requests on one session do not queue on the row lock until their transaction ends
+        current = (
+            await session.execute(select(EphemeralKey.expires_at).where(EphemeralKey.key == key))
+        ).scalar_one_or_none()
+        if claim_until(current, ttl=ttl, now=now) is None:
+            return False
         for _ in range(3):
             row = (
                 await session.execute(
-                    select(EphemeralKey).where(EphemeralKey.key == key).with_for_update()
+                    select(EphemeralKey)
+                    .where(EphemeralKey.key == key)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
                 )
             ).scalar_one_or_none()
             new = claim_until(None if row is None else row.expires_at, ttl=ttl, now=now)

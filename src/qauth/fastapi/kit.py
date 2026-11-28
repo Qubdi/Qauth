@@ -455,6 +455,8 @@ class AuthKit:
             scope = Scope(body.scope_type, body.scope_id)
             if body.role and not await q.rbac.may_grant(session, principal, body.role, scope):
                 raise Forbidden("cannot_grant_more_than_you_hold")
+            if body.role:
+                q.stepup.require(principal)  # SEC-141: as for a single invitation that names a role
             results = await q.invitations.create_many(
                 session,
                 sc.bulk_addresses(body),

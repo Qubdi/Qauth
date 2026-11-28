@@ -22,6 +22,7 @@ def install(d: Any) -> None:
     CtxDep = d.CtxDep
     IdpWriter = d.IdpWriter
     Manager = d.Manager
+    ProjectGroupWriter = d.ProjectGroupWriter
     ProjectSettingsReader = d.ProjectSettingsReader
     ProjectSettingsWriter = d.ProjectSettingsWriter
     ProjectSsoReader = d.ProjectSsoReader
@@ -34,6 +35,7 @@ def install(d: Any) -> None:
     actor_of = d.actor_of
     member_target = d.member_target
     own_user = d.own_user
+    require_group_admin = d.require_group_admin
     q = d.q
     realm_of_app = d.realm_of_app
     router = d.router
@@ -170,6 +172,15 @@ def install(d: Any) -> None:
         session: SessionDep,
         ctx: CtxDep,
     ) -> sc.ProjectViewOut:
+        # SEC-171: the group's own choices (access, MFA, email, password rules, sign-in providers)
+        # are for someone who administers every app of the group; one app's extras stay per app
+        if any(
+            v is not None
+            for v in (body.access, body.mfa, body.sso, body.email, body.password)
+        ):
+            realm = await q.realms.of_client(session, client_id)
+            if realm is not None:
+                await require_group_admin(session, realm, admin)
         return sc.ProjectViewOut(
             **await q.projects.update(
                 session,
@@ -390,7 +401,7 @@ def install(d: Any) -> None:
     async def put_project_email(
         client_id: str,
         body: sc.SmtpSettingsIn,
-        admin: ProjectSettingsWriter,
+        admin: ProjectGroupWriter,
         session: SessionDep,
         ctx: CtxDep,
     ) -> Response:
@@ -414,7 +425,7 @@ def install(d: Any) -> None:
     async def test_project_email(
         client_id: str,
         body: sc.SmtpTestIn,
-        admin: ProjectSettingsWriter,
+        admin: ProjectGroupWriter,
         session: SessionDep,
         ctx: CtxDep,
     ) -> Response:

@@ -566,3 +566,29 @@ class AuditWriter:
             last_id = rows[-1].id
             for row in rows:
                 session.expunge(row)
+        # PRIV-015: an admin's id sits in the details of every row an impersonated session wrote
+        last_id = 0
+        while True:
+            rows = (
+                (
+                    await session.execute(
+                        select(AuditLog)
+                        .where(AuditLog.id > last_id, cast(AuditLog.details, String).contains(uid))
+                        .order_by(AuditLog.id)
+                        .limit(ANONYMISE_SLICE)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for row in rows:
+                if row.details.get("impersonator_id") == uid:
+                    row.details = {**row.details, "impersonator_id": pseudonym}
+            if len(rows) < ANONYMISE_SLICE:
+                break
+            await session.flush()
+            if commit_slices:
+                await session.commit()
+            last_id = rows[-1].id
+            for row in rows:
+                session.expunge(row)

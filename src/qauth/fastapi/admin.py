@@ -173,10 +173,12 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
     ProjectAuditor = d.ProjectAuditor
     ProjectInviter = d.ProjectInviter
     ProjectInviterWriter = d.ProjectInviterWriter
+    ProjectGroupWriter = d.ProjectGroupWriter
     ProjectSettingsReader = d.ProjectSettingsReader
     ProjectSettingsWriter = d.ProjectSettingsWriter
     ProjectSsoReader = d.ProjectSsoReader
     ProjectSsoWriter = d.ProjectSsoWriter
+    require_group_admin = d.require_group_admin
     ProjectUserReader = d.ProjectUserReader
     ProjectUserWriter = d.ProjectUserWriter
     SettingsReader = d.SettingsReader
@@ -187,6 +189,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         CtxDep=CtxDep,
         IdpWriter=IdpWriter,
         Manager=Manager,
+        ProjectGroupWriter=ProjectGroupWriter,
         ProjectSettingsReader=ProjectSettingsReader,
         ProjectSettingsWriter=ProjectSettingsWriter,
         ProjectSsoReader=ProjectSsoReader,
@@ -201,6 +204,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         own_user=own_user,
         q=q,
         realm_of_app=realm_of_app,
+        require_group_admin=require_group_admin,
         router=router,
     )
     install_signup(d)
@@ -212,7 +216,7 @@ def build_admin_router(kit: Any) -> tuple[APIRouter, APIRouter]:
         ProjectInviter=ProjectInviter,
         ProjectInviterWriter=ProjectInviterWriter,
         ProjectSettingsReader=ProjectSettingsReader,
-        ProjectSettingsWriter=ProjectSettingsWriter,
+        ProjectGroupWriter=ProjectGroupWriter,
         ReadSessionDep=ReadSessionDep,
         SessionDep=SessionDep,
         SettingsReader=SettingsReader,

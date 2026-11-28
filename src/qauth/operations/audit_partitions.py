@@ -27,6 +27,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 TABLE = "qauth_audit_log"
+LOCK_TIMEOUT = "3s"
+_LOCK_NOT_AVAILABLE = "55P03"
 MONTHS_AHEAD = 3
 _NAME = re.compile(rf"^{TABLE}_p(\d{{4}})(\d{{2}})$")
 
@@ -87,6 +89,7 @@ class AuditPartitions:
         return made
 
     async def _create(self, session: AsyncSession, start: datetime, end: datetime) -> None:
+        await self._lock_timeout(session)
         name = f"{TABLE}_p{start:%Y%m}"
         bounds = f"FOR VALUES FROM ({_literal(start)}) TO ({_literal(end)})"
         try:
@@ -115,9 +118,16 @@ class AuditPartitions:
         dropped = 0
         for start, name in sorted((await self.existing(session)).items()):
             if _next(start) <= cutoff.astimezone(UTC):
+                await self._lock_timeout(session)
                 await session.execute(text(f"DROP TABLE {name}"))
                 dropped += 1
         return dropped
+
+    @staticmethod
+    async def _lock_timeout(session: AsyncSession) -> None:
+        """DB-323: partition DDL needs a strong lock on the parent; a reader holding the table would
+        queue it, and every audit insert behind it. Give up quickly instead (retried next run)."""
+        await session.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
 
     async def maintain(self, session: AsyncSession) -> dict[str, int]:
         """What `qauth maintenance` runs: coming months, then months past every pool's retention."""
@@ -132,7 +142,11 @@ class AuditPartitions:
             await session.commit()
         except DBAPIError as exc:
             await session.rollback()
-            if getattr(exc.orig, "sqlstate", "") != "42501":  # insufficient privilege: not the owner
+            state = getattr(exc.orig, "sqlstate", "")
+            if state == _LOCK_NOT_AVAILABLE:  # DB-323: a reader holds the table; next run tries again
+                log.warning("audit partitions: the table is busy, partition changes wait for the next run")
+                return {}
+            if state != "42501":  # insufficient privilege: not the owner
                 raise
             log.warning(
                 "audit partitions: this database role does not own the table, so months were not made or "

@@ -31,8 +31,8 @@ def install(d: Any) -> None:
     ProjectAuditor = d.ProjectAuditor
     ProjectInviter = d.ProjectInviter
     ProjectInviterWriter = d.ProjectInviterWriter
+    ProjectGroupWriter = d.ProjectGroupWriter
     ProjectSettingsReader = d.ProjectSettingsReader
-    ProjectSettingsWriter = d.ProjectSettingsWriter
     ReadSessionDep = d.ReadSessionDep
     SessionDep = d.SessionDep
     SettingsReader = d.SettingsReader
@@ -295,7 +295,7 @@ def install(d: Any) -> None:
     async def put_project_keys_schedule(
         client_id: str,
         body: sc.KeyScheduleIn,
-        admin: ProjectSettingsWriter,
+        admin: ProjectGroupWriter,
         session: SessionDep,
         ctx: CtxDep,
     ) -> sc.KeysOut:
@@ -309,7 +309,7 @@ def install(d: Any) -> None:
 
     @router.post("/projects/{client_id}/keys/rotate", status_code=204)
     async def rotate_project_keys(
-        client_id: str, admin: ProjectSettingsWriter, session: SessionDep, ctx: CtxDep
+        client_id: str, admin: ProjectGroupWriter, session: SessionDep, ctx: CtxDep
     ) -> Response:
         realm = await q.realms.of_client(session, client_id)
         if realm is None:
@@ -317,7 +317,7 @@ def install(d: Any) -> None:
         await q.key_rotation.rotate(session, realm, actor=actor_of(admin), ctx=ctx)
         return Response(status_code=204)
 
-    # --- audit webhook (settings permission, step-up for changes) ---
+    # --- audit webhook (instance administrator, step-up for changes) ---
 
     @router.get("/audit-webhook")
     async def get_audit_webhook(_: SettingsReader, session: SessionDep) -> sc.WebhookOut:
@@ -325,7 +325,7 @@ def install(d: Any) -> None:
 
     @router.put("/audit-webhook")
     async def put_audit_webhook(
-        body: sc.WebhookIn, admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+        body: sc.WebhookIn, admin: IdpWriter, session: SessionDep, ctx: CtxDep
     ) -> sc.WebhookOut:
         await q.sinks.configure_webhook(
             session,
@@ -340,14 +340,14 @@ def install(d: Any) -> None:
 
     @router.post("/audit-webhook/test", status_code=204)
     async def test_audit_webhook(
-        admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+        admin: IdpWriter, session: SessionDep, ctx: CtxDep
     ) -> Response:
         await q.sinks.test_webhook(session, actor=actor_of(admin), ctx=ctx)
         return Response(status_code=204)
 
     @router.delete("/audit-webhook", status_code=204)
     async def delete_audit_webhook(
-        admin: SettingsWriter, session: SessionDep, ctx: CtxDep
+        admin: IdpWriter, session: SessionDep, ctx: CtxDep
     ) -> Response:
         await q.sinks.remove_webhook(session, actor=actor_of(admin), ctx=ctx)
         return Response(status_code=204)

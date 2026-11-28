@@ -188,6 +188,12 @@ class OidcProvider(ClientsMixin, TokenMixin):
                 if "none" in prompts:
                     return back("login_required")
                 return AuthorizeResult("login")
+        # SEC-432: the same rule `current_principal` applies to the API: someone who still owes a
+        # new password or an MFA enrollment gets no code until that is done
+        if user.must_change_password:
+            return back("access_denied", "must_change_password")
+        if await self.q.accounts.mfa_enrollment_required(session, user):
+            return back("access_denied", "mfa_enrollment_required")
         # The project's own choices (two-step verification, which single sign-on providers it takes)
         problem = await self.q.projects.check_sign_in(
             session, client, user, sess.auth_method, sess.proofs

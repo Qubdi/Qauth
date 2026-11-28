@@ -3,6 +3,15 @@
   "version": "0.1.0",
   "description": "Verify qauth access tokens (EdDSA JWT) and call qauth introspection from Node.js.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Qubdi/Qauth.git",
+    "directory": "clients/typescript"
+  },
+  "homepage": "https://github.com/Qubdi/Qauth/tree/main/clients/typescript#readme",
+  "bugs": {
+    "url": "https://github.com/Qubdi/Qauth/issues"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

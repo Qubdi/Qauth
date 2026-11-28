@@ -156,6 +156,7 @@ git pull && bash run.sh rebuild   # update to the newest code
 | [Per-app choices](docs/APPS.md) | Two-step, single sign-on, email, allowed websites, groups |
 | [Bringing people in](docs/PROVISIONING.md) | Bulk invite, directory sync (SCIM), accounts on first company sign-in |
 | [Sign-ins from somewhere new](docs/RISK.md) | New device or country: a notice, or an emailed code |
+| [Where personal data goes](docs/DATA-FLOW.md) | Stores, who else receives personal data, and retention per data class |
 | [Scaling](docs/SCALING.md) | Several copies, a read replica, rolling upgrades |
 | [Performance](docs/PERFORMANCE.md) | Requests per second by kind, and how to measure it yourself |
 | [Threat model](docs/THREAT-MODEL.md) | What it defends against, with the test for each control |

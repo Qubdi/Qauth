@@ -482,6 +482,10 @@ async def test_oidc_clients_and_instance_email_are_for_instance_admins(idp) -> N
         idp.delete(f"/auth/admin/oidc-clients/{shop.client_id}", headers=bearer(desk)),
         idp.put("/auth/admin/email", headers=bearer(desk), json=smtp),
         idp.delete("/auth/admin/email", headers=bearer(desk)),
+        # SEC-433: the audit webhook receives (and can replay) the whole audit history
+        idp.put("/auth/admin/audit-webhook", headers=bearer(desk), json={"url": "https://8.8.8.8/a", "secret": "s3cret-value"}),
+        idp.post("/auth/admin/audit-webhook/test", headers=bearer(desk)),
+        idp.delete("/auth/admin/audit-webhook", headers=bearer(desk)),
     )
     for call in calls:
         r = await call

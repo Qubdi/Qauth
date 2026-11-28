@@ -24,7 +24,7 @@ from qauth import Qauth
 from qauth.fastapi import AuthKit
 from qauth.fastapi.cors import OriginsMiddleware
 from qauth.fastapi.net import BodyLimit
-from qauth.migrations import head_revision, migrate, schema_current
+from qauth.migrations import head_revision, migrate, schema_current, schema_state
 
 from .background import Workers
 from .headers import SecurityHeadersMiddleware
@@ -213,7 +213,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if settings.auto_migrate:
-            await migrate(engine)
+            async with factory() as session:
+                state = await schema_state(session)
+            if state == "ahead":  # SRV-364: an older copy (rolling update, rollback) must not crash
+                logging.getLogger("qauth.migrations").warning(
+                    "the database is at a newer revision than %s: not migrating", head_revision()
+                )
+            else:
+                await migrate(engine)
         else:  # OPS-008: say so at once when the schema is not the one this version expects
             async with factory() as session:
                 if not await schema_current(session):

@@ -16,6 +16,7 @@ scripts/test.sh                 # ruff and pytest on SQLite
 scripts/test.sh tests/identity/test_sessions.py # pass pytest arguments through
 COVERAGE=1 scripts/test.sh      # with coverage (CI requires 90%)
 scripts/test-services.sh        # the same against Postgres and Redis
+scripts/check-config.sh         # validate the compose files, Kubernetes manifests and Caddyfile (make check-config)
 scripts/e2e-ui.sh               # browser tests (Playwright); REPLICAS=2 runs them against two copies
 bash scripts/load.sh                    # load test with an HTML report (a menu: perf, compare, quick)
 ```
@@ -50,7 +51,7 @@ The TypeScript client is in `clients/typescript` (`npm ci && npm test`).
 1. Put the handler in the matching `src/qauth/fastapi/` module and call a method of the feature's service; do not put logic in the handler.
 2. Raise `AuthError` with a stable `code`; add each new code to [docs/ERRORS.md](docs/ERRORS.md).
 3. Add a test in `tests/fastapi/` (and one for the logic in the feature's folder).
-4. Regenerate the route reference as `tests/fastapi/test_api_conventions.py` says, then rebuild the site pages: `python3 docs/site/build-openapi.py` and `python3 docs/site/build-settings.py`.
+4. Regenerate the route reference and the site pages with `make openapi`. It runs `UPDATE_OPENAPI=1 scripts/test.sh tests/fastapi/test_api_conventions.py` (which rewrites `docs/openapi.json`), copies it to `docs/site/openapi.json` and runs `python3 docs/site/build-openapi.py` and `python3 docs/site/build-settings.py`. Commit the changed files; `tests/repo/test_docs_site_sync.py` fails if they are out of step.
 5. Add a line to [CHANGELOG.md](CHANGELOG.md).
 
 ## Add a migration

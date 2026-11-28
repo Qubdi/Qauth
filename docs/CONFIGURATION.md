@@ -35,7 +35,7 @@ QauthConfig(secret_key="...", product="myapp", setup_token="...", trusted_proxie
 | `session_max_age` | 90 days | A session ends this long after sign-in, however active it is (`None` = no limit) |
 | `refresh_grace` | `10` s | A just-rotated refresh token may be replayed this long (tabs restored together) |
 | `refresh_grace_max_replays` | `3` | How many replays inside the grace window before it counts as theft |
-| `refresh_used_history` | `1000` | How many already-used refresh tokens are kept per sign-in (and per app, for an app's own), so a copy replayed days later is still caught and ends the sign-in. Older ones are dropped; every row also goes when its own expiry passes. `0` keeps none, which turns late reuse detection off |
+| `refresh_used_history` | `50` | How many already-used refresh tokens are kept per sign-in (and per app, for an app's own), so a copy replayed days later is still caught and ends the sign-in. Older ones are dropped; every row also goes when its own expiry passes. `0` keeps none, which turns late reuse detection off |
 | `last_seen_interval` | `300` s | How often `last_seen` is written at most |
 | `max_sessions` | `None` | Limit of concurrent sessions per person; the oldest is ended. `None` is unlimited, `1` allows one device |
 
@@ -235,3 +235,27 @@ Running several copies? Follow the rolling procedure in [SCALING.md](SCALING.md)
 **Rolling back.** Run the same steps with the two keys swapped (`QAUTH_SECRET_KEY=<old>`, `QAUTH_SECRET_KEY_PREVIOUS=<new>`, then `qauth rotate-secret --yes`). Nothing is lost as long as both keys are still known: that is why you keep the previous key until you are sure. If you restore the database from the backup instead, use the key that was current when the backup was taken.
 
 The run is recorded in the audit log (`secret.rotated`), with counts only.
+
+
+## Rotating the other secrets
+
+`qauth rotate-secret` only covers `secret_key`. The other secrets are plain values you change yourself. Each is read **when the server starts** (from the environment or from a `QAUTH_<NAME>_FILE` file), so the new value takes effect at the next restart of every copy; with several copies, restart them one at a time ([SCALING.md](SCALING.md)). Generate every new value with `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`; for a password that goes into a database URL use only letters, digits, `-` and `_`. None of these steps is recorded for you: note the date and the reason in your own log.
+
+**Database owner password (`POSTGRES_PASSWORD`).** In the bundled compose setup the database container only uses this variable when it first creates its volume, so changing `.env` alone does not change the password in Postgres.
+1. Change it in the database: `docker compose exec db psql -U qauth -d qauth` then `\password qauth` (use your `POSTGRES_USER`). Existing connections stay open; new ones need the new password.
+2. Put the new value in `.env` (and in the `qauth-owner` Secret on Kubernetes) and run `docker compose up -d` (or `bash run.sh up`) so `api` and `migrate` pick it up. Until then new connections of the old URL fail, so do both steps together.
+3. Without the roles overlay this is also the server's password. Check `GET /auth/ready` answers 200.
+
+**Role passwords (`QAUTH_APP_DB_PASSWORD`, `QAUTH_MAINT_DB_PASSWORD`; only with `deploy/docker-compose.roles.yml`).** `deploy/roles/apply-roles.sh` sets the two role passwords from `QAUTH_APP_PASSWORD` and `QAUTH_MAINT_PASSWORD` every time it runs, so: change the values in `.env`, then run `docker compose -f docker-compose.yaml -f docker-compose-build.yaml -f deploy/docker-compose.roles.yml up -d` (the `roles` service applies them with `ALTER ROLE`, then `api` restarts with the new URLs). On Kubernetes, run the script as the owner with the new values, then update the URLs in the `qauth` Secret and restart. Rotate the two independently; the maintenance role (`qauth_maint`) can rewrite the audit log, so rotate it first if you suspect it leaked.
+
+**Metrics token (`QAUTH_METRICS_TOKEN`).** Set a new value of 32 or more characters, restart, and put the same value in the scraper's bearer-token setting. Until both match `/metrics` answers 401. To turn the page off, unset it.
+
+**Setup token (`QAUTH_SETUP_TOKEN`).** It only guards `POST /auth/bootstrap`, the creation of the first administrator, and does nothing once an account exists (`bootstrap_open` is then false). If it leaked before the first administrator was created, change it and restart; if the instance is already set up, remove it from `.env` and restart. Create further administrators from the admin pages, not with the setup token.
+
+**Introspection secret (`QAUTH_INTROSPECTION_SECRET`).** Apps that call `POST /auth/introspect` send this shared secret. There is no overlap period: set the new value of 32 or more characters, restart, and update every caller at the same moment, or they get 401 until they do. Prefer an app's **own client credentials** (Basic auth with its client id and secret): rotate one with `PATCH /auth/admin/oidc-clients/{client_id}` and `{"rotate_secret": true}`, which shows the new secret once and affects only that app; then you can leave the instance secret unset.
+
+**API tokens (`q_...`).** A token is stored only as a hash and shown once, so a leaked one cannot be "rotated": revoke it and issue a new one. The owner revokes in the account area (API tokens) or with `DELETE /auth/api-tokens/{token_id}`, then creates a replacement (`POST /auth/api-tokens`) and gives it to the service. Tokens also end by themselves (`api_token_max_days`). If you do not know which token leaked, revoke all of that person's tokens and check the activity log for what they did.
+
+**SCIM tokens.** Several can exist at once, so rotate without a gap: create a new one (`POST /auth/admin/scim-tokens`, or `/auth/admin/projects/{client_id}/scim-tokens` for an app or group; shown once), put it in the directory's provisioning settings, check a sync works, then delete the old one (`DELETE .../scim-tokens/{id}`). A leaked SCIM token can create, change and delete people in its pool: delete it first, then review the activity log for `scim` actors.
+
+**Anything else that was exposed.** Single sign-on client secrets, app SMTP passwords and the audit webhook secret live in the admin pages (stored encrypted under `secret_key`): change them at the provider and paste the new value there. If `secret_key` itself leaked, use the section above.

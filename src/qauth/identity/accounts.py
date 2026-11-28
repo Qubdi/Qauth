@@ -327,12 +327,31 @@ class Accounts:
             reason = "email_mismatch"
         elif email_verified is False:
             reason = "email_unverified"  # an IdP sign-up needs an email the IdP vouches for
-        if reason is None and inv is not None and (inv.make_admin or inv.role) and inv.created_by:
+        if (
+            reason is None
+            and inv is not None
+            and (inv.make_admin or inv.role or inv.project_admin)
+            and inv.created_by
+        ):
             # SEC-116: an invitation that grants rights is only as good as the person who made it:
-            # once they are disabled, erased or no longer an administrator it is dead
+            # once they are disabled, erased or no longer hold the right it is dead. (One made
+            # without a person, by the command line, has no creator to check; erasing a creator
+            # revokes theirs, see `PrivacyOps.erase`.)
             creator = await session.get(User, inv.created_by)
             if creator is None or creator.status != "active" or (inv.make_admin and not creator.is_admin):
                 reason = "creator_gone"
+            elif inv.project_admin and inv.project and not (
+                creator.is_admin and creator.realm_id == INSTANCE_REALM_ID
+            ):
+                holds = await session.execute(
+                    select(ProjectMember.user_id).where(
+                        ProjectMember.user_id == creator.id,
+                        ProjectMember.client_id == inv.project,
+                        ProjectMember.is_admin.is_(True),
+                    )
+                )
+                if holds.first() is None:
+                    reason = "creator_gone"
         if reason is not None:
             rejected_in = (
                 await self.q.realms.of_client(session, inv.project) if inv and inv.project else None

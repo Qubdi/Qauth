@@ -54,6 +54,8 @@ SERVER_ONLY = {
 # variables docker compose and run.sh read from the same .env (REPO-033); the container gets them through
 # env_file but the server has nothing to do with them, so they are not "unknown settings"
 COMPOSE_ONLY = {"IMAGE", "VERSION", "MEM_LIMIT", "CPUS", "WEB_MEM_LIMIT", "WEB_CPUS", "SITE", "SUBNET"}
+# deploy/docker-compose.roles.yml: the two role passwords come from the same .env (OPS-306); the server gets them inside its URLs
+COMPOSE_ONLY |= {"APP_DB_PASSWORD", "MAINT_DB_PASSWORD"}
 SKIP = {"clock"}
 ROLES = {"all", "api", "web"}  # all: one process does both (the default); api: no pages; web: pages only, forwards the rest
 # the web role needs neither a key nor a database; these stand in so the shared settings check passes

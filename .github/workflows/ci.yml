@@ -83,6 +83,14 @@ jobs:
             (cd server && pip-compile --generate-hashes --allow-unsafe --strip-extras --no-header -q -o /tmp/$f.txt $f.in)
             diff -u server/$f.txt /tmp/$f.txt
           done
+  deploy-config:
+    # TEST-315: the documented compose combinations, the Kubernetes manifests and the Caddyfile must at least parse and validate.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - run: bash scripts/check-config.sh  # docker compose config -q per combination, kubeconform on deploy/kubernetes, caddy validate
   mypy:
     # Blocking (REPO-025): it runs against a baseline in pyproject.toml ([tool.mypy]); fix a module's findings, then delete its line there.
     runs-on: ubuntu-latest

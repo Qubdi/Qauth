@@ -152,3 +152,51 @@ async def test_live_asks_no_database_and_ready_checks_the_schema_when_not_migrat
         fresh = create_app(settings)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fresh), base_url="http://test") as c2:
         assert (await c2.get("/auth/ready")).status_code == 200
+
+
+@pytest.mark.parametrize("auto_migrate", [False, True])
+@pytest.mark.parametrize("backend", ["sqlite", "postgres"])
+async def test_a_database_ahead_of_this_copy_is_current_and_not_migrated(tmp_path, auto_migrate, backend) -> None:  # type: ignore[no-untyped-def]
+    """SRV-364: an older image on a newer schema (rolling update, rollback) answers /ready 200."""
+    import dataclasses
+    import os
+
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from qauth.migrations import migrate
+
+    url = os.environ.get("QAUTH_TEST_POSTGRES_URL")
+    settings = dataclasses.replace(local(tmp_path), auto_migrate=auto_migrate)
+    if backend == "postgres":
+        if not url:
+            pytest.skip("no Postgres")
+        settings = dataclasses.replace(settings, database_url=url)
+    engine = create_async_engine(settings.database_url)
+    async with engine.begin() as conn:
+        if backend == "postgres":
+            await conn.exec_driver_sql("DROP SCHEMA public CASCADE")
+            await conn.exec_driver_sql("CREATE SCHEMA public")
+    await migrate(engine)
+    async with engine.begin() as conn:
+        await conn.execute(text("UPDATE qauth_alembic_version SET version_num = '9999'"))
+    app = create_app(settings)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c,
+    ):
+        assert (await c.get("/auth/ready")).status_code == 200
+    async with engine.connect() as conn:  # not touched
+        assert (await conn.execute(text("SELECT version_num FROM qauth_alembic_version"))).scalar_one() == "9999"
+        await conn.execute(text("SELECT 1"))
+    # a database behind still answers 503 when this copy does not migrate
+    async with engine.begin() as conn:
+        await conn.execute(text("UPDATE qauth_alembic_version SET version_num = '0001'"))
+    if not auto_migrate:
+        behind = create_app(settings)
+        async with (
+            behind.router.lifespan_context(behind),
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=behind), base_url="http://test") as c,
+        ):
+            assert (await c.get("/auth/ready")).status_code == 503
+    await engine.dispose()

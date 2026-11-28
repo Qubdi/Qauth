@@ -157,7 +157,7 @@ class RefreshToken(Base):
     replays: Mapped[int] = mapped_column(Integer, default=0)
 
     __table_args__ = (
-        Index("ix_qauth_refresh_session", "session_id"),
+        Index("ix_qauth_refresh_session_used", "session_id", "used_at"),
         Index("ix_qauth_refresh_expires", "expires_at"),
     )
 

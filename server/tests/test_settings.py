@@ -199,6 +199,10 @@ def test_compose_only_variables_from_the_shared_env_file_are_not_unknown_setting
     load(QAUTH_VERSION="0.2.0", QAUTH_IMAGE="me/qauth", QAUTH_SITE="auth.example.com", QAUTH_SUBNET="172.30.77.0/24", QAUTH_WEB_MEM_LIMIT="128m")
 
 
+def test_roles_overlay_password_keys_from_the_shared_env_file_are_not_unknown_settings() -> None:  # OPS-306
+    load(QAUTH_APP_DB_PASSWORD="x" * 20, QAUTH_MAINT_DB_PASSWORD="y" * 20)
+
+
 def test_help_is_answered_before_the_settings_load(monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
     from qauth_server.__main__ import main
 

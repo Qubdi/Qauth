@@ -39,15 +39,34 @@ def head_revision() -> str:
     return ScriptDirectory.from_config(cfg).get_current_head() or ""
 
 
-async def schema_current(session) -> bool:  # type: ignore[no-untyped-def]
-    """OPS-008: whether the database is at this version's newest revision (False when the table is
-    missing or behind or ahead). For a server that does not migrate by itself."""
+def _known_revisions() -> set[str]:
+    from alembic.script import ScriptDirectory
+
+    cfg = Config()
+    cfg.set_main_option("script_location", str(_DIR))
+    return {r.revision for r in ScriptDirectory.from_config(cfg).walk_revisions()}
+
+
+async def schema_state(session) -> str:  # type: ignore[no-untyped-def]
+    """`missing` (no version table or no row), `behind` (a revision this version knows, not the
+    newest), `current` or `ahead` (a revision this version does not know: a newer copy migrated the
+    database, as in a rolling update or a rollback; expand-then-contract keeps this copy working)."""
     try:
         found = (await session.execute(text("SELECT version_num FROM qauth_alembic_version"))).scalar_one_or_none()
     except DBAPIError:
         await session.rollback()
-        return False
-    return found == head_revision()
+        return "missing"
+    if found is None:
+        return "missing"
+    if found == head_revision():
+        return "current"
+    return "behind" if found in _known_revisions() else "ahead"
+
+
+async def schema_current(session) -> bool:  # type: ignore[no-untyped-def]
+    """OPS-008, SRV-364: whether the database is at this version's newest revision or ahead of it
+    (False when the table is missing or behind). For a server that does not migrate by itself."""
+    return await schema_state(session) in ("current", "ahead")
 
 
 def _config(connection: Connection) -> Config:

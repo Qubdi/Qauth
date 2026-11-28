@@ -23,28 +23,37 @@ env:
   DRY_RUN: ${{ github.ref_type == 'tag' && (github.event_name == 'push' || inputs.dry_run == false) && 'false' || 'true' }}
 jobs:
   gate:
-    # OPS-022: a tag publishes only if the checks of its commit (ci, ci-e2e, ci-client, security) are green
+    # OPS-022/OPS-307: a tag publishes only if each of the four named workflows (ci, ci-e2e, ci-client, security) has a run for its
+    # commit that succeeded. It looks at workflow runs by name, not at "any green check": a missing workflow fails the gate.
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    permissions: { contents: read, checks: read }
+    permissions: { contents: read, actions: read }
     steps:
-      - name: Wait for the checks of this commit
+      - name: Wait for the four required workflows of this commit
         if: env.DRY_RUN != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          REQUIRED: "ci ci-e2e ci-client security"
         run: |
-          for _ in $(seq 1 80); do
-            runs=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" \
-              --jq '.check_runs[] | select(.name != "gate" and .name != "server" and .name != "client") | "\(.status) \(.conclusion // "-") \(.name)"')
-            if [ -n "$runs" ] && ! grep -q '^\(queued\|in_progress\|waiting\|pending\) ' <<<"$runs"; then
-              if grep -qv '^completed \(success\|skipped\|neutral\) ' <<<"$runs"; then
-                echo "::error::checks of $GITHUB_SHA are not all green:"; grep -v '^completed \(success\|skipped\|neutral\) ' <<<"$runs"; exit 1
+          for i in $(seq 1 80); do
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&per_page=100" \
+              --jq '.workflow_runs | sort_by(.created_at) | reverse | .[] | "\(.name)\t\(.status)\t\(.conclusion // "-")"')
+            pending=0 bad=""
+            for name in $REQUIRED; do
+              # the newest run of that workflow for this commit decides
+              line=$(awk -F'\t' -v n="$name" '$1 == n { print; exit }' <<<"$runs")
+              if [ -z "$line" ]; then
+                # no run yet: give a just-pushed tag a few minutes, then fail (a workflow that was never run cannot pass)
+                if [ "$i" -gt 10 ]; then bad="$bad $name(no run for this commit)"; else pending=1; fi
+              elif [ "$(cut -f2 <<<"$line")" != completed ]; then pending=1
+              elif [ "$(cut -f3 <<<"$line")" != success ]; then bad="$bad $name($(cut -f3 <<<"$line"))"
               fi
-              echo "all checks green"; exit 0
-            fi
+            done
+            if [ -n "$bad" ]; then echo "::error::required workflows of $GITHUB_SHA did not succeed:$bad"; exit 1; fi
+            if [ "$pending" = 0 ]; then echo "ci, ci-e2e, ci-client and security all succeeded for $GITHUB_SHA"; exit 0; fi
             sleep 30
           done
-          echo "::error::checks of $GITHUB_SHA did not finish in time"; exit 1
+          echo "::error::required workflows of $GITHUB_SHA did not finish in time"; exit 1
   server:
     needs: gate
     if: startsWith(github.ref, 'refs/tags/server-v') || github.event_name == 'workflow_dispatch'

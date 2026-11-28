@@ -113,3 +113,18 @@ async def test_invitation_lists_can_be_paged_and_filtered_in_sql(c) -> None:  # 
     page = await c.get("/auth/invitations?limit=2&offset=4", headers=bearer(admin))
     assert page.status_code == 200 and len(page.json()) == 1
     assert (await c.get("/auth/invitations?limit=0", headers=bearer(admin))).status_code == 422
+
+
+async def test_a_bulk_invitation_that_names_a_role_needs_a_fresh_step_up(c) -> None:  # type: ignore[no-untyped-def]
+    """SEC-141: as for a single invitation, handing out a role by link asks for a step-up."""
+    await bootstrap(c)
+    root = await signed_in(c)
+    body = {"emails": ["r1@example.com"], "role": "member", "scope_type": "workspace", "scope_id": "w1"}
+    r = await c.post("/auth/invitations/bulk", headers=bearer(root), json=body)
+    assert r.status_code == 403 and r.json()["error"]["code"] == "step_up_required"
+    # without a role nothing weighty is handed out: no step-up needed
+    plain = await c.post("/auth/invitations/bulk", headers=bearer(root), json={"emails": ["r2@example.com"]})
+    assert plain.status_code == 201
+    await c.post("/auth/step-up", headers=bearer(root), json={"password": PW})
+    ok = await c.post("/auth/invitations/bulk", headers=bearer(root), json=body)
+    assert ok.status_code == 201 and ok.json()["invited"] == 1, ok.text

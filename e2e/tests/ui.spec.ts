@@ -1180,3 +1180,63 @@ test("a sign-in whose /me fails says so instead of showing the sign-in form agai
   await page.getByRole("button", { name: "Verify" }).click();
   await expect(page.getByRole("alert")).toBeVisible();
 });
+
+test("the Reports CSV export asks to confirm it is you, then downloads (CLI-304)", async ({ page }) => {
+  await adminSignIn(page);
+  await refillRecoveryIfLow(page);
+  await page.goto("/admin/reports");
+  let hits = 0;
+  await page.route("**/auth/admin/reports/export*", (route) => {
+    hits++;
+    if (hits === 1) return route.fulfill({ status: 403, json: { error: { code: "step_up_required" } } });
+    return route.continue();
+  });
+  await page.getByRole("button", { name: "People", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  const download = page.waitForEvent("download");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await dialog.getByLabel(/Authenticator or recovery code/).fill(nextRecovery());
+  await dialog.getByRole("button", { name: "Confirm" }).click();
+  expect((await download).suggestedFilename()).toBe("qauth-people.csv");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("creating an invitation asks to confirm it is you and then shows the link (CLI-306)", async ({ page }) => {
+  await adminSignIn(page);
+  await refillRecoveryIfLow(page);
+  await page.goto("/admin/invitations");
+  let hits = 0;
+  await page.route("**/auth/invitations", (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    hits++;
+    if (hits === 1) return route.fulfill({ status: 403, json: { error: { code: "step_up_required" } } });
+    return route.continue();
+  });
+  await page.getByLabel("Email (optional)").fill("stepup-invite@example.com");
+  await page.getByRole("button", { name: "Create invitation" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await dialog.getByLabel(/Authenticator or recovery code/).fill(nextRecovery());
+  await dialog.getByRole("button", { name: "Confirm" }).click();
+  await expect(page.getByText("Send this link. It is shown only once:")).toBeVisible();
+  expect(hits).toBe(2);
+});
+
+test("the Skip to content link moves focus and does not redraw the screen (CLI-305)", async ({ page }) => {
+  await adminSignIn(page);
+  await page.goto("/admin/invitations");
+  await expect(page.getByLabel("Email (optional)")).toBeVisible();
+  await page.getByLabel("Email (optional)").fill("typed@example.com");
+  const url = page.url();
+  await page.locator("a.skip").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#page-title")).toBeFocused();
+  expect(page.url()).toBe(url); // no #page-title in the address
+  await expect(page.getByLabel("Email (optional)")).toHaveValue("typed@example.com");
+  // a hash-only change (popstate) is not a new screen either
+  await page.evaluate(() => { location.hash = "x"; });
+  await page.waitForTimeout(300);
+  await expect(page.getByLabel("Email (optional)")).toHaveValue("typed@example.com");
+});

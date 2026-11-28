@@ -124,6 +124,29 @@ async def test_group_wide_settings_need_the_administrator_of_every_app_in_the_gr
     base = f"/auth/admin/projects/{one.client_id}/sso-providers"
     refused = await idp.get(base, headers=bearer(token))
     assert refused.status_code == 403 and refused.json()["error"]["code"] == "group_admin_required"
+    # SEC-171 (rev 18): the group's policy, mailer and signing keys are group-wide too; what one
+    # app adds for itself (its extras) stays its own administrator's
+    root_url = f"/auth/admin/projects/{one.client_id}"
+    smtp = {"host": "mail.example.com", "port": 587, "sender": "a@example.com", "security": "starttls"}
+    group_wide = (
+        ("patch", root_url, {"mfa": "required"}),
+        ("patch", root_url, {"access": "everyone"}),
+        ("put", f"{root_url}/email", smtp),
+        ("post", f"{root_url}/email/test", {"to": "a@example.com"}),
+        ("put", f"{root_url}/keys/schedule", {"rotate_every_days": 30}),
+        ("post", f"{root_url}/keys/rotate", None),
+    )
+    for method, path, payload in group_wide:
+        r = await getattr(idp, method)(
+            path, headers=bearer(token), **({"json": payload} if payload is not None else {})
+        )
+        assert r.status_code == 403 and r.json()["error"]["code"] == "group_admin_required", path
+    own = await idp.patch(root_url, headers=bearer(token), json={"extra_mfa": True})
+    assert own.status_code == 200, own.text
     async with idp.factory() as s:
         await idp.q.projects.add_member(s, two.client_id, dana.id, administrator=True)
     assert (await idp.get(base, headers=bearer(token))).status_code == 200
+    assert (
+        await idp.patch(root_url, headers=bearer(token), json={"mfa": "required"})
+    ).status_code == 200
+    assert (await idp.post(f"{root_url}/keys/rotate", headers=bearer(token))).status_code == 204

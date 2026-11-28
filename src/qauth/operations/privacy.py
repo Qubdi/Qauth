@@ -343,6 +343,10 @@ class Privacy:
                 )
             ).scalars()
         )
+        # PRIV-015: support sessions this person ran as an admin no longer name them
+        await session.execute(
+            update(AuthSession).where(AuthSession.impersonator_id == user_id).values(impersonator_id=None)
+        )
         if sids:
             await session.execute(delete(RefreshToken).where(RefreshToken.session_id.in_(sids)))
         for model in (
@@ -414,6 +418,17 @@ class Privacy:
         separate = q.audit.maintenance_factory is not None
         if not separate:
             await q.audit.anonymise(session, user_id, pseudonym, mine)
+        # SEC-116: an invitation that grants rights dies with its creator (once created_by is
+        # cleared nobody can be asked whether they still hold the right)
+        await session.execute(
+            update(Invitation)
+            .where(
+                Invitation.created_by == user_id,
+                Invitation.revoked_at.is_(None),
+                or_(Invitation.make_admin.is_(True), Invitation.project_admin.is_(True), Invitation.role.is_not(None)),
+            )
+            .values(revoked_at=q.clock())
+        )
         await session.execute(
             update(Invitation).where(Invitation.created_by == user_id).values(created_by=None)
         )

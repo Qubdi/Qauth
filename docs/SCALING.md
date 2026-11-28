@@ -13,6 +13,8 @@ One server process has a limit. A larger installation runs several copies of the
 
 **The prefix and the port are written into these files.** `QAUTH_PREFIX` (default `/auth`) and `QAUTH_PORT` (default `8080`) are the server's settings, but `deploy/haproxy.cfg` (the `/auth/ready` check at line 32 and `qauth:8080` at line 35, and `bind :8080`) and the probes in `deploy/kubernetes/qauth.yaml` (`/auth/health`, `/auth/ready`, `/auth/live` and `containerPort`/`targetPort` 8080) do not read them. If you change either setting, edit those lines to match (and `deploy/Caddyfile` and the Service `targetPort` if you use them), or the load balancer and Kubernetes will mark every copy as down. The image's own `HEALTHCHECK` does follow both settings.
 
+Compression: `deploy/Caddyfile` turns on `encode zstd gzip` (the UI scripts and styles are about 264 KB uncompressed). `deploy/haproxy.cfg` does not compress; if you use HAProxy in front of the pages, add `compression algo gzip` and `compression type text/html text/css application/javascript application/json` to its frontend, or let a CDN do it.
+
 Ready-made examples: [`deploy/docker-compose.replicas.yml`](../deploy/docker-compose.replicas.yml) with [`deploy/haproxy.cfg`](../deploy/haproxy.cfg) (three copies on one machine), and the manifests in [`deploy/kubernetes/`](../deploy/kubernetes/) (apply `qauth-config.yaml`, then `qauth-migrate-job.yaml`, then `qauth.yaml`). The Compose example is run by the checks at the end of this page; the Kubernetes manifests follow the same settings but have not been run on a cluster yet, so read them as a starting point.
 
 ```bash

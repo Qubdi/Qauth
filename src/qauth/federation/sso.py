@@ -13,6 +13,7 @@ expiry. Any failure gives the caller the same generic error, and the reason goes
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import time
@@ -70,6 +71,9 @@ class SsoService(SigninMixin):
             timeout=10.0, follow_redirects=False
         )
         self.client_factory: Callable[[], httpx.AsyncClient] = self._default_factory
+        # SRV-366: the per-read timeout restarts on every chunk, so a provider that trickles bytes
+        # could hold a request open for ever: the whole exchange gets this many seconds in all
+        self.request_deadline = 30.0
         self._discovery: dict[str, tuple[float, dict[str, Any]]] = {}
         self._jwks: dict[str, tuple[float, dict[str, Any]]] = {}
         self._discovery_failed: dict[str, float] = {}  # issuer -> when the last fetch failed
@@ -386,7 +390,16 @@ class SsoService(SigninMixin):
     async def _json_request(self, method: str, url: str, **kwargs: Any) -> dict[str, Any]:
         """One request to an identity provider. The body is read in pieces and refused past
         `MAX_IDP_RESPONSE` bytes, so a hostile or broken provider cannot make us hold a huge
-        document in memory. Raises httpx.HTTPError or ValueError on any problem."""
+        document in memory, and the whole exchange has a total deadline (SRV-366). Raises
+        httpx.HTTPError or ValueError on any problem."""
+        try:
+            return await asyncio.wait_for(
+                self._fetch_json(method, url, **kwargs), self.request_deadline
+            )
+        except TimeoutError:
+            raise httpx.ReadTimeout("identity provider took too long") from None
+
+    async def _fetch_json(self, method: str, url: str, **kwargs: Any) -> dict[str, Any]:
         headers = {"Accept": "application/json"}
         extensions: dict[str, Any] = {}
         if self.client_factory is self._default_factory:

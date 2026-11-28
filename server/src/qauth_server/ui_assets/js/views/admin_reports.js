@@ -3,7 +3,7 @@
 import { h, mount, message, stat, fmt, eventName, downloadBlob } from "../dom.js";
 import { api, ApiError } from "../api.js";
 import { explain } from "../strings.js";
-import { state } from "../shell.js";
+import { state, withStepUp } from "../shell.js";
 
 const PERIODS = [7, 30, 90];
 const label = eventName;
@@ -38,7 +38,7 @@ export const table = (head, rows, empty) => rows.length
 
 async function download(kind, days, box) {
   try {
-    const r = await api(`/admin/reports/export?kind=${kind}&days=${days}`, { raw: true });
+    const r = await withStepUp(() => api(`/admin/reports/export?kind=${kind}&days=${days}`, { raw: true }));
     downloadBlob(await r.blob(), `qauth-${kind}.csv`);
   } catch (err) { mount(box, message("error", err instanceof ApiError ? explain(err) : "Could not download.")); }
 }

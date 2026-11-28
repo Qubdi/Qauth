@@ -194,6 +194,21 @@ async def test_disable_enable_and_force_signout(web) -> None:  # type: ignore[no
     assert (await login(web, "plain@example.com")).status_code == 200
 
 
+async def test_enabling_a_person_needs_a_fresh_step_up(web) -> None:  # type: ignore[no-untyped-def]
+    """SEC-146: enable is as weighty as disable."""
+    await bootstrap(web)
+    user, _ = await _plain(web)
+    admin = await signed_in(web)
+    async with web.factory() as s:
+        await web.q.accounts.disable_user(s, user.id)
+    r = await web.post(f"/auth/admin/users/{user.id}/enable", headers=bearer(admin))
+    assert r.status_code == 403 and r.json()["error"]["code"] == "step_up_required"
+    await step_up(web, admin)
+    assert (
+        await web.post(f"/auth/admin/users/{user.id}/enable", headers=bearer(admin))
+    ).status_code == 204
+
+
 async def test_disable_force_signout_and_bulk_exports_need_a_fresh_step_up(web) -> None:  # type: ignore[no-untyped-def]
     """SEC-146 and SEC-147."""
     await bootstrap(web)

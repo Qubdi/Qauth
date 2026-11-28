@@ -5,12 +5,14 @@ import uuid
 from typing import Annotated, Any
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from fastapi import Depends, Query, Request, Response
 
 from ..authz import Scope
 from ..errors import Forbidden, NotFound
 from ..models import (
+    INSTANCE_REALM_ID,
     OidcClient,
     ProjectMember,
     Realm,
@@ -119,7 +121,7 @@ def install(d: Any) -> None:
 
     @router.post("/users/{user_id}/enable", status_code=204)
     async def enable_user(
-        user_id: uuid.UUID, manager: Manager, session: SessionDep, ctx: CtxDep
+        user_id: uuid.UUID, manager: ManagerStepUp, session: SessionDep, ctx: CtxDep
     ) -> Response:
         user = await target_of(session, manager, user_id)
         await q.accounts.enable_user(session, user.id, actor=actor_of(manager), ctx=ctx)
@@ -244,6 +246,35 @@ def install(d: Any) -> None:
     def project_scope(request: Request) -> Scope:
         return Scope("project", request.path_params["client_id"])
 
+    async def require_group_admin(
+        session: AsyncSession, realm: uuid.UUID, principal: Principal
+    ) -> None:
+        """SEC-171: what applies to every app of a group (its providers, directory keys, policy,
+        retention) is for someone who administers every one of those apps, not for the
+        administrator of one of them. QAuth's own administrators, who run the instance, are not
+        what this guards against (the people-facing routes keep them out with `pool=True`)."""
+        if principal.is_admin and principal.realm_id == INSTANCE_REALM_ID:
+            return
+        found = await session.get(Realm, realm)
+        if found is not None and found.kind == "group":
+            others = (
+                await session.execute(
+                    select(OidcClient.client_id)
+                    .where(
+                        OidcClient.realm_id == realm,
+                        OidcClient.client_id.not_in(
+                            select(ProjectMember.client_id).where(
+                                ProjectMember.user_id == principal.user_id,
+                                ProjectMember.is_admin.is_(True),
+                            )
+                        ),
+                    )
+                    .limit(1)
+                )
+            ).first()
+            if others is not None:
+                raise Forbidden("group_admin_required")
+
     def in_project(
         permission: str, step_up: bool = False, pool: bool = False, group_wide: bool = False
     ) -> Any:
@@ -259,28 +290,7 @@ def install(d: Any) -> None:
             if pool and principal.realm_id != realm:
                 raise Forbidden("pool_private")
             if group_wide:
-                # SEC-171: what applies to every app of a group (its providers, directory keys,
-                # policy, retention) is for someone who administers every one of those apps, not
-                # for the administrator of one of them
-                found = await session.get(Realm, realm)
-                if found is not None and found.kind == "group":
-                    others = (
-                        await session.execute(
-                            select(OidcClient.client_id)
-                            .where(
-                                OidcClient.realm_id == realm,
-                                OidcClient.client_id.not_in(
-                                    select(ProjectMember.client_id).where(
-                                        ProjectMember.user_id == principal.user_id,
-                                        ProjectMember.is_admin.is_(True),
-                                    )
-                                ),
-                            )
-                            .limit(1)
-                        )
-                    ).first()
-                    if others is not None:
-                        raise Forbidden("group_admin_required")
+                await require_group_admin(session, realm, principal)
 
         async def reader(
             request: Request,
@@ -310,6 +320,10 @@ def install(d: Any) -> None:
         Principal, in_project("qauth.invitation.manage", True, pool=True)
     ]
     ProjectAuditor = Annotated[Principal, in_project("qauth.audit.read", pool=True)]
+    # SEC-171: what applies to the whole group (policy, mailer, signing keys)
+    ProjectGroupWriter = Annotated[
+        Principal, in_project("qauth.settings.manage", True, group_wide=True)
+    ]
     # an identity provider decides who may sign in as whom, so only the pool's own administrators
     # set one up: QAuth's administrators could otherwise sign in as anyone in an app's pool
     ProjectSsoReader = Annotated[
@@ -394,6 +408,8 @@ def install(d: Any) -> None:
     d.ProjectInviterWriter = ProjectInviterWriter
     d.ProjectSettingsReader = ProjectSettingsReader
     d.ProjectSettingsWriter = ProjectSettingsWriter
+    d.ProjectGroupWriter = ProjectGroupWriter
+    d.require_group_admin = require_group_admin
     d.ProjectSsoReader = ProjectSsoReader
     d.ProjectSsoWriter = ProjectSsoWriter
     d.ProjectUserReader = ProjectUserReader

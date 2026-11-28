@@ -126,6 +126,8 @@ There are no analytics or advertising cookies.
 
 ## Personal data kept by sign-ins
 
+The whole map (stores, recipients such as mail and audit sinks, and retention per data class) is in [DATA-FLOW.md](DATA-FLOW.md).
+
 Each session row keeps the sign-in address and the first 400 characters of the browser's user agent, so a person can recognise their devices. They are deleted with the session: a dead session is removed by `qauth maintenance` after `expired_retention_days` (30 by default), and erasing an account removes all of them. Sent mail and app change events are kept for the same `expired_retention_days`.
 
 ## Browsers

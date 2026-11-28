@@ -49,7 +49,14 @@ class Ops:
         if session.get_bind().dialect.name == "postgresql":
             estimate = (
                 await session.execute(
-                    text("SELECT reltuples::bigint FROM pg_class WHERE oid = to_regclass(:name)"),
+                    # DB-023: a partitioned parent has no estimate of its own (-1), so add up its
+                    # partitions' (a partition never analysed, -1, counts as none)
+                    text(
+                        "SELECT CASE WHEN c.relkind = 'p' THEN (SELECT COALESCE(sum(GREATEST(ch.reltuples, 0)), 0)"
+                        "::bigint FROM pg_inherits i JOIN pg_class ch ON ch.oid = i.inhrelid "
+                        "WHERE i.inhparent = c.oid) ELSE c.reltuples::bigint END "
+                        "FROM pg_class c WHERE c.oid = to_regclass(:name)"
+                    ),
                     {"name": model.__tablename__},
                 )
             ).scalar()

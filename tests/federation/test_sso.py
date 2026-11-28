@@ -962,3 +962,24 @@ async def test_an_administrator_is_never_linked_by_email(qs, idp, session_factor
             await sign_in(qs, s, idp)
         assert await failure_reason(s) == "admin_needs_linked_identity"
         assert (await s.execute(select(AuthIdentity))).scalars().all() == []
+
+
+async def test_an_idp_that_trickles_its_answer_hits_a_total_deadline(qs) -> None:  # type: ignore[no-untyped-def]
+    """SRV-366: each read is within the per-read timeout, but the exchange as a whole is not
+    allowed to go on for ever."""
+    import asyncio
+
+    class Trickle(httpx.AsyncByteStream):
+        async def __aiter__(self):  # type: ignore[no-untyped-def]
+            while True:
+                await asyncio.sleep(0.05)
+                yield b" "
+
+    qs.sso.client_factory = lambda: httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, stream=Trickle()))
+    )
+    qs.sso.request_deadline = 0.3
+    started = asyncio.get_running_loop().time()
+    with pytest.raises(httpx.ReadTimeout):
+        await qs.sso._json_request("GET", "https://idp.example.com/.well-known/openid-configuration")
+    assert asyncio.get_running_loop().time() - started < 3
