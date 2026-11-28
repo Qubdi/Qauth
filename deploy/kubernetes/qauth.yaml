@@ -57,3 +57,26 @@ spec:
   metrics:
     - type: Resource
       resource: { name: cpu, target: { type: Utilization, averageUtilization: 60 } }
+---
+# OPS-012: limits what a copy may reach. Ingress is open on the service port (your ingress controller
+# and the kubelet probes both need it; narrow it with a namespaceSelector for your controller).
+# Egress allows only DNS, the database (5432), Redis (6379) and outbound HTTPS and mail (443, 25, 465,
+# 587) to any address, because the IdPs, webhooks and the SMTP relay are yours: replace the open
+# `to` with ipBlock or namespace rules once you know them. Needs a CNI that enforces NetworkPolicy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: qauth }
+spec:
+  podSelector: { matchLabels: { app: qauth } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports: [{ protocol: TCP, port: 8080 }]
+  egress:
+    - ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+    - ports:
+        - { protocol: TCP, port: 5432 }
+        - { protocol: TCP, port: 6379 }
+        - { protocol: TCP, port: 443 }
+        - { protocol: TCP, port: 25 }
+        - { protocol: TCP, port: 465 }
+        - { protocol: TCP, port: 587 }
