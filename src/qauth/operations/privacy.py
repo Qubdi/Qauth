@@ -26,6 +26,7 @@ from ..models import (
     AuthSession,
     EmailToken,
     EphemeralKey,
+    IdempotencyKey,
     InstanceSetting,
     Invitation,
     InvitationRedemption,
@@ -382,12 +383,29 @@ class Privacy:
                 )
             ).scalars()
         )
-        # PRIV-015: support sessions this person ran as an admin no longer name them
+        # PRIV-015: support sessions this person ran as an admin no longer name them; SEC-442:
+        # and they end, or the person they were run as would keep a session that is no longer
+        # marked as a support session
+        support = list(
+            (
+                await session.execute(
+                    select(AuthSession.id).where(
+                        AuthSession.impersonator_id == user_id, AuthSession.revoked_at.is_(None)
+                    )
+                )
+            ).scalars()
+        )
         await session.execute(
             update(AuthSession)
             .where(AuthSession.impersonator_id == user_id)
             .values(impersonator_id=None)
         )
+        if support:
+            await session.execute(
+                update(AuthSession)
+                .where(AuthSession.id.in_(support))
+                .values(revoked_at=q.clock(), revoke_reason="impersonator_erased")
+            )
         if sids:
             await session.execute(delete(RefreshToken).where(RefreshToken.session_id.in_(sids)))
         for model in (
@@ -414,6 +432,10 @@ class Privacy:
             await session.execute(
                 delete(EphemeralKey).where(EphemeralKey.key.like(f"{prefix}{hexid}%"))
             )
+        # PRIV-313: the stored answer to an admin creating this person holds their address and name
+        await session.execute(
+            delete(IdempotencyKey).where(IdempotencyKey.body.contains(str(user_id)))
+        )
         await session.execute(
             update(ProjectMember).where(ProjectMember.added_by == user_id).values(added_by=None)
         )
@@ -526,12 +548,19 @@ class Privacy:
                     value={"user_id": str(user_id), "hashes": mine},
                 )
             )
+        if (
+            in_instance_pool
+        ):  # sinks only ever see QAuth's own pool; PRIV-314: saved with the erasure
+            await q.sinks.queue_erasure_notices(session, user_id, pseudonym)
         await session.commit()
         # the audit rows are rewritten under the maintenance role once the account is gone; if that
         # fails the account stays erased, the error is logged and maintenance tries again
         if separate and not await self._anonymise_pending(session, pseudonym, str(user_id), mine):
             log.error("audit rewrite after erasing %s failed; maintenance retries", pseudonym)
-        if in_instance_pool:  # sinks only ever see QAuth's own pool
-            await q.sinks.announce_erasure(session, user_id, pseudonym)
+        if support:
+            await q.stores.revocation.revoke(support, q.config.access_ttl + 60)
         await q.sessions.notify_revoked(live, user_id, "user_deleted")
         await q.events.emit(events.USER_DELETED, user_id=user_id)
+        await q.sinks.retry_erasure_notices(
+            session
+        )  # PRIV-314: last; the notices are queued already

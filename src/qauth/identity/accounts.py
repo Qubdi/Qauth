@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .. import events
 from ..audit import NO_ACTOR, NO_CONTEXT, Actor, Events
 from ..audit import realm_of as _realm_of
+from ..authz import Scope
 from ..config import RequestContext
 from ..errors import AuthError, Conflict, Forbidden, NotFound
 from ..models import (
@@ -352,6 +353,16 @@ class Accounts:
                 creator is None
                 or creator.status != "active"
                 or (inv.make_admin and not creator.is_admin)
+            ) or (
+                inv.role
+                and not inv.project
+                and self.q.registry.has_role(inv.role)
+                and not await self.q.rbac.may_grant(  # SEC-440: the no-escalation rule, again now
+                    session,
+                    await self.q.sessions.principal_for(session, creator, None),
+                    inv.role,
+                    Scope(inv.scope_type, inv.scope_id),
+                )
             ):
                 reason = "creator_gone"
             elif (

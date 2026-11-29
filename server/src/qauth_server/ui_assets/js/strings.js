@@ -75,7 +75,7 @@ export const S = {
     csrf_failed: "Something went wrong. Reload the page and try again.",
   },
   // PRIV-305: the links under the sign-in and sign-up forms (set with QAUTH_PRIVACY_URL / QAUTH_TERMS_URL)
-  legal: { privacy: "Privacy policy", terms: "Terms of use", signUpNotice: "By creating an account you agree to the" },
+  legal: { privacy: "Privacy policy", terms: "Terms of use" },
   profile: { name: "Your name" },
   // shown when a code was refused during a second step: the account is not in doubt, the code is
   mfaErrors: { invalid_credentials: "That code did not match, or too many wrong tries. Check it and try again in a moment." },

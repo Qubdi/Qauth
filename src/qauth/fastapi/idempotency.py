@@ -20,7 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from datetime import datetime, timedelta
 from typing import Any
@@ -68,9 +68,11 @@ class Idempotency:
         prefix: str,
         session_factory: Callable[[], AbstractAsyncContextManager[AsyncSession]],
         clock: Callable[[], datetime],
+        authenticate: Callable[[str], Awaitable[bool]],
     ) -> None:
         self.app, self.prefix = app, prefix.rstrip("/")
         self.session_factory, self.clock = session_factory, clock
+        self.authenticate = authenticate  # SEC-438: is this bearer a live session or API token
 
     def _applies(self, scope: Scope) -> bool:
         if scope["type"] != "http" or scope.get("method") != "POST":
@@ -81,8 +83,14 @@ class Idempotency:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         headers = {k.lower(): v for k, v in scope.get("headers", [])}
         raw_key = headers.get(HEADER.encode())
-        credential = headers.get(b"authorization") or headers.get(b"cookie")
+        credential = headers.get(b"authorization")
         if raw_key is None or credential is None or not self._applies(scope):
+            await self.app(scope, receive, send)
+            return
+        scheme, _, token = credential.decode("latin-1").partition(" ")
+        # SEC-438: nothing is claimed, stored or replayed for a caller who is not signed in now;
+        # the route itself answers 401 (a revoked token gets no old answer, a junk one no DB write)
+        if scheme.lower() != "bearer" or not await self.authenticate(token.strip()):
             await self.app(scope, receive, send)
             return
         key = raw_key.decode("latin-1").strip()

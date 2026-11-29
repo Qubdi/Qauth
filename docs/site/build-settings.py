@@ -230,8 +230,8 @@ compose = table(
         [c("QAUTH_IMAGE"), c("qubdi/qauth"), "The image to run."],
         [
             c("QAUTH_VERSION"),
-            c("latest"),
-            "The image tag. Pin a release here, for example <code>0.1.0</code>.",
+            c("1.0.1"),
+            "The image tag; the default is the release this checkout ships (<code>scripts/check_versions.py</code> keeps it in step). Pin another release here.",
         ],
         [
             c("QAUTH_MEM_LIMIT / QAUTH_CPUS"),

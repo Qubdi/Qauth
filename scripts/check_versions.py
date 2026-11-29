@@ -3,7 +3,7 @@
 """Make sure the version numbers agree, and that a release tag matches the code it names.
 
 python scripts/check_versions.py                # the code, server and client versions are consistent
-python scripts/check_versions.py server-v0.1.0  # ... and the tag names the version in the code
+python scripts/check_versions.py server-v1.0.1  # ... and the tag names the version in the code
 """
 
 from __future__ import annotations
@@ -46,10 +46,13 @@ def mentions() -> list[tuple[str, str, str]]:
             r"^\s*image:\s*qubdi/qauth:([^\s@]+)", path.read_text(), re.MULTILINE
         ):
             found.append((str(path.relative_to(ROOT)), "image tag", tag))
-    for tag in re.findall(  # OPS-315: the compose default is a version, never `latest`
-        r"QAUTH_VERSION:-([^}\s]+)\}", (ROOT / "docker-compose.yaml").read_text()
+    for name in (  # OPS-315, OPS-317: a compose default is a version, never `latest`
+        "docker-compose.yaml",
+        "deploy/docker-compose.roles.yml",
+        "deploy/docker-compose.split-replicas.yml",
     ):
-        found.append(("docker-compose.yaml", "image tag", tag))
+        for tag in re.findall(r"QAUTH_VERSION:-([^}\s]+)\}", (ROOT / name).read_text()):
+            found.append((name, "image tag", tag))
     for path in sorted((ROOT / "docs" / "site").glob("*.html")):
         for ver in re.findall(r'class="sitefoot">[^<]*?(\d+\.\d+\.\d+[^\s·<]*)', path.read_text()):
             found.append((str(path.relative_to(ROOT)), "footer", ver))

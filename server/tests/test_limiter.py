@@ -40,3 +40,20 @@ def test_probes_pass_when_saturated_and_others_get_503() -> None:
         return out
 
     assert asyncio.run(go()) == [503, 200, 200, 200, 200]
+
+
+def test_probes_follow_the_configured_prefix() -> None:
+    """SRV-375"""
+
+    async def inner(scope, receive, send):  # type: ignore[no-untyped-def]
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+
+    async def go() -> list[int]:
+        app = ConcurrencyLimit(inner, 0, "/id")  # no free slot: only the probes get through
+        return [
+            await _run(app, "/id/live"),
+            await _run(app, "/id/ready"),
+            await _run(app, "/auth/live"),
+        ]
+
+    assert asyncio.run(go()) == [200, 200, 503]

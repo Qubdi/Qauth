@@ -246,7 +246,10 @@ def test_the_scripts_follow_the_configured_prefix_and_use_no_half_made_menu() ->
         text = path.read_text()
         if path.name != "api.js":
             assert not re.search(r"[`\"']/auth/", text), path.name
-        assert 'role: "menu' not in text and "haspopup" not in text, path.name
+        # a listbox popup (the custom select) handles arrows itself; a bare menu does not
+        assert 'role: "menu' not in text and not re.search(r'haspopup"?:\s*"(?!listbox)', text), (
+            path.name
+        )
 
 
 async def test_the_shell_preloads_the_sign_in_modules_but_not_the_admin_screens(client) -> None:

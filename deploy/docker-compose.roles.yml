@@ -8,7 +8,7 @@
 # An install that already has data keeps working: the first `up` only adds the roles and switches the server to them.
 services:
   migrate:
-    image: ${QAUTH_IMAGE:-qubdi/qauth}:${QAUTH_VERSION:-latest}
+    image: ${QAUTH_IMAGE:-qubdi/qauth}:${QAUTH_VERSION:-1.0.1}
     command: ["qauth", "migrate"]
     restart: "no"
     read_only: true

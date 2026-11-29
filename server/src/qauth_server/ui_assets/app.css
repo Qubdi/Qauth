@@ -410,12 +410,6 @@ select option, select optgroup { background: var(--surface); color: var(--text);
 /* options with a second line: an accent bar marks the chosen one */
 .has-desc .dd-opt { padding: 8px 10px; border-left: 3px solid transparent; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
 .has-desc .dd-opt[aria-selected="true"] { border-left-color: var(--accent); }
-/* radio variant (language): a dot on the left instead of a check, no fill */
-.dd-radio .dd-opt::before { content: ""; flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--border-strong); }
-.dd-radio .dd-opt[aria-selected="true"] { background: transparent; color: var(--text); }
-.dd-radio .dd-opt.active { background: var(--surface-2); }
-.dd-radio .dd-opt[aria-selected="true"]::before { border-color: var(--accent); background: radial-gradient(var(--accent) 0 4px, transparent 5px); }
-.dd-radio .dd-opt[aria-selected="true"]::after { content: none; }
 @media (prefers-reduced-motion: reduce) { .dd-chev, .dd-trigger { transition: none; } }
 @media (forced-colors: active) {
   .dd-trigger, .dd-panel { border-color: ButtonText; }

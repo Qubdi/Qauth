@@ -9,18 +9,18 @@ from __future__ import annotations
 
 from typing import Any
 
-PROBE_PATHS = frozenset({"/auth/live", "/auth/ready"})
-
 _BODY = b"Service Unavailable"
 _HEADERS = [(b"content-type", b"text/plain; charset=utf-8"), (b"content-length", b"19")]
 
 
 class ConcurrencyLimit:
-    def __init__(self, app: Any, limit: int) -> None:
+    def __init__(self, app: Any, limit: int, prefix: str = "/auth") -> None:
         self.app, self.limit, self.active = app, limit, 0
+        # SRV-375: the probes live under the configured API prefix, not always /auth
+        self.probes = frozenset({f"{prefix}/live", f"{prefix}/ready"})
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
-        if scope["type"] != "http" or scope.get("path") in PROBE_PATHS:
+        if scope["type"] != "http" or scope.get("path") in self.probes:
             await self.app(scope, receive, send)
             return
         if self.active >= self.limit:

@@ -132,7 +132,7 @@ Each session row keeps the sign-in address and the first 400 characters of the b
 
 ## Browsers
 
-The web UI needs a browser from about 2023 on: it uses `light-dark()`, `<dialog>`, top-level `await` and ES modules (Chrome and Edge 123, Safari 17.5, Firefox 120 or newer). Older browsers show a blank page.
+The web UI needs a browser from about 2023 on: it uses `light-dark()`, `<dialog>`, top-level `await` and ES modules (Chrome and Edge 123, Safari 17.5, Firefox 121 or newer). Older browsers show a blank page.
 
 ## Database roles
 

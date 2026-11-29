@@ -627,16 +627,17 @@ class AuditSinks:
                 settled = min(settled, oldest)
         return settled
 
-    async def announce_erasure(
+    async def queue_erasure_notices(
         self, session: AsyncSession, user_id: uuid.UUID, pseudonym: str
     ) -> int:
-        """PRIV-002: tell every sink that a person was erased, so a receiver that already holds
-        their audit rows can remove or anonymise them. One event, `privacy.erasure`, with the raw
-        id (`target_id`; the receiver's rows carry it as `actor_id` or `target_id`) and the
-        `pseudonym` the log now uses. A sink that is down is retried (PRIV-303): the notice is kept
-        in `qauth_sink_erasure_notices` and `retry_erasure_notices` resends it with a growing wait
-        until the sink takes it or it is a week old; the row is deleted then, and the raw id with
-        it. The erasure stands either way. Returns how many sinks took it at once."""
+        """PRIV-002, PRIV-303, PRIV-314: tell every sink that a person was erased, so a receiver
+        that already holds their audit rows can remove or anonymise them. One event,
+        `privacy.erasure`, with the raw id (`target_id`; the receiver's rows carry it as `actor_id`
+        or `target_id`) and the `pseudonym` the log now uses. The notices are rows in
+        `qauth_sink_erasure_notices` added to the caller's transaction (no commit here), so they
+        are saved with the erasure or not at all; `retry_erasure_notices` then sends them, again
+        with a growing wait, until the sink takes it or it is a week old; the row is deleted
+        then, and the raw id with it. Returns how many notices were queued."""
         now = self.q.clock()
         event = {
             "id": 0,
@@ -647,28 +648,19 @@ class AuditSinks:
             "target_id": str(user_id),
             "details": {"pseudonym": pseudonym, "action": "anonymise"},
         }
-        taken = 0
+        queued = 0
         for sink in await self._configured(session):
-            try:
-                await sink.send([event])
-                taken += 1
-            except Exception as exc:  # noqa: BLE001  (an erasure must not fail on a sink)
-                log.warning(
-                    "erasure notice not delivered to %s (%s); will retry",
-                    sink.name,
-                    failure_text(exc),
+            session.add(
+                SinkErasureNotice(
+                    sink_name=sink.name,
+                    body=json.dumps(event),
+                    attempts=0,
+                    created_at=now,
+                    next_attempt_at=now,
                 )
-                session.add(
-                    SinkErasureNotice(
-                        sink_name=sink.name,
-                        body=json.dumps(event),
-                        attempts=1,
-                        created_at=now,
-                        next_attempt_at=now + timedelta(seconds=ERASURE_NOTICE_BACKOFF_BASE),
-                    )
-                )
-        await session.commit()  # keeps the queued notices
-        return taken
+            )
+            queued += 1
+        return queued
 
     async def retry_erasure_notices(self, session: AsyncSession, *, batch: int = 50) -> int:
         """PRIV-303: resend the notices that are due. Returns how many were delivered. A notice for

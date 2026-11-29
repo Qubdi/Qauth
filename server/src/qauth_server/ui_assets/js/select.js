@@ -5,9 +5,7 @@
 // Looks, chosen by what the select is for:
 //   default                      menu list, same as the account menu (a check marks the chosen row)
 //   <option data-desc="...">     a muted second line under the label (use `data-title` for the short label shown on the trigger)
-//   more than 8 options, or      a search box above the list
-//     <select data-search>
-//   <select data-variant="radio">  radio dots, for a choice of language
+//   more than 8 options          a search box above the list
 // Every part is built from text nodes, so nothing from the server can become markup.
 
 const SEARCH_AT = 8;
@@ -25,8 +23,7 @@ function enhance(select) {
   select.dataset.dd = "1";
   const n = ++uid;
   const options = [...select.options];
-  const radio = select.dataset.variant === "radio";
-  const searchable = select.hasAttribute("data-search") || options.length > SEARCH_AT;
+  const searchable = options.length > SEARCH_AT;
   const titleOf = (o) => o.dataset.title || o.textContent;
 
   const label = select.id ? document.querySelector(`label[for="${CSS.escape(select.id)}"]`) : null;
@@ -50,7 +47,7 @@ function enhance(select) {
     return row;
   });
   list.append(...rows);
-  const panel = el("div", { class: `dd-panel${radio ? " dd-radio" : ""}${options.some((o) => o.dataset.desc) ? " has-desc" : ""}`, popover: "auto", "data-for": select.id || null }, search || "", list, empty || "");
+  const panel = el("div", { class: `dd-panel${options.some((o) => o.dataset.desc) ? " has-desc" : ""}`, popover: "auto", "data-for": select.id || null }, search || "", list, empty || "");
   const wrap = el("div", { class: "dd" });
   select.before(wrap);
   select.classList.add("dd-native");

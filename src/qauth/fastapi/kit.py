@@ -189,6 +189,15 @@ class AuthKit:
 
         return dependency
 
+    async def _bearer_is_live(self, token: str) -> bool:
+        """Whether `token` is a live session or API token right now (SEC-438)."""
+        async with self.q.session_factory() as session:
+            try:
+                await self.q.authenticate(session, token)
+            except AuthError:
+                return False
+        return True
+
     def install(self, app: FastAPI) -> None:
         add_error_handlers(app, self.prefix)
         app.add_middleware(  # API-328; added first, so it is inside the body limit and reads a bounded body
@@ -196,6 +205,7 @@ class AuthKit:
             prefix=self.prefix,
             session_factory=self.q.session_factory,
             clock=self.q.clock,
+            authenticate=self._bearer_is_live,
         )
         app.add_middleware(BodyLimit, limit=self.q.config.max_body_bytes, prefix=self.prefix)
         app.add_middleware(NoStore, prefix=self.prefix)

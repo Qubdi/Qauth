@@ -6,7 +6,7 @@
 # `migrate` runs once before any copy; the copies share one database, one Redis and one QAUTH_SECRET_KEY.
 services:
   migrate:
-    image: ${QAUTH_IMAGE:-qubdi/qauth}:${QAUTH_VERSION:-latest}
+    image: ${QAUTH_IMAGE:-qubdi/qauth}:${QAUTH_VERSION:-1.0.1}
     command: ["qauth", "migrate"]
     restart: "no"
     depends_on:

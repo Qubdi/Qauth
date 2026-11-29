@@ -9,7 +9,7 @@ import weakref
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import events
@@ -477,10 +477,17 @@ class Sessions(LoginMixin):
         )
 
     async def list_sessions(self, session: AsyncSession, user_id: uuid.UUID) -> list[AuthSession]:
+        now = self.q.clock()
         rows = await session.execute(
             select(AuthSession)
-            .where(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None))
+            .where(
+                AuthSession.user_id == user_id,
+                AuthSession.revoked_at.is_(None),
+                or_(AuthSession.expires_at.is_(None), AuthSession.expires_at > now),
+                AuthSession.last_seen_at > now - timedelta(seconds=self.q.config.idle_timeout),
+            )
             .order_by(AuthSession.created_at.desc())
+            .limit(200)
         )
         return list(rows.scalars().all())
 

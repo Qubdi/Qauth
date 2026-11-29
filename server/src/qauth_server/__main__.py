@@ -64,7 +64,7 @@ def main() -> int:
     )
     # qauth reads X-Forwarded-For itself, and only from QAUTH_TRUSTED_PROXIES
     config = uvicorn.Config(
-        ConcurrencyLimit(app, limit),  # SRV-077, SRV-370: probes are exempt
+        ConcurrencyLimit(app, limit, settings.prefix),  # SRV-077, SRV-370: probes are exempt
         host=settings.host,
         port=settings.port,
         proxy_headers=False,

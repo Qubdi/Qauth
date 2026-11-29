@@ -320,6 +320,12 @@ def install(d: Any) -> None:
             session, body.email, await q.realms.of_client(session, client_id) or admin.realm_id
         )
         if user is not None:
+            if (
+                not body.administrator
+            ):  # SEC-441: this route may not demote what PUT and DELETE guard
+                held = await session.get(ProjectMember, (user.id, client_id))
+                if held is not None and held.is_admin:
+                    await member_target(session, admin, client_id, user.id)
             await q.projects.add_member(
                 session,
                 client_id,

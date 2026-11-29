@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """API-328: `Idempotency-Key` on the creating admin routes."""
 
+import uuid
+
 import httpx
 import pytest
 from sqlalchemy import func, select
@@ -106,3 +108,59 @@ async def test_without_the_header_nothing_changes(web) -> None:  # type: ignore[
     assert r.status_code == 201
     r2 = await web.post("/auth/admin/users", headers=h, json=_body("f@example.com"))
     assert r2.status_code == 409
+
+
+async def test_a_revoked_token_gets_no_old_answer(web) -> None:  # type: ignore[no-untyped-def]
+    """SEC-438: the key is honoured only for a caller who is signed in now."""
+    await bootstrap(web)
+    token = await signed_in(web)
+    h = {**bearer(token), "Idempotency-Key": "k-rev"}
+    first = await web.post("/auth/admin/users", headers=h, json=_body("rev@example.com"))
+    assert first.status_code == 201
+    assert (await web.post("/auth/logout-all", headers=bearer(token))).status_code == 204
+    again = await web.post("/auth/admin/users", headers=h, json=_body("rev@example.com"))
+    assert again.status_code == 401 and "idempotency-replayed" not in again.headers
+
+
+async def test_a_junk_token_with_a_key_writes_nothing(web) -> None:  # type: ignore[no-untyped-def]
+    """SEC-438"""
+    h = {"Authorization": "Bearer nonsense", "Idempotency-Key": "k-junk"}
+    r = await web.post("/auth/admin/users", headers=h, json=_body("j@example.com"))
+    assert r.status_code == 401
+    async with web.factory() as s:
+        assert (await s.execute(select(func.count()).select_from(IdempotencyKey))).scalar_one() == 0
+
+
+async def test_an_oversize_chunked_body_is_a_413_with_or_without_a_key(web) -> None:  # type: ignore[no-untyped-def]
+    """SRV-376, API-332"""
+    await bootstrap(web)
+    token = await signed_in(web)
+
+    async def chunks():  # type: ignore[no-untyped-def]
+        for _ in range(4):
+            yield b"x" * 1_000_000
+
+    for extra in ({}, {"Idempotency-Key": "k-big"}):
+        r = await web.post(
+            "/auth/admin/users", headers={**bearer(token), **extra}, content=chunks()
+        )
+        assert r.status_code == 413 and r.json()["error"]["code"] == "body_too_large", extra
+
+
+async def test_erasing_a_person_removes_the_stored_answer_that_names_them(web) -> None:  # type: ignore[no-untyped-def]
+    """PRIV-313, TEST-322"""
+    await bootstrap(web)
+    h = {**bearer(await signed_in(web)), "Idempotency-Key": "k-erase"}
+    made = await web.post("/auth/admin/users", headers=h, json=_body("gone@example.com"))
+    assert made.status_code == 201
+
+    async def stored() -> int:
+        async with web.factory() as s:
+            return int(
+                (await s.execute(select(func.count()).select_from(IdempotencyKey))).scalar_one()
+            )
+
+    assert await stored() == 1
+    async with web.factory() as s:
+        await web.q.privacy.delete_user(s, uuid.UUID(made.json()["id"]))
+    assert await stored() == 0

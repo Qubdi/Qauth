@@ -84,12 +84,13 @@ class Credentials:
         user.password_hash = await asyncio.to_thread(q.hasher.hash, new_password)
         user.password_changed_at = q.clock()
         user.must_change_password = temporary
-        # a reset link mailed earlier must not set the password again after this one
+        # a reset link mailed earlier must not set the password again after this one, and a
+        # pending email change (asked for with the old password) must not outlive it (SEC-439)
         await session.execute(
             update(EmailToken)
             .where(
                 EmailToken.user_id == user.id,
-                EmailToken.purpose == "reset_password",
+                EmailToken.purpose.in_(("reset_password", "change_email")),
                 EmailToken.used_at.is_(None),
             )
             .values(used_at=q.clock())
