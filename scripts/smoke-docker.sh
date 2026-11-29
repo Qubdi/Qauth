@@ -17,11 +17,11 @@ docker run -d --name "$APP" --network "$NET" -p 127.0.0.1:$PORT:8080 --read-only
 for _ in $(seq 1 40); do curl -fsS "http://127.0.0.1:$PORT/auth/health" >/dev/null 2>&1 && break; sleep 1; done
 echo "health:      $(curl -fsS http://127.0.0.1:$PORT/auth/health)"
 echo "config:      $(curl -fsS http://127.0.0.1:$PORT/auth/config | head -c 120)"
-code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:$PORT/auth/bootstrap -H 'content-type: application/json' -d '{"email":"root@example.com","password":"correct horse battery"}')
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:$PORT/auth/bootstrap -H 'content-type: application/json' -d '{"email":"root@example.com","password":"Correct-horse-9-battery"}')
 echo "bootstrap without the setup token: HTTP $code (expect 403)"; [ "$code" = 403 ]
-code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:$PORT/auth/bootstrap -H 'content-type: application/json' -d '{"email":"root@example.com","password":"correct horse battery","setup_token":"smoke-setup-token-0123456789abcdef0123"}')
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:$PORT/auth/bootstrap -H 'content-type: application/json' -d '{"email":"root@example.com","password":"Correct-horse-9-battery","setup_token":"smoke-setup-token-0123456789abcdef0123"}')
 echo "bootstrap with it:                 HTTP $code (expect 201)"; [ "$code" = 201 ]
-login=$(curl -s -X POST http://127.0.0.1:$PORT/auth/login -H 'content-type: application/json' -d '{"email":"root@example.com","password":"correct horse battery"}')
+login=$(curl -s -X POST http://127.0.0.1:$PORT/auth/login -H 'content-type: application/json' -d '{"email":"root@example.com","password":"Correct-horse-9-battery"}')
 token=$(echo "$login" | python3 -c 'import sys,json; print(json.load(sys.stdin)["access_token"])')
 echo "login:       token of ${#token} characters"
 echo "me:          $(curl -fsS http://127.0.0.1:$PORT/auth/me -H "Authorization: Bearer $token" | head -c 100)"
