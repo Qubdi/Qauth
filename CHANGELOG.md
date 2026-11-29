@@ -9,6 +9,14 @@ All notable changes. The server (the `qauth-server` image) and the TypeScript cl
 
 The first release: the server image `qubdi/qauth` and the TypeScript client `@qubdi/qauth-client`, both at 1.0.1 (the library the image is built from carries the same number). Everything below is in it. The Python code is not published.
 
+### Final pre-release audit fixes
+
+- `Idempotency-Key` is honoured only for a caller who is signed in now: a revoked or logged-out token no longer gets a stored answer, and a request with a bad token writes nothing (SEC-438).
+- A pending email-change link is retired when the password changes or is reset (SEC-439); a role invitation is re-checked against what its creator may still grant when it is redeemed (SEC-440).
+- Erasing an admin ends the support sessions they ran (SEC-442); the stored answer to an admin creating a person is removed with that person (PRIV-313); the erasure notice for audit sinks is saved in the erasure transaction itself and sent right after (PRIV-314).
+- `GET /auth/sessions` leaves out expired and idle sessions and returns at most 200 (SRV-374); the in-flight cap exempts the probes under a custom `QAUTH_PREFIX` (SRV-375); a request body over the limit answers 413 `body_too_large` also when chunked, with or without an `Idempotency-Key` (SRV-376, API-332).
+- Release files: the settings page is generated at 1.0.1 (REPO-344); the two Compose overlays default to 1.0.1 and `scripts/check_versions.py` checks them (OPS-317); the release workflow runs and scans the arm64 image before pushing (OPS-318); the web UI needs Firefox 121 (CLI-314); the unused radio dropdown variant, `data-search` and a string are removed (DEAD-036/037/038).
+
 ### Deployment and audit follow-ups
 
 - Caddy in front (`deploy/docker-compose.caddy.yml`, `deploy/Caddyfile`): API paths go to `api`, the rest to `web`, both found through Docker's DNS, so `--scale api=N` works without a restart; `deploy/docker-compose.split-replicas.yml` adds `migrate`, Redis and replicated mode for several `api` copies; `scripts/split-live.sh` checks it under load (docs/SCALING.md). The compose network has a fixed subnet (`QAUTH_SUBNET`) that `api` trusts as its proxies; `web` no longer reads your whole `.env`.
