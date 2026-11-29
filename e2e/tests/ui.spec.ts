@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { PASSWORD, SETUP_TOKEN, loadState, nextRecovery, saveState, signIn, signInAt, totp, watchCsp } from "./helpers";
+import { PASSWORD, SETUP_TOKEN, loadState, nextRecovery, pick, saveState, signIn, signInAt, totp, watchCsp } from "./helpers";
 
 // TEST-310: no serial mode. A failed test no longer makes Playwright skip every test after it; what the tests hand
 // on lives in a file (helpers.ts), and a test that needs an earlier one fails with its own message.
@@ -381,7 +381,7 @@ test("the settings screens: email, single sign-on, shared login, log delivery, p
   await page.goto("/admin/settings/email");
   await page.getByLabel("Mail server").fill("127.0.0.1");
   await page.getByLabel("Port").fill("1");
-  await page.locator("#smtp-sec").selectOption("none");
+  await pick(page, "smtp-sec", { value: "none" });
   await page.getByLabel("Send from").fill("no-reply@example.com");
   await page.getByRole("button", { name: "Save settings" }).click();
   await confirmIfAsked(page);
@@ -736,7 +736,7 @@ test("roles, a person's page, administrator rights, support sign-in and deleting
   await page.getByRole("button", { name: "Search" }).click();
   await page.getByRole("link", { name: "Eve Adams" }).click();
   await expect(page.getByRole("heading", { name: "Eve Adams" })).toBeVisible();
-  await page.locator("#ar-role").selectOption("auditor");
+  await pick(page, "ar-role", { value: "auditor" });
   await page.getByRole("button", { name: "Give role" }).click();
   await expect(page.getByRole("row", { name: /auditor/ })).toContainText("everywhere");
   await page.getByRole("row", { name: /auditor/ }).getByRole("button", { name: "Remove" }).click();
@@ -848,7 +848,7 @@ test("a group shares its people between apps, and an app moves only while its po
   for (const name of ["Alpha", "Beta"]) {
     await page.getByLabel("Name", { exact: true }).fill(name);
     await page.locator("#oc-uris").fill(`https://${name.toLowerCase()}.example.test/callback`);
-    await page.locator("#oc-realm").selectOption({ index: 1 }); // the group
+    await pick(page, "oc-realm", { index: 1 }); // the group
     await page.getByRole("button", { name: "Add app" }).click();
     await confirmIfAsked(page);
     await expect(page.locator(".msg.ok .secret")).toBeVisible();
@@ -882,7 +882,7 @@ test("a group shares its people between apps, and an app moves only while its po
   await page.goto(`/p/${alphaId}/connection`);
   await expect(page.getByText(/shares its people with the group/)).toBeVisible();
   await expect(page.locator("#mv-realm")).toBeEnabled();
-  await page.locator("#mv-realm").selectOption("");
+  await pick(page, "mv-realm", { value: "" });
   await page.getByRole("button", { name: "Move", exact: true }).click();
   await confirmIfAsked(page);
   await expect(page.getByText(/This app has its own people/)).toBeVisible();
@@ -1022,7 +1022,7 @@ test("signing keys: one key signs, rotating makes a new one, and the automatic s
   const jwksAfter = (await (await page.request.get("/auth/jwks")).json()).keys.map((k: { kid: string }) => k.kid);
   expect(jwksAfter).toContain(kidBefore); // old key still verifies tokens already issued
 
-  await card.getByLabel("Rotate by itself").selectOption("90");
+  await pick(page, "kr-days", { value: "90" });
   await card.getByRole("button", { name: "Save" }).click();
   await confirmIfAsked(page);
   await expect(page.getByText("Saved.")).toBeVisible();

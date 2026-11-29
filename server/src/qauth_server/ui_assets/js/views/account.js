@@ -282,7 +282,7 @@ async function tokens(body, box) {
     }) },
       field("tname", "Name", { required: true, placeholder: "CI" }),
       field("scopes", "Permissions (comma separated)", { required: true, placeholder: "qauth.audit.read" }, "Use * for everything you may do."),
-      field("days", "Expires after (days)", { type: "number", value: "365", min: "1", max: "3650" }),
+      field("days", "Expires after", { type: "number", value: "365", min: "1", max: "3650", unit: "days" }),
       h("p", {}, h("button", { class: "primary", type: "submit" }, "Create token")))));
 }
 

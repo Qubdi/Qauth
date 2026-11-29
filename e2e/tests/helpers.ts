@@ -61,3 +61,10 @@ export function nextRecovery(): string {
   saveState({ recovery });
   return code;
 }
+
+/** Pick an option in a dropdown the way a person does: open it, click the row. `id` is the id of the underlying select. */
+export async function pick(page: Page, id: string, choice: { value: string } | { index: number }): Promise<void> {
+  await page.locator(`.dd-trigger[data-for="${id}"]`).click();
+  const rows = page.locator(`.dd-panel[data-for="${id}"] [role="option"]`);
+  await (("value" in choice) ? rows.and(page.locator(`[data-value="${choice.value}"]`)) : rows.nth(choice.index)).click();
+}

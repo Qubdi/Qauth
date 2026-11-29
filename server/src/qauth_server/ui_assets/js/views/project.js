@@ -137,7 +137,7 @@ async function invitations(body, box, p) {
   field("pi-email", "Email (optional)", { type: "email" }, "If set, only this address can use the link."),
   h("p", {}, h("label", {}, h("input", { type: "checkbox", id: "pi-admin" }), " They become an administrator of this app")),
   h("p", {}, h("label", {}, h("input", { type: "checkbox", id: "pi-mail" }), " Send it by email to the address above")),
-  h("div", { class: "grid-2" }, field("pi-uses", "Number of uses", { type: "number", value: "1", min: "1" }), field("pi-days", "Valid for (days)", { type: "number", value: "7", min: "1", max: "365" })),
+  h("div", { class: "grid-2" }, field("pi-uses", "Number of uses", { type: "number", value: "1", min: "1" }), field("pi-days", "Valid for", { type: "number", value: "7", min: "1", max: "365", unit: "days" })),
   h("p", {}, h("button", { class: "primary", type: "submit" }, "Create invitation"))),
   bulkInviteCard(box, `/admin/projects/${cid}/invitations/bulk`, { call: (f) => withStepUp(f), done: load, prefix: "pbi" }), list);
   await load();

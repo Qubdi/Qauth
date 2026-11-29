@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import "./select.js"; // dropdowns: draws every <select> in the page the same way in all browsers
 // Build DOM from text nodes only, so nothing that comes from the server can ever become markup.
 export function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
@@ -55,12 +56,20 @@ export function message(kind, text) {
   // role=alert makes screen readers announce errors as they appear
   return h("p", { class: `msg ${kind}`, role: kind === "error" ? "alert" : "status", tabindex: kind === "error" ? "-1" : null }, text);
 }
+/** A number field with its unit inside the field as a muted suffix ("days"); the unit is read out as the field's description. */
+export function unitBox(input, unit) {
+  const tag = h("span", { class: "unit", id: `${input.id}-unit` }, unit);
+  input.setAttribute("aria-describedby", [input.getAttribute("aria-describedby"), tag.id].filter(Boolean).join(" "));
+  return h("div", { class: "num" }, input, tag);
+}
 export function field(id, label, attrs = {}, hint) {
+  const { unit, ...rest } = attrs;
+  attrs = rest;
   // no spellchecking of emails, codes or user names; the hint is tied to the input for screen readers
   const plain = attrs.type === "email" || /^(username|one-time-code)/.test(attrs.autocomplete || "");
   const extra = { ...(plain ? { spellcheck: "false", autocapitalize: "none" } : {}), ...(hint ? { "aria-describedby": `${id}-hint` } : {}) };
   // the hint sits above the input, so the browser's autofill list does not cover it
-  return h("div", {}, h("label", { for: id }, label), hint ? h("p", { class: "hint", id: `${id}-hint` }, hint) : null, h("input", { id, name: id, ...extra, ...attrs }));
+  return h("div", {}, h("label", { for: id }, label), hint ? h("p", { class: "hint", id: `${id}-hint` }, hint) : null, unit ? unitBox(h("input", { id, name: id, ...extra, ...attrs }), unit) : h("input", { id, name: id, ...extra, ...attrs }));
 }
 /** A password input with a show/hide toggle (one fixed label, state in aria-pressed). */
 export function passwordInput(id, label, autocomplete, hint) {

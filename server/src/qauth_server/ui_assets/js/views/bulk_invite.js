@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { h, mount, message, downloadBlob } from "../dom.js";
+import { h, mount, message, downloadBlob, unitBox } from "../dom.js";
 import { api } from "../api.js";
 import { action } from "../shell.js";
 
@@ -50,6 +50,6 @@ export function bulkInviteCard(box, path, { call = (f) => f(), extra = () => ({}
   h("div", {}, h("label", { for: `${prefix}-list` }, "Addresses or CSV"), csvText),
   h("div", {}, h("label", { for: `${prefix}-file` }, "Or load a file"), file),
   h("p", {}, h("label", {}, h("input", { type: "checkbox", id: `${prefix}-mail` }), " Send each link by email")),
-  h("div", {}, h("label", { for: `${prefix}-days` }, "Valid for (days)"), h("input", { id: `${prefix}-days`, type: "number", value: "7", min: "1", max: "365" })),
+  h("div", {}, h("label", { for: `${prefix}-days` }, "Valid for"), unitBox(h("input", { id: `${prefix}-days`, type: "number", value: "7", min: "1", max: "365" }), "days")),
   h("p", {}, h("button", { class: "primary", type: "submit" }, "Invite them")), out);
 }

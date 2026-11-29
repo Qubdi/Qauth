@@ -108,7 +108,7 @@ async function invitations(body, box) {
   apps.length ? h("div", {}, h("label", { for: "inv-app" }, "For app (optional)"), h("select", { id: "inv-app" }, h("option", { value: "" }, "Not for one app"), apps.map((x) => h("option", { value: x.client_id }, x.name))),
     h("p", { class: "hint" }, "An invitation for an app is emailed through that app's own email choice.")) : null,
   h("p", {}, h("label", {}, h("input", { type: "checkbox", id: "inv-mail" }), " Send it by email to the address above")),
-  h("div", { class: "grid-2" }, field("inv-uses", "Number of uses", { type: "number", value: "1", min: "1" }), field("inv-days", "Valid for (days)", { type: "number", value: "7", min: "1", max: "365" })),
+  h("div", { class: "grid-2" }, field("inv-uses", "Number of uses", { type: "number", value: "1", min: "1" }), field("inv-days", "Valid for", { type: "number", value: "7", min: "1", max: "365", unit: "days" })),
   h("p", {}, h("button", { class: "primary", type: "submit" }, "Create invitation"))),
   bulkInviteCard(box, "/invitations/bulk", { call: (f) => withStepUp(f), extra: () => ({ role: document.getElementById("inv-role")?.value || null }), done: load }), list);
   await load();

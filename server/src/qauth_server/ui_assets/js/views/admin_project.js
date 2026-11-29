@@ -43,7 +43,7 @@ function retentionCard(cid, p, out) {
       await withStepUp(() => api(`/admin/projects/${cid}/audit-retention`, { method: "PUT", body: { days: Number(document.getElementById("keep-days").value) } }));
       await draw();
     }) },
-      field("keep-days", "Keep the activity log for (days)", { type: "number", min: "30", max: "3650", value: String(r.days), required: true },
+      field("keep-days", "Keep the activity log for", { type: "number", min: "30", max: "3650", value: String(r.days), required: true, unit: "days" },
         `${r.custom ? "Chosen for this log." : `The default is ${r.default_days} days.`} Between 30 days and 10 years. Older entries are deleted.${grp}`),
       h("p", {}, h("button", { type: "submit" }, "Save")),
       r.custom ? h("p", {}, h("button", { type: "button", onclick: action(out, async () => { await withStepUp(() => api(`/admin/projects/${cid}/audit-retention`, { method: "PUT", body: { days: null } })); await draw(); }) }, "Use the default")) : null));
@@ -129,7 +129,7 @@ export async function projectView(body, box, clientId, notice, part = "sign-in")
     h("p", { class: "hint" }, shared, " A new app or group starts with the instance's rules, and you can change any of them, looser or stricter. QAuth's own sign-in keeps the instance rules."),
     h("div", { class: "grid-2" },
       field("pw-min", "Minimum length", { type: "number", min: 8, max: 200, value: pw.min_length, required: true }, same("min_length") ? "Same as the instance." : `The instance asks for ${base.min_length}.`),
-      field("pw-age", "Change every (days)", { type: "number", min: 1, max: 3650, value: pw.max_age_days ?? "", placeholder: "never" }, "Leave blank for never. People must choose a new password after this long.")),
+      field("pw-age", "Change every", { type: "number", min: 1, max: 3650, value: pw.max_age_days ?? "", placeholder: "never", unit: "days" }, "Leave blank for never. People must choose a new password after this long.")),
     field("pw-history", "Remember old passwords", { type: "number", min: 0, max: 24, value: pw.history || 0 }, "How many earlier passwords cannot be used again. 0 means only the current one."),
     h("div", { class: "choices" },
       tick("pw-capital", "A capital letter", "Every password needs one.", pw.capital),
@@ -155,7 +155,7 @@ export async function projectView(body, box, clientId, notice, part = "sign-in")
       field("pe-port", "Port", { type: "number", value: own.port || 587, required: true })),
     h("div", { class: "grid-2" }, field("pe-from", "Send from", { type: "email", value: own.sender || "", required: true }),
       h("div", {}, h("label", { for: "pe-sec" }, "Connection"), h("select", { id: "pe-sec" },
-        [["starttls", "STARTTLS (usually port 587)"], ["ssl", "SSL/TLS (usually port 465)"], ["none", "None (testing only)"]].map(([val, text]) => h("option", { value: val, selected: (own.security || "starttls") === val }, text))))),
+        [["starttls", "STARTTLS", "Usually port 587", "STARTTLS (usually port 587)"], ["ssl", "SSL/TLS", "Usually port 465", "SSL/TLS (usually port 465)"], ["none", "None", "Testing only", "None (testing only)"]].map(([val, title, desc, plain]) => h("option", { value: val, "data-title": title, "data-desc": desc, selected: (own.security || "starttls") === val }, plain))))),
     h("div", { class: "grid-2" }, field("pe-user", "Username", { value: own.username || "", autocomplete: "off" }),
       field("pe-pass", "Password", { type: "password", autocomplete: "new-password" }, own.password_set ? "A password is saved. Leave blank to keep it." : "")),
     h("p", { class: "row" }, h("button", { type: "submit" }, "Save mail server"),
