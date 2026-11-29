@@ -8,7 +8,7 @@ from .config import QauthConfig, RequestContext
 from .errors import AuthError
 from .principal import Principal
 
-__version__ = "0.1.0"
+__version__ = "1.0.1"
 __all__ = [
     "INSTANCE",
     "AuthError",

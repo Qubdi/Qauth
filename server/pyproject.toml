@@ -1,11 +1,11 @@
 [project]
 name = "qauth-server"
-version = "0.1.0"
+version = "1.0.1"
 description = "qauth as a ready-to-run service: the identity API, a web UI, and background workers, in one container"
 requires-python = ">=3.12"
 license = { text = "Apache-2.0" }
 dependencies = [
-    "qubdi-auth[fastapi,postgres,redis]>=0.1.0",
+    "qubdi-auth[fastapi,postgres,redis]>=1.0.1",
     "uvicorn>=0.30",
     "segno>=1.6",
 ]

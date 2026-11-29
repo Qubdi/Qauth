@@ -3,9 +3,9 @@
 
 Every product that embeds qauth runs qauth's schema in its own database, so a breaking change hits every product. These rules keep that manageable.
 
-## Pre-release warning
+## Released migrations
 
-qauth `0.1.0` is **not published yet** (it is unreleased). Until the first release tag, the migrations may still be edited as the design settles (see `src/qauth/migrations/versions/` for the current set). **Do not run a pre-release build against data you keep.** From the first tag on, a released migration is never edited.
+qauth `1.0.1` is the first release. A released migration is never edited: a change to the schema is always a new migration. Take a backup before you upgrade (see below).
 
 ## Semantic versioning
 

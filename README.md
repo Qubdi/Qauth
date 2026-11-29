@@ -12,7 +12,7 @@ QAuth is an open source sign-in service. Run it as a container next to Postgres,
 send people to it, or call its API from their own sign-in screens.
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
-[![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange)](#status)
+[![Version: 1.0.1](https://img.shields.io/badge/version-1.0.1-blue)](CHANGELOG.md)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)](CONTRIBUTING.md)
 
 [Quick start](#quick-start) • [Features](#features) • [Documentation](#documentation) • [Contributing](#contributing)
@@ -179,7 +179,7 @@ The Python code is built into the `qauth-server` image and is not published to P
 
 ## Status
 
-QAuth is pre-release (0.1.0). It is built and tested, but it has not had an external security review (see the [threat model](docs/THREAT-MODEL.md)), and the schema's first migration may still change until the first tag; see [Upgrading](docs/UPGRADING.md).
+QAuth is at version 1.0.1 (see the [changelog](CHANGELOG.md)). It is built and tested, but it has not had an external security review yet (see the [threat model](docs/THREAT-MODEL.md)). Released migrations are never edited; see [Upgrading](docs/UPGRADING.md).
 
 ## Contributing
 

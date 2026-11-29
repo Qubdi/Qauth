@@ -5,6 +5,10 @@ All notable changes. The server (the `qauth-server` image) and the TypeScript cl
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-11-29
+
+The first release: the server image `qubdi/qauth` and the TypeScript client `@qubdi/qauth-client`, both at 1.0.1 (the library the image is built from carries the same number). Everything below is in it. The Python code is not published.
+
 ### Deployment and audit follow-ups
 
 - Caddy in front (`deploy/docker-compose.caddy.yml`, `deploy/Caddyfile`): API paths go to `api`, the rest to `web`, both found through Docker's DNS, so `--scale api=N` works without a restart; `deploy/docker-compose.split-replicas.yml` adds `migrate`, Redis and replicated mode for several `api` copies; `scripts/split-live.sh` checks it under load (docs/SCALING.md). The compose network has a fixed subnet (`QAUTH_SUBNET`) that `api` trusts as its proxies; `web` no longer reads your whole `.env`.
@@ -185,7 +189,7 @@ QAuth now only says who a person is. What a person may do inside an app (QBase, 
 - With Redis, one-time claims (codes, tickets, TOTP steps) are also written to Postgres, so flushing Redis cannot make a used one claimable again (SEC-065). Lockout checks look at both stores while the Postgres fallback is in use and for an hour after, and a process remembers the locks Redis reported to it (SEC-066).
 - Oversize audit details are cut value by value instead of replaced; the identifier hash and impersonator id always stay (SEC-067).
 
-### Library 0.1.0 (first release)
+### Library
 - Schema migration 0002: foreign keys from project links and invitation redemptions, extra indexes (audit log, sessions, grants), batched housekeeping deletes, password history pruning.
 - Invite-only registration with a protected first administrator, invitations, admin-created accounts.
 - Sign-in with lockout, rotating refresh tokens, immediate revocation, idle timeout, session list.
@@ -209,13 +213,12 @@ QAuth now only says who a person is. What a person may do inside an app (QBase, 
 - Hardening and polish from the low-severity audit findings (client lens): the web UI keeps reset and verification tokens out of the address bar, ignores `next` values with control characters, asks before deleting a project or single sign-on provider, goes to sign-in when a session cannot be renewed, shows readable messages for security-key and second-step failures, marks invalid fields, reads the password minimum from `GET /auth/config` (`password_min_length`), follows the configured API prefix, and has stronger contrast and a text-size-aware base font. The CSV export now renews an expired token and asks for a step-up. TypeScript client: `createIntrospector` refuses `http:` urls except for localhost (`allowInsecureHttp` opts out), redirects are not followed, oversize answers are refused, `cacheSeconds` is capped at 600 and an unknown `kid` during a key-set outage is a 401, not a `KeySetError`.
 - Repository hygiene from the low-severity audit findings (repository lens): `SECURITY.md` and Dependabot configuration, workflow timeouts and concurrency groups, the release image gets `latest` only for stable versions, compose database and Redis drop all capabilities and set `no-new-privileges`, a wider `.dockerignore` and `.gitignore`, and documentation fixes (UPGRADING, PROJECTS, ERRORS `holders`, CONFIGURATION, README).
 
-### Server 0.1.0
+### Server
 - Docker image (non-root, health check), compose file with Postgres 19 and optional Redis, background workers.
 - Web UI: sign-in, account area, and a full admin area (users and a person's page, roles, invitations, security log, settings for email, single sign-on, shared login, log delivery, health) with browser tests.
 
-### Client 0.1.0
+### Client
 - Token verifier following `docs/TOKEN-CONTRACT.md`, introspection client, Express and Fastify helpers.
 
 ### Known gaps
 - Not independently security reviewed. Do not protect customer data with it before it is.
-- The first database migration may still change until the first tag.

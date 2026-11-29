@@ -82,7 +82,7 @@
 
     <h2 id="compose">Image, limits and network (Compose)</h2>
     <p>Read by Compose and <code>run.sh</code>, not by the server.</p>
-    <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Default</th><th>What it is</th></tr></thead><tbody><tr><td><code>QAUTH_IMAGE</code></td><td><code>qubdi/qauth</code></td><td>The image to run.</td></tr><tr><td><code>QAUTH_VERSION</code></td><td><code>latest</code></td><td>The image tag. Pin a release here, for example <code>0.1.0</code>.</td></tr><tr><td><code>QAUTH_MEM_LIMIT / QAUTH_CPUS</code></td><td><code>512m</code> / <code>2</code></td><td>Limits for the <code>api</code> container. <code>QAUTH_WEB_MEM_LIMIT</code> (128m) and <code>QAUTH_WEB_CPUS</code> (1) do the same for <code>web</code>, <code>DB_MEM_LIMIT</code> (1g) and <code>DB_CPUS</code> (2) for the database, <code>REDIS_MEM_LIMIT</code> and <code>REDIS_CPUS</code> for Redis.</td></tr><tr><td><code>QAUTH_SUBNET</code></td><td><code>172.30.77.0/24</code></td><td>The fixed network the containers share. <code>api</code> trusts the proxies on exactly this network. Change it only if it clashes with one of yours.</td></tr><tr><td><code>QAUTH_SITE</code></td><td><code>:8080</code></td><td>Only with the Caddy file in <code>deploy/</code>: the address Caddy serves. A host name such as <code>auth.example.com</code> turns on HTTPS.</td></tr></tbody></table></div>
+    <div class="table-wrap"><table><thead><tr><th>Variable</th><th>Default</th><th>What it is</th></tr></thead><tbody><tr><td><code>QAUTH_IMAGE</code></td><td><code>qubdi/qauth</code></td><td>The image to run.</td></tr><tr><td><code>QAUTH_VERSION</code></td><td><code>latest</code></td><td>The image tag. Pin a release here, for example <code>1.0.1</code>.</td></tr><tr><td><code>QAUTH_MEM_LIMIT / QAUTH_CPUS</code></td><td><code>512m</code> / <code>2</code></td><td>Limits for the <code>api</code> container. <code>QAUTH_WEB_MEM_LIMIT</code> (128m) and <code>QAUTH_WEB_CPUS</code> (1) do the same for <code>web</code>, <code>DB_MEM_LIMIT</code> (1g) and <code>DB_CPUS</code> (2) for the database, <code>REDIS_MEM_LIMIT</code> and <code>REDIS_CPUS</code> for Redis.</td></tr><tr><td><code>QAUTH_SUBNET</code></td><td><code>172.30.77.0/24</code></td><td>The fixed network the containers share. <code>api</code> trusts the proxies on exactly this network. Change it only if it clashes with one of yours.</td></tr><tr><td><code>QAUTH_SITE</code></td><td><code>:8080</code></td><td>Only with the Caddy file in <code>deploy/</code>: the address Caddy serves. A host name such as <code>auth.example.com</code> turns on HTTPS.</td></tr></tbody></table></div>
 
     <h2 id="all">Every other setting</h2>
     <p>These 82 settings are all optional and have defaults that suit one machine. Each is an environment variable named <code>QAUTH_</code> plus the name in capitals. Times are in seconds unless a unit is shown.</p>
@@ -91,7 +91,7 @@
   </main>
   <aside class="toc" id="toc" aria-label="On this page"><h2>On this page</h2></aside>
 </div>
-<footer class="sitefoot">QAuth documentation · pre-release 0.1.0 · Apache-2.0</footer>
+<footer class="sitefoot">QAuth documentation · version 1.0.1 · Apache-2.0</footer>
 <script src="docs.js" defer></script>
 </body>
 </html>

@@ -53,9 +53,9 @@ def mentions() -> list[tuple[str, str, str]]:
     for path in sorted((ROOT / "docs" / "site").glob("*.html")):
         for ver in re.findall(r'class="sitefoot">[^<]*?(\d+\.\d+\.\d+[^\s·<]*)', path.read_text()):
             found.append((str(path.relative_to(ROOT)), "footer", ver))
-    sec = re.search(r"pre-release \((\d+\.\d+\.\d+)", (ROOT / "SECURITY.md").read_text())
+    sec = re.search(r"at version (\d+\.\d+\.\d+)", (ROOT / "SECURITY.md").read_text())
     if sec:
-        found.append(("SECURITY.md", "pre-release version", sec.group(1)))
+        found.append(("SECURITY.md", "stated version", sec.group(1)))
     return found
 
 

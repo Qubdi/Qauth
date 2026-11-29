@@ -14,7 +14,7 @@ spec:
       securityContext: { seccompProfile: { type: RuntimeDefault } }
       containers:
         - name: migrate
-          image: qubdi/qauth:0.1.0
+          image: qubdi/qauth:1.0.1
           command: ["qauth", "migrate"]
           # the last Secret wins: qauth-owner replaces QAUTH_DATABASE_URL with the table owner's (SEC-196)
           envFrom: [{ configMapRef: { name: qauth } }, { secretRef: { name: qauth } }, { secretRef: { name: qauth-owner } }]

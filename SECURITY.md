@@ -9,7 +9,7 @@ You can expect an acknowledgement within a few working days. Fixes ship as patch
 
 ## Supported versions
 
-qauth is pre-release (0.1.0, not yet published). Once released, only the latest minor version of the server image and of the client receives security fixes.
+qauth is at version 1.0.1. Only the latest minor version of the server image and of the client receives security fixes.
 
 ## Scope
 

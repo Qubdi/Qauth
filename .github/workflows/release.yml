@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Releases are made by pushing a tag:  server-v0.1.0 (the Docker image)  client-v0.1.0 (the npm package). The Python code is not published.
+# Releases are made by pushing a tag:  server-v1.0.1 (the Docker image)  client-v1.0.1 (the npm package). The Python code is not published.
 # Run it by hand (workflow_dispatch) with dry_run=true to build everything without publishing. Only a tag ref can publish.
 # A tag only publishes if its commit is on main. The server job runs in the "dockerhub" environment (add required reviewers and the secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN, a Docker Hub access token with write access to qubdi/qauth).
 # Before the first client release: register this workflow as a trusted publisher for the package on npmjs.com and create the "npm" environment.
