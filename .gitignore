@@ -17,10 +17,8 @@ clients/*/build-test/
 node_modules/
 .coverage
 
-# Local agent worktrees and settings
-.claude/skills/
-.claude/worktrees/
-.claude/settings.local.json
+# Local Claude Code files
+.claude/
 
 # Editor settings are personal
 .vscode/
