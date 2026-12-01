@@ -9,7 +9,8 @@
 **Sign-in for your apps. Keep it on your own server.**
 
 QAuth is an open source sign-in service. Run it as a container next to Postgres, and your apps
-send people to it, or call its API from their own sign-in screens.
+send people to it, or call its API from their own sign-in screens. QAuth is a server, not a library:
+you run the image and talk to it over OpenID Connect or the REST API.
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 [![Version: 1.0.1](https://img.shields.io/badge/version-1.0.1-blue)](CHANGELOG.md)
@@ -175,7 +176,7 @@ All guides, including error codes, registration modes and the design notes, are 
 | Deploy examples | `deploy/` | Docker Compose with several copies and a read replica, Kubernetes manifests |
 | Scripts | `scripts/` | Tests, the load test and its HTML report, live checks of replicas |
 
-The Python code is built into the `qauth-server` image and is not published to PyPI.
+QAuth is server-only. The Python code is built into the `qauth-server` image; it is not published to PyPI and is not meant to be imported by other projects. To use QAuth from an app, run the server and connect with OpenID Connect, the REST API or the TypeScript client.
 
 ## Status
 

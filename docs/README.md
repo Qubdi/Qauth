@@ -42,6 +42,7 @@ Start with the [project README](../README.md) for the Docker quickstart. Then pi
 | Document | What it covers |
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | What runs and what it is made of today |
+| [LAYOUT.md](LAYOUT.md) | Where each part lives in the repository, and where its tests are |
 | [DATABASE.md](DATABASE.md) | Every table: columns, types, keys, indexes, constraints and what each is for |
 | [DESIGN.md](DESIGN.md) | The original v1 design (history) |
 | [EMBEDDING.md](EMBEDDING.md) | Using the Python code in-process (not published, not a supported way) |
