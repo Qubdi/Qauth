@@ -239,3 +239,63 @@ def test_help_is_answered_before_the_settings_load(monkeypatch, capsys) -> None:
     monkeypatch.setattr("sys.argv", ["qauth-server", "--help"])
     assert main() == 0
     assert "QAUTH_SECRET_KEY" in capsys.readouterr().out
+
+
+def test_init_settings_default_to_nothing_and_a_blank_one_is_not_set() -> None:
+    s = load(QAUTH_INIT_ADMIN_EMAIL="", QAUTH_INIT_ADMIN_PASSWORD="")
+    assert s.init_admin_email is None and s.init_app_name is None
+    assert s.init_app_scopes == ("openid", "profile", "email", "offline_access")
+
+
+def test_init_settings_must_be_complete() -> None:
+    s = load(
+        QAUTH_OIDC_PROVIDER_ENABLED="true",
+        QAUTH_PUBLIC_URL="http://localhost:8080",
+        QAUTH_INIT_ADMIN_EMAIL="a@b.example",
+        QAUTH_INIT_ADMIN_PASSWORD="x" * 12,
+        QAUTH_INIT_APP_NAME="App",
+        QAUTH_INIT_APP_REDIRECT_URIS="http://a/cb, http://b/cb",
+    )
+    assert s.init_app_redirect_uris == ("http://a/cb", "http://b/cb")
+    with pytest.raises(SettingsError, match="QAUTH_INIT_ADMIN_PASSWORD"):
+        load(QAUTH_INIT_ADMIN_EMAIL="a@b.example")
+    on = {"QAUTH_OIDC_PROVIDER_ENABLED": "true", "QAUTH_PUBLIC_URL": "http://localhost:8080"}
+    with pytest.raises(SettingsError, match="QAUTH_INIT_APP_ADMIN_EMAIL"):
+        load(
+            **on,
+            QAUTH_INIT_APP_NAME="App",
+            QAUTH_INIT_APP_REDIRECT_URIS="http://a/cb",
+            QAUTH_INIT_APP_ADMIN_PASSWORD="x",
+        )
+    with pytest.raises(SettingsError, match="QAUTH_INIT_APP_NAME and QAUTH_INIT_APP_REDIRECT_URIS"):
+        load(**on, QAUTH_INIT_APP_NAME="App")
+    with pytest.raises(SettingsError, match="unknown setting"):
+        load(QAUTH_INIT_APP_NAMES="typo")
+
+
+def test_an_init_app_needs_the_openid_provider_on() -> None:
+    with pytest.raises(SettingsError, match="QAUTH_OIDC_PROVIDER_ENABLED"):
+        load(QAUTH_INIT_APP_NAME="App", QAUTH_INIT_APP_REDIRECT_URIS="http://a/cb")
+
+
+def test_every_name_in_env_example_is_a_setting_the_server_accepts() -> None:
+    """The api container gets the whole .env (env_file), and the server refuses a QAUTH_ name it does not know:
+    so each one .env.example mentions, set or commented out, must be known, and every name in it carries the prefix
+    that keeps it from clashing with another product's .env."""
+    import re
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[2] / ".env.example").read_text()
+    env: dict[str, str] = {}
+    for line in text.splitlines():
+        found = re.match(r"^#? ?([A-Z][A-Z0-9_]*)=(\S*)", line)
+        if found:
+            env[found.group(1)] = found.group(2)
+    assert env, "no settings found in .env.example"
+    assert [k for k in env if not k.startswith("QAUTH_")] == []
+    env.update(QAUTH_SECRET_KEY=SECRET, QAUTH_DATABASE_URL=BASE["QAUTH_DATABASE_URL"])
+    env["QAUTH_METRICS_TOKEN"] = "m" * 40
+    env = {
+        k: ("x" * 40 if "CHANGE_ME" in v else v) for k, v in env.items()
+    }  # the server refuses the placeholders
+    Settings.from_env({k: v for k, v in env.items() if v != ""})

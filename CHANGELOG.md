@@ -5,6 +5,12 @@ All notable changes. The server (the `qauth-server` image) and the TypeScript cl
 
 ## [Unreleased]
 
+### Breaking: the database and port settings now start with `QAUTH_`
+- In `.env` and the Compose files `POSTGRES_PASSWORD`, `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_HOST`, `POSTGRES_PORT`, `HOST_BIND_ADDRESS`, `HOST_PORT`, `DB_MEM_LIMIT`, `DB_CPUS`, `REDIS_MEM_LIMIT` and `REDIS_CPUS` are now `QAUTH_POSTGRES_PASSWORD`, `QAUTH_POSTGRES_USER`, and so on, so that QAuth's `.env` can be merged into another product's without a clash. The values mean the same. `bash run.sh setup` renames them in an existing `.env`; by hand, add the prefix. The Postgres container's own `POSTGRES_*` variables are unchanged.
+
+### First-start provisioning
+- `QAUTH_INIT_*` settings make the instance administrator, one app (with an id the deployment may choose) and that app's first administrator when the server starts, if they are missing; nothing that exists is changed. For Compose files that run an app next to QAuth and cannot open the web UI. See `docs/SERVER.md`, "First-start provisioning". New error codes `invalid_client_id` and `client_id_taken` (the library's `create_client(client_id=...)`; the admin API still generates ids).
+
 ## [1.0.1] - 2026-11-29
 
 The first release: the server image `qubdi/qauth` and the TypeScript client `@qubdi/qauth-client`, both at 1.0.1 (the library the image is built from carries the same number). Everything below is in it. The Python code is not published.

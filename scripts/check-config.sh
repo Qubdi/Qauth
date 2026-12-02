@@ -10,7 +10,7 @@ KUBECONFORM_IMAGE="${KUBECONFORM_IMAGE:-ghcr.io/yannh/kubeconform:v0.8.0}"
 CADDY_IMAGE="${CADDY_IMAGE:-caddy:2-alpine}"
 env_file=$(mktemp); trap 'rm -f "$env_file"' EXIT
 cat > "$env_file" <<'ENV'
-POSTGRES_PASSWORD=dummy-postgres-password
+QAUTH_POSTGRES_PASSWORD=dummy-postgres-password
 QAUTH_APP_DB_PASSWORD=dummy-app-role-password
 QAUTH_MAINT_DB_PASSWORD=dummy-maintenance-role-password
 QAUTH_SECRET_KEY=dummy-secret-key-at-least-48-random-characters-0000

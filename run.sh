@@ -141,6 +141,19 @@ DUMMY_POSTGRES_PASSWORD=CHANGE_ME_dummy-postgres-password
 DUMMY_SECRET_KEY=CHANGE_ME_dummy-secret-key-at-least-48-random-characters
 DUMMY_SETUP_TOKEN=CHANGE_ME_dummy-setup-token
 
+# Before 1.0.2 the database and port settings had no QAUTH_ prefix (POSTGRES_PASSWORD, HOST_PORT, ...), which clashed
+# with another product's .env. An .env that still has the old names gets the new ones, with the same values.
+rename_old_env_names() {
+    local old new
+    for old in POSTGRES_PASSWORD POSTGRES_USER POSTGRES_DB POSTGRES_HOST POSTGRES_PORT HOST_BIND_ADDRESS HOST_PORT DB_MEM_LIMIT DB_CPUS REDIS_MEM_LIMIT REDIS_CPUS; do
+        new="QAUTH_$old"
+        if grep -q "^$old=" .env && ! grep -q "^$new=" .env; then
+            sed -i "s/^$old=/$new=/" .env
+            ok "Renamed $old to $new in .env (the same value)"
+        fi
+    done
+}
+
 # Makes .env from .env.example when there is none, and gives the three secrets Compose needs
 # random values when they are empty or, in the .env just made, still the dummies .env.example
 # ships. A value you have set stays as it is. In an .env that already exists a dummy is only
@@ -156,12 +169,13 @@ setup_env() {
         fresh=true
     else
         echo "  .env exists: only empty required values are filled in; a dummy value is only warned about."
+        rename_old_env_names
     fi
     local made=false value
-    value=$(env_value POSTGRES_PASSWORD)
+    value=$(env_value QAUTH_POSTGRES_PASSWORD)
     if [[ -z "$value" ]] || { $fresh && [[ "$value" == "$DUMMY_POSTGRES_PASSWORD" ]]; }; then
-        set_env POSTGRES_PASSWORD "$(random_secret 12)"
-        ok "Made POSTGRES_PASSWORD"
+        set_env QAUTH_POSTGRES_PASSWORD "$(random_secret 12)"
+        ok "Made QAUTH_POSTGRES_PASSWORD"
         made=true
     fi
     value=$(env_value QAUTH_SECRET_KEY)
@@ -180,8 +194,8 @@ setup_env() {
         warn ".env now holds passwords and keys: keep it private and never commit it."
         warn "Back up QAUTH_SECRET_KEY with your database backups: without it, stored keys and secrets cannot be read."
     fi
-    if [[ "$(env_value POSTGRES_PASSWORD)" == "$DUMMY_POSTGRES_PASSWORD" ]]; then
-        warn "POSTGRES_PASSWORD in .env is still the dummy value from .env.example, which anyone can read. Set your own before the first start: an existing database keeps the password it was created with."
+    if [[ "$(env_value QAUTH_POSTGRES_PASSWORD)" == "$DUMMY_POSTGRES_PASSWORD" ]]; then
+        warn "QAUTH_POSTGRES_PASSWORD in .env is still the dummy value from .env.example, which anyone can read. Set your own before the first start: an existing database keeps the password it was created with."
     fi
     if [[ "$(env_value QAUTH_SECRET_KEY)" == "$DUMMY_SECRET_KEY" ]]; then
         warn "QAUTH_SECRET_KEY in .env is still the dummy value from .env.example, which anyone can read. Set your own before anyone signs in."
@@ -274,7 +288,7 @@ run() {
             "${BASE[@]}" up -d --build --wait --wait-timeout 300 || { err "Failed. See: bash run.sh logs"; return 1; }
             report "${BASE[@]}" ps --format "$PS_FORMAT"
             local port token
-            port=$(env_value HOST_PORT)
+            port=$(env_value QAUTH_HOST_PORT)
             token=$(env_value QAUTH_SETUP_TOKEN)
             echo "  Open ${BOLD}http://localhost:${port:-8080}${RESET}: the sign-in page asks you to set up the first administrator."
             if [[ -n "$token" ]]; then
@@ -307,7 +321,7 @@ run() {
             "${BASE[@]}" up -d --no-build --wait --wait-timeout 300 &&
                 report "${BASE[@]}" ps --format "$PS_FORMAT" ||
                 { err "Failed. No image $IMAGE:${QAUTH_VERSION}? Build it (bash run.sh build ${QAUTH_VERSION}) or give a version that exists on Docker Hub."; return 1; }
-            echo "  Open ${BOLD}http://localhost:$(env_value HOST_PORT | grep . || echo 8080)${RESET}"
+            echo "  Open ${BOLD}http://localhost:$(env_value QAUTH_HOST_PORT | grep . || echo 8080)${RESET}"
             ;;
         down)
             BASE=(docker compose -f docker-compose.yaml -f docker-compose-build.yaml --profile redis)  # takes Redis down too, if it ran

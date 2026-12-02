@@ -20,7 +20,7 @@ services:
     depends_on: { db: { condition: service_healthy } }
     environment:
       POSTGRES_USER: qauth
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_PASSWORD: ${QAUTH_POSTGRES_PASSWORD:?set QAUTH_POSTGRES_PASSWORD in .env}
     entrypoint: ["/bin/sh", "/start-replica.sh"]
     volumes:
       - qauth-db-replica:/var/lib/postgresql
@@ -34,7 +34,7 @@ services:
     depends_on:
       db-replica: { condition: service_healthy }
     environment:
-      QAUTH_REPLICA_DATABASE_URL: postgresql+asyncpg://qauth:${POSTGRES_PASSWORD}@db-replica:5432/qauth
+      QAUTH_REPLICA_DATABASE_URL: postgresql+asyncpg://qauth:${QAUTH_POSTGRES_PASSWORD}@db-replica:5432/qauth
       QAUTH_REPLICA_MAX_LAG: "5"
 volumes:
   qauth-db-replica:

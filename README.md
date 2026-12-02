@@ -76,14 +76,14 @@ You only need [Docker](https://docs.docker.com/get-docker/) with Compose v2. Pic
 
    ```bash
    # the password of QAuth's own database (letters and digits only)
-   POSTGRES_PASSWORD=CHANGE_ME_dummy-postgres-password
+   QAUTH_POSTGRES_PASSWORD=CHANGE_ME_dummy-postgres-password
    # encrypts the signing keys and the secrets you store (at least 32 characters)
    QAUTH_SECRET_KEY=CHANGE_ME_dummy-secret-key-at-least-48-random-characters
    # the first administrator asks for this (at least 32 characters)
    QAUTH_SETUP_TOKEN=CHANGE_ME_dummy-setup-token
    ```
 
-   Keep this file private and back it up with your database: if `QAUTH_SECRET_KEY` is lost or changed, the stored signing keys and secrets can no longer be read. Everything else has a default that suits one machine, so change it only if you need to: `HOST_PORT` (8080), `HOST_BIND_ADDRESS` to reach QAuth from other machines, or `QAUTH_VERSION` to pin a release. On Windows run these commands in Git Bash or WSL, or download the two files from the repository in your browser and save them as `docker-compose.yaml` and `.env`.
+   Keep this file private and back it up with your database: if `QAUTH_SECRET_KEY` is lost or changed, the stored signing keys and secrets can no longer be read. Everything else has a default that suits one machine, so change it only if you need to: `QAUTH_HOST_PORT` (8080), `QAUTH_HOST_BIND_ADDRESS` to reach QAuth from other machines, or `QAUTH_VERSION` to pin a release. On Windows run these commands in Git Bash or WSL, or download the two files from the repository in your browser and save them as `docker-compose.yaml` and `.env`.
 
 3. **Start QAuth.**
 
@@ -124,7 +124,7 @@ QAuth is built from your copy of the code, and Compose starts a PostgreSQL for i
    bash run.sh start        # add --redis for the optional Redis layer
    ```
 
-   This makes a `.env` with random secrets (it never changes a value you have set), builds the image, starts QAuth and Postgres, waits until they are healthy, and prints the **setup token** for the next step. The same three values matter as in Option 1: `POSTGRES_PASSWORD`, `QAUTH_SECRET_KEY` and `QAUTH_SETUP_TOKEN`. Keep `.env` private and back it up with your database. On Windows run the commands in Git Bash or WSL.
+   This makes a `.env` with random secrets (it never changes a value you have set), builds the image, starts QAuth and Postgres, waits until they are healthy, and prints the **setup token** for the next step. The same three values matter as in Option 1: `QAUTH_POSTGRES_PASSWORD`, `QAUTH_SECRET_KEY` and `QAUTH_SETUP_TOKEN`. Keep `.env` private and back it up with your database. On Windows run the commands in Git Bash or WSL.
 
 3. **Create the first administrator and add your first app.** Open <http://localhost:8080>, enter the setup token, your email and a password in the **Set up** form, then add an app under **Apps and groups**.
 

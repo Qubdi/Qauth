@@ -29,6 +29,8 @@ from qauth.migrations import head_revision, migrate, schema_current, schema_stat
 from .background import Workers
 from .headers import SecurityHeadersMiddleware
 from .replica import ReplicaMonitor
+from .seed import apply as apply_init
+from .seed import wanted as init_wanted
 from .settings import Settings
 
 
@@ -254,6 +256,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         "(this copy answers /ready with 503 until it is)",
                         head_revision(),
                     )
+        # QAUTH_INIT_*: make the administrator and the app a deployment asked for, once the tables are there
+        if init_wanted(settings):
+            async with factory() as session:
+                ready = await schema_current(session)
+            if ready:
+                await apply_init(q, factory, settings)
+            else:
+                logging.getLogger("qauth.seed").error(
+                    "QAUTH_INIT_* is set but the schema is not current: run `qauth migrate` (or set "
+                    "QAUTH_AUTO_MIGRATE=true) and restart; nothing was made"
+                )
         # every copy listens for changes the others announce (allowed websites, roles, signing keys), whatever
         # QAUTH_BACKGROUND says: it is about the requests this copy serves, not about jobs
         listener = (

@@ -64,7 +64,7 @@ must = table(
     ["Variable", "What it is"],
     [
         [
-            c("POSTGRES_PASSWORD"),
+            c("QAUTH_POSTGRES_PASSWORD"),
             "The password of QAuth's own database. Letters and digits only: it is placed in a database URL, where characters such as <code>@ : / # ?</code> break it.",
         ],
         [
@@ -91,9 +91,9 @@ deploy = table(
             c("false") + " here, " + c("true") + " in the image",
             "Set <code>true</code> when QAuth is served over HTTPS (production). With an <code>https</code> public address, <code>false</code> is refused.",
         ],
-        [c("HOST_PORT"), c("8080"), "The port on the host that QAuth's pages are published on."],
+        [c("QAUTH_HOST_PORT"), c("8080"), "The port on the host that QAuth's pages are published on."],
         [
-            c("HOST_BIND_ADDRESS"),
+            c("QAUTH_HOST_BIND_ADDRESS"),
             c("127.0.0.1"),
             "The interface it listens on. Use <code>0.0.0.0</code> to reach it from other machines, only behind a firewall or proxy.",
         ],
@@ -123,14 +123,14 @@ deploy = table(
 db = table(
     ["Variable", "Default", "What it is"],
     [
-        [c("POSTGRES_USER"), c("qauth"), "Database user."],
-        [c("POSTGRES_DB"), c("qauth"), "Database name."],
+        [c("QAUTH_POSTGRES_USER"), c("qauth"), "Database user."],
+        [c("QAUTH_POSTGRES_DB"), c("qauth"), "Database name."],
         [
-            c("POSTGRES_HOST"),
+            c("QAUTH_POSTGRES_HOST"),
             c("db"),
             "Where the database is. Change it, with the port, to use your own Postgres instead of the bundled one.",
         ],
-        [c("POSTGRES_PORT"), c("5432"), "Its port."],
+        [c("QAUTH_POSTGRES_PORT"), c("5432"), "Its port."],
         [
             c("QAUTH_DATABASE_URL"),
             "built from the four above",
@@ -196,6 +196,31 @@ server = table(
             "Return the refresh token in the JSON for apps that name their <code>client_id</code>. Browsers should keep the cookie.",
         ],
         [
+            c("QAUTH_INIT_ADMIN_EMAIL") + ", " + c("QAUTH_INIT_ADMIN_PASSWORD"),
+            "unset",
+            "Make QAuth's own administrator at start if that address has no account yet. Both or neither. Never changed afterwards.",
+        ],
+        [
+            c("QAUTH_INIT_APP_NAME") + ", " + c("QAUTH_INIT_APP_REDIRECT_URIS"),
+            "unset",
+            "Register one app at start if it is not there yet (needs <code>QAUTH_OIDC_PROVIDER_ENABLED=true</code>). Addresses are comma separated.",
+        ],
+        [
+            c("QAUTH_INIT_APP_CLIENT_ID"),
+            "generated",
+            "The app's id, when the deployment has to know it before QAuth runs.",
+        ],
+        [
+            c("QAUTH_INIT_APP_LOGOUT_URIS") + ", " + c("QAUTH_INIT_APP_SCOPES"),
+            "none; <code>openid profile email offline_access</code>",
+            "Where the app may send people after sign-out, and the scopes it may ask for.",
+        ],
+        [
+            c("QAUTH_INIT_APP_ADMIN_EMAIL") + ", " + c("QAUTH_INIT_APP_ADMIN_PASSWORD"),
+            "unset",
+            "The app's first administrator, made in the app's own pool. Both or neither.",
+        ],
+        [
             c("QAUTH_LOG_LEVEL"),
             c("info"),
             "<code>critical</code>, <code>error</code>, <code>warning</code>, <code>info</code> or <code>debug</code>.",
@@ -236,7 +261,7 @@ compose = table(
         [
             c("QAUTH_MEM_LIMIT / QAUTH_CPUS"),
             c("512m") + " / " + c("2"),
-            "Limits for the <code>api</code> container. <code>QAUTH_WEB_MEM_LIMIT</code> (128m) and <code>QAUTH_WEB_CPUS</code> (1) do the same for <code>web</code>, <code>DB_MEM_LIMIT</code> (1g) and <code>DB_CPUS</code> (2) for the database, <code>REDIS_MEM_LIMIT</code> and <code>REDIS_CPUS</code> for Redis.",
+            "Limits for the <code>api</code> container. <code>QAUTH_WEB_MEM_LIMIT</code> (128m) and <code>QAUTH_WEB_CPUS</code> (1) do the same for <code>web</code>, <code>QAUTH_DB_MEM_LIMIT</code> (1g) and <code>QAUTH_DB_CPUS</code> (2) for the database, <code>QAUTH_REDIS_MEM_LIMIT</code> and <code>QAUTH_REDIS_CPUS</code> for Redis.",
         ],
         [
             c("QAUTH_SUBNET"),

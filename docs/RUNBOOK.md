@@ -74,7 +74,7 @@ Work out which secret it was, then use the matching row. The steps (and the orde
 | Secret | What it opens | What to do |
 |---|---|---|
 | `QAUTH_SECRET_KEY` | every encrypted value, if a database copy was also exposed | `qauth rotate-secret`, then reset authenticators if the database leaked too |
-| `POSTGRES_PASSWORD` (owner) | the whole database | `ALTER ROLE` in Postgres, then `.env` and restart; limit network access to the database |
+| `QAUTH_POSTGRES_PASSWORD` (owner) | the whole database | `ALTER ROLE` in Postgres, then `.env` and restart; limit network access to the database |
 | `QAUTH_APP_DB_PASSWORD`, `QAUTH_MAINT_DB_PASSWORD` | rows; the maintenance role also rewrites the audit log | rerun the roles script with new values, restart; maintenance role first |
 | `QAUTH_METRICS_TOKEN` | the metrics page (counts, no personal data) | new value, restart, update the scraper |
 | `QAUTH_SETUP_TOKEN` | creating the first administrator, only before one exists | new value (or remove it once the instance is set up), restart |

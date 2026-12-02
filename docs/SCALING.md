@@ -106,7 +106,7 @@ When a copy gets SIGTERM it first answers `/auth/ready` with 503 for `QAUTH_SHUT
 The default `docker-compose.yaml` runs the image twice: `api` (`QAUTH_ROLE=api`) and `web` (`QAUTH_ROLE=web`, the pages; see [SERVER.md](SERVER.md), "One image, two services"). Out of the box `web` is the published address and forwards the API paths to the one `api` copy: fine for one machine and one copy. For more copies, or for HTTPS, put a reverse proxy in front instead: [Caddy](https://caddyserver.com/), set up in [`deploy/Caddyfile`](../deploy/Caddyfile).
 
 ```
-browser -> caddy (TLS, HOST_PORT) -+-> api x N : /auth/*, /metrics, POST /_ui/qr   -> db, redis
+browser -> caddy (TLS, QAUTH_HOST_PORT) -+-> api x N : /auth/*, /metrics, POST /_ui/qr   -> db, redis
                                    +-> web x N : everything else
 ```
 
@@ -119,7 +119,7 @@ Add `-f docker-compose-build.yaml` and `--build` to build the image from this ch
 
 | Piece | What it does |
 |---|---|
-| `deploy/docker-compose.caddy.yml` | adds `caddy` on `HOST_PORT` and stops publishing `web`; neither `api` nor `web` is reachable from outside |
+| `deploy/docker-compose.caddy.yml` | adds `caddy` on `QAUTH_HOST_PORT` and stops publishing `web`; neither `api` nor `web` is reachable from outside |
 | `deploy/Caddyfile` | sends the API paths (`QAUTH_PREFIX`, default `/auth`, plus `/metrics` and `POST /_ui/qr`) to `api` and the rest to `web`; Docker's DNS lists the copies and Caddy looks the names up again every 2 s, so `--scale` up or down needs no restart; a request that cannot reach a copy is tried on the next one for up to 3 s, and a copy that answers 502, 503 or 504 is left out for 10 s |
 | `deploy/docker-compose.split-replicas.yml` | `migrate` runs once and exits before any `api` copy starts (copies keep `QAUTH_AUTO_MIGRATE=false`); sets `QAUTH_REPLICATED=true` and `QAUTH_REDIS_URL` on the copies; Redis comes from `--profile redis` |
 

@@ -11,7 +11,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 COPIES="${COPIES:-3}"; SECONDS_EACH="${SECONDS_EACH:-12}"; PORT="${PORT:-18096}"
 secret() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
-export POSTGRES_PASSWORD="$(secret 12)" QAUTH_SECRET_KEY="$(secret 32)" QAUTH_SETUP_TOKEN="$(secret 20)" HOST_PORT="$PORT" QAUTH_VERSION=local
+export QAUTH_POSTGRES_PASSWORD="$(secret 12)" QAUTH_SECRET_KEY="$(secret 32)" QAUTH_SETUP_TOKEN="$(secret 20)" QAUTH_HOST_PORT="$PORT" QAUTH_VERSION=local
 PW="Live-$(secret 8)-Pass9"
 # every sign-in comes from this one address, so the per-address limits are raised for the check
 OVERRIDE="$(mktemp --suffix=.yml)"
@@ -43,7 +43,7 @@ sleep 6
 # a forged X-Forwarded-For must not become the address in the audit log
 curl -s -o /dev/null -X POST "http://127.0.0.1:$PORT/auth/login" -H 'content-type: application/json' -H 'X-Forwarded-For: 9.9.9.9' \
   -d '{"email":"nobody@example.com","password":"x"}' || true
-forged=$(dc exec -T db psql -U "${POSTGRES_USER:-qauth}" -tAc "select count(*) from qauth_audit_log where ip = '9.9.9.9'" | tr -d '[:space:]')
+forged=$(dc exec -T db psql -U "${QAUTH_POSTGRES_USER:-qauth}" -tAc "select count(*) from qauth_audit_log where ip = '9.9.9.9'" | tr -d '[:space:]')
 echo "forged X-Forwarded-For believed: $([ "$forged" = 0 ] && echo no || echo "YES ($forged rows)")"
 RESULT="$(mktemp)"
 python3 -I - "$PORT" "$PW" "$SECONDS_EACH" >"$RESULT" <<'PY' &

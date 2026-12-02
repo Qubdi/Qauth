@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Several copies of one QAuth instance behind a load balancer, on one machine (docs/SCALING.md).
-#   cp .env.example .env     # fill in POSTGRES_PASSWORD, QAUTH_SECRET_KEY, QAUTH_SETUP_TOKEN
+#   cp .env.example .env     # fill in QAUTH_POSTGRES_PASSWORD, QAUTH_SECRET_KEY, QAUTH_SETUP_TOKEN
 #   docker compose -f deploy/docker-compose.replicas.yml up --build -d --scale qauth=3
 # The same copies share one database, one Redis and one QAUTH_SECRET_KEY. People reach the balancer
 # on port 8080 only; the copies are not published.
@@ -14,7 +14,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     environment:
       POSTGRES_USER: qauth
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_PASSWORD: ${QAUTH_POSTGRES_PASSWORD:?set QAUTH_POSTGRES_PASSWORD in .env}
       POSTGRES_DB: qauth
     # every copy keeps up to DB_POOL_SIZE + DB_MAX_OVERFLOW connections: copies x 15 must stay under this
     command: [postgres, -c, max_connections=100, -c, shared_preload_libraries=pg_stat_statements, -c, log_min_duration_statement=1000]
@@ -42,7 +42,7 @@ services:
     command: ["qauth", "migrate"]
     depends_on: { db: { condition: service_healthy } }
     environment: &env
-      QAUTH_DATABASE_URL: postgresql+asyncpg://qauth:${POSTGRES_PASSWORD}@db:5432/qauth
+      QAUTH_DATABASE_URL: postgresql+asyncpg://qauth:${QAUTH_POSTGRES_PASSWORD}@db:5432/qauth
       QAUTH_SECRET_KEY: ${QAUTH_SECRET_KEY:?set QAUTH_SECRET_KEY in .env}
       QAUTH_PUBLIC_URL: ${QAUTH_PUBLIC_URL:-http://localhost:8080}
       QAUTH_SETUP_TOKEN: ${QAUTH_SETUP_TOKEN:-}
@@ -73,7 +73,7 @@ services:
     depends_on: [qauth]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    ports: ["${HOST_BIND_ADDRESS:-127.0.0.1}:${HOST_PORT:-8080}:8080"]
+    ports: ["${QAUTH_HOST_BIND_ADDRESS:-127.0.0.1}:${QAUTH_HOST_PORT:-8080}:8080"]
     volumes: ["./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"]
 volumes:
   qauth-db:

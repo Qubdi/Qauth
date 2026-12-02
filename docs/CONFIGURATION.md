@@ -243,8 +243,8 @@ The run is recorded in the audit log (`secret.rotated`), with counts only.
 
 `qauth rotate-secret` only covers `secret_key`. The other secrets are plain values you change yourself. Each is read **when the server starts** (from the environment or from a `QAUTH_<NAME>_FILE` file), so the new value takes effect at the next restart of every copy; with several copies, restart them one at a time ([SCALING.md](SCALING.md)). Generate every new value with `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`; for a password that goes into a database URL use only letters, digits, `-` and `_`. None of these steps is recorded for you: note the date and the reason in your own log.
 
-**Database owner password (`POSTGRES_PASSWORD`).** In the bundled compose setup the database container only uses this variable when it first creates its volume, so changing `.env` alone does not change the password in Postgres.
-1. Change it in the database: `docker compose exec db psql -U qauth -d qauth` then `\password qauth` (use your `POSTGRES_USER`). Existing connections stay open; new ones need the new password.
+**Database owner password (`QAUTH_POSTGRES_PASSWORD`).** In the bundled compose setup the database container only uses this variable when it first creates its volume, so changing `.env` alone does not change the password in Postgres.
+1. Change it in the database: `docker compose exec db psql -U qauth -d qauth` then `\password qauth` (use your `QAUTH_POSTGRES_USER`). Existing connections stay open; new ones need the new password.
 2. Put the new value in `.env` (and in the `qauth-owner` Secret on Kubernetes) and run `docker compose up -d` (or `bash run.sh up`) so `api` and `migrate` pick it up. Until then new connections of the old URL fail, so do both steps together.
 3. Without the roles overlay this is also the server's password. Check `GET /auth/ready` answers 200.
 

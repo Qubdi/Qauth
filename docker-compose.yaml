@@ -21,7 +21,7 @@ services:
       db:
         condition: service_healthy
     environment:
-      QAUTH_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-qauth}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@${POSTGRES_HOST:-db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-qauth}
+      QAUTH_DATABASE_URL: postgresql+asyncpg://${QAUTH_POSTGRES_USER:-qauth}:${QAUTH_POSTGRES_PASSWORD:?set QAUTH_POSTGRES_PASSWORD in .env}@${QAUTH_POSTGRES_HOST:-db}:${QAUTH_POSTGRES_PORT:-5432}/${QAUTH_POSTGRES_DB:-qauth}
       # empty is fine when QAUTH_SECRET_KEY_FILE is set (docker secret); the server refuses to start with no usable key
       QAUTH_SECRET_KEY: ${QAUTH_SECRET_KEY:-}
       QAUTH_PUBLIC_URL: ${QAUTH_PUBLIC_URL:-http://localhost:8080}
@@ -60,15 +60,15 @@ services:
       QAUTH_LOG_LEVEL: ${QAUTH_LOG_LEVEL:-info}
       QAUTH_LOG_FORMAT: ${QAUTH_LOG_FORMAT:-text}
     ports:
-      - "${HOST_BIND_ADDRESS:-127.0.0.1}:${HOST_PORT:-8080}:8080"
+      - "${QAUTH_HOST_BIND_ADDRESS:-127.0.0.1}:${QAUTH_HOST_PORT:-8080}:8080"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
   db:
     image: postgres:19@sha256:766ddae4967301b9802b341bb596905f11dd5c558149690a7a4d80c2f61bbcf9
     restart: unless-stopped
-    mem_limit: ${DB_MEM_LIMIT:-1g}
-    cpus: ${DB_CPUS:-2}
+    mem_limit: ${QAUTH_DB_MEM_LIMIT:-1g}
+    cpus: ${QAUTH_DB_CPUS:-2}
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]  # what the image entrypoint needs to prepare its data directory and drop to postgres
     security_opt: ["no-new-privileges:true"]
@@ -81,9 +81,9 @@ services:
       - -c
       - log_min_duration_statement=1000
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-qauth}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
-      POSTGRES_DB: ${POSTGRES_DB:-qauth}
+      POSTGRES_USER: ${QAUTH_POSTGRES_USER:-qauth}
+      POSTGRES_PASSWORD: ${QAUTH_POSTGRES_PASSWORD:?set QAUTH_POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${QAUTH_POSTGRES_DB:-qauth}
     volumes:
       - qauth-db:/var/lib/postgresql
     healthcheck:
@@ -95,8 +95,8 @@ services:
     image: redis:8@sha256:1f88291b4c57bdf249f02eb085a8669889b2d2954e91d4de5118a5da6b78dd53
     profiles: [redis]
     restart: unless-stopped
-    mem_limit: ${REDIS_MEM_LIMIT:-256m}
-    cpus: ${REDIS_CPUS:-1}
+    mem_limit: ${QAUTH_REDIS_MEM_LIMIT:-256m}
+    cpus: ${QAUTH_REDIS_CPUS:-1}
     cap_drop: [ALL]
     cap_add: [SETGID, SETUID, SETPCAP]  # the image entrypoint drops to the redis user
     security_opt: ["no-new-privileges:true"]

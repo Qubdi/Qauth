@@ -50,6 +50,16 @@ SERVER_ONLY = {
     "MAX_CONCURRENCY",
     "ROLE",
     "API_URL",
+    # first-start provisioning (seed.py)
+    "INIT_ADMIN_EMAIL",
+    "INIT_ADMIN_PASSWORD",
+    "INIT_APP_NAME",
+    "INIT_APP_CLIENT_ID",
+    "INIT_APP_REDIRECT_URIS",
+    "INIT_APP_LOGOUT_URIS",
+    "INIT_APP_SCOPES",
+    "INIT_APP_ADMIN_EMAIL",
+    "INIT_APP_ADMIN_PASSWORD",
 }
 # variables docker compose and run.sh read from the same .env (REPO-033); the container gets them through
 # env_file but the server has nothing to do with them, so they are not "unknown settings"
@@ -62,6 +72,18 @@ COMPOSE_ONLY = {
     "WEB_CPUS",
     "SITE",
     "SUBNET",
+    # the bundled database and the published port (docker-compose.yaml), prefixed so a shared .env cannot clash
+    "POSTGRES_PASSWORD",
+    "POSTGRES_USER",
+    "POSTGRES_DB",
+    "POSTGRES_HOST",
+    "POSTGRES_PORT",
+    "HOST_BIND_ADDRESS",
+    "HOST_PORT",
+    "DB_MEM_LIMIT",
+    "DB_CPUS",
+    "REDIS_MEM_LIMIT",
+    "REDIS_CPUS",
 }
 # deploy/docker-compose.roles.yml: the two role passwords come from the same .env (OPS-306); the server gets them inside its URLs
 COMPOSE_ONLY |= {"APP_DB_PASSWORD", "MAINT_DB_PASSWORD"}
@@ -135,6 +157,31 @@ def _url_password(url: str) -> str:
         return ""
 
 
+def _check_init(extra: dict[str, object], oidc_provider_enabled: bool) -> None:
+    """The QAUTH_INIT_* settings go together: an address needs its password, an app needs a name and where it goes."""
+    for name in list(extra):
+        value = extra[name]
+        if name.startswith("init_") and isinstance(value, str) and not value.strip():
+            del extra[name]  # `QAUTH_INIT_X=` (empty) is the same as not set
+    for who, prefix in (("administrator", "init_admin_"), ("app administrator", "init_app_admin_")):
+        has_email, has_password = prefix + "email" in extra, prefix + "password" in extra
+        if has_email != has_password:
+            missing = "password" if has_email else "email"
+            raise SettingsError(
+                f"QAUTH_{(prefix + missing).upper()}: the {who} needs both an email and a password"
+            )
+    wants_app = any(k.startswith("init_app_") and k != "init_app_scopes" for k in extra)
+    if wants_app and ("init_app_name" not in extra or not extra.get("init_app_redirect_uris")):
+        raise SettingsError(
+            "QAUTH_INIT_APP_NAME and QAUTH_INIT_APP_REDIRECT_URIS are both needed to make an app at start"
+        )
+    if wants_app and not oidc_provider_enabled:
+        raise SettingsError(
+            "QAUTH_INIT_APP_*: apps are registered with the OpenID provider, which is off; "
+            "set QAUTH_OIDC_PROVIDER_ENABLED=true (and QAUTH_PUBLIC_URL)"
+        )
+
+
 @dataclass
 class Settings:
     config: QauthConfig
@@ -189,6 +236,17 @@ class Settings:
     # used only while its heartbeat is at most `replica_max_lag` seconds old, else the primary answers (docs/SCALING.md)
     replica_database_url: str | None = None
     replica_max_lag: int = 5
+    # first-start provisioning (seed.py): what a deployment wants to exist, made at start when it is missing. The instance
+    # administrator, and one app (its id may be chosen) with its first administrator. Nothing here changes what exists.
+    init_admin_email: str | None = None
+    init_admin_password: str | None = None
+    init_app_name: str | None = None
+    init_app_client_id: str | None = None
+    init_app_redirect_uris: tuple[str, ...] = ()
+    init_app_logout_uris: tuple[str, ...] = ()
+    init_app_scopes: tuple[str, ...] = ("openid", "profile", "email", "offline_access")
+    init_app_admin_email: str | None = None
+    init_app_admin_password: str | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -299,6 +357,15 @@ class Settings:
             ("shutdown_timeout", int),
             ("max_concurrency", int),
             ("replica_max_lag", int),
+            ("init_admin_email", str),
+            ("init_admin_password", str),
+            ("init_app_name", str),
+            ("init_app_client_id", str),
+            ("init_app_redirect_uris", tuple[str, ...]),
+            ("init_app_logout_uris", tuple[str, ...]),
+            ("init_app_scopes", tuple[str, ...]),
+            ("init_app_admin_email", str),
+            ("init_app_admin_password", str),
         ):
             raw = _read(env, attr.upper())
             if raw is not None:
@@ -346,6 +413,8 @@ class Settings:
         for name in ("shutdown_delay", "shutdown_timeout"):
             if name in extra and int(extra[name]) < 0:  # type: ignore[call-overload]
                 raise SettingsError(f"QAUTH_{name.upper()}: must not be negative")
+        if not web:
+            _check_init(extra, config.oidc_provider_enabled)
         if extra.get("replicated") and not web:
             if not config.redis_url:
                 raise SettingsError(

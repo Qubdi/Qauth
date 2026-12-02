@@ -10,7 +10,7 @@ The built-in web UI is in English only. For another language, build your own scr
 ```bash
 bash run.sh start               # makes .env with random secrets, builds the image, starts it (--redis adds Redis)
 # or by hand:
-cp .env.example .env            # fill in POSTGRES_PASSWORD, QAUTH_SECRET_KEY, QAUTH_SETUP_TOKEN
+cp .env.example .env            # fill in QAUTH_POSTGRES_PASSWORD, QAUTH_SECRET_KEY, QAUTH_SETUP_TOKEN
 docker compose up -d            # runs the published image (qubdi/qauth, docker-compose.yaml, no build)
 # or build it from this checkout instead (docker-compose-build.yaml adds the build step):
 docker compose -f docker-compose.yaml -f docker-compose-build.yaml up --build -d
@@ -51,6 +51,11 @@ Server-only settings:
 | `QAUTH_MAX_CONCURRENCY` | 4 × (`QAUTH_DB_POOL_SIZE` + `QAUTH_DB_MAX_OVERFLOW`) | Most requests one process handles at once; more get an immediate 503 instead of queueing behind the database pool (raise it if your requests mostly wait on something other than the database) |
 | `QAUTH_SHUTDOWN_DELAY` | `5` when replicated, else `0` | Seconds a stopping copy answers `GET /auth/ready` with 503 before it stops accepting requests, so the load balancer drops it first |
 | `QAUTH_SHUTDOWN_TIMEOUT` | `25` | Seconds requests in flight get to finish after that |
+| `QAUTH_INIT_ADMIN_EMAIL`, `QAUTH_INIT_ADMIN_PASSWORD` | unset | Make QAuth's own administrator at start if that address has no account yet (like `qauth create-admin`, and the way to skip the setup token). Both or neither. See "First-start provisioning" below |
+| `QAUTH_INIT_APP_NAME`, `QAUTH_INIT_APP_REDIRECT_URIS` | unset | Register one app (a public client) at start if it is not there yet. Both are needed to make one; the addresses are comma separated. Needs `QAUTH_OIDC_PROVIDER_ENABLED=true` |
+| `QAUTH_INIT_APP_CLIENT_ID` | generated | The app's id, when the deployment has to know it before QAuth runs (3 to 64 letters, digits, `.`, `_`, `-`; not like a generated `c_` id). Without it the app is found again by its name |
+| `QAUTH_INIT_APP_LOGOUT_URIS`, `QAUTH_INIT_APP_SCOPES` | none; `openid profile email offline_access` | Where that app may send people after sign-out, and the scopes it may ask for |
+| `QAUTH_INIT_APP_ADMIN_EMAIL`, `QAUTH_INIT_APP_ADMIN_PASSWORD` | unset | The app's first administrator, made in the app's own pool through the same invitation steps a person takes (so the password must meet the pool's rules). Both or neither |
 | `QAUTH_REFRESH_IN_BODY` | `false` | Return and accept the refresh token in the JSON body instead of an `HttpOnly` cookie, for pages on another origin ([OWN-SCREENS.md](OWN-SCREENS.md)) |
 | `QAUTH_REPLICA_DATABASE_URL` | unset | A read replica of the database (the same kind) for the reports, the activity log and `/metrics`; used only while it is fresh ([SCALING.md](SCALING.md)) |
 | `QAUTH_REPLICA_MAX_LAG` | `5` | Seconds the replica may be behind before reads go back to the primary |
@@ -64,6 +69,16 @@ Server-only settings:
 | `QAUTH_API_URL` | none | `web` role only (required): where the `api` copy listens, for example `http://api:8080` |
 | `QAUTH_LOG_LEVEL` | `info` | |
 | `QAUTH_LOG_FORMAT` | `text` | `json` writes one JSON object per line (time, level, logger, message, exception), uvicorn's own lines included |
+
+## First-start provisioning
+
+An installation that has to work without anybody opening the web UI (a Compose file that starts an app next to QAuth) can say what must exist with the `QAUTH_INIT_*` settings above. At each start, after the tables are there, the server makes what is missing and leaves what exists alone:
+
+1. the instance administrator (`QAUTH_INIT_ADMIN_*`), unless that address already has an account;
+2. the app (`QAUTH_INIT_APP_NAME`, found again by `QAUTH_INIT_APP_CLIENT_ID` or, without one, its name);
+3. that app's first administrator (`QAUTH_INIT_APP_ADMIN_*`), unless that address already has an account in the app's pool.
+
+It is safe on every start and with several copies (one that loses the race finds the rows there). A changed password or redirect address in the settings later does nothing: edit the account or the app in QAuth. A value QAuth refuses (a weak password, a bad address) stops the start with the reason. `QAUTH_INIT_ADMIN_PASSWORD_FILE` and the other `_FILE` forms read a secret from a file. The settings are read only by the API (`QAUTH_ROLE` `all` or `api`), never by the `web` copy. If the schema is not current (`QAUTH_AUTO_MIGRATE` off and `qauth migrate` not run) nothing is made and the log says so. Everything it makes is in the audit log, done by `QAUTH_INIT`.
 
 ## The container
 
@@ -140,7 +155,7 @@ By default one database role owns the tables and the server runs as it. Better: 
 
 | Role | Used by | May |
 |---|---|---|
-| the owner (`POSTGRES_USER`) | `qauth migrate` only | create and change tables |
+| the owner (`QAUTH_POSTGRES_USER`) | `qauth migrate` only | create and change tables |
 | `qauth_app` | the server (`QAUTH_DATABASE_URL`) | read and write rows; INSERT and SELECT only on `qauth_audit_log` |
 | `qauth_maint` | erasure and the audit purge (`QAUTH_MAINTENANCE_DATABASE_URL`), `qauth maintenance` | the same, and UPDATE and DELETE on `qauth_audit_log` |
 

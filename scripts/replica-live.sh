@@ -8,7 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 PORT="${PORT:-18097}"
 secret() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
-export POSTGRES_PASSWORD="$(secret 12)" QAUTH_SECRET_KEY="$(secret 32)" QAUTH_SETUP_TOKEN="$(secret 20)" HOST_PORT="$PORT"
+export QAUTH_POSTGRES_PASSWORD="$(secret 12)" QAUTH_SECRET_KEY="$(secret 32)" QAUTH_SETUP_TOKEN="$(secret 20)" QAUTH_HOST_PORT="$PORT"
 PW="Live-$(secret 8)-Pass9"
 OVERRIDE="$(mktemp --suffix=.yml)"
 cat >"$OVERRIDE" <<YML

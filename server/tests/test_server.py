@@ -259,3 +259,100 @@ async def test_csp_reports_are_taken_and_named_in_the_headers(client) -> None:  
     posted = await client.post("/auth/csp-report", json=body)
     assert posted.status_code == 204
     assert (await client.post("/auth/csp-report", content=b"junk")).status_code == 204
+
+
+# ---- QAUTH_INIT_*: what a deployment wants made at start ----
+
+INIT = {
+    "QAUTH_OIDC_PROVIDER_ENABLED": "true",
+    "QAUTH_PUBLIC_URL": "http://localhost:8080",
+    "QAUTH_INIT_ADMIN_EMAIL": "root@example.com",
+    "QAUTH_INIT_ADMIN_PASSWORD": PW,
+    "QAUTH_INIT_APP_NAME": "QBase",
+    "QAUTH_INIT_APP_CLIENT_ID": "qbase",
+    "QAUTH_INIT_APP_REDIRECT_URIS": "http://localhost:8080/cb",
+    "QAUTH_INIT_APP_LOGOUT_URIS": "http://localhost:8080/signed-out",
+    "QAUTH_INIT_APP_ADMIN_EMAIL": "ann@example.com",
+    "QAUTH_INIT_APP_ADMIN_PASSWORD": PW,
+}
+
+
+async def _started(tmp_path, **extra: str):  # type: ignore[no-untyped-def]
+    app = create_app(settings(tmp_path, **extra))
+    return app, httpx.ASGITransport(app=app)
+
+
+async def test_init_makes_the_administrator_the_app_and_its_first_administrator(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    app, transport = await _started(tmp_path, **INIT)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=transport, base_url="http://test") as c,
+    ):
+        root = await c.post("/auth/login", json={"email": "root@example.com", "password": PW})
+        assert root.status_code == 200 and root.json().get("access_token")
+        # the chosen id is the app's id, and its first administrator signs in to it
+        ann = await c.post(
+            "/auth/login", json={"email": "ann@example.com", "password": PW, "client_id": "qbase"}
+        )
+        assert ann.status_code == 200 and ann.json().get("access_token")
+        # ... and is not a person of QAuth's own
+        assert (
+            await c.post("/auth/login", json={"email": "ann@example.com", "password": PW})
+        ).status_code == 401
+        # no setup token is needed any more: the first administrator exists
+        assert (await c.get("/auth/config")).json()["setup"] is False
+
+
+async def test_init_is_safe_on_every_start_and_changes_nothing_that_exists(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    for password in (
+        PW,
+        "Another-passphrase-77!",
+    ):  # the second start has a different password in its settings
+        app, transport = await _started(
+            tmp_path,
+            **{
+                **INIT,
+                "QAUTH_INIT_ADMIN_PASSWORD": password,
+                "QAUTH_INIT_APP_ADMIN_PASSWORD": password,
+            },
+        )
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(transport=transport, base_url="http://test") as c,
+        ):
+            apps = await c.post("/auth/login", json={"email": "root@example.com", "password": PW})
+            assert apps.status_code == 200  # still the first password
+            ann = await c.post(
+                "/auth/login",
+                json={"email": "ann@example.com", "password": PW, "client_id": "qbase"},
+            )
+            assert ann.status_code == 200
+
+
+async def test_init_without_a_chosen_id_makes_one_app_and_finds_it_again(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    env = {k: v for k, v in INIT.items() if k != "QAUTH_INIT_APP_CLIENT_ID"}
+    for _ in range(2):
+        app, transport = await _started(tmp_path, **env)
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(transport=transport, base_url="http://test") as c,
+        ):
+            root = (
+                await c.post("/auth/login", json={"email": "root@example.com", "password": PW})
+            ).json()
+            listed = await c.get(
+                "/auth/admin/oidc-clients",
+                headers={"authorization": f"Bearer {root['access_token']}"},
+            )
+            assert [x["name"] for x in listed.json()] == [
+                "QBase"
+            ]  # not made again by the second start
+
+
+async def test_init_stops_the_start_on_a_password_qauth_refuses(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from qauth.errors import AuthError
+
+    app, _ = await _started(tmp_path, **{**INIT, "QAUTH_INIT_ADMIN_PASSWORD": "short"})
+    with pytest.raises(AuthError):
+        async with app.router.lifespan_context(app):
+            pass

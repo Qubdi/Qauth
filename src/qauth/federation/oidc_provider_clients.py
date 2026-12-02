@@ -15,6 +15,7 @@ replaced on every use, and is withdrawn if one is used twice. A product can end 
 
 from __future__ import annotations
 
+import re
 import secrets
 import uuid
 from typing import TYPE_CHECKING
@@ -55,6 +56,10 @@ if TYPE_CHECKING:
     from ..app import Qauth
 
 
+# an id a deployment chooses for an app (QAUTH_INIT_APP_CLIENT_ID): not one that could be taken for a generated "c_<hex>" id
+CHOSEN_CLIENT_ID = re.compile(r"(?!c_[0-9a-f]{24}$)[A-Za-z0-9][A-Za-z0-9._-]{2,63}")
+
+
 class ClientsMixin:
     """OidcProvider: clients (split out of oidc_provider.py, REPO-031)."""
 
@@ -77,13 +82,21 @@ class ClientsMixin:
         post_logout_redirect_uris: list[str] | None = None,
         lifecycle_uri: str | None = None,
         realm_id: uuid.UUID | None = None,
+        client_id: str | None = None,
         actor: Actor = NO_ACTOR,
         ctx: RequestContext = NO_CONTEXT,
     ) -> tuple[OidcClient, str | None]:
         """Register a product. Returns the client and its secret (shown once; None for a public
         client, which relies on PKCE alone). `realm_id` puts it in a group (its people are shared
-        with the group's other apps); without it the app gets a pool of its own."""
+        with the group's other apps); without it the app gets a pool of its own. `client_id` picks the
+        app's id instead of a generated one (for a deployment that knows it before QAuth runs:
+        `QAUTH_INIT_APP_CLIENT_ID`); the admin API never takes one."""
         self._require_enabled()
+        if client_id is not None:
+            if not CHOSEN_CLIENT_ID.fullmatch(client_id):
+                raise AuthError("invalid_client_id", status=422)
+            if await self.q.realms.of_client(session, client_id) is not None:
+                raise AuthError("client_id_taken", status=409)
         if not name.strip() or not redirect_uris or len(redirect_uris) > 10:
             raise AuthError("invalid_client_settings", status=422)
         if not all(valid_redirect_uri(u) for u in redirect_uris):
@@ -110,7 +123,7 @@ class ClientsMixin:
             if realm.kind != "group":
                 raise AuthError("invalid_realm", status=422)
         client = OidcClient(
-            client_id="c_" + secrets.token_hex(12),
+            client_id=client_id or "c_" + secrets.token_hex(12),
             realm_id=realm.id,
             name=name.strip()[:120],
             secret_hash=hash_token(secret) if secret else None,

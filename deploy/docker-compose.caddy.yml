@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Caddy as the one published address (docs/SCALING.md). An overlay on docker-compose.yaml:
 #   docker compose -f docker-compose.yaml -f deploy/docker-compose.caddy.yml up -d
-# browser -> caddy (HOST_PORT) -> api (the API paths) and web (the pages); neither of them is published any more.
+# browser -> caddy (QAUTH_HOST_PORT) -> api (the API paths) and web (the pages); neither of them is published any more.
 # For more than one `api` copy add deploy/docker-compose.split-replicas.yml and --scale api=3. To build the image from this
 # checkout add -f docker-compose-build.yaml and --build.
 services:
@@ -17,7 +17,7 @@ services:
       QAUTH_SITE: ${QAUTH_SITE:-:8080}  # ":8080" is plain HTTP; a host name turns on https with a certificate from Let's Encrypt
       QAUTH_PREFIX: ${QAUTH_PREFIX:-/auth}
     ports:
-      - "${HOST_BIND_ADDRESS:-127.0.0.1}:${HOST_PORT:-8080}:8080"
+      - "${QAUTH_HOST_BIND_ADDRESS:-127.0.0.1}:${QAUTH_HOST_PORT:-8080}:8080"
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
     tmpfs: [/data, /config]  # with https, keep /data in a volume instead (certificates): see docs/SCALING.md
