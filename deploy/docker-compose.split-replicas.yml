@@ -27,7 +27,10 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+  web:
+    container_name: !reset null  # a fixed name allows one copy only; with it gone, --scale web=N works (qauth-web-1, -2, ...)
   api:
+    container_name: !reset null  # same: --scale api=N needs numbered names
     depends_on:
       migrate:
         condition: service_completed_successfully

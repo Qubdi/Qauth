@@ -9,6 +9,7 @@
 services:
   api:
     image: ${QAUTH_IMAGE:-qubdi/qauth}:${QAUTH_VERSION:-1.0.1}  # pulled from Docker Hub; docker-compose-build.yaml builds it from this checkout instead
+    container_name: qauth-api  # a fixed name instead of qauth-api-1; deploy/docker-compose.split-replicas.yml drops it so --scale works
     restart: unless-stopped
     mem_limit: ${QAUTH_MEM_LIMIT:-512m}
     cpus: ${QAUTH_CPUS:-2}
@@ -40,6 +41,7 @@ services:
     security_opt: ["no-new-privileges:true"]
   web:
     image: ${QAUTH_IMAGE:-qubdi/qauth}:${QAUTH_VERSION:-1.0.1}  # the same image as `api`, started as the front end
+    container_name: qauth-web  # dropped by deploy/docker-compose.split-replicas.yml, like `api`
     restart: unless-stopped
     mem_limit: ${QAUTH_WEB_MEM_LIMIT:-128m}
     cpus: ${QAUTH_WEB_CPUS:-1}
@@ -66,6 +68,7 @@ services:
     security_opt: ["no-new-privileges:true"]
   db:
     image: postgres:19@sha256:766ddae4967301b9802b341bb596905f11dd5c558149690a7a4d80c2f61bbcf9
+    container_name: qauth-db
     restart: unless-stopped
     mem_limit: ${QAUTH_DB_MEM_LIMIT:-1g}
     cpus: ${QAUTH_DB_CPUS:-2}
@@ -94,6 +97,7 @@ services:
   redis:
     image: redis:8@sha256:1f88291b4c57bdf249f02eb085a8669889b2d2954e91d4de5118a5da6b78dd53
     profiles: [redis]
+    container_name: qauth-redis
     restart: unless-stopped
     mem_limit: ${QAUTH_REDIS_MEM_LIMIT:-256m}
     cpus: ${QAUTH_REDIS_CPUS:-1}
