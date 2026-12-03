@@ -278,6 +278,85 @@ def test_an_init_app_needs_the_openid_provider_on() -> None:
         load(QAUTH_INIT_APP_NAME="App", QAUTH_INIT_APP_REDIRECT_URIS="http://a/cb")
 
 
+ADMIN_URL = "postgresql+asyncpg://admin:s3cret@db:5432/postgres"
+PROVISION = {"QAUTH_DB_PROVISION": "true", "QAUTH_DB_ADMIN_URL": ADMIN_URL}
+
+
+def test_database_provisioning_is_off_by_default_and_a_blank_admin_url_is_not_set() -> None:
+    s = load()
+    assert s.db_provision is False and s.db_admin_url is None
+    assert load(QAUTH_DB_ADMIN_URL="   ").db_admin_url is None
+
+
+def test_database_provisioning_takes_the_login_password_and_database_from_the_database_url() -> (
+    None
+):
+    from qauth_server.settings import provision_target
+
+    s = load(**PROVISION)
+    assert (s.db_provision, s.db_admin_url) == (True, ADMIN_URL)
+    assert provision_target(s.database_url) == ("u", "p", "qauth")
+    # a password with characters that need escaping in a URL is read back as it was typed
+    assert provision_target("postgresql+asyncpg://qauth:p%40ss%3Aw%2Fx@db/qauth_2") == (
+        "qauth",
+        "p@ss:w/x",
+        "qauth_2",
+    )
+
+
+@pytest.mark.parametrize(
+    ("env", "message"),
+    [
+        ({"QAUTH_DB_PROVISION": "true"}, "needs QAUTH_DB_ADMIN_URL"),
+        ({"QAUTH_DB_PROVISION": "maybe"}, "expected true or false"),
+        ({"QAUTH_DB_PROVISIONS": "true"}, "unknown setting"),
+        ({"QAUTH_DATABASE_URL": "postgresql+asyncpg://u@db/qauth"}, "has no password"),
+        ({"QAUTH_DATABASE_URL": "postgresql+asyncpg://:p@db/qauth"}, "has no login"),
+        ({"QAUTH_DATABASE_URL": "postgresql+asyncpg://u:p@db"}, "has no database name"),
+        ({"QAUTH_DATABASE_URL": "postgresql+asyncpg://u:p@db/my-db"}, "database name .*letters"),
+        ({"QAUTH_DATABASE_URL": 'postgresql+asyncpg://u";drop:p@db/qauth'}, "login .*letters"),
+        ({"QAUTH_DATABASE_URL": "postgresql+asyncpg://u:p@db/1db"}, "database name .*letters"),
+        ({"QAUTH_DATABASE_URL": "sqlite+aiosqlite:///x.db"}, "needs Postgres"),
+        ({"QAUTH_DB_ADMIN_URL": "postgresql://a:b@db/postgres"}, r"postgresql\+asyncpg://"),
+        ({"QAUTH_DB_ADMIN_URL": "postgresql+asyncpg://db/postgres"}, "names no login"),
+        ({"QAUTH_DB_ADMIN_URL": "not a url"}, "not a database URL"),
+        ({"QAUTH_DB_ADMIN_URL": "postgresql+asyncpg://a:CHANGE_ME_x@db/postgres"}, "placeholder"),
+    ],
+)
+def test_database_provisioning_mistakes_are_reported_by_name(
+    env: dict[str, str], message: str
+) -> None:
+    with pytest.raises(SettingsError, match=message):
+        load(**{**PROVISION, **env} if "QAUTH_DB_PROVISION" not in env else env)
+
+
+def test_a_provisioning_mistake_never_prints_the_password() -> None:
+    with pytest.raises(SettingsError) as excinfo:
+        load(**PROVISION, QAUTH_DATABASE_URL="postgresql+asyncpg://u:Sup3rSecret@db/my-db")
+    assert "Sup3rSecret" not in str(excinfo.value)
+    with pytest.raises(SettingsError) as excinfo:
+        load(**PROVISION, QAUTH_DATABASE_URL="not a url Sup3rSecret")
+    assert "Sup3rSecret" not in str(excinfo.value)
+
+
+def test_the_pages_copy_ignores_database_provisioning() -> None:
+    s = Settings.from_env({"QAUTH_ROLE": "web", "QAUTH_API_URL": "http://api:8080", **PROVISION})
+    assert s.db_provision is False and s.db_admin_url is None
+
+
+def test_the_admin_url_can_come_from_a_file_and_stays_out_of_repr(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    path = tmp_path / "admin-url"
+    path.write_text(ADMIN_URL + "\n")
+    s = load(QAUTH_DB_PROVISION="true", QAUTH_DB_ADMIN_URL_FILE=str(path))
+    assert s.db_admin_url == ADMIN_URL
+    assert "s3cret" not in repr(s)
+
+
+def test_an_admin_url_left_set_while_provisioning_is_off_is_kept_so_the_server_can_say_so() -> None:
+    s = load(QAUTH_DB_ADMIN_URL=ADMIN_URL)
+    assert s.db_provision is False and s.db_admin_url == ADMIN_URL
+
+
 def test_every_name_in_env_example_is_a_setting_the_server_accepts() -> None:
     """The api container gets the whole .env (env_file), and the server refuses a QAUTH_ name it does not know:
     so each one .env.example mentions, set or commented out, must be known, and every name in it carries the prefix

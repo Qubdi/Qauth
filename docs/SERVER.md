@@ -41,6 +41,8 @@ Server-only settings:
 | `QAUTH_HOST`, `QAUTH_PORT` | `0.0.0.0`, `8080` | Listen address |
 | `QAUTH_AUTO_MIGRATE` | `false` | Create or upgrade the tables when the server starts. Off by default so that replicas do not race; run `qauth migrate` at deploy, or set `true` for a single instance (the first start of a new install needs one or the other) |
 | `QAUTH_MAINTENANCE_DATABASE_URL` (or `_FILE`) | unset | A second database role that may UPDATE and DELETE rows in `qauth_audit_log`. When set, account erasure and the retention purge run on it, so `QAUTH_DATABASE_URL` can be a role with INSERT and SELECT only on that table (see below) |
+| `QAUTH_DB_PROVISION` | `false` | `true`: at start, make the database login and the database that `QAUTH_DATABASE_URL` names, if they are missing. Needs `QAUTH_DB_ADMIN_URL`. See "Database provisioning" below |
+| `QAUTH_DB_ADMIN_URL` (or `_FILE`) | unset | `postgresql+asyncpg://admin:pass@host/postgres`: a privileged login that `QAUTH_DB_PROVISION` uses once at start and then closes. Not used while `QAUTH_DB_PROVISION` is off |
 | `QAUTH_DB_POOL_SIZE`, `QAUTH_DB_MAX_OVERFLOW` | `5`, `10` | Postgres connections kept, and extra ones allowed under load. Total per replica = both added; keep replicas x total under the database's `max_connections` |
 | `QAUTH_DB_STATEMENT_TIMEOUT`, `QAUTH_DB_IDLE_IN_TRANSACTION_TIMEOUT` | `60`, `60` | Seconds. Postgres cancels a statement that runs longer, and ends a session left idle inside a transaction for longer; `0` turns a limit off. Migrations are exempt |
 | `QAUTH_DB_POOL_RECYCLE`, `QAUTH_DB_POOL_TIMEOUT` | `1800`, `30` | Seconds before a connection is replaced; seconds to wait for a free one before failing |
@@ -79,6 +81,26 @@ An installation that has to work without anybody opening the web UI (a Compose f
 3. that app's first administrator (`QAUTH_INIT_APP_ADMIN_*`), unless that address already has an account in the app's pool.
 
 It is safe on every start and with several copies (one that loses the race finds the rows there). A changed password or redirect address in the settings later does nothing: edit the account or the app in QAuth. A value QAuth refuses (a weak password, a bad address) stops the start with the reason. `QAUTH_INIT_ADMIN_PASSWORD_FILE` and the other `_FILE` forms read a secret from a file. The settings are read only by the API (`QAUTH_ROLE` `all` or `api`), never by the `web` copy. If the schema is not current (`QAUTH_AUTO_MIGRATE` off and `qauth migrate` not run) nothing is made and the log says so. Everything it makes is in the audit log, done by `QAUTH_INIT`.
+
+## Database provisioning
+
+QAuth needs a database and a login to run as, and creates its tables itself (`QAUTH_AUTO_MIGRATE`), but by default not the database or the login: the bundled Postgres container makes them from `QAUTH_POSTGRES_USER`, `QAUTH_POSTGRES_PASSWORD` and `QAUTH_POSTGRES_DB`, or you make them yourself. When QAuth shares a PostgreSQL with another product, which already made its own database, a second database and login have to be made there. Without this setting that takes a one-shot container or a script in the deployment; with it, QAuth does it.
+
+Set `QAUTH_DB_PROVISION=true` and give `QAUTH_DB_ADMIN_URL`. At each start, before anything else connects to the database, the server:
+
+1. connects once with `QAUTH_DB_ADMIN_URL` (to the database that URL names, `postgres` if it names none);
+2. makes the login `QAUTH_DATABASE_URL` names, with its password, if it does not exist; a login that exists is given that password, so `.env` stays the one place it is kept;
+3. makes the database `QAUTH_DATABASE_URL` names, owned by that login, if it does not exist;
+4. closes the connection.
+
+The login, password and database are the ones in `QAUTH_DATABASE_URL`, so there is one place to say them (with Compose they are built from `QAUTH_POSTGRES_USER`, `QAUTH_POSTGRES_PASSWORD` and `QAUTH_POSTGRES_DB`). The login and database names may only have letters, digits and underscores (up to 63, not starting with a digit); the password may be anything, written URL-encoded in the URL. To make your own database and login instead, leave `QAUTH_DB_PROVISION` off and set `QAUTH_DATABASE_URL` to them.
+
+- **Safe to repeat and with several copies.** It is safe on every start. Copies that start together take turns (one lock), so it is made once. Nothing is ever dropped, and a database that exists is never changed: one that exists but belongs to another login is left as it is, with a warning in the log.
+- **Logins it leaves alone.** A login that is a superuser keeps its password (QAuth should not run as one; the log says so), and so does the admin login when it is also the login QAuth runs as.
+- **The admin login** is a superuser, or a login with `CREATEDB` and `CREATEROLE` that made the login itself. For the second kind, QAuth lends it the right to become the new login for the one `CREATE DATABASE` statement and takes it back. A login that already existed and that the admin login has no `ADMIN OPTION` on cannot be used this way: the start stops and says so.
+- **It stays in the environment.** `QAUTH_DB_ADMIN_URL` is only used at start, but it stays in the container's environment for as long as the container runs, where anyone who can read that environment can read it. Prefer a login with only `CREATEDB` and `CREATEROLE` to a superuser, pass it as `QAUTH_DB_ADMIN_URL_FILE` (a Docker or Kubernetes secret), and once the database exists, turn `QAUTH_DB_PROVISION` off and remove the setting: if it is left set while the switch is off, the server warns that it is not used.
+- **A failure stops the start with the reason**: the admin login cannot connect (wrong host or password), or may not make a login or database. The message says which and never carries a password or a statement. The CREATE ROLE statement does carry the password to the server; if the server logs statements (`log_statement`), it reaches that log.
+- Read only by the API (`QAUTH_ROLE` `all` or `api`); the `web` copy has no database and ignores both settings.
 
 ## The container
 

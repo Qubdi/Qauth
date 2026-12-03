@@ -27,6 +27,8 @@ from qauth.fastapi.net import BodyLimit
 from qauth.migrations import head_revision, migrate, schema_current, schema_state
 
 from .background import Workers
+from .dbinit import provision as provision_database
+from .dbinit import wanted as db_provision_wanted
 from .headers import SecurityHeadersMiddleware
 from .replica import ReplicaMonitor
 from .seed import apply as apply_init
@@ -239,6 +241,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # QAUTH_DB_PROVISION: make the login and the database this server runs as, before anything connects to them. A
+        # failure (the admin login cannot connect, or may not make them) stops the start with the reason
+        if db_provision_wanted(settings):
+            await provision_database(settings)
+        elif settings.db_admin_url:
+            logging.getLogger("qauth.dbinit").warning(
+                "QAUTH_DB_ADMIN_URL is set but QAUTH_DB_PROVISION is not true: it is not used. Remove it, so "
+                "that a privileged login is not kept in this container's environment for nothing"
+            )
         if settings.auto_migrate:
             async with factory() as session:
                 state = await schema_state(session)

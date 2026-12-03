@@ -11,6 +11,9 @@ All notable changes. The server (the `qauth-server` image) and the TypeScript cl
 ### First-start provisioning
 - `QAUTH_INIT_*` settings make the instance administrator, one app (with an id the deployment may choose) and that app's first administrator when the server starts, if they are missing; nothing that exists is changed. For Compose files that run an app next to QAuth and cannot open the web UI. See `docs/SERVER.md`, "First-start provisioning". New error codes `invalid_client_id` and `client_id_taken` (the library's `create_client(client_id=...)`; the admin API still generates ids).
 
+### Database provisioning
+- `QAUTH_DB_PROVISION=true` makes QAuth create its own database login and database when the server starts, if they are missing, over `QAUTH_DB_ADMIN_URL` (a privileged login, used once and then closed). The login, its password and the database come from `QAUTH_DATABASE_URL`. For a PostgreSQL that is shared with another product, where a Compose file would otherwise need a one-shot container to do it. Off by default; nothing changes until it is turned on. It never drops anything or changes a database that exists; a login that exists gets the password the settings name. Several copies starting at once make it once. See `docs/SERVER.md`, "Database provisioning".
+
 ## [1.0.1] - 2026-11-29
 
 The first release: the server image `qubdi/qauth` and the TypeScript client `@qubdi/qauth-client`, both at 1.0.1 (the library the image is built from carries the same number). Everything below is in it. The Python code is not published.

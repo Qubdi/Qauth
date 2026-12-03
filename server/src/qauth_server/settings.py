@@ -10,17 +10,24 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import re
 import types
 import typing
 from collections.abc import Mapping
 from dataclasses import dataclass
 from urllib.parse import unquote, urlsplit
 
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
+
 from qauth import QauthConfig
 
 SERVER_ONLY = {
     "DATABASE_URL",
     "MAINTENANCE_DATABASE_URL",
+    # database provisioning (dbinit.py)
+    "DB_PROVISION",
+    "DB_ADMIN_URL",
     "HOST",
     "PORT",
     "AUTO_MIGRATE",
@@ -157,6 +164,61 @@ def _url_password(url: str) -> str:
         return ""
 
 
+# what a login or database name may be when QAuth makes it (QAUTH_DB_PROVISION): the names go into SQL as identifiers, so
+# only the plain ones are accepted (the statements quote them as well)
+DB_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,62}")
+
+
+def provision_target(database_url: str) -> tuple[str, str, str]:
+    """The login, its password and the database that `QAUTH_DATABASE_URL` names, for QAUTH_DB_PROVISION. Raises
+    SettingsError when the URL cannot say them (no password) or names something that is not a plain identifier.
+    No message carries the password or the URL."""
+    try:
+        url = make_url(database_url)
+    except ArgumentError:
+        raise SettingsError("QAUTH_DATABASE_URL: not a database URL") from None
+    if not url.drivername.startswith("postgresql"):
+        raise SettingsError(
+            "QAUTH_DB_PROVISION=true needs Postgres: QAUTH_DATABASE_URL is not a postgresql URL"
+        )
+    login, password, database = url.username, url.password, url.database
+    for what, value in (("login", login), ("password", password), ("database name", database)):
+        if not value:
+            raise SettingsError(
+                f"QAUTH_DB_PROVISION=true: QAUTH_DATABASE_URL has no {what}, and that is what QAuth makes"
+            )
+    assert login and password and database
+    for what, value in (("login", login), ("database name", database)):
+        if not DB_NAME.fullmatch(value):
+            raise SettingsError(
+                f"QAUTH_DB_PROVISION=true: the {what} in QAUTH_DATABASE_URL may only have letters, digits and "
+                "underscores (up to 63, not starting with a digit)"
+            )
+    return login, password, database
+
+
+def _check_provision(extra: dict[str, object], database_url: str) -> None:
+    """QAUTH_DB_PROVISION=true needs a privileged connection to make the login and database with, and a database URL
+    that says what to make. Off, QAUTH_DB_ADMIN_URL is not used (the server says so when it starts)."""
+    if not extra.get("db_provision"):
+        return
+    admin_url = str(extra.get("db_admin_url") or "")
+    if not admin_url:
+        raise SettingsError(
+            "QAUTH_DB_PROVISION=true needs QAUTH_DB_ADMIN_URL: a privileged connection, used once at start to make "
+            'the login and the database (docs/SERVER.md, "Database provisioning")'
+        )
+    provision_target(database_url)
+    try:
+        admin = make_url(admin_url)
+    except ArgumentError:
+        raise SettingsError("QAUTH_DB_ADMIN_URL: not a database URL") from None
+    if admin.drivername != "postgresql+asyncpg":
+        raise SettingsError("QAUTH_DB_ADMIN_URL: must be a postgresql+asyncpg:// URL")
+    if not admin.username:
+        raise SettingsError("QAUTH_DB_ADMIN_URL: the URL names no login")
+
+
 def _check_init(extra: dict[str, object], oidc_provider_enabled: bool) -> None:
     """The QAUTH_INIT_* settings go together: an address needs its password, an app needs a name and where it goes."""
     for name in list(extra):
@@ -189,6 +251,11 @@ class Settings:
     # optional second role that may UPDATE and DELETE audit rows (erasure, retention purge), so
     # `database_url` can be INSERT and SELECT only on the audit table
     maintenance_database_url: str | None = None
+    # database provisioning (dbinit.py): when true, the login and database that `database_url` names are made at start if
+    # they are missing, over `db_admin_url` (a privileged connection, used once). Off by default. The URL has a password, so
+    # it stays out of repr
+    db_provision: bool = False
+    db_admin_url: str | None = dataclasses.field(default=None, repr=False)
     host: str = "0.0.0.0"
     port: int = 8080
     auto_migrate: bool = False  # run `qauth migrate` at deploy; true is for a single instance
@@ -294,6 +361,7 @@ class Settings:
             ("DATABASE_URL", database_url),
             ("REPLICA_DATABASE_URL", _read(env, "REPLICA_DATABASE_URL")),
             ("MAINTENANCE_DATABASE_URL", _read(env, "MAINTENANCE_DATABASE_URL")),
+            ("DB_ADMIN_URL", _read(env, "DB_ADMIN_URL")),
         ):
             if url and "CHANGE_ME" in _url_password(url):  # SEC-437: the dummy POSTGRES_PASSWORD
                 raise SettingsError(
@@ -331,8 +399,12 @@ class Settings:
         maintenance_url = _read(env, "MAINTENANCE_DATABASE_URL")
         if maintenance_url:
             extra["maintenance_database_url"] = maintenance_url
+        admin_url = (_read(env, "DB_ADMIN_URL") or "").strip()
+        if admin_url:  # `QAUTH_DB_ADMIN_URL=` (empty) is the same as not set
+            extra["db_admin_url"] = admin_url
         for attr, annotation in (
             ("host", str),
+            ("db_provision", bool),
             ("port", int),
             ("auto_migrate", bool),
             ("db_pool_size", int),
@@ -413,7 +485,11 @@ class Settings:
         for name in ("shutdown_delay", "shutdown_timeout"):
             if name in extra and int(extra[name]) < 0:  # type: ignore[call-overload]
                 raise SettingsError(f"QAUTH_{name.upper()}: must not be negative")
-        if not web:
+        if web:  # the pages copy has no database: whatever a shared .env says about making one is ignored
+            extra.pop("db_provision", None)
+            extra.pop("db_admin_url", None)
+        else:
+            _check_provision(extra, database_url)
             _check_init(extra, config.oidc_provider_enabled)
         if extra.get("replicated") and not web:
             if not config.redis_url:
