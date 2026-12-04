@@ -104,7 +104,7 @@ The login, password and database are the ones in `QAUTH_DATABASE_URL`, so there 
 
 ## The container
 
-Based on `python:3.15-slim`, runs as a non-root user, works with a read-only filesystem and no capabilities (the compose file does both), and has a health check on `/auth/live`. It has no extra ports: put your TLS-terminating proxy in front of port 8080 and set `QAUTH_TRUSTED_PROXIES` to that proxy.
+Based on `python:3.15-slim`, runs as a non-root user, works with a read-only filesystem and no capabilities (the compose file does both), and has a health check on `/auth/live`. The compose file limits the `api` container to `QAUTH_CPUS` CPUs (2) and `QAUTH_MEM_LIMIT` (512m by default); for sign-ins set 2g in `.env` (see [PERFORMANCE.md](PERFORMANCE.md)). It has no extra ports: put your TLS-terminating proxy in front of port 8080 and set `QAUTH_TRUSTED_PROXIES` to that proxy.
 
 ## One image, two services
 
